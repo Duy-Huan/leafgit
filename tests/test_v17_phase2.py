@@ -361,6 +361,12 @@ def test_phase2_web_endpoints_and_handoff_turn(
         # Toggle protect_main_branch off -> Direct Mode Auto-Checkpoint
         res = client.post("/api/projects/paper/protect-main", json={"protect_main_branch": False})
         assert res.status_code == 200 and res.json()["protect_main_branch"] is False
+        assert (
+            client.post(
+                "/api/projects/ghost/protect-main", json={"protect_main_branch": True}
+            ).status_code
+            == 404
+        )
 
         (sample_git_repo / "main.tex").write_text("dirty before run\n", encoding="utf-8")
         sid = client.post(

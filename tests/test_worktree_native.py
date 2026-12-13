@@ -319,3 +319,56 @@ def test_git_worktree_legacy_routes_mcp_and_remote_bridge(
         assert client.get("/api/git/worktree-diff", params={"branch": "no-such"}).status_code == 400
         assert client.post("/api/git/merge-branch", json={"branch": rec.branch}).status_code == 200
         assert client.post("/api/git/merge-branch", json={"branch": "no-such"}).status_code == 400
+
+
+def test_cli_worktrees_and_git_ops_branches(config_dir: Path, sample_git_repo: Path) -> None:
+    from leafgit.agent_sessions import AgentSessionStore
+    from leafgit.git_ops import GitError, GitManager
+    from leafgit.remote_bridge import process_remote_sync_event
+
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("paper")
+
+    store = AgentSessionStore(config_dir=config_dir)
+    for payload in (
+        {"provider": "claude", "session_uid": "u1", "user_message": "first"},
+        {"provider": "claude", "session_uid": "u1", "user_message": "user only"},
+    ):
+        process_remote_sync_event(
+            payload,
+            session_store=store,
+            repo_path=sample_git_repo,
+            project="paper",
+        )
+
+    gm = GitManager(sample_git_repo)
+    assert runner.invoke(cli_app, ["worktrees"]).exit_code == 0
+
+    rec = create_worktree(sample_git_repo, "Ahead WT")
+    wt = sample_git_repo / rec.rel_path
+    (wt / "main.tex").write_text("ahead edit\n", encoding="utf-8")
+    subprocess.run(["git", "add", "main.tex"], cwd=wt, check=True)
+    subprocess.run(["git", "commit", "-m", "ahead"], cwd=wt, check=True)
+    assert gm.file_freshness("main.tex")["is_stale"] is True
+    assert gm.worktree_diff(rec.branch, file_path="main.tex")
+
+    det = sample_git_repo / ".leafgit" / "worktrees" / "det"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(det), "HEAD"],
+        cwd=sample_git_repo,
+        check=True,
+    )
+    (sample_git_repo / "main.tex").write_text("diverged main\n", encoding="utf-8")
+    subprocess.run(["git", "add", "main.tex"], cwd=sample_git_repo, check=True)
+    subprocess.run(["git", "commit", "-m", "main diverge"], cwd=sample_git_repo, check=True)
+    assert any(w["freshness"] == "diverged" for w in gm.list_worktrees())
+    with pytest.raises(GitError, match="empty"):
+        gm.merge_branch("   ")
+    with pytest.raises(GitError, match="conflict"):
+        gm.merge_branch(rec.branch)
+    subprocess.run(
+        ["git", "worktree", "remove", "--force", str(det)],
+        cwd=sample_git_repo,
+        check=True,
+    )

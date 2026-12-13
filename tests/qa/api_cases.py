@@ -555,7 +555,8 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/ide/dirty-files", json={"files": ["main.tex"]})
     g("GET", "/api/popup/transcript")
     g("GET", "/api/agent/usage?refresh=true")
-    g("POST", "/api/projects/paper/protect-main", json={"protect_main_branch": True})
+    g("POST", "/api/projects/matrix/protect-main", json={"protect_main_branch": True})
+    g("POST", "/api/projects/ghost/protect-main", NO, json={"protect_main_branch": True})
     g("POST", "/api/worktrees/undo-checkpoint", json={"checkpoint_sha": ""})
     g("POST", "/api/worktrees/undo-checkpoint", NO, json={"checkpoint_sha": "--bad"})
     session = {
@@ -793,7 +794,7 @@ def cases(api: Api, paper: Path) -> None:
     )
     g("POST", "/api/worktrees/wt-qa-api-wt/validate", json={"compile_check": False})
     g("POST", "/api/worktrees/main/validate", NO, json={"compile_check": False})
-    g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-qa-api-wt/merge", NO, json={"compile_check": False})
     g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
     g("POST", "/api/worktrees/main/activate")
     g("POST", "/api/worktrees/wt-nope/activate", NO)

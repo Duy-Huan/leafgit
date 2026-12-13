@@ -264,3 +264,9 @@ Not checked: the browser UI of the installed package, real accounts and models. 
 New in this run: usage limits of the agents (fake `codex app-server` and `agy usage` in the sandbox), folder drop and replace-after-asking in the file tree.
 
 Not checked: usage limits on real Codex and Claude accounts (Codex answered "authentication required" here), the `.deb`, macOS and Windows installers on real machines, real accounts and models.
+
+## 1.17.0 Orca-Free & Unified Agent Workspace (2026-12-13)
+
+`ruff check .`, `ruff format --check .`, `mypy leafgit`, `node --test` (npm launcher + VS Code extension), `pytest` (1226 passed, 100.00% line & branch coverage), and full QA matrix: CLI 302, API 586, UI 423 cases — 0 failed, 0 gaps.
+
+New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/info/exclude`, `code-server` exclusions), complete Orca removal, 4-provider `ModelScanner` (`claude`, `codex`, `agy`, `gemini`) with 429 cooldowns, 0-token `HandoffCompiler`, 4-level `permissions.py` + `protect_main_branch` + Direct Mode Auto-Checkpoint/Undo Run, Worktree Merge Center & `main` → Worktree AI 3-way LaTeX conflict resolution, Unified Chat Control Bar, Worktree Switcher, and IDE Popup Chat.

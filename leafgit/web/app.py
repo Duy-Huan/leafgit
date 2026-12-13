@@ -1850,7 +1850,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/projects/{name}/protect-main")
     def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
         reg = _registry()
-        proj = reg.get_project(name)
+        try:
+            proj = reg.get_project(name)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         proj.protect_main_branch = req.protect_main_branch
         reg.save()
         return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
