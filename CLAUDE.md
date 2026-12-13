@@ -19,7 +19,7 @@ LeafGit (`lgit`) is a local-first LaTeX authoring tool that links local Git pape
 
 ## Releases (decided by the maintainer, from 1.16)
 
-- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family), a macOS installer and a Windows installer that runs LeafGit through WSL2 (no native Windows build). An npm package (`leafgit`, built by `packaging/build_npm.sh` with version synced to `pyproject.toml`) is also built and verified in CI, and published locally by the maintainer after the GitHub Release.
+- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family) and a Windows installer that runs LeafGit through WSL2 (no native Windows build). An npm package (`leafgit`, built by `packaging/build_npm.sh` with version synced to `pyproject.toml`) is also built and verified in CI, and published locally by the maintainer after the GitHub Release. (macOS installer is not released.)
 - Updates come from the GitHub releases of this repository, each install getting its own kind of package.
 - Free options first: no paid code signing or developer accounts; document how to allow the unsigned installers.
 - Every release has notes in `docs/releases/v<version>.md` (English: what changed, upgrade notes, what was not verified); the GitHub release publishes that file and a test fails without it.
