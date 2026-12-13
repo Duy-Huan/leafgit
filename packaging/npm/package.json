@@ -1,6 +1,6 @@
 {
   "name": "leafgit",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "Local-first LaTeX authoring IDE, CLI, and MCP server linking Git, GitHub, Overleaf Free, and NotebookLM.",
   "license": "MIT",
   "author": "Duy-Huan Nguyen",
