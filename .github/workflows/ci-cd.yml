@@ -522,7 +522,7 @@ jobs:
               exit 1
             fi
           done
-          npm install -g --prefix "$RUNNER_TEMP/npm-prefix" "$TGZ"
+          npm install -g --prefix "$RUNNER_TEMP/npm-prefix" "./$TGZ"
           export PATH="$RUNNER_TEMP/npm-prefix/bin:$PATH"
           export LEAFGIT_APP_DIR="$RUNNER_TEMP/leafgit-app"
           test "$(command -v lgit)" = "$RUNNER_TEMP/npm-prefix/bin/lgit"
