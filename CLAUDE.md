@@ -19,7 +19,7 @@ LeafGit (`lgit`) is a local-first LaTeX authoring tool that links local Git pape
 
 ## Releases (decided by the maintainer, from 1.16)
 
-- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family), a macOS installer and a Windows installer that runs LeafGit through WSL2 (no native Windows build). **No npm package** (publishing there was dropped).
+- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family), a macOS installer and a Windows installer that runs LeafGit through WSL2 (no native Windows build). An npm package (`leafgit`, built by `packaging/build_npm.sh` with version synced to `pyproject.toml`) is also built and verified in CI, and published locally by the maintainer after the GitHub Release.
 - Updates come from the GitHub releases of this repository, each install getting its own kind of package.
 - Free options first: no paid code signing or developer accounts; document how to allow the unsigned installers.
 - Every release has notes in `docs/releases/v<version>.md` (English: what changed, upgrade notes, what was not verified); the GitHub release publishes that file and a test fails without it.
@@ -61,7 +61,7 @@ packaging/build_macos.sh
 
 Use `--no-cov` when running a subset, otherwise the coverage gate in `addopts` (`--cov=leafgit --cov-fail-under=100`) fails the run.
 
-CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the global skills check, pytest, E2E, builds the RPM with `packaging/build_rpm.sh`, and installs, starts and removes it in a `fedora-toolbox:45` container. A push to `main` (when `v<version>` does not exist yet) tags and creates the GitHub Release attaching the `.noarch.rpm`. The version is repeated in `pyproject.toml`, `leafgit/__init__.py` and the `FastAPI(...)` call in `leafgit/web/app.py`.
+CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the global skills check, pytest, E2E, builds the RPM with `packaging/build_rpm.sh`, and installs, starts and removes it in a `fedora-toolbox:45` container. A push to `main` (when `v<version>` does not exist yet) tags and creates the GitHub Release attaching the `.noarch.rpm`. The version is repeated in `pyproject.toml`, `leafgit/__init__.py`, `packaging/npm/package.json` and the `FastAPI(...)` call in `leafgit/web/app.py`.
 
 ## QA
 

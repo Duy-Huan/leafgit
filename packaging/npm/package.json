@@ -1,0 +1,43 @@
+{
+  "name": "leafgit",
+  "version": "1.16.0",
+  "description": "Local-first LaTeX authoring IDE, CLI, and MCP server linking Git, GitHub, Overleaf Free, and NotebookLM.",
+  "license": "MIT",
+  "author": "Duy-Huan Nguyen",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Duy-Huan/leafgit.git"
+  },
+  "homepage": "https://github.com/Duy-Huan/leafgit",
+  "bugs": {
+    "url": "https://github.com/Duy-Huan/leafgit/issues"
+  },
+  "keywords": [
+    "latex",
+    "overleaf",
+    "git",
+    "github",
+    "mcp",
+    "notebooklm",
+    "academic"
+  ],
+  "bin": {
+    "lgit": "bin/lgit.js",
+    "leafgit": "bin/lgit.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "os": [
+    "linux",
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/lgit.test.js"
+  }
+}

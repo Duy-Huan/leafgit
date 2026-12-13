@@ -361,6 +361,24 @@ def test_tex_on_macos(install: Callable[..., None], monkeypatch: pytest.MonkeyPa
     assert updates.tex_year() == ""
 
 
+def test_npm_install_kind(install: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    install("npm", "linux")
+    assert platforms.package_kind() == "npm"
+    assert platforms.label() == "npm"
+    monkeypatch.setattr(platforms.shutil, "which", lambda _name: "/usr/local/bin/lgit")
+    assert platforms.launcher() == "/usr/local/bin/lgit"
+    monkeypatch.setattr(platforms.shutil, "which", lambda _name: None)
+    assert platforms.launcher() == "lgit"
+    assert updates.installer() == "npm"
+    assert updates.tex_pending() is None
+    said: list[str] = []
+    updates.update_tex(said.append)
+    assert "tlmgr" in said[0]
+    monkeypatch.setattr(updates, "latest_release", lambda: ("99.0.0", "https://example", ""))
+    updates._update_leafgit(said.append)
+    assert "npm install -g leafgit@99.0.0" in said[-1]
+
+
 @pytest.mark.parametrize(
     ("kind", "system", "wsl", "where"),
     [

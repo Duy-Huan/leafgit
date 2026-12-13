@@ -23,7 +23,16 @@ Every GitHub release has one package for each system. Take yours:
 | macOS | `leafgit-<version>-macos-arm64.pkg` (Apple silicon) or `-x86_64.pkg` (Intel) |
 | Windows 10 or 11, through WSL2 | `leafgit-<version>-windows-setup.exe` |
 
-`SHA256SUMS` on the release lists the checksum of each. None of the files is signed: signing needs paid accounts. There is no npm package.
+`SHA256SUMS` on the release lists the checksum of each. None of the files is signed: signing needs paid accounts.
+
+### npm (Linux and macOS)
+
+Needs Node.js 18+ and Python 3.11+ on `PATH`. On first run, `lgit` sets up its own Python virtual environment in `~/.local/share/leafgit/npm-venv/`:
+
+```bash
+npm install -g leafgit
+lgit up
+```
 
 ### Debian and Ubuntu
 

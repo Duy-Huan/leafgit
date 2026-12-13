@@ -36,12 +36,12 @@ def is_wsl() -> bool:
 
 
 def package_kind() -> str:
-    """Which package installed this copy: "rpm", "deb" or "macos"."""
+    """Which package installed this copy: "rpm", "deb", "macos" or "npm"."""
     try:
         found = (ROOT / "install-kind").read_text(encoding="utf-8").strip()
     except OSError:
         return "rpm"
-    return found if found in ("deb", "macos") else "rpm"
+    return found if found in ("deb", "macos", "npm") else "rpm"
 
 
 def label() -> str:
@@ -49,7 +49,7 @@ def label() -> str:
     kind = package_kind()
     if kind == "deb" and is_wsl():
         return "Windows (WSL2, .deb)"
-    return {"rpm": "RPM", "deb": ".deb", "macos": "macOS installer"}[kind]
+    return {"rpm": "RPM", "deb": ".deb", "macos": "macOS installer", "npm": "npm"}[kind]
 
 
 def install_hint(name: str) -> str:
@@ -61,7 +61,10 @@ def install_hint(name: str) -> str:
 
 def launcher() -> str:
     """The installed `lgit` command."""
-    return "/usr/local/bin/lgit" if package_kind() == "macos" else "/usr/bin/lgit"
+    kind = package_kind()
+    if kind == "npm":
+        return shutil.which("lgit") or "lgit"
+    return "/usr/local/bin/lgit" if kind == "macos" else "/usr/bin/lgit"
 
 
 def _ps(pid: int, field: str) -> str:

@@ -77,7 +77,9 @@ def package_name(version: str) -> str:
 
 def installer() -> str:
     """The program that installs this kind of package; it asks for the password."""
-    return {"rpm": "dnf", "deb": "apt", "macos": "installer"}[platforms.package_kind()]
+    return {"rpm": "dnf", "deb": "apt", "macos": "installer", "npm": "npm"}[
+        platforms.package_kind()
+    ]
 
 
 def install_command(package: Path) -> list[str]:
@@ -100,7 +102,7 @@ def _output(command: list[str]) -> tuple[int, str]:
 def tex_year() -> str:
     """Which TeX Live is installed, or "" if it cannot be told."""
     kind = platforms.package_kind()
-    if kind == "macos":  # MacTeX or BasicTeX, outside any package manager
+    if kind in ("macos", "npm"):  # MacTeX, BasicTeX or system TeX outside the package manager
         found = re.search(r"TeX Live [^\n]*version (\d{4})", _output(["tlmgr", "--version"])[1])
         return found[1] if found else ""
     if kind == "deb":
@@ -121,7 +123,7 @@ def _apt_tex() -> list[str] | None:
 def tex_pending(refresh: bool = False) -> int | None:
     """How many TeX Live packages have an update; None if nothing can say."""
     kind = platforms.package_kind()
-    if kind == "macos":
+    if kind in ("macos", "npm"):
         return None
     if kind == "deb":
         names = _apt_tex()
@@ -213,6 +215,9 @@ def update_tex(say: Callable[[str], None]) -> None:
     if kind == "macos":
         say("TeX Live on macOS is updated with: sudo tlmgr update --self --all")
         return
+    if kind == "npm":
+        say("Update TeX Live with your system package manager or tlmgr.")
+        return
     if kind == "deb":  # apt's lists are only as new as the last `apt-get update`
         _need_terminal()
         subprocess.run(["sudo", "apt-get", "update"], check=False)
@@ -238,6 +243,9 @@ def _update_leafgit(say: Callable[[str], None]) -> None:
     version, _, digest = latest_release()
     if version_tuple(version) <= version_tuple(__version__):
         say(f"{__version__} is the newest version.")
+        return
+    if platforms.package_kind() == "npm":
+        say(f"Installed via npm. Update with: npm install -g leafgit@{version}")
         return
     _need_terminal()
     with tempfile.TemporaryDirectory() as tmp:

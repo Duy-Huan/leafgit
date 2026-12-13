@@ -51,6 +51,7 @@ jobs:
         run: >-
           shellcheck -x global-skills/install-global-skills.sh packaging/build_rpm.sh
           packaging/build_deb.sh packaging/build_macos.sh packaging/build_windows.sh
+          packaging/build_npm.sh
           packaging/postinstall.sh packaging/postremove.sh packaging/macos/install.sh
           packaging/macos/uninstall.sh packaging/macos/preinstall packaging/macos/lgit
       - name: Global skills frontmatter
@@ -72,6 +73,8 @@ jobs:
         run: pytest --cov=leafgit --cov-report=term-missing --cov-fail-under=100
       - name: VS Code extension logic (node --test, no VS Code needed)
         run: node --test vscode-extension/test/lib.test.js
+      - name: npm package launcher logic (node --test)
+        run: node --test packaging/npm/test/lgit.test.js
 
   e2e-playwright:
     name: Playwright E2E (Web IDE + Local pdflatex)
@@ -476,10 +479,69 @@ jobs:
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait
           if (Test-Path "$dir\install.ps1") { throw "uninstall left files" }
 
+  npm:
+    name: Build & Verify npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify npm version matches pyproject.toml
+        run: |
+          PY_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          NPM_VER=$(node -p 'require("./packaging/npm/package.json").version')
+          if [ "$PY_VER" != "$NPM_VER" ]; then
+            echo "Version mismatch: pyproject.toml=$PY_VER packaging/npm/package.json=$NPM_VER" >&2
+            exit 1
+          fi
+      - name: Build npm tarball
+        run: bash packaging/build_npm.sh
+      - name: Verify tarball contents and global install
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          TGZ="dist/leafgit-${VERSION}.tgz"
+          test -s "$TGZ"
+          FILES=$(tar -tzf "$TGZ")
+          for expected in \
+            package/bin/lgit.js \
+            package/lib/launcher.js \
+            package/lib/lgit.py \
+            package/lib/install-kind \
+            package/lib/requirements.txt \
+            package/lib/leafgit/web/static/index.html \
+            package/lib/bin/overleaf \
+            package/lib/bin/notebooklm \
+            package/lib/plugins/overleaf/overleaf-cli/bin/overleaf.mjs \
+            package/lib/plugins/notebooklm/vendor/notebooklm/notebooklm_cli.py; do
+            if ! grep -Fxq "$expected" <<< "$FILES"; then
+              echo "Missing expected path in npm tarball: ${expected}" >&2
+              exit 1
+            fi
+          done
+          npm install -g --prefix "$RUNNER_TEMP/npm-prefix" "$TGZ"
+          export PATH="$RUNNER_TEMP/npm-prefix/bin:$PATH"
+          export LEAFGIT_APP_DIR="$RUNNER_TEMP/leafgit-app"
+          test "$(command -v lgit)" = "$RUNNER_TEMP/npm-prefix/bin/lgit"
+          lgit --version | grep -q "$VERSION"
+          lgit --help >/dev/null
+          lgit info | grep -q 'Package.*npm'
+          lgit mcp-config >/dev/null
+          lgit plugin list >/dev/null
+      - name: Upload npm tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: leafgit-package-npm
+          path: dist/leafgit-*.tgz
+          retention-days: 14
+
   release:
     name: Auto Tag & GitHub Release
     needs:
-      [lint-and-typecheck, test, e2e-playwright, test-matrix, agent-evals, rpm, install, deb, install-deb, macos, windows]
+      [lint-and-typecheck, test, e2e-playwright, test-matrix, agent-evals, rpm, install, deb, install-deb, macos, windows, npm]
     if: >-
       always() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -493,7 +555,8 @@ jobs:
       needs.deb.result == 'success' &&
       needs.install-deb.result == 'success' &&
       needs.macos.result == 'success' &&
-      needs.windows.result == 'success'
+      needs.windows.result == 'success' &&
+      needs.npm.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
