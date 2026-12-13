@@ -405,9 +405,11 @@ jobs:
           node-version: "22"
       - name: Build the installer
         run: bash packaging/build_macos.sh
-      - name: Install, run and remove
+      - name: Install, run and verify server
         run: |
-          brew install tmux ripgrep
+          if [ "${{ matrix.runner }}" = "macos-15" ]; then
+            brew install tmux ripgrep
+          fi
           sudo installer -pkg dist/*.pkg -target /
           cd "$RUNNER_TEMP"
           test "$(command -v lgit)" = /usr/local/bin/lgit
@@ -427,7 +429,8 @@ jobs:
             echo "lgit down left the server running" >&2
             exit 1
           fi
-      - name: Compile with BasicTeX, then uninstall
+      - name: Compile with BasicTeX (arm64)
+        if: matrix.runner == 'macos-15'
         run: |
           brew install --cask basictex
           export PATH="/Library/TeX/texbin:$PATH"
@@ -437,6 +440,8 @@ jobs:
           lgit repo init --title "CI paper"
           lgit register
           lgit compile
+      - name: Uninstall
+        run: |
           sudo /usr/local/lib/leafgit/uninstall.sh
           test ! -e /usr/local/lib/leafgit
           test ! -e /usr/local/bin/lgit
