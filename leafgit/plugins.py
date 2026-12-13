@@ -152,8 +152,10 @@ def _run(command: list[str], home: Path) -> str:
 
 
 def notebooklm_command(folder: Path) -> list[str]:
+    # The .deb and the macOS package keep the libraries notebooklm needs beside LeafGit.
+    root = str(Path(__file__).resolve().parent.parent)
     code = (
-        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        f"import sys; sys.path.insert(0, sys.argv.pop(1)); sys.path.insert(1, {root!r}); "
         "from notebooklm.notebooklm_cli import main; sys.argv[0] = 'notebooklm'; sys.exit(main())"
     )
     return [sys.executable, "-P", "-c", code, str(folder / "vendor")]

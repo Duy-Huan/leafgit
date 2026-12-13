@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from leafgit import server
+from leafgit import platforms, server
 from leafgit.fsutil import atomic_write_text
 
 CODE_SERVER_VERSION = "4.149.1"
@@ -187,6 +187,8 @@ def _write_settings() -> None:
 
 def install() -> None:
     """Download both pinned files, check them, then replace the installed copy."""
+    if platforms.is_macos():  # only Linux builds are pinned
+        raise VSCodeError("The VS Code tab is not available on macOS yet.")
     machine = arch()
     base = base_dir()
     _private_dir(base)

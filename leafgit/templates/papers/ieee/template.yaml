@@ -1,0 +1,11 @@
+fields: []
+authors: ieee-conference
+defaults:
+  en:
+    authors:
+    - name: Author Name
+      affiliation: Affiliation
+  vi:
+    authors:
+    - name: Tên tác giả
+      affiliation: Đơn vị công tác

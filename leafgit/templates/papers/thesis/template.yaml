@@ -1,0 +1,18 @@
+fields:
+- school
+- supervisor
+- date
+authors: plain
+defaults:
+  en:
+    school: University
+    supervisor: 'Supervisor: Name'
+    date: '2027'
+    authors:
+    - name: Student Name
+  vi:
+    school: Trường Đại học
+    supervisor: 'GVHD: Họ và tên'
+    date: '2027'
+    authors:
+    - name: Họ tên học viên

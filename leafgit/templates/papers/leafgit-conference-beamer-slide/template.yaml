@@ -1,0 +1,14 @@
+tags: [leafgit-templates]
+fields: [school, faculty, date]
+authors: slides
+defaults:
+  en:
+    school: University Name
+    faculty: Faculty or Department
+    date: '\today'
+    authors: [{name: Author Name}]
+  vi:
+    school: Trường Đại học X
+    faculty: Khoa hoặc Bộ môn
+    date: '\today'
+    authors: [{name: Tên tác giả}]

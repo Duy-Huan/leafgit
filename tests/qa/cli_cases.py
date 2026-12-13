@@ -173,6 +173,7 @@ def run_matrix(base: Path) -> list[Result]:
     c("project list", [], says="second")
     c("project use", ["matrix"])
     c("project use", ["ghost"], NO, "not found")
+    c("project config", [], says="matches")
     c("ps", ["--json"], says="matrix")
     c("status", [], says="main")
     c("config", [], says="")
@@ -186,6 +187,18 @@ def run_matrix(base: Path) -> list[Result]:
 
     # Writing
     c("compile", ["--clean"], says="Compiled")
+    c("compile", ["--highlight"], says="Compiled")
+    c("template list", [], says="built-in")
+    c("template add", ["from-ol", "--from-overleaf", OL_ID], says="Added")
+    c("template add", ["from-ol", "--from-overleaf", OL_ID], NO, "already")
+    c("template add", ["article", "--from-overleaf", OL_ID], NO, "built-in")
+    c("template remove", ["from-ol"], NO, "terminal")
+    c("template remove", ["from-ol"], says="Removed", answer="y")
+    c("template remove", ["article"], NO, "no template", answer="y")
+    c("latex spell", [], says="misspelt")
+    c("latex spell", ["--add", "beamforming"], says="Added")
+    c("latex spell", ["ghost.tex"], NO, "not found")
+    c("compile", ["--no-highlight"], says="Compiled")
     c("clean", [], says="Deleted")
     c("compile", [], says="Compiled")
     c("compile", ["--engine", "word"], NO)
@@ -301,7 +314,16 @@ def run_matrix(base: Path) -> list[Result]:
     # New papers
     made = base / "made"
     made.mkdir()
-    for template in ("article", "ieee", "thesis"):
+    for template in (
+        "article",
+        "ieee",
+        "leafgit-ieee-conf-50-50",
+        "leafgit-ieee-journal-50-50",
+        "leafgit-ieee-journal-100",
+        "leafgit-conference-beamer-slide",
+        "thesis",
+        "leafgit-thesis",
+    ):
         c("new", [f"t-{template}", "-t", template, "--parent", str(made)])
     c("new", ["t-article", "-t", "article", "--parent", str(made)], NO, "already")
     c("new", ["t-bad", "-t", "novel", "--parent", str(made)], NO)
@@ -323,6 +345,31 @@ def run_matrix(base: Path) -> list[Result]:
     cli.check(
         "new", "lgit new --no-memory writes no .agents/", not (made / "bare/.agents").exists()
     )
+    # Online remotes of a new paper (fake GitHub and Overleaf; NotebookLM signed out)
+    into = ["--parent", str(made)]
+    c("new", ["on1", "--github", "create", *into], NO, "terminal")
+    internal = ["--github", "create", "--visibility", "internal"]
+    c("new", ["on2", *internal, *into], NO, "organization/name", answer="y")
+    both = ["--github", "create", "--overleaf", "create"]
+    c("new", ["on3", *both, *into], says="Overleaf: done", answer="y")
+    hidden = ["--github", "create:on4-repo", "--private"]
+    c("new", ["on4", *hidden, *into], says="private GitHub", answer="y")
+    c("new", ["on5", "--notebooklm", "create", *into], NO, "retry", answer="y")
+    c("new", [], NO, "terminal", name="lgit new (guided, no terminal)")
+    c("remotes", ["-p", "on3"], says="Overleaf: done")
+    c("remotes", ["-p", "on5", "--retry"], NO, "terminal")
+    c("remotes", ["-p", "on5", "--retry"], NO, "NotebookLM: failed", answer="y")
+    (cli.base / "notebooks" / "signed-in").touch()
+    c("remotes", ["-p", "on5", "--retry"], says="NotebookLM: done", answer="y")
+    (cli.base / "notebooks" / "signed-in").unlink()
+    c("remotes", ["-p", "on5", "--github", "matrix/ghost"], NO, answer="y")
+    c("remotes", ["-p", "ghost"], NO)
+    c("remotes visibility", ["-p", "on3"], says="PUBLIC")
+    c("remotes visibility", ["private", "-p", "on3"], NO, "terminal")
+    c("remotes visibility", ["private", "-p", "on3"], says="private", answer="y")
+    c("remotes visibility", ["private", "-p", "on3"], NO, "only a public", answer="y")
+    c("remotes visibility", ["public", "-p", "on3"], NO, "only makes")
+    c("remotes visibility", ["-p", "on1"], NO)
     c("project use", ["matrix"])
 
     # Accounts and links
@@ -362,6 +409,24 @@ def run_matrix(base: Path) -> list[Result]:
     c("git commit", ["-m", "kept here"], says="not on GitHub yet")
     c("git push", [], says="Pushed")
     c("git push", ["-p", "ghost"], NO)
+    c("version create", ["v1.0", "-m", "first"], says="Created version v1.0")
+    c("version create", ["v1.0"], NO, "never moved")
+    c("version list", [], says="shared")
+    c("version fetch", [], says="Fetched")
+    (paper / "after-v1.tex").write_text("later\n", encoding="utf-8")
+    git(paper, "add", "after-v1.tex")
+    git(paper, "commit", "-m", "after v1.0")
+    c("version restore", ["v1.0"], says="new commit", answer="y")
+    c("account status", [], says="No account")
+    c("account sync", [], NO, "setup")
+    c("account setup", [], NO, "terminal")
+    c("account setup", [], says="Account ready", answer="y")
+    c("account sync", [], says="Synced with")
+    c("account off", [], says="no longer")
+    c("version restore", ["v9"], NO, "no version")
+    c("version release", ["v1.0"], NO, "terminal")
+    c("git pull", [], says="Already up to date")
+    c("git pull", ["-p", "ghost"], NO)
     git(paper, "remote", "set-url", "origin", str(cli.base / "missing.git"))
     (paper / "gitcase4.tex").write_text("four\n", encoding="utf-8")
     c("git commit", ["-m", "push fails", "--push"], NO, "Error")

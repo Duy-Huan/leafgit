@@ -9,7 +9,7 @@ sys.path.insert(0, root)
 
 from leafgit.plugins import plugin  # noqa: E402
 
-sys.path[0] = str(plugin("notebooklm").folder / "vendor")
+sys.path.insert(0, str(plugin("notebooklm").folder / "vendor"))
 
 from notebooklm.notebooklm_cli import main  # noqa: E402
 

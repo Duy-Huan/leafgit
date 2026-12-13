@@ -27,17 +27,14 @@ _BOX_LINE_RE = re.compile(r"at lines? (\d+)")
 
 
 LATEXMK_RC_NAMES = {".latexmkrc", "latexmkrc"}  # latexmk executes these as Perl
-_BIBLIOGRAPHY_RE = re.compile(r"^[^%\n]*\\(?:bibliography|addbibresource)\s*\{", re.MULTILINE)
 _LATEXMK_ENGINE_FLAG = {"pdflatex": "-pdf", "xelatex": "-pdfxe", "lualatex": "-pdflua"}
-
-
-def _has_bibliography(folder: Path) -> bool:
-    """The command may sit in any \\input file, not only in the main document."""
-    return any(
-        _BIBLIOGRAPHY_RE.search(path.read_text(encoding="utf-8", errors="replace"))
-        for path in folder.rglob("*.tex")
-        if path.is_file()
-    )
+# Added in front of the document at compile time only; the sources stay as the author wrote
+# them. `cleveref` must come after `hyperref`, hence the first hook.
+_HIGHLIGHT = (
+    r"\AddToHook{package/cleveref/before}{\RequirePackage{hyperref}}"
+    r"\AddToHook{begindocument/before}{\RequirePackage{hyperref}"
+    r"\hypersetup{colorlinks=true}\RequirePackage{bookmark}}"
+)
 
 
 class CompileErrorItem(BaseModel):
@@ -300,10 +297,12 @@ class LatexCompiler:
         engine: str = "pdflatex",
         timeout: int = 120,
         clean: bool = False,
+        highlight: bool = False,
     ) -> CompileResult:
         """Compile main_tex inside project_dir and return structured diagnostics.
 
         `clean` first deletes the files an earlier build left (see `clean_build_files`).
+        `highlight` colours citations and references and adds bookmarks (needs latexmk).
         """
         start = time.monotonic()
 
@@ -324,8 +323,9 @@ class LatexCompiler:
             clean_build_files(root)
         cmd = self._build_command(engine, main_tex)
         use_latexmk = engine == "latexmk"
-        if not use_latexmk and _has_bibliography(tex_path.parent) and shutil.which("latexmk"):
-            # One engine pass never runs bibtex/biber, leaving every citation undefined.
+        if not use_latexmk and shutil.which("latexmk"):
+            # One engine pass leaves citations and references as [?]: bibtex/biber, a manual
+            # `thebibliography`, \ref and the contents all need further runs.
             # -norc: choosing an engine must not start executing a project's latexmkrc.
             cmd = [
                 "latexmk",
@@ -334,6 +334,11 @@ class LatexCompiler:
                 *self._build_command("latexmk", main_tex)[2:],
             ]
             use_latexmk = True
+        if use_latexmk:
+            # -g: run even if the sources are unchanged, so an option or a newly installed
+            # package takes effect and an old failure is not repeated from memory.
+            extra = ["-g", f"-usepretex={_HIGHLIGHT}"] if highlight else ["-g"]
+            cmd[-1:-1] = extra
         prepare_build_dir(root)
         flag = "-outdir" if use_latexmk else "-output-directory"
         cmd.insert(-1, f"{flag}={BUILD_DIR}")

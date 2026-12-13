@@ -16,7 +16,7 @@ import threading
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -71,6 +71,10 @@ class CompileRequest(BaseModel):
     clean: bool = False  # delete the files of earlier builds first ("Recompile from scratch")
 
 
+class CompileOptions(BaseModel):
+    highlight: bool
+
+
 class TikzBlocksRequest(BaseModel):
     text: str
 
@@ -79,6 +83,10 @@ class TikzRenderRequest(BaseModel):
     code: str
     text: str = ""  # the document the block sits in: its TikZ library lines are reused
     dpi: int = 150
+
+
+class ProjectConfigRequest(BaseModel):
+    action: Literal["apply", "keep"]
 
 
 class GitCommitRequest(BaseModel):
@@ -204,6 +212,10 @@ class LanguageRequest(BaseModel):
 class LatexLintRequest(BaseModel):
     file: str
     text: str = Field(max_length=2_000_000)
+
+
+class SpellingWordRequest(BaseModel):
+    word: str = Field(max_length=64)
 
 
 class AiSuggestRequest(BaseModel):
@@ -466,6 +478,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.agent_sessions import AgentSessionStore
     from leafgit.mcp_server import create_mcp_http_manager, create_mcp_sse_app
     from leafgit.sync_engine import AutoSyncDaemon, SyncEngine
+    from leafgit.web.account_routes import account_router
     from leafgit.web.chat_terminal_routes import chat_terminal_router, holds_session
     from leafgit.web.conflict_routes import conflicts_router
     from leafgit.web.hosts import hosts_router
@@ -473,6 +486,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.web.new_routes import new_router
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.scm_routes import scm_router
+    from leafgit.web.version_routes import version_router
     from leafgit.web.vscode_routes import vscode_router
 
     mcp_http = create_mcp_http_manager()
@@ -493,7 +507,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         task.add_done_callback(agent_tasks.discard)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.15.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.16.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -595,9 +609,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     def bad_value(_request: Request, exc: ValueError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    fastapi_app.include_router(account_router(config_dir))
     fastapi_app.include_router(hosts_router(config_dir))
     fastapi_app.include_router(new_router(config_dir))
     fastapi_app.include_router(issues_router(_active_project))
+    fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
     vscode_proxy, stop_vscode = vscode_router(_active_project, _websocket_allowed)
@@ -608,7 +624,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return lock is not None and lock.locked()
 
     fastapi_app.include_router(
-        chat_terminal_router(_active_project, pty_manager, session_store, _chat_busy)
+        chat_terminal_router(_active_project, pty_manager, session_store, _chat_busy, config_dir)
     )
     fastapi_app.include_router(conflicts_router(_active_project, bus, lambda: OverleafClient()))
 
@@ -752,6 +768,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/files/upload", status_code=201)
     async def upload_entry(
         folder: str = Query(""),
+        overwrite: bool = Query(False),
         file: UploadFile = File(...),
     ) -> dict[str, str]:
         proj = _active_project()
@@ -759,11 +776,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         target = _tree_path(proj.path, f"{folder}/{name}" if folder else name)
         rel = target.relative_to(proj.path.resolve()).as_posix()
         data = await file.read()
-        if target.exists():
+        if target.exists() and not (overwrite and target.is_file()):
             raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as fp:
+            with target.open("wb" if overwrite else "xb") as fp:
                 fp.write(data)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"Cannot upload: {exc.strerror}") from exc
@@ -872,6 +889,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "total_replacements": total_replacements,
         }
 
+    @fastapi_app.get("/api/compile/options")
+    def compile_options() -> dict[str, Any]:
+        return {"highlight": _active_project().highlight_links}
+
+    @fastapi_app.post("/api/compile/options")
+    def set_compile_options(req: CompileOptions) -> dict[str, Any]:
+        _registry().update_project(_active_project().name, highlight_links=req.highlight)
+        return {"highlight": req.highlight}
+
     @fastapi_app.post("/api/compile")
     def compile_project(req: CompileRequest) -> dict[str, Any]:
         proj = _active_project()
@@ -880,6 +906,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             main_tex=proj.main_tex,
             engine=req.engine or proj.engine,
             clean=req.clean,
+            highlight=proj.highlight_links,
         )
         bus.publish_sync(
             SyncEvent(
@@ -940,6 +967,27 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         proj = _active_project()
         return {"problems": lint(proj.path, proj.main_tex, req.file, req.text)}
 
+    @fastapi_app.post("/api/spelling")
+    def spelling_check(req: LatexLintRequest) -> dict[str, Any]:
+        from leafgit import spelling
+
+        proj = _active_project()
+        try:
+            found = spelling.check(proj.path, req.text, proj.language)
+        except spelling.SpellingError as exc:
+            return {"problems": [], "error": str(exc)}
+        return {"problems": found, "error": ""}
+
+    @fastapi_app.post("/api/spelling/words")
+    def spelling_add(req: SpellingWordRequest) -> dict[str, Any]:
+        from leafgit import spelling
+
+        try:
+            spelling.add_word(_active_project().path, req.word)
+        except spelling.SpellingError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"added": req.word}
+
     # ---- Ghost-text suggestions while typing (off until the viewer turns it on) ----
     from leafgit.ai_suggest import Suggester
 
@@ -999,14 +1047,21 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
 
     @fastapi_app.get("/api/pdf")
-    def get_pdf() -> FileResponse:
+    def get_pdf() -> Response:
         proj = _active_project()
         from leafgit.compiler import pdf_path_for
 
         pdf_path = pdf_path_for(proj.path, proj.main_tex)
         if not pdf_path.exists():
             raise HTTPException(status_code=404, detail="Compiled PDF not found. Compile first.")
-        return FileResponse(pdf_path, media_type="application/pdf", filename=pdf_path.name)
+        # Read in one go: a compile may be rewriting the file, and a length announced before
+        # reading would no longer fit what is sent.
+        disposition = f"attachment; filename*=utf-8''{quote(pdf_path.name)}"
+        return Response(
+            pdf_path.read_bytes(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": disposition},
+        )
 
     @fastapi_app.get("/api/git/status")
     def git_status() -> dict[str, Any]:
@@ -1071,6 +1126,44 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         return result
+
+    @fastapi_app.get("/api/project/config")
+    def project_config_diff() -> dict[str, Any]:
+        """Where `.config/leafgit.yaml`, as pulled from GitHub, differs from this computer."""
+        from leafgit import manifest
+
+        try:
+            return {"differences": manifest.differences(_active_project()), "error": ""}
+        except manifest.ManifestError as exc:
+            return {"differences": [], "error": str(exc)}
+
+    @fastapi_app.post("/api/project/config")
+    def project_config_choose(req: ProjectConfigRequest) -> dict[str, Any]:
+        """The author's choice; there is no MCP tool for it."""
+        from leafgit import manifest
+
+        proj = _active_project()
+        try:
+            if req.action == "apply":
+                manifest.apply(_registry(), proj.name, OverleafClient())
+            else:
+                manifest.keep_mine(_registry(), proj.name)
+        except (manifest.ManifestError, RegistryError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"differences": manifest.differences(_active_project())}
+
+    @fastapi_app.post("/api/git/fetch")
+    def git_fetch() -> dict[str, Any]:
+        """Ask GitHub what is new, without merging anything."""
+        gm = GitManager(_active_project().path)
+        reached = gm.run_raw(["fetch", "origin"]).returncode == 0
+        return {"reached": reached, "behind": gm.remote_state()["behind"]}
+
+    @fastapi_app.post("/api/git/pull")
+    def git_pull() -> dict[str, Any]:
+        proj = _active_project()
+        engine = SyncEngine(proj.path, proj.overleaf_id, proj.name, OverleafClient(), bus)
+        return engine.pull_github().model_dump()
 
     @fastapi_app.post("/api/overleaf/pull")
     def overleaf_pull(req: OverleafPullRequest) -> dict[str, Any]:
@@ -1342,18 +1435,30 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "packages": has_vietnamese_setup(proj.path, proj.main_tex),
         }
 
+    def _chosen_project(name: str | None) -> Any:
+        """The paper Project settings is about: any registered one, else the active one."""
+        if not name:
+            return _active_project()
+        try:
+            return _registry().get_project(name)
+        except RegistryError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @fastapi_app.get("/api/project/language")
-    def language_api() -> dict[str, Any]:
-        return _language_state(_active_project())
+    def language_api(project: str | None = None) -> dict[str, Any]:
+        return _language_state(_chosen_project(project))
 
     @fastapi_app.put("/api/project/language")
-    def set_language_api(req: LanguageRequest) -> dict[str, Any]:
+    def set_language_api(req: LanguageRequest, project: str | None = None) -> dict[str, Any]:
+        from leafgit import manifest
         from leafgit.language import add_vietnamese_packages
 
-        proj = _registry().update_project(_active_project().name, language=req.language)
+        name = _chosen_project(project).name
+        proj = _registry().update_project(name, language=req.language)
         problem = ""
         if req.add_packages and proj.language == "vi":
             problem = add_vietnamese_packages(proj.path, proj.main_tex, proj.engine)
+        manifest.record(proj, "language")
         return {**_language_state(proj), "problem": problem}
 
     @fastapi_app.get("/api/skills")
@@ -1693,6 +1798,19 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.model_pool import LiveModelPool
 
     live_model_pool = LiveModelPool()
+
+    from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
+    from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.registry import get_default_config_dir
+
+    usage_tracker = AgentUsageTracker(config_dir or get_default_config_dir())
+
+    @fastapi_app.get("/api/agent/usage")
+    async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
+        """Limit windows per agent; unknown (never 0%) when an agent reports nothing."""
+        return await asyncio.to_thread(
+            usage_tracker.snapshot, providers=USAGE_PROVIDERS, refresh=refresh
+        )
 
     @fastapi_app.get("/api/agent/models")
     def list_agent_models(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -2070,6 +2188,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                             model=req.model_name,
                             mode=mode,
                             conversations=conversations,
+                            on_usage=usage_tracker.record_claude,
                         )
                     finally:  # a turn that failed half way has still changed files
                         if (native := conversations.get(req.session_uid, "")) != known:
@@ -2356,7 +2475,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         compile_res: dict[str, Any] | None = None
         if req.recompile:
-            comp = LatexCompiler().compile(proj.path, main_tex=proj.main_tex, engine=proj.engine)
+            comp = LatexCompiler().compile(
+                proj.path,
+                main_tex=proj.main_tex,
+                engine=proj.engine,
+                highlight=proj.highlight_links,
+            )
             compile_res = comp.model_dump()
         await bus.publish(
             SyncEvent(
@@ -2482,7 +2606,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     @fastapi_app.get("/api/system/update")
     def update_status_api() -> dict[str, Any]:
-        from leafgit import __version__, updates
+        from leafgit import __version__, platforms, updates
         from leafgit.desktop import Desktop
         from leafgit.server import is_installed
 
@@ -2491,7 +2615,19 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         outdated = desktop.status("version").get("installed") != __version__
         if managed and (outdated or desktop.age("version") > updates.CHECK_EVERY):
             threading.Thread(target=updates.check, args=(config_dir,), daemon=True).start()
-        return {"version": __version__, "managed": managed, "release": desktop.status("version")}
+        where = {
+            "rpm": "In a terminal of the toolbox (dnf asks for its password):",
+            "deb": "In a terminal (apt asks for your password):",
+            "macos": "In Terminal (macOS asks for your password):",
+        }[platforms.package_kind()]
+        if platforms.package_kind() == "deb" and platforms.is_wsl():
+            where = "In a Windows terminal or WSL window (apt asks for your WSL password):"
+        return {
+            "version": __version__,
+            "managed": managed,
+            "release": desktop.status("version"),
+            "where": where,
+        }
 
     @fastapi_app.post("/api/system/update/check")
     def update_check_api() -> dict[str, bool]:
@@ -2519,12 +2655,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         return AuthManager(config_dir=config_dir).verify_connections()
 
-    def _links(service: str, change: Callable[[ProjectRegistry, str], object]) -> dict[str, Any]:
-        """Apply `change` to the active project's link, then report it with the choices."""
+    def _links(
+        service: str, project: str | None, change: Callable[[ProjectRegistry, str], object]
+    ) -> dict[str, Any]:
+        """Apply `change` to a project's link, then report it with the choices."""
         from leafgit.links import LinkError, choices, current
         from leafgit.notebooklm_bridge import NotebookLMError
 
-        proj = _active_project()
+        proj = _chosen_project(project)
         reg = _registry()
         client = OverleafClient()
         try:
@@ -2541,20 +2679,26 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         }
 
     @fastapi_app.get("/api/links/{service}")
-    def links_api(service: Literal["overleaf", "notebooklm"]) -> dict[str, Any]:
-        return _links(service, lambda _reg, _name: None)
+    def links_api(
+        service: Literal["overleaf", "notebooklm"], project: str | None = None
+    ) -> dict[str, Any]:
+        return _links(service, project, lambda _reg, _name: None)
 
     @fastapi_app.post("/api/links/{service}")
-    def link_api(service: Literal["overleaf", "notebooklm"], req: LinkRequest) -> dict[str, Any]:
+    def link_api(
+        service: Literal["overleaf", "notebooklm"], req: LinkRequest, project: str | None = None
+    ) -> dict[str, Any]:
         from leafgit.links import link
 
-        return _links(service, lambda reg, name: link(reg, name, service, req.remote_id))
+        return _links(service, project, lambda r, name: link(r, name, service, req.remote_id))
 
     @fastapi_app.delete("/api/links/{service}/lock")
-    def unlock_api(service: Literal["overleaf", "notebooklm"]) -> dict[str, Any]:
+    def unlock_api(
+        service: Literal["overleaf", "notebooklm"], project: str | None = None
+    ) -> dict[str, Any]:
         from leafgit.links import unlock
 
-        return _links(service, lambda reg, name: unlock(reg, name, service))
+        return _links(service, project, lambda reg, name: unlock(reg, name, service))
 
     @fastapi_app.get("/api/notebooklm/status")
     def notebooklm_status_api() -> dict[str, Any]:

@@ -26,7 +26,17 @@ from leafgit.sync_engine import SyncEngine
 from leafgit.web.app import create_app
 
 runner = CliRunner()
-BUILT_IN = ("article", "ieee", "thesis")
+BUILT_IN = (
+    "article",
+    "ieee",
+    "leafgit-conference-beamer-slide",
+    "leafgit-ieee-conf-50-50",
+    "leafgit-ieee-journal-100",
+    "leafgit-ieee-journal-50-50",
+    "leafgit-thesis",
+    "thesis",
+)
+TRANSLATED = BUILT_IN
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +80,12 @@ def _fake_overleaf(
     monkeypatch.setattr(OverleafClient, "_run", run)
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test here may write into the real ~/leafgit."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
 @pytest.mark.parametrize("template", BUILT_IN)
 def test_built_in_template(template: str, papers: Path, config_dir: Path) -> None:
     done = create_project("my_paper-1", papers, config_dir, template=template)
@@ -97,8 +113,35 @@ def test_built_in_template(template: str, papers: Path, config_dir: Path) -> Non
     assert active is not None and active.name == "my_paper-1"
     assert active.overleaf_id == "local_only" and not active.overleaf_locked
     if shutil.which("pdflatex") and shutil.which("latexmk"):
-        result = LatexCompiler().compile(repo)
+        engine = ProjectRegistry(config_dir).get_project(repo.name).engine
+        result = LatexCompiler().compile(repo, engine=engine)
         assert result.success, result.errors
+
+
+@pytest.mark.parametrize("template", TRANSLATED)
+def test_built_in_template_in_vietnamese(template: str, papers: Path, config_dir: Path) -> None:
+    create_project("bai", papers, config_dir, template=template, language="vi")
+    repo = papers / "bai"
+    translated = scaffold.DATA / "vi" / template
+    for path in translated.rglob("*"):
+        if path.is_file() and path.suffix == ".tex":
+            assert b"@" not in (repo / path.relative_to(translated)).read_bytes()
+    assert (repo / "refs.bib").is_file()  # shared by both languages
+    assert _git(repo, "status", "--porcelain") == ""
+    assert check_layout(repo) == []
+    if shutil.which("pdflatex") and shutil.which("latexmk"):
+        engine = ProjectRegistry(config_dir).get_project(repo.name).engine
+        result = LatexCompiler().compile(repo, engine=engine)
+        assert result.success, result.errors
+
+
+def test_a_users_template_is_not_translated(papers: Path, config_dir: Path) -> None:
+    mine = config_dir / "templates" / "leafgit-thesis"
+    mine.mkdir(parents=True)
+    (mine / "main.tex").write_text("\\documentclass{article}\n% mine\n")
+    create_project("p", papers, config_dir, template="leafgit-thesis", language="vi")
+    assert "% mine" in (papers / "p" / "main.tex").read_text()
+    assert not (papers / "p" / "hcmutethesis.sty").exists()
 
 
 def test_template_files_would_be_packaged() -> None:
@@ -125,6 +168,15 @@ def test_user_template_overrides(papers: Path, config_dir: Path) -> None:
         {"name": "article", "source": "user"},
         {"name": "ieee", "source": "built-in"},
         {"name": "lab", "source": "user"},
+        {
+            "name": "leafgit-conference-beamer-slide",
+            "source": "built-in",
+            "tags": ["leafgit-templates"],
+        },
+        {"name": "leafgit-ieee-conf-50-50", "source": "built-in", "tags": ["leafgit-templates"]},
+        {"name": "leafgit-ieee-journal-100", "source": "built-in", "tags": ["leafgit-templates"]},
+        {"name": "leafgit-ieee-journal-50-50", "source": "built-in", "tags": ["leafgit-templates"]},
+        {"name": "leafgit-thesis", "source": "built-in", "tags": ["leafgit-templates"]},
         {"name": "thesis", "source": "built-in"},
     ]
     create_project("p", papers, config_dir)  # the default template, here the user's
@@ -270,7 +322,7 @@ def test_web_api(papers: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
     client = TestClient(create_app(config_dir=config_dir), base_url="http://127.0.0.1")
     listed = client.get("/api/templates").json()
     assert [t["name"] for t in listed["templates"]] == list(BUILT_IN)
-    assert listed["parent"] == str(Path.home())
+    assert listed["parent"] == str(Path.home() / "leafgit")
     body = {"name": "p", "parent": str(papers), "template": "ieee"}
     made = client.post("/api/projects/new", json=body)
     assert made.status_code == 201 and made.json()["branch"] == "dev"
@@ -315,3 +367,13 @@ def test_first_sync_after_linking_is_clean(
     report = engine.sync_bidirectional(push_github=False)
     assert report.conflicts == []
     assert not any(rel.startswith((".agents", "others")) or rel == "AGENTS.md" for rel in there)
+
+
+def test_new_papers_go_to_the_leafgit_folder_by_default(
+    tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    done = runner.invoke(cli.app, ["new", "defaulted", "--template", "article"])
+    assert done.exit_code == 0, done.output
+    assert (tmp_path / "leafgit" / "defaulted" / "main.tex").is_file()

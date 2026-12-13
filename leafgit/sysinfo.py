@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from leafgit import __version__, plugins, server, updates
+from leafgit import __version__, platforms, plugins, server, updates
 from leafgit.registry import ProjectRegistry, get_default_config_dir
 
 AUTHOR = "Duy-Huan Nguyen"
@@ -82,7 +82,10 @@ def collect(config_dir: Path | None = None) -> dict[str, Any]:
         "author": AUTHOR,
         "installed": server.is_installed(),
         "server": server.url(state["port"]) if state else "",
-        "system": _setting(OS_RELEASE, "PRETTY_NAME"),
+        "package": platforms.label() if server.is_installed() else "",
+        "system": platforms.mac_name()
+        if platforms.is_macos()
+        else _setting(OS_RELEASE, "PRETTY_NAME"),
         "toolbox": _setting(CONTAINER_ENV, "name"),
         "python": platform.python_version(),
         "texlive": updates.tex_year(),
@@ -106,6 +109,7 @@ def lines(info: dict[str, Any]) -> list[str]:
         f"LeafGit {info['leafgit']}{kind}",
         row("Author", info["author"]),
         row("Server", info["server"] or "stopped (`lgit up`)"),
+        row("Package", info["package"]),
         row("System", info["system"]),
         row("Toolbox", info["toolbox"]),
         row("TeX Live", info["texlive"]),

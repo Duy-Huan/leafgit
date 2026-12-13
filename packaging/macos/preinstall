@@ -1,0 +1,5 @@
+#!/bin/sh
+# An upgrade replaces the program folder, so nothing of the older version is left to import.
+# $3 is the volume being installed to.
+rm -rf "${3%/}/usr/local/lib/leafgit"
+exit 0

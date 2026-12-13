@@ -1,0 +1,37 @@
+% Slides on the ulaval Beamer theme (pdfLaTeX).
+\documentclass[aspectratio=169]{beamer}
+\usepackage[english]{babel}
+\usepackage[T1]{fontenc}
+\input{styles/preamble}
+
+% Your school's logo: put logo.png in images/ and replace the box with
+%   \includegraphics[height=#1]{logo.png}
+\newcommand{\schoollogo}[1]{\fbox{\parbox[c][#1][c]{2.5cm}{\centering\small School logo}}}
+
+\title[@TITLE@]{@TITLE@}
+\author[@LEADAUTHOR@]{@AUTHORS@}
+\institute[@SCHOOL@]{@FACULTY@ \\ @SCHOOL@}
+\date{@DATE@}
+
+\begin{document}
+
+% For the title page with the picture, replace this frame by \input{styles/titlepage}
+\begin{frame}[plain]
+  \titlepage
+  \begin{center}\schoollogo{1.2cm}\end{center}
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents[subsectionstyle=hide]
+\end{frame}
+
+\input{sections/introduction}
+\input{sections/content}
+\input{sections/conclusion}
+
+\begin{frame}[allowframebreaks]{References}
+  \bibliographystyle{plainnat}
+  \bibliography{refs}
+\end{frame}
+
+\end{document}

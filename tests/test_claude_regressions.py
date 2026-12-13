@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import subprocess
 import zipfile
 from collections.abc import Callable
@@ -201,6 +202,7 @@ def test_compiler_tolerates_binary_output_and_nested_main(
     (tmp_path / "paper").mkdir()
     (tmp_path / "paper" / "main.tex").write_text("x", encoding="utf-8")
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setattr(shutil, "which", lambda name: None)  # the engine alone
     assert LatexCompiler().compile(tmp_path, main_tex="paper/main.tex").success
 
 
@@ -390,6 +392,20 @@ def test_upload_and_download(sample_git_repo: Path, config_dir: Path) -> None:
     assert upload("images", "fig.png") == 201
     assert upload("", "top.png") == 201
     assert upload("images", "fig.png") == 409
+    replaced = client.post(
+        "/api/files/upload",
+        params={"folder": "images", "overwrite": "true"},
+        files={"file": ("fig.png", b"new")},
+    )
+    assert replaced.status_code == 201
+    assert (sample_git_repo / "images" / "fig.png").read_bytes() == b"new"
+    folder_clash = client.post(
+        "/api/files/upload",
+        params={"overwrite": "true"},
+        files={"file": ("images", b"x")},
+    )
+    assert folder_clash.status_code == 409  # a folder is never replaced by a file
+    (sample_git_repo / "images" / "fig.png").write_bytes(payload)
     assert upload("main.tex", "fig.png") == 400
     assert upload("../out", "fig.png") == 400
     res = client.get("/api/files/download", params={"path": "images/fig.png"})
@@ -572,14 +588,15 @@ def test_empty_archive_changes_nothing(tmp_path: Path, monkeypatch: pytest.Monke
     assert (tmp_path / "main.tex").is_file()
 
 
-def test_bibliography_uses_latexmk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_citations_get_every_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A manual `thebibliography` and `\\ref` need more than one pass too, not only BibTeX."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "latexmk"
     fake.write_text('#!/bin/sh\necho "$@" > args\necho pdf > main.pdf\n', encoding="utf-8")
     fake.chmod(0o755)
     (tmp_path / "main.tex").write_text("\\input{back}\n", encoding="utf-8")
-    (tmp_path / "back.tex").write_text("\\bibliography{refs}\n", encoding="utf-8")
+    (tmp_path / "back.tex").write_text("\\begin{thebibliography}{1}\n", encoding="utf-8")
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     assert LatexCompiler().compile(tmp_path, engine="xelatex").success
     assert (tmp_path / "args").read_text(encoding="utf-8").startswith("-norc -pdfxe -synctex=1")

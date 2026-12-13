@@ -1,0 +1,3 @@
+#!/bin/sh
+# `lgit` as installed by the macOS package: LeafGit with the Python that came with it.
+exec /usr/local/lib/leafgit/python/bin/python3 -P /usr/local/lib/leafgit/lgit.py "$@"

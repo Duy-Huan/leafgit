@@ -61,7 +61,7 @@ def test_claude_chat_resumes_or_starts_its_conversation(fake_cli: Fake, tmp_path
     assert "--resume" in first and "--session-id" in second
     assert second[-2:] == ["--", "-x hi"] and second[1:3] == ["--model", "m1"]
     run_agent("claude", "hi", tmp_path, session_uid="not-a-uuid", model="--evil")
-    assert _calls(log)[-1] == ["-p", "--", "hi"]
+    assert _calls(log)[-1] == ["-p", "--output-format", "stream-json", "--verbose", "--", "hi"]
 
 
 def test_claude_text_only_has_no_tools(fake_cli: Fake, tmp_path: Path) -> None:

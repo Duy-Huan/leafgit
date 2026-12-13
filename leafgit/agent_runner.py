@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from leafgit.agent_usage import parse_claude_rate_limit_event
 from leafgit.chat_terminal import COMMANDS
 from leafgit.language import writing_rule
 
@@ -149,7 +150,8 @@ def _commands(
         # agy takes the prompt only as the value of -p.
         base = ["agy", "-p", prompt, "--output-format", "json", *limits, *pick]
         return [[*base, "--conversation", known] if known else base]
-    base = ["claude", "-p", *pick, *limits]
+    stream = [] if mode in ("text", "suggest") else ["--output-format", "stream-json", "--verbose"]
+    base = ["claude", "-p", *pick, *stream, *limits]
     tail = ["--", prompt]  # everything after "--" is read as prompt text
     if mode in ("text", "suggest"):
         return [[*base, *tail]]
@@ -171,6 +173,7 @@ def run_agent(
     conversations: dict[str, str] | None = None,
     timeout: int = TIMEOUT,
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
+    on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
 ) -> str:
     """One reply from the CLI. `conversations` keeps the CLI's own session id per chat.
 
@@ -187,6 +190,8 @@ def run_agent(
             break
     if name == "codex" and mode not in ("text", "suggest"):
         out, err = _codex_reply(out, err, session_uid, conversations)
+    if name == "claude" and mode not in ("text", "suggest"):
+        out = _claude_reply(out, on_usage=on_usage)
     if code != 0:
         raise AgentError(f"{name} failed (exit {code}): {(err or out)[-1500:]}")
     if name == "agy":
@@ -194,6 +199,42 @@ def run_agent(
     if not out:
         raise AgentError(f"{name} returned an empty reply. {err[-1500:]}".strip())
     return out
+
+
+def _claude_reply(
+    stdout: str, *, on_usage: Callable[[list[dict[str, Any]]], object] | None = None
+) -> str:
+    """Extract reply text and `rate_limit_event` windows from Claude's stream-json output."""
+    events: list[dict[str, Any]] = []
+    for line in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            if isinstance(event := json.loads(line), dict) and "type" in event:
+                events.append(event)
+    if not events:
+        return stdout
+    rate_windows: list[dict[str, Any]] = []
+    result_text: str | None = None
+    assistant_chunks: list[str] = []
+    for event in events:
+        etype = event.get("type")
+        if etype == "rate_limit_event":
+            rate_windows.extend(parse_claude_rate_limit_event(event))
+        elif etype == "result" and isinstance(event.get("result"), str):
+            result_text = event["result"].strip()
+        elif etype == "assistant":
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        text = str(block.get("text") or "").strip()
+                        if text:
+                            assistant_chunks.append(text)
+    if rate_windows and on_usage is not None:
+        on_usage(rate_windows)
+    if result_text is not None:
+        return result_text
+    return "\n".join(assistant_chunks).strip()
 
 
 def _codex_reply(

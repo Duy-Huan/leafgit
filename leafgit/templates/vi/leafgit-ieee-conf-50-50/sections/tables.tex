@@ -1,0 +1,32 @@
+\section{Bảng}
+\label{sec:tables}
+
+Số và chú thích đặt phía trên bảng, như \cref{tab:table1}. Nên dùng \texttt{booktabs} và \texttt{siunitx}.
+
+\begin{table}[t]
+\centering
+\caption{Kết quả thực nghiệm minh họa: SI-SNR [dB] và WER [\%], bảng không có đường kẻ dọc.}
+\label{tab:table1}
+\sisetup{
+    reset-text-series = false, 
+    text-series-to-math = true, 
+    mode=text,
+    tight-spacing=true,
+    round-mode=places,
+    round-precision=2,
+    table-format=2.2,
+    table-number-alignment=center
+}
+\begin{tabular}{l*{2}{S[round-precision=1,table-format=2.1]S}}
+    \toprule
+    & \multicolumn{2}{c}{\textbf{Tập dữ liệu A}} & \multicolumn{2}{c}{\textbf{Tập dữ liệu B}}\\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    & {SI-SNR $\uparrow$}& {WER $\downarrow$} & {SI-SNR $\uparrow$}& {WER $\downarrow$}\\
+    \midrule
+    Chưa xử lý &            0.0 &           98.76 &            0.0 &           87.65 \\
+    \midrule
+    Cơ sở         &            3.2 &           54.32 &            4.3 &           43.21 \\
+    Đề xuất      & \bfseries 12.3 & \bfseries 10.98 & \bfseries 23.4 & \bfseries 1.23 \\
+    \bottomrule
+\end{tabular}
+\end{table}

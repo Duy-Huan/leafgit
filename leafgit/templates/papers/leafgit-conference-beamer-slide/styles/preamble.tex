@@ -1,0 +1,31 @@
+% Preamble of the ulaval Beamer template (theme by Charles Brunet, LPPL or GPL).
+\usefonttheme{serif}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{natbib}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning}
+\usepackage[overlay,absolute]{textpos} % title page with the picture
+\usepackage{tabularx}
+\usepackage[export]{adjustbox}
+
+\usetheme{ulaval}
+\setbeamercovered{transparent}
+\setbeamertemplate{navigation symbols}{}
+\graphicspath{{images/}}
+\setcounter{tocdepth}{2}
+\newcommand{\acc}[1]{\textcolor{ulred}{\textbf{#1}}}
+
+% Lengths of the title page with the picture (styles/titlepage.tex).
+\newlength{\banderougewidth}\newlength{\banderougeheight}
+\newlength{\bandeorwidth}\newlength{\bandeorheight}
+\newlength{\imageheight}\newlength{\logoheight}
+
+\AtBeginSection[]{
+  \begin{frame}
+    \Huge\centerline{\insertsection}
+    \small\tableofcontents[currentsection, hideothersubsections]
+  \end{frame}
+}

@@ -1,0 +1,35 @@
+% Based on bare_jrnl.tex V1.4b (2015/08/26) by Michael Shell, http://www.michaelshell.org/,
+% distributed under the LaTeX Project Public License 1.3 (http://www.latex-project.org/).
+% Modified by LeafGit: split into sections/, bibliography moved to refs.bib.
+\documentclass[journal,onecolumn]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\title{@TITLE@}
+
+\author{@AUTHORS@}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+\IEEEpeerreviewmaketitle
+
+\input{sections/introduction}
+\input{sections/methodology}
+\input{sections/experiments}
+\input{sections/conclusion}
+
+\appendices
+\input{sections/appendix}
+\input{sections/acknowledgment}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\input{sections/biographies}
+\end{document}

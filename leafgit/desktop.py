@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from leafgit import platforms
 from leafgit.auth_manager import AuthManager
 from leafgit.fsutil import atomic_write_text
 from leafgit.overleaf_wrapper import OverleafClient, OverleafError
@@ -56,11 +57,19 @@ class DesktopError(Exception):
 
 
 def firefox_profile() -> Path:
+    # The Windows Firefox cannot keep a profile inside WSL.
+    if platforms.windows_firefox() and (folder := platforms.windows_app_dir()):
+        return folder / "firefox"
     return app_dir() / "firefox"
 
 
 def firefox_command() -> list[str]:
-    if own := shutil.which("firefox"):
+    # In WSL, Ubuntu's `firefox` is only a pointer to a snap: take the Windows one first.
+    if windows := platforms.windows_firefox():
+        return [windows]
+    if platforms.is_macos() and (mac := platforms.mac_firefox()):
+        return [mac]
+    if own := shutil.which("firefox") or shutil.which("firefox-esr"):
         return [own]
     if shutil.which("flatpak-spawn"):
         # --watch-bus: the window closes with us, and terminate() reaches it.
@@ -69,6 +78,8 @@ def firefox_command() -> list[str]:
 
 
 def has_display() -> bool:
+    if platforms.is_macos() or platforms.windows_firefox():
+        return True
     return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
 
 
@@ -81,7 +92,8 @@ def firefox(url: str, profile: Path | None = None) -> Any:
     profile = profile or firefox_profile()
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     (profile / "user.js").write_text(FIREFOX_PREFS, encoding="utf-8")
-    proc = subprocess.Popen([*command, "--new-instance", "--profile", str(profile), url])
+    where = platforms.windows_path(profile) if command[0].endswith(".exe") else str(profile)
+    proc = subprocess.Popen([*command, "--new-instance", "--profile", where, url])
     try:
         yield proc
     finally:
@@ -98,7 +110,7 @@ def firefox(url: str, profile: Path | None = None) -> Any:
 def forget_server_profiles(server: str = "*", older_than: float = 0) -> None:
     """Delete profiles that a sign-in for a server left behind (its process was killed)."""
     # "." cannot be part of a server name, so one name never matches another.
-    for folder in app_dir().glob(f"firefox-remote-{server}.*"):
+    for folder in firefox_profile().parent.glob(f"firefox-remote-{server}.*"):
         with contextlib.suppress(OSError):
             if time.time() - folder.stat().st_mtime >= older_than:
                 shutil.rmtree(folder)
@@ -109,8 +121,9 @@ def _server_profile(server: str) -> Any:
     """A new profile, only this user's, gone with its cookies on the way out."""
     forget_server_profiles(older_than=LOGIN_TIMEOUT)
     # Under the home folder: the host's Firefox sees the same one as this toolbox.
-    app_dir().mkdir(parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix=f"firefox-remote-{server}.", dir=app_dir()))
+    parent = firefox_profile().parent
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"firefox-remote-{server}.", dir=parent))
     try:
         yield folder
     finally:
@@ -288,10 +301,18 @@ class Desktop:
 
     def _pick_folder(self) -> str:
         self.set_status("open-project", "waiting", "Choose the folder in the window.")
-        if not shutil.which("zenity"):
-            raise DesktopError("zenity is missing: run `lgit install`, or type the full path.")
+        title = "Open a project in LeafGit"
+        if platforms.is_macos():
+            script = f'POSIX path of (choose folder with prompt "{title}")'
+            dialog = ["osascript", "-e", script]
+        elif shutil.which("zenity"):
+            dialog = ["zenity", "--file-selection", "--directory", f"--title={title}"]
+        else:
+            raise DesktopError(
+                f"zenity is missing: {platforms.install_hint('zenity')}, or type the full path."
+            )
         picked = subprocess.run(
-            ["zenity", "--file-selection", "--directory", "--title=Open a project in LeafGit"],
+            dialog,
             capture_output=True,
             text=True,
             check=False,

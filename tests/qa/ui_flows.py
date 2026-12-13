@@ -167,12 +167,42 @@ def new_project(ui: UI, paths: Paths) -> None:
             open_form()
             close()
             ui.gone("#newProjectModal")
-    with ui.case("New project", "an Overleaf ID disables the template choice"):
+
+    def choose(selector: str, value: str) -> None:
+        ui.page.locator(selector).select_option(value, timeout=15000)
+
+    def accounts_checked() -> None:
+        ui.true("!document.getElementById('npMode-github').disabled", 30)
+
+    with ui.case("New project", "an existing project offers its own files; why one is off"):
         open_form()
-        ui.fill("#npOverleaf", "abc")
-        ui.true("document.getElementById('npTemplate').disabled")
-        ui.fill("#npOverleaf", "")
-        ui.true("!document.getElementById('npTemplate').disabled")
+        accounts_checked()
+        ui.true("document.getElementById('npMode-notebooklm').disabled")
+        ui.has("#npWhy-notebooklm", "not signed in")
+        choose("#npMode-overleaf", "existing")
+        ui.shown("#npPick-overleaf")
+        ui.true("document.getElementById('npTemplate').value === ''")
+        choose("#npMode-overleaf", "none")
+        ui.true("document.getElementById('npTemplate').value !== ''")
+    with ui.case("New project", "a new repository is public unless chosen; a tick is needed", NO):
+        choose("#npMode-github", "create")
+        ui.fill("#npName", "online")
+        ui.has("#npConfirmText", "PUBLIC repository: anyone can read it")
+        ui.has("#npPublicWarn", "Double-blind")
+        ui.shown("#npPublicWarn")
+        choose("#npVisibility", "private")
+        ui.gone("#npPublicWarn")
+        ui.has("#npConfirmText", "a private GitHub repository (online)")
+        choose("#npVisibility", "internal")
+        ui.true("!document.getElementById('npName-github').checkValidity()")
+        ui.fill("#npName-github", "lab/online")
+        ui.true("document.getElementById('npName-github').checkValidity()")
+        ui.fill("#npName-github", "")
+        choose("#npVisibility", "private")
+        ui.click("#npCreate")  # not ticked: the browser keeps the form
+        ui.shown("#newProjectModal")
+        ui.true("!document.getElementById('npConfirm').validity.valid")
+        choose("#npMode-github", "none")  # the next case uses this dialog
     with ui.case("New project", "a folder with files is refused", NO):
         ui.fill("#npName", "matrix")
         ui.fill("#npParent", str(paths["papers"]))
@@ -211,7 +241,6 @@ def new_project(ui: UI, paths: Paths) -> None:
     with ui.case("New project", "a ZIP switches the other sources off, Clear brings them back"):
         ui.page.locator("#npZip").set_input_files(upload)
         ui.true("document.getElementById('npTemplate').disabled")
-        ui.true("document.getElementById('npOverleaf').disabled")
         ui.click("#npSaveTemplate")
         ui.true("document.getElementById('npTemplateName').value === 'My-Conf'")
         ui.click("#npZipClear")
@@ -227,6 +256,54 @@ def new_project(ui: UI, paths: Paths) -> None:
         ui.has("#npNoticeText", "conf/CLAUDE.md")
         ui.click('#npNotice button:has-text("Close")')
         ui.gone("#npNotice")
+    ui.home()
+    refuse = paths["base"] / "overleaf" / "no-create"
+    with ui.case("New project", "GitHub and Overleaf; a failed step is retried alone"):
+        refuse.touch()
+        open_form()
+        accounts_checked()
+        ui.fill("#npName", "online-ui")
+        ui.fill("#npParent", str(paths["papers"]))
+        choose("#npMode-github", "create")
+        choose("#npMode-overleaf", "create")
+        ui.click("#npConfirm")
+        ui.click("#npCreate")
+        ui.has('#npRemoteList [data-step="github"]', "done", 60)
+        ui.has('#npRemoteList [data-step="overleaf"]', "failed", 60)
+        refuse.unlink()
+        ui.click('#npRemoteList [data-step="overleaf"] button:has-text("Retry")')
+        ui.has('#npRemoteList [data-step="overleaf"]', "done", 60)
+        ui.click('#npRemotePanel button:has-text("Close")')
+        ui.gone("#npRemotePanel")
+    with ui.case("New project", "the repository shows as public, follows GitHub, goes private"):
+        seen = paths["base"] / "github" / "matrix" / "online-ui.git" / "visibility"
+        ui.click("#tabBtnSync")
+        ui.has("#repoVisibility", "⚠ public", 30)
+        seen.write_text("--private")  # changed on github.com
+        ui.click("#repoRefresh")
+        ui.has("#repoVisibility", "private", 30)
+        ui.gone("#repoMakePrivate")
+        seen.write_text("--public")
+        ui.click("#repoRefresh")
+        ui.click("#repoMakePrivate")  # the harness accepts the confirmation
+        ui.api("POST", "/api/projects/online-ui/visibility/private", 200, timeout=30)
+        ui.has("#repoVisibility", "private", 30)
+    ui.home()
+    with ui.case("New project", "an existing project that differs goes to the resolver"):
+        open_form()
+        accounts_checked()
+        ui.fill("#npName", "differs-ui")
+        ui.fill("#npParent", str(paths["papers"]))
+        choose("#npMode-overleaf", "existing")
+        choose("#npPick-overleaf", OTHER_ID)
+        choose("#npTemplate", "article")
+        ui.click("#npCreate")
+        ui.has('#npRemoteList [data-step="overleaf"]', "conflict", 60)
+        ui.click('#npRemoteList button:has-text("Resolve conflicts")')
+        ui.shown("#conflictModal")
+        ui.click("#cfCancel")
+        ui.gone("#conflictModal")
+        ui.click('#npRemotePanel button:has-text("Close")')
     ui.home()
     ui.click("#btnProjectPicker")
     ui.click('#projectPickerList button:has-text("matrix")')
@@ -336,13 +413,37 @@ def files(ui: UI, paths: Paths) -> None:
               {dataTransfer: data, bubbles: true, cancelable: true})); }"""
         )
         ui.until(lambda: (paper / "dropped.txt").is_file(), "dropped.txt")
+    with ui.case("Files", "drop a folder from the computer keeps its structure"):
+        ui.js(
+            """() => { const entry = (name, children) => ({ name, isFile: !children, isDirectory: !!children,
+              file: ok => ok(new File(['x'], name)),
+              createReader: () => { let done = false; return { readEntries: ok => { ok(done ? [] : children); done = true; } }; } });
+              const tree = entry('dropdir', [entry('inner.txt'), entry('deeper', [entry('leaf.txt')])]);
+              const data = { files: [], types: ['Files'], items: [{ webkitGetAsEntry: () => tree }], getData: () => '' };
+              const event = new Event('drop', { bubbles: true, cancelable: true });
+              event.dataTransfer = data;
+              document.getElementById('fileList').dispatchEvent(event); }"""
+        )
+        ui.until(
+            lambda: (paper / "dropdir" / "deeper" / "leaf.txt").is_file(), "dropdir/deeper/leaf.txt"
+        )
+        assert (paper / "dropdir" / "inner.txt").is_file()
+    with ui.case("Files", "a dropped file that exists is replaced only after asking"):
+        (paper / "dropped.txt").write_text("old", encoding="utf-8")
+        ui.page.once("dialog", lambda dialog: dialog.accept())
+        ui.js(
+            """() => { const data = new DataTransfer(); data.items.add(new File(['new'], 'dropped.txt'));
+            document.getElementById('fileList').dispatchEvent(new DragEvent('drop',
+              {dataTransfer: data, bubbles: true, cancelable: true})); }"""
+        )
+        ui.until(lambda: (paper / "dropped.txt").read_text() == "new", "dropped.txt replaced")
     with ui.case("Files", "delete needs a second click"):
         menu("fresh.tex", "Delete")
         ui.has("#entryMenu", "Click again to delete")
         ui.until(lambda: (paper / "fresh.tex").is_file(), "still there")
         ui.click('#entryMenu button[data-action="Delete"]')
         ui.until(lambda: not (paper / "fresh.tex").exists(), "fresh.tex deleted")
-    for leftover in ("images", "dropped.txt", "up.csv"):
+    for leftover in ("images", "dropdir", "dropped.txt", "up.csv"):
         target = paper / leftover
         if target.is_dir():
             import shutil
@@ -414,6 +515,63 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.has("#compileStatusLabel", "Compiled in", 90)
         ui.until(lambda: not (paper / "old-build.aux").exists(), "the stale file is gone")
         ui.gone("#compileDropdownMenu")
+    with ui.case("Editor", "undo and redo keep to the file on screen"):
+        before = ui.js("getEditorValue()")
+        ui.js(
+            "window.cmView.dispatch({changes: {from: 0, insert: '% typed\\n'}, userEvent: 'input.type'})"
+        )
+        ui.click("#btnUndo")
+        ui.true(f"getEditorValue() === {json.dumps(before)}")
+        ui.click("#btnRedo")
+        ui.true("getEditorValue().startsWith('% typed')")
+        ui.click("#btnUndo")
+        first = ui.js("currentFile")
+        ui.js("() => openFile('refs.bib')")
+        ui.true("currentFile === 'refs.bib' && getEditorValue() !== ''")
+        other = ui.js("getEditorValue()")
+        ui.click("#btnUndo")
+        ui.true(f"getEditorValue() === {json.dumps(other)}")
+        ui.js("(name) => openFile(name)", first)
+        ui.true(f"getEditorValue() === {json.dumps(before)}")
+        ui.click("#btnRedo")  # the history of the first file came back with it
+        ui.true("getEditorValue().startsWith('% typed')")
+        ui.click("#btnUndo")
+    with ui.case("Editor", "a misspelt word is underlined, fixed and added to the dictionary"):
+        ui.js(
+            "window.cmView.dispatch({changes: {from: getEditorValue().indexOf('\\\\end{document}'), insert: 'We built a reciever.\\n'}, userEvent: 'input.type'})"
+        )
+        ui.shown(".cm-lintRange.cm-spell", 20)
+        ui.page.wait_for_timeout(2000)  # a check still running would close the tooltip
+        ui.page.locator(".cm-lintRange.cm-spell").first.hover()
+        ui.click(".cm-tooltip button:has-text('receiver')")
+        ui.true("getEditorValue().includes('We built a receiver.')")
+        ui.click("#btnUndo")
+        ui.shown(".cm-lintRange.cm-spell", 20)
+        ui.page.wait_for_timeout(1500)  # a new check closes the tooltip of the old one
+        ui.page.mouse.move(0, 0)
+        ui.page.locator(".cm-lintRange.cm-spell").first.hover()
+        ui.click(".cm-tooltip button:has-text('Add to dictionary')")
+        ui.api("POST", "/api/spelling/words", 200)
+        ui.gone(".cm-lintRange.cm-spell", 20)
+        ui.click("#btnUndo")
+    with ui.case("Editor", "spell checking can be switched off and on"):
+        ui.click("#btnSpell")
+        ui.true("document.getElementById('btnSpell').getAttribute('aria-pressed') === 'false'")
+        settings(ui, "appearance")
+        ui.click("#chkSpelling")
+        ui.true("document.getElementById('btnSpell').getAttribute('aria-pressed') === 'true'")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Compile", "highlight citations is remembered and recompiles"):
+        for wanted in (True, False):
+            ui.mark = len(ui.responses)
+            ui.click("#btnCompileMenu")
+            ui.api("GET", "/api/compile/options")
+            ui.click("#chkHighlight")
+            ui.api("POST", "/api/compile/options", 200)
+            ui.api("POST", "/api/compile", 200, 90)
+            ui.has("#compileStatusLabel", "Compiled in", 90)
+            ui.true(f"document.getElementById('chkHighlight').checked === {str(wanted).lower()}")
+            ui.click("#btnCompileMenu")
     with ui.case("Compile", "Clear cached files deletes the build files and says which"):
         (paper / "old-build.log").write_text("stale", encoding="utf-8")
         ui.click("#btnCompileMenu")
@@ -708,6 +866,11 @@ def writing_language(ui: UI, paths: Paths) -> None:
     original = main.read_bytes()
     with ui.case("Language", "choosing Vietnamese is saved and offers the packages"):
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
+        ui.page.select_option(
+            "#settingsProject", ui.js("document.getElementById('projectPickerName').textContent")
+        )
+        ui.api("GET", "/api/project/language")
         ui.page.select_option("#paperLanguage", "vi")
         ui.api("PUT", "/api/project/language")
         ui.shown("#btnAddVietnamese")
@@ -1512,6 +1675,91 @@ def git_and_sync(ui: UI, paths: Paths) -> None:
 
 
 @flow
+def versions_and_account(ui: UI, paths: Paths) -> None:
+    paper = paths["paper"]
+    tab(ui, "Sync")
+    with ui.case("Git", "pull from GitHub"):
+        ui.click("#btnGitPull")
+        ui.api("POST", "/api/git/pull", 200, 60)
+    manifest = paper / ".config" / "leafgit.yaml"
+    manifest.parent.mkdir(exist_ok=True)
+    for button, name in (("#btnConfigKeep", "keep"), ("#btnConfigApply", "apply")):
+        manifest.write_text("name: paper\nlanguage: vi\n", encoding="utf-8")
+        ui.click(ui.on("loadGitStatus()"))
+        with ui.case("Git", f"settings from the repository: {name}"):
+            ui.click(button)
+            ui.api("POST", "/api/project/config", 200, 30)
+    with ui.case("Versions", "create a version"):
+        ui.fill("#versionName", "ui-v1")
+        ui.click("#btnVersionCreate")
+        ui.toast("Created ui-v1", 60)
+    with ui.case("Versions", "get the versions from GitHub"):
+        ui.click("#btnVersionFetch")
+        ui.api("POST", "/api/versions/fetch", 200, 60)
+    with ui.case("Versions", "a release needs a GitHub repository", NO):
+        ui.click("#versionList [onclick=\"releaseVersion('ui-v1')\"]")
+        ui.api("POST", "/api/versions/ui-v1/release", None, 60)
+    (paper / "after-version.tex").write_text("later\n", encoding="utf-8")
+    with ui.case("Versions", "go back to a version"):
+        ui.click("#versionList [onclick=\"restoreVersion('ui-v1')\"]")
+        ui.toast("as in ui-v1", 60)
+        assert not (paper / "after-version.tex").exists()
+
+    settings(ui, "accounts")
+    with ui.case("Accounts", "set up the LeafGit account"):
+        ui.click("#btnAccountSetup")
+        ui.has("#accountBadge", "leafgit-config", 30)
+    with ui.case("Accounts", "sync the account"):
+        ui.click("#btnAccountSync")
+        ui.has("#accountResult", "Synced with", 60)
+    with ui.case("Accounts", "stop using the account"):
+        ui.click("#btnAccountOff")
+        ui.has("#accountBadge", "Not set up")
+    ui.click(ui.on("closeAuthModal()"))
+
+
+@flow
+def templates(ui: UI, paths: Paths) -> None:
+    settings(ui, "templates")
+    with ui.case("Templates", "list, and open the Overleaf Gallery"):
+        ui.api("GET", "/api/templates")
+        ui.has("#templateList", "article (built-in)")
+        ui.api("GET", "/api/remotes/options", 200, 60)
+        with ui.page.context.expect_page() as opened:
+            ui.click("#btnGallery")
+        opened.value.close()
+        ui.click("#btnGalleryRefresh")
+        ui.api("GET", "/api/remotes/options", 200, 60)
+    with ui.case("Templates", "save an Overleaf project as my template, then remove it"):
+        ui.fill("#tplName", "ui-template")
+        ui.until(
+            lambda: ui.page.locator(f'#tplOverleaf option[value="{OL_ID}"]').count() == 1,
+            "the project",
+            30,
+        )
+        ui.page.select_option("#tplOverleaf", OL_ID)
+        ui.click("#btnTemplateAdd")
+        ui.toast("Added the template ui-template", 60)
+        ui.has("#templateList", "ui-template (user)")
+        ui.click('#templateList li:has-text("ui-template") button')
+        ui.toast("Removed the template ui-template", 30)
+    with ui.case("Templates", "create a paper from an Overleaf project"):
+        ui.until(
+            lambda: ui.page.locator(f'#tplOverleaf option[value="{OL_ID}"]').count() == 1,
+            "the project",
+            30,
+        )
+        ui.page.select_option("#tplOverleaf", OL_ID)
+        ui.click("#btnTemplatePaper")
+        ui.shown("#newProjectModal")
+        ui.true(f"document.getElementById('npPick-overleaf').value === '{OL_ID}'", 60)
+    with ui.case("Templates", "New Project links to the templates tab"):
+        ui.click("#npGallery")
+        ui.shown("#settings-templates")
+    ui.click(ui.on("closeAuthModal()"))
+
+
+@flow
 def stale_merge(ui: UI, paths: Paths) -> None:
     side = paths["papers"] / "matrix-side"
     text = (side / "main.tex").read_text(encoding="utf-8")
@@ -2226,6 +2474,10 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
         ui.shown("#ptyDrawerPanel")
         ui.click(ui.on("loadAgentProcesses()"))
         ui.api("GET", "/api/agent/actions")
+        ui.click(ui.on("loadAgentUsage(true)"))
+        ui.api("GET", "/api/agent/usage")
+        ui.shown('#agentUsageList [data-usage="codex"]')
+        ui.has("#agentUsageList", "12% used")
         ui.click(ui.on("loadOrcaStatus()"))
         ui.api("GET", "/api/orca/status")
     with ui.case("Inspector", "a touched file opens in the editor", STUB):
@@ -2630,6 +2882,8 @@ def tickets(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
     with ui.case("Issues", "a ticket from the selection pre-fills the form"):
         open_file(ui, "main.tex")
+        ui.api("GET", "/api/files/content")
+        ui.page.wait_for_timeout(500)  # the reload puts the text back before it is selected
         select_text(ui, "Attention is useful")
         ui.click("#btnTicketFromSelection")
         ui.shown("#issueForm")

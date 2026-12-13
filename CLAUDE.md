@@ -19,7 +19,7 @@ LeafGit (`lgit`) is a local-first LaTeX authoring tool that links local Git pape
 
 ## Releases (decided by the maintainer, from 1.16)
 
-- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family), a macOS installer and a Windows installer that runs LeafGit through WSL2 (no native Windows build). **No npm package** (publishing there was dropped).
+- A release ships, side by side on the GitHub Release: the RPM, a .deb (Debian and Ubuntu family) and a Windows installer that runs LeafGit through WSL2 (no native Windows build). An npm package (`leafgit`, built by `packaging/build_npm.sh` with version synced to `pyproject.toml`) is also built and verified in CI, and published locally by the maintainer after the GitHub Release. (macOS installer is not released.)
 - Updates come from the GitHub releases of this repository, each install getting its own kind of package.
 - Free options first: no paid code signing or developer accounts; document how to allow the unsigned installers.
 - Every release has notes in `docs/releases/v<version>.md` (English: what changed, upgrade notes, what was not verified); the GitHub release publishes that file and a test fails without it.
@@ -54,11 +54,14 @@ lgit mcp                             # MCP over stdio
 
 # Build the noarch RPM (needs node/npm and nfpm)
 NFPM=/path/to/nfpm packaging/build_rpm.sh
+# .deb (same needs), Windows installer (after the .deb; needs makensis), macOS (on a Mac)
+NFPM=/path/to/nfpm packaging/build_deb.sh && packaging/build_windows.sh
+packaging/build_macos.sh
 ```
 
 Use `--no-cov` when running a subset, otherwise the coverage gate in `addopts` (`--cov=leafgit --cov-fail-under=100`) fails the run.
 
-CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the global skills check, pytest, E2E, builds the RPM with `packaging/build_rpm.sh`, and installs, starts and removes it in a `fedora-toolbox:45` container. A push to `main` (when `v<version>` does not exist yet) tags and creates the GitHub Release attaching the `.noarch.rpm`. The version is repeated in `pyproject.toml`, `leafgit/__init__.py` and the `FastAPI(...)` call in `leafgit/web/app.py`.
+CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the global skills check, pytest, E2E, builds the RPM with `packaging/build_rpm.sh`, and installs, starts and removes it in a `fedora-toolbox:45` container. A push to `main` (when `v<version>` does not exist yet) tags and creates the GitHub Release attaching the `.noarch.rpm`. The version is repeated in `pyproject.toml`, `leafgit/__init__.py`, `packaging/npm/package.json` and the `FastAPI(...)` call in `leafgit/web/app.py`.
 
 ## QA
 
@@ -80,7 +83,11 @@ Overleaf and NotebookLM go through unofficial tools, so their failure must never
 
 ### Links (`leafgit/links.py`, tested in `tests/test_links.py`)
 
-Which Overleaf project and NotebookLM notebook a paper uses is picked by the author from the account's own list and then locked (`ProjectConfig.overleaf_locked`, `NotebookLMConfig.locked`). LeafGit never creates either. Keep it that way: no MCP tool may link, unlock or create, and the CLI commands `link`/`unlock` require a terminal. Changing the Overleaf project drops the sync state and `leafgit/overleaf-remote`.
+Which Overleaf project and NotebookLM notebook a paper uses is the author's choice, from the account's own list or newly created for them, and then locked (`ProjectConfig.overleaf_locked`, `NotebookLMConfig.locked`). LeafGit creates a GitHub repository, Overleaf project or notebook only on the author's explicit tick (Web) or confirmation in a terminal (CLI), never on its own, and never deletes one. Keep it that way: no MCP tool may link, unlock, create or change a repository's visibility, and the CLI commands `link`/`unlock` and every creating or linking command require a terminal. Changing the Overleaf project drops the sync state and `leafgit/overleaf-remote`.
+
+`leafgit/remotes.py` (`lgit new`, `lgit remotes`, `web/new_routes.py`; `tests/test_remotes.py`) sets up New Project's remotes, one resumable step each (`.leafgit/remotes.json`): create or pick, first sync (`SyncEngine.first_sync`; differing content goes to the conflict resolver), then lock. A new repository is public unless the author picks private or internal. Visibility is always read from GitHub (`unknown` if it cannot be), and LeafGit only ever changes public to private.
+
+`leafgit/account.py` (`tests/test_account.py`) keeps the paper list and user templates in the private repository `<login>/leafgit-config`: created only on the author's confirmation, used only while GitHub says private, never holding cookies, tokens or paths, never deleting. What it holds is untrusted. No MCP tool.
 
 ### Install in a Toolbx
 
@@ -91,6 +98,10 @@ LeafGit runs directly in a Fedora Toolbx next to the agent CLIs: no host install
 - **Server (`leafgit/server.py`, `tests/test_server.py`)**: `lgit up`/`down` run `lgit ui` as a background process on 127.0.0.1, without systemd (the toolbox would reach the host's). `down` holds the `sync-*.lock` files first; `up` restarts a server of another version and runs Python with `-P` so files in the home folder cannot shadow libraries. `setup_env` adds the bundled tools to `PATH` and drops `PYTHONPATH` so compiles and terminals do not import LeafGit's libraries.
 - **Desktop (`leafgit/desktop.py`, `tests/test_desktop.py`)**: GitHub sign-in is `gh auth login` device flow only (no PAT input), using the user's own `gh` and Git config. Overleaf/NotebookLM open the host Firefox via `flatpak-spawn` with the profile `~/.local/share/leafgit/firefox`; cookies are tested in a temporary directory before replacing stored ones. Open Project uses `zenity` or an absolute path.
 - **Updates (`leafgit/updates.py`, `tests/test_updates.py`)**: the Web UI only reports a newer release; `lgit update` verifies the sha256 and runs `sudo dnf install` in a terminal, then upgrades the `texlive*` packages (`--no-tex`). TeX Live is deliberately not pinned.
+
+### Other systems (`leafgit/platforms.py`, `tests/test_platforms.py`, `tests/packaging/`)
+
+The release also has a `.deb`, a macOS package and a Windows (WSL2) installer; `install-kind` beside the package tells them apart (absent: RPM). Put system differences in `platforms.py` (never read `/proc` elsewhere: macOS has none). A new Python dependency goes into `nfpm.yaml` and, pinned, into `packaging/python-requirements.txt`. The release job lists every asset name; a test keeps it equal to `updates.package_name`.
 
 ### Remote over SSH (`remote.py`, `relay.py`, `web/hosts.py`; `tests/test_remote.py`, `test_relay.py`, `test_hosts.py`)
 
@@ -103,6 +114,10 @@ LeafGit runs directly in a Fedora Toolbx next to the agent CLIs: no host install
 - `help.py` (`lgit help`, `/api/help`; `tests/test_help.py` keeps skill names matching) and `guide.py` (`lgit guide`, `/api/guide`; `tests/test_guide.py`). `docs/USER_GUIDE.md` ships in the package: its `## ` headings are the guide's topic names, and it must not use relative or `#anchor` links (the terminal and Help window cannot follow them).
 - `lgit attach` sets `LEAFGIT_PROJECT` (`PROJECT_ENV` in `registry.py`) for a subshell.
 
+### Usage limits of the agents (`agent_usage.py`, `/api/agent/usage`; `tests/test_agent_usage.py`)
+
+Codex: `codex app-server` JSON-RPC (`account/rateLimits/read`), agy: `agy usage --json`, Claude: the `rate_limit_event` of LeafGit's own `stream-json` chat turns and a `statusLine` command passed with `--settings` to the terminals LeafGit opens (never edit the author's `~/.claude/settings.json`). Read no token, call no private web endpoint; what an agent does not report stays `None` (shown unknown, never 0%). No MCP tool.
+
 ### Chat terminal (`chat_terminal.py`, `web/chat_terminal_routes.py`)
 
 Interactive CLI commands and Remote Control run in the chat's native session in a terminal. Keep one writer per session, type only into a visibly empty input box, and add no MCP tool.
@@ -113,6 +128,7 @@ code-server and LaTeX Workshop versions and sha256 are pinned in `vscode_server.
 
 ### New papers and revision tickets
 
+- A LeafGit template is a folder `leafgit/templates/papers/leafgit-<name>/` (repository layout, `template.yaml` with `tags: [leafgit-templates]`) plus its Vietnamese files under `templates/vi/`; add it to `BUILT_IN` in `tests/test_new.py`, to `tests/qa/cli_cases.py` and to the guide.
 - `scaffold.py` (`cli_new.py`, `zip_import.py`, `web/new_routes.py`, data in `leafgit/templates/`; `tests/test_new.py`): never creates or links an Overleaf project, never writes into a non-empty folder, rolls back on failure. No MCP tool.
 - `issues.py` (`cli_issues.py`, `web/issue_routes.py`; `tests/test_issues.py`, `test_issue_front_ends.py`): per-repo state in `.agents/issues/`. MCP tools `leafgit_issue_list/get/create/submit_fix` only; none may approve, reject or write guidance, and `write_latex_file` refuses ticket files. Keep it that way. CLI approve/reject need a terminal.
 

@@ -38,6 +38,9 @@ depends:
   - flatpak-spawn
   - texlive-scheme-medium
   - latexmk
+  - hunspell
+  - hunspell-en-US
+  - hunspell-vi
   - texlive-synctex
   - texlive-xetex
   - texlive-luatex

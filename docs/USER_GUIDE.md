@@ -8,11 +8,73 @@ LeafGit (`lgit`, also installed as `leafgit`) is a tool for writing LaTeX papers
 
 **What LeafGit does.** Each paper is an ordinary Git repository on your machine. LeafGit keeps it in step with GitHub and with an existing Overleaf project (free plan), compiles it with your TeX Live, and lets AI agents (Claude Code, Antigravity `agy`, Codex) work on it with rules about what they may do. Data, notes and agent files stay in the repository and never go to Overleaf.
 
-**Who it is for.** Students, researchers and authors who write in LaTeX on Linux (Fedora, in a Toolbx), want to keep working with co-authors on Overleaf, and want Git history and AI help.
+**Who it is for.** Students, researchers and authors who write in LaTeX on Linux (Fedora in a Toolbx, Debian or Ubuntu), macOS or Windows (through WSL2), want to keep working with co-authors on Overleaf, and want Git history and AI help.
 
-**What it is not.** LeafGit never creates an Overleaf project or a NotebookLM notebook: you create them and pick them. It uses unofficial tools to reach Overleaf and NotebookLM; when those break, writing, compiling and Git keep working. A Toolbx is not a sandbox: LeafGit, its web terminal and the agents have the rights of your user.
+**What it is not.** LeafGit creates nothing on GitHub, Overleaf or NotebookLM unless you ask for it (a tick in the Web IDE, a confirmation in a terminal), and never deletes anything there. It uses unofficial tools to reach Overleaf and NotebookLM; when those break, writing, compiling and Git keep working. A Toolbx is not a sandbox: LeafGit, its web terminal and the agents have the rights of your user.
 
 ## Install
+
+Every GitHub release has one package for each system. Take yours:
+
+| System | File |
+|---|---|
+| Fedora (in a Toolbx) | `leafgit-<version>-1.noarch.rpm` |
+| Debian 12 or newer, Ubuntu 24.04 or newer, and their derivatives | `leafgit_<version>_amd64.deb` or `_arm64.deb` |
+| macOS | `leafgit-<version>-macos-arm64.pkg` (Apple silicon) or `-x86_64.pkg` (Intel) |
+| Windows 10 or 11, through WSL2 | `leafgit-<version>-windows-setup.exe` |
+
+`SHA256SUMS` on the release lists the checksum of each. None of the files is signed: signing needs paid accounts.
+
+### npm (Linux and macOS)
+
+Needs Node.js 18+ and Python 3.11+ on `PATH`. On first run, `lgit` sets up its own Python virtual environment in `~/.local/share/leafgit/npm-venv/`:
+
+```bash
+npm install -g leafgit
+lgit up
+```
+
+### Debian and Ubuntu
+
+```bash
+sudo apt update
+sudo apt install ./leafgit_*_amd64.deb
+lgit up
+```
+
+apt installs TeX Live and the other programs; LeafGit's Python libraries come inside the package. The folder window needs `zenity` and the browser sign-ins need Firefox (on Ubuntu the snap Firefox may refuse LeafGit's profile folder; a Firefox from Mozilla's own apt repository works).
+
+### macOS
+
+One line, which downloads the newest installer, checks its sha256 and asks for your password:
+
+```bash
+curl -fsSL https://github.com/Duy-Huan/leafgit/releases/latest/download/install-macos.sh | bash
+```
+
+Or download the `.pkg` and open it. macOS blocks an unsigned installer the first time: open **System Settings → Privacy & Security** and press **Open Anyway** next to its name, then open it again.
+
+LeafGit brings its own Python. The rest comes from Homebrew and MacTeX:
+
+```bash
+brew install node git git-lfs gh ripgrep tmux poppler
+brew install --cask mactex-no-gui      # TeX Live; for BasicTeX also: sudo tlmgr install latexmk
+```
+
+Sign-ins use Firefox from the Applications folder. The VS Code tab is not available on macOS yet.
+
+### Windows (WSL2)
+
+There is no native Windows version: LeafGit runs inside WSL2 and you use it from Windows.
+
+1. If WSL is not set up, open PowerShell as administrator, run `wsl --install` and restart.
+2. Run `leafgit-<version>-windows-setup.exe`. SmartScreen warns about an unsigned program: press **More info**, then **Run anyway**.
+3. The setup uses your Ubuntu 24.04+ or Debian 12+ distribution, or installs Ubuntu 24.04 (type your new user name and password, then `exit`), and installs the `.deb` in it.
+4. Open a new terminal: `lgit up`, then browse to <http://127.0.0.1:8765> in Windows.
+
+The `lgit` command in Windows runs inside WSL, in the folder you are in. Keep papers inside WSL (for example `~/papers`): Git and TeX are much slower on `C:`. Sign-ins use the Windows Firefox. WSL may stop an idle distribution; if the page stops answering, run `lgit up` again and keep a WSL window open.
+
+### Fedora
 
 LeafGit is an RPM installed **inside a Fedora Toolbx**, next to your agent CLIs. Nothing is installed on the host.
 
@@ -40,6 +102,12 @@ Open the Web UI, press **⚙** (Settings), then **Accounts**, and use **Sign in 
 | NotebookLM | `lgit auth notebooklm` | The same Firefox profile |
 
 `lgit auth status` shows what is signed in, with secrets masked. Sessions are stored outside your papers.
+
+### Your papers on every computer
+
+Your GitHub sign-in can also be your LeafGit account. `lgit account setup` (or **Set up** under Settings > Accounts) uses a private repository `<you>/leafgit-config`, creating it after you confirm; a repository that is not private is refused. `lgit account sync` (**Sync account**) then shares the list of your papers (name and GitHub repository) and your own templates. It never holds a cookie, token or path.
+
+On a new computer, sign in to GitHub, set up and sync: LeafGit lists the papers that are not there yet, and you add each one with `lgit new <name> --github <owner>/<repository>` or New Project. A sync removes nothing on either side, and a template that differs between two computers stays as it is on each. `lgit account off` stops using the account on this computer.
 
 ## Quick start
 
@@ -80,6 +148,7 @@ Open `http://127.0.0.1:8765` while the server runs (`lgit ui` runs it in the for
 - **Left bar:** **IDE**, **Git & Sync**, **VS Code**, **Research** (References, NotebookLM) and **Agents** (Sessions, Orchestra, Issues, Memory, MCP tools). `Ctrl+\` or the ☰ button hides it.
 - **Header:** the project name (switch paper or server), **+ New Project**, **▶ Compile**, **⇄ Sync**, **⚙** Settings. **Accounts**, **?** Help, the command palette (`Ctrl+K`) and the theme switch are there too, behind **⋯** when the window is narrow.
 - **IDE:** file tree (**Files** or `Ctrl+B`), editor, PDF. The **LaTeX | Both | PDF** buttons choose what is shown. Widths and modes are remembered by the browser.
+- **Upload:** the Upload button, or drag files and whole folders from your computer onto the tree or onto one of its folders (the target is outlined). A folder keeps its structure. A name that already exists is replaced only after you confirm. On a public repository an uploaded file becomes public at the next push.
 - **Help** (the **?** button) has two tabs. **Commands & skills** lists every chat command and skill, with what it does and when to use it, including the paper's own skills (also `lgit help [name]`). **User guide** is this guide, with a table of contents and a search box (also `lgit guide`, then `lgit guide <section>`, for example `lgit guide sync`).
 
 ## Projects
@@ -91,16 +160,35 @@ A project is a Git repository registered with LeafGit.
 Use **+ New Project** in the header, or:
 
 ```bash
-lgit new NAME (--template article|ieee|thesis | --from-zip FILE | --from-overleaf ID)
+lgit new NAME [--template article|ieee|thesis | --from-zip FILE | --from-overleaf ID]
               [--parent FOLDER] [--language en|vi] [--no-memory] [--save-template NAME]
 ```
 
 - Give exactly one source. Without one, `lgit new` lists the templates.
-- **Templates:** `article`, `ieee`, `thesis`. Your own, in `~/.config/leafgit/templates/<name>/`, hide a built-in one of the same name; `@TITLE@` in a `.tex` file becomes the paper's title. The `ieee` template has its bibliography commented out until you cite something.
+- **Templates:** `article`, `ieee` (conference), `thesis`, and the LeafGit templates (tag `leafgit-templates`): `leafgit-ieee-conf-50-50` (IEEE Signal Processing Society conference, two columns, with review modes), `leafgit-ieee-journal-50-50` (journal, two columns), `leafgit-ieee-journal-100` (journal, one column), `leafgit-thesis` (doctoral dissertation with a framed cover; `main.tex` inputs `frontmatter/cover` and `frontmatter/titlepage`: comment one out to print a single cover) and `leafgit-conference-beamer-slide` (Beamer slides). Where a school logo belongs there is an empty box and a comment saying how to put yours. The built-in ones come in English and Vietnamese, following the chosen language. Your own, in `~/.config/leafgit/templates/<name>/`, hide a built-in one of the same name; `@TITLE@` in a `.tex` file becomes the paper's title. The `ieee` template has its bibliography commented out until you cite something.
 - **Template ZIP** (for example Overleaf's "Download source"): at most 100 MB, 300 MB unpacked and 2000 entries, with a `.tex` file at the top that has `\documentclass`. Unsafe paths and links are refused. Dot files, `__MACOSX`, `latexmkrc`, `AGENT.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `skills/` folders are left out and listed. **Keep it as my template** (`--save-template`) saves it for later.
 - **From Overleaf:** copies a project that is already in your account. It does not link it; afterwards run `lgit link overleaf ID -p NAME`.
 - The first commit is on `main` and you work on `dev`. With agent memory (the default) the paper also gets `AGENTS.md` and `.agents/`.
+- Papers go to `~/leafgit/<name>` unless you choose another folder (**Browse…**, or `--parent`).
 - **Where** chooses this computer or a connected server, and **Browse…** picks the folder. Every path field in the interface has a Browse button.
+
+### GitHub, Overleaf and NotebookLM for a new paper
+
+**+ New Project** and `lgit new` ask about each service on its own: none, create one, or use one you have. Any combination works, with a template or a ZIP. A service you are not signed in to is switched off, and says why.
+
+```bash
+lgit new                                  # guided: asks everything
+lgit new my-paper -t article --github create --overleaf create
+lgit new my-paper --overleaf PROJECT_ID --github owner/name --notebooklm create
+lgit remotes -p my-paper                  # what happened, and who can read the repository
+lgit remotes -p my-paper --retry          # run what did not finish
+```
+
+- Each service is synced the first time and then locked. Without a template or ZIP, the paper starts from the files of the repository or Overleaf project you picked.
+- Content that differs is never overwritten: it goes to **Resolve conflicts** (or `lgit resolve`), then retry the step. An Overleaf project that LeafGit has just created takes your paper.
+- A failed step keeps what was already made and can be retried alone.
+- **A new GitHub repository is public by default.** Anyone can read all of it, including unpublished text, `.paper_materials` and `others/`, and a double-blind venue may treat that as revealing the authors. Choose private (`--private`) or, for an organization's repository, internal (`--visibility internal`). An existing repository keeps its visibility.
+- The **Git & Sync** page shows who can read the repository, as GitHub says now. **Make private…** (or `lgit remotes visibility private`) turns a public one private; forks, clones and cached copies made while it was public are not removed. LeafGit never makes a repository public that way.
 
 ### Open a paper you have
 
@@ -113,7 +201,7 @@ In the Web UI: **Settings → Projects → Open Project…** (a folder dialog), 
 
 ### Writing language
 
-A paper is written in English (`en`) or Vietnamese (`vi`). Choose it when you create the paper, in **Settings → Active paper**, or with `lgit language [en|vi] -p NAME`. Agents that write into the paper are told to use that language; it does not change the language they answer you in.
+A paper is written in English (`en`) or Vietnamese (`vi`). Choose it when you create the paper, in **Settings → Project settings**, or with `lgit language [en|vi] -p NAME`. **Project settings** works on any of your projects: pick it at the top of the tab. Agents that write into the paper are told to use that language; it does not change the language they answer you in.
 
 Vietnamese needs LaTeX packages: **Add Vietnamese LaTeX packages to the main file**, or `lgit language vi --add-packages`. If the file already loads `babel` or `polyglossia`, LeafGit tells you to add `vietnamese` there yourself.
 
@@ -128,7 +216,7 @@ You pick a project and a notebook that already exist; LeafGit locks the choice.
 | `lgit link notebooklm [ID] -p NAME` | The same for a notebook |
 | `lgit unlock overleaf` / `lgit unlock notebooklm` | Unlock (you retype the paper name) to choose another |
 
-In the Web UI: **Settings → Active paper**, then **Link & lock**.
+In the Web UI: **Settings → Project settings**, then **Link & lock**.
 
 - `link` and `unlock` need a real terminal, so an agent's shell cannot run them. The lock guards against mistakes; it is not access control.
 - The Overleaf link is stored on each machine, the notebook link in the paper (so it follows Git).
@@ -150,6 +238,12 @@ my-paper/
 ```
 
 `lgit repo init [--type paper|thesis]` adds what is missing and never moves or overwrites. `lgit repo check [--all] [--strict]` reports secrets, broken references, files too large for Overleaf (2 MB) or GitHub, and misplaced files; it exits with 1 on errors. `lgit repo init-lfs` sets up Git LFS for large data files. The full specification is `docs/PROJECT_LAYOUT.md` in the LeafGit source repository.
+
+### Templates
+
+`lgit template list` and **Settings > Templates** show the built-in templates and yours. Add your own from a ZIP file (`lgit template add NAME --from-zip file.zip`) or from an Overleaf project (`--from-overleaf ID`); remove one with `lgit template remove NAME`. Your templates are used by New Project and travel with your LeafGit account.
+
+For the **Overleaf Gallery**: **Browse Overleaf Gallery** opens it in a new tab; press **Open as Template** there, and Overleaf makes a project in your account. Back in LeafGit press **Refresh my projects** (the new one is marked), then **Save as my template** or **Create a paper from this project**. LeafGit only reads that project and never deletes it.
 
 ## Writing
 
@@ -186,6 +280,10 @@ The **Problems** panel marks mistakes in the text you are typing, before you sav
 
 Select lines of LaTeX (or text on the PDF), press **✨ AI Edit Selection** (`Ctrl+I`), and say what you want. You get a word-by-word diff: **Approve** writes it and recompiles, **Reject** leaves the file. Only the selected lines can change.
 
+**Undo and redo** work as in Overleaf: `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z`, or the ↶ ↷ buttons. Each file keeps its own history while the page is open, so undo never brings in the text of another file.
+
+**Spelling** is checked as you type, as in Overleaf: a red wave marks a word; hover it to take a suggestion or **Add to dictionary** (kept in `.paper_materials/dictionary.txt`, so co-authors share it). Commands, maths, citation keys, file names and comments are skipped. Words with Vietnamese letters are checked in Vietnamese, the others in the paper's writing language (a Vietnamese paper also accepts English terms). **ABC ✓** above the editor, or Settings > Appearance, switches it off. `lgit latex spell` does the same in the terminal. It uses the system's `hunspell` (package `hunspell`, dictionaries `hunspell-en-US` and `hunspell-vi`).
+
 ## Compile
 
 Press **▶ Compile** (or `Ctrl+S`), or run `lgit compile -p NAME`.
@@ -196,6 +294,8 @@ Press **▶ Compile** (or `Ctrl+S`), or run `lgit compile -p NAME`.
 - **Auto-compile** (off by default) compiles 2 seconds after you stop typing.
 - TeX Live is the toolbox's own and is not pinned: after an update, check the layout again.
 
+**Highlight citations and bookmarks** (in the ▾ menu next to Compile, or `lgit compile --highlight` / `--no-highlight`) colours and links citations and references and adds PDF bookmarks, using `hyperref` and `bookmark` at compile time only. The choice is remembered for the paper; your `.tex` files and Overleaf are not changed. With it off, the PDF is what the paper itself declares.
+
 ## Git graph
 
 **Git & Sync** shows **GitTree**, the commit graph: branch lanes, branches and tags, date, author and short commit id, with a row for uncommitted changes. Click a commit to see the files it changed. **Load more commits** reads further back. A second panel lists the files of the worktree.
@@ -205,6 +305,7 @@ The **GitHub Commit & Push** card lists changed files with checkboxes: **Commit*
 ```bash
 lgit git commit [file...] -m "message" [--push] -p NAME
 lgit git push -p NAME
+lgit git pull -p NAME
 ```
 
 ## Sync
@@ -245,6 +346,18 @@ If two sides changed the same place, the merge is aborted and your files stay as
 | `git-ignored here but on Overleaf` | Delete it on Overleaf |
 | `not synced (do it on Overleaf)` | Do that change by hand, then sync |
 | `too large for Overleaf (2 MB)` | Split the file |
+
+### The same paper on two computers
+
+GitHub is the copy both computers work from; Overleaf gets what you sync, and your edits there come back with the next sync. Pull when you start (**Pull from GitHub**, or `lgit git pull`), sync or push when you finish. LeafGit says when GitHub has commits you do not have yet.
+
+Nothing is overwritten: uncommitted work is committed first, a push that is behind is refused, and when both sides changed the same lines you pick the version (see Conflicts). The last synced Overleaf state travels with the repository, so the second computer does not take deleted files back or ask about edits it only had not seen.
+
+Each paper carries `.config/leafgit.yaml` (name, main document, engine, writing language, the Overleaf project and notebook; no token or path). On the second computer create the project **From GitHub**; Git & Sync then shows where the file differs and you choose **Use the repository's** or **Keep mine** (`lgit project config --apply` or `--keep`). Nothing changes without that choice, and a link to a project your account does not have is refused.
+
+## Versions
+
+A version is a Git tag shared with GitHub: **Versions** in Git & Sync, or `lgit version create v1.0 -m "submitted"`. A version is never moved. **Go back** (`lgit version restore v1.0`) shows the files that would change and makes a new commit with that version's files, so history stays; then sync or push as usual. **GitHub Release** (`--release`, or `lgit version release v1.0`) attaches `<project>-leafgit.zip` (the repository) and `<project>-overleaf.zip` (what Overleaf needs: New Project > Upload Project), never the compiled PDF. On a public repository the release is public.
 
 ## Conflicts
 
@@ -302,6 +415,13 @@ No tool can link or unlock Overleaf or a notebook, approve a ticket or resolve a
 - The agent in the chat can edit files and run commands in your paper like one in a terminal (Claude and Codex run without permission prompts; agy accepts edits). Every turn that changes files shows the diff with **Undo**.
 - `/leafgit-ask <question>` only answers and changes no file (`/ask` still works).
 - Skills and the CLI's custom commands, such as `/critical-peer-reviewer`, work in the chat.
+
+### Usage limits of the agents
+
+The inspector (**Processes** tab) shows, for Claude, Codex and agy, how much of each limit window is used and when it resets. It refreshes after each turn and every minute while it is open; **Refresh** asks again.
+
+- Codex is asked through `codex app-server`, agy through `agy usage`. Claude reports its numbers only to LeafGit's own sessions (a chat turn, or a terminal LeafGit opens): they appear after the first turn and may be incomplete. Your Claude settings are not changed.
+- No token is read and no private web address is called. What an agent does not report is shown as **unknown**, never as 0%.
 
 ### Native sessions and the CLI Terminal
 
@@ -449,9 +569,9 @@ Without attaching, pass `-p NAME`, or set the active paper with `lgit project us
 
 ## Settings and updates
 
-**⚙ Settings** has: Accounts, Active paper, Projects, Remote, Auto-sync, Agents (machine name, role, MCP configuration), Appearance, Updates and Info.
+**⚙ Settings** has: Accounts, Project settings, Projects, Remote, Auto-sync, Agents (machine name, role, MCP configuration), Appearance, Updates and Info.
 
-`lgit update` downloads the new release, checks its sha256, installs it with `sudo dnf` and restarts the server; it also upgrades the `texlive*` packages (`--no-tex` to skip) and offers plugin updates (`--no-plugins`). `lgit update --check` only looks. The Web UI only tells you that a release exists.
+`lgit update` downloads the new release's package for the way you installed (RPM, `.deb` or macOS; on Windows the `.deb` inside WSL), checks its sha256, installs it with `sudo dnf`, `apt-get` or `installer` and restarts the server; it also upgrades the `texlive*` packages on Fedora, Debian and Ubuntu (`--no-tex` to skip; on macOS run `sudo tlmgr update --self --all`) and offers plugin updates (`--no-plugins`). `lgit update --check` only looks. The Web UI only tells you that a release exists.
 
 `lgit plugin list`, `update` and `reset` manage the Overleaf and NotebookLM tools LeafGit bundles. An update is third-party code that uses your sign-ins; you are asked before anything runs.
 
@@ -476,7 +596,8 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit auth overleaf [--cookie]` | Overleaf sign-in |
 | `lgit auth notebooklm` | NotebookLM sign-in |
 | `lgit login --cookie C` | Sign `overleaf-cli` in with a cookie |
-| `lgit new NAME` | Create a paper (`--template`, `--from-zip`, `--from-overleaf`, `--parent`, `--language`, `--with-memory/--no-memory`, `--save-template`) |
+| `lgit new NAME` | Create a paper (`--template`, `--from-zip`, `--from-overleaf`, `--parent`, `--language`, `--with-memory/--no-memory`, `--save-template`, `--github`, `--overleaf`, `--notebooklm`, `--visibility`, `--private`, `--interactive`) |
+| `lgit remotes` | Create or pick a paper's remotes (`-p`, `--github`, `--overleaf`, `--notebooklm`, `--visibility`, `--private`, `--retry`); `lgit remotes visibility [private]` |
 | `lgit register [PATH]` | Register a repository (`--name`, `--overleaf-id`) |
 | `lgit unregister [PATH]` | Forget it |
 | `lgit bootstrap URL` | Clone and register |
@@ -503,6 +624,8 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit repo init-lfs` | Git LFS for large files |
 | `lgit git commit [FILE...] -m MSG [--push]` | Commit |
 | `lgit git push` | Push to GitHub |
+| `lgit git pull` | Merge what other computers pushed (Web: Pull from GitHub) |
+| `lgit version list\|fetch\|create\|restore\|release` | Versions of the paper |
 | `lgit worktrees` | Git worktrees and newer edits elsewhere |
 | `lgit sync [-d] [-m] [--dry-run] [--no-github]` | Two-way sync |
 | `lgit pull [--no-backup]` | Copy Overleaf here |
@@ -594,6 +717,14 @@ lgit vscode remove                                          # if you installed i
 /usr/share/leafgit/global-skills/install-global-skills.sh --uninstall   # if you installed them
 sudo dnf remove leafgit
 ```
+
+That is for Fedora. The last command differs elsewhere:
+
+| System | Remove LeafGit |
+|---|---|
+| Debian, Ubuntu | `sudo apt remove leafgit` (then `sudo apt autoremove` for what came with it) |
+| macOS | `sudo /usr/local/lib/leafgit/uninstall.sh` (global skills first: `/usr/local/lib/leafgit/global-skills/install-global-skills.sh --uninstall`) |
+| Windows | **Settings → Apps → LeafGit → Uninstall**; the WSL distribution and your files in it stay |
 
 Disconnect servers first (`lgit connect stop NAME`); running tmux sessions are not stopped (`tmux -L leafgit kill-server`). Your papers and home folder are untouched. To also delete settings and sign-ins: `rm -rf ~/.config/leafgit ~/.local/share/leafgit ~/.config/overleaf-cli`.
 

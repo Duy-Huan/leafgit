@@ -47,7 +47,19 @@ flowchart TB
 | `/var/lib/leafgit/plugins/` | Plugin versions updated from upstream (`leafgit/plugins.py`); deleted when the package is removed |
 | `/usr/share/leafgit/global-skills/` | Global skills |
 
-All other dependencies are Fedora packages declared in `nfpm.yaml`, so `sudo dnf remove leafgit` also removes the packages it pulled in (packages you already had are kept). There is no separate uninstall command. `packaging/build_rpm.sh` builds the package.
+### Other systems (`leafgit/platforms.py`, `tests/test_platforms.py`)
+
+The release also ships a `.deb`, a macOS package and a Windows installer. A file `install-kind` beside the package ("deb" or "macos"; absent for the RPM) decides what `lgit update` downloads and how it installs it, what `lgit info` and the update notice say, and a few system calls.
+
+| Package | Built by | Notes |
+|---|---|---|
+| `.deb` (amd64, arm64) | `packaging/build_deb.sh`, `nfpm-deb.yaml` | The Python libraries of `packaging/python-requirements.txt` sit beside `leafgit/` in `/usr/lib/leafgit`, with compiled modules for Python 3.11–3.14 |
+| macOS (arm64, x86_64) | `packaging/build_macos.sh` | Own Python (python-build-standalone, pinned by sha256) in `/usr/local/lib/leafgit`; Node, git, gh, tmux, TeX from Homebrew/MacTeX; `ps` instead of `/proc`, `osascript` instead of zenity; no VS Code tab |
+| Windows | `packaging/build_windows.sh`, `packaging/windows/` | NSIS installer that installs the `.deb` in WSL2 and adds `lgit.cmd`; sign-ins use the Windows Firefox |
+
+Remote servers over SSH still expect `lgit` in a Toolbx on the PC, so a Debian, macOS or WSL machine cannot yet be the PC side.
+
+All other dependencies of the RPM are Fedora packages declared in `nfpm.yaml`, so `sudo dnf remove leafgit` also removes the packages it pulled in (packages you already had are kept). There is no separate uninstall command. `packaging/build_rpm.sh` builds the package.
 
 ### 2.2. External tools
 
@@ -82,13 +94,18 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `tests/qa/`, `tests/evals/` | Test matrix that measures coverage by running things (CLI, HTTP/MCP, Playwright) and agent evals with coder_eval; CI: `test-matrix`, `agent-evals` |
 | Projects | `registry.py` | This machine's project list |
 | | `links.py` | Pick and lock the Overleaf project and notebook |
+| | `remotes.py` | New Project's optional remotes (`lgit new`, `lgit remotes`, `/api/remotes/options`, `/api/projects/{name}/remotes`): create or pick GitHub, Overleaf, NotebookLM only on the author's confirmation, first sync, lock; repository visibility read live from GitHub, public to private only. No MCP tool |
+| | `template_store.py`, `cli_templates.py` | Add (ZIP or Overleaf project, read only) and remove user templates: `lgit template`, `/api/templates`, Settings > Templates. No MCP tool |
 | | `repo_layout.py` | Create and check the standard directory tree |
 | | `language.py` | The paper's writing language (`en`, `vi`): the rule agents are given, the Vietnamese LaTeX packages |
 | Accounts | `auth_manager.py` | Sign in to GitHub (through `gh`) and Overleaf; NotebookLM status |
 | | `desktop.py` | Sign in with Firefox, pick a project folder |
+| | `account.py`, `cli_account.py`, `web/account_routes.py` | The private repository `<login>/leafgit-config` shares the paper list and user templates between computers (`lgit account`, `/api/account`); created only after confirmation, refused unless private, downloaded content validated, nothing removed. No MCP tool |
 | Installation | `server.py`, `updates.py` | Background server (`up`/`down`), check for and install new versions |
 | Writing | `compiler.py`, `synctex_mapper.py` | Compile, map PDF ↔ source |
+| | `spelling.py` | Spell check of the prose with `hunspell` (English, Vietnamese by word), the paper's own dictionary; `/api/spelling`, `lgit latex spell`; no MCP tool |
 | | `scoped_edit.py`, `diff_hunks.py` | Edits within a selected range, per-hunk diffs |
+| | `agent_usage.py` | Usage-limit windows of Claude (stream `rate_limit_event`, session-only `statusLine`), Codex (`codex app-server`) and agy (`agy usage --json`); unknown is never 0% |
 | | `agent_runner.py` | The Web UI runs `claude`/`agy`/`codex` for one turn (chat, editing a selection); when editing a selection, `claude` has no tools and the file changes only after the author approves |
 | | `latex_tools.py` | LaTeX Workshop style: outline, problems from the compile log, word count, `\ref`/`\cite` keys, forward SyncTeX |
 | | `latex_lint.py` | Checks of the unsaved editor buffer (braces, environments, `$`, unknown references, `chktex`) with fixes |
@@ -100,7 +117,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `notebooklm_bridge.py` | Cited question answering, source sync |
 | | `plugins.py` | Choose the plugin version in use, update from PyPI / GitHub |
 | | `sysinfo.py` | Version information for `lgit info` and `GET /api/system/info` |
-| | `scaffold.py`, `zip_import.py`, `templates/` | Set up a new paper (`lgit new`, `/api/projects/new`, `/api/projects/new-zip`) from a template, an Overleaf project or a ZIP |
+| | `scaffold.py`, `zip_import.py`, `templates/` | Set up a new paper (`lgit new`, `/api/projects/new`, `/api/projects/new-zip`) from a template, an Overleaf project, a GitHub repository or a ZIP |
 | Help | `help.py`, `guide.py` | What each command and skill does (`lgit help`, `/api/help`); `docs/USER_GUIDE.md` by section (`lgit guide`, `/api/guide`) |
 | VS Code tab | `vscode_server.py`, `cli_vscode.py`, `web/vscode_routes.py` | Install, start and reverse-proxy code-server with LaTeX Workshop |
 | | `issues.py` | Revision Tickets: files, statuses, conflict lock, rebuttal export |
@@ -132,6 +149,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | `~/.local/share/leafgit/vscode/` | code-server, LaTeX Workshop, its settings and socket |
 | `~/.config/leafgit/templates/` | The author's own paper templates |
 | In the repo: branch `leafgit/overleaf-remote` | Overleaf snapshot, used as the merge base |
+| On GitHub: `refs/leafgit/overleaf/<overleaf_id>` | The same merge base for a second computer; pushed after a verified sync, never forced, adopted only forwards |
 | In the repo: `.paper_materials/`, `others/`, `skills/` | Materials, data, writing rules. Go to GitHub, not to Overleaf. |
 
 The package contains no token, cookie or SSH key. dnf does not touch the folders in your home.
@@ -251,7 +269,7 @@ Besides the per-repo skills (`skills/`), the package has 7 shared skills for pap
 ### Updates
 
 1. Opening the Web UI makes LeafGit ask for `releases/latest` (at most once a day) and show a dot. The Web UI does not install anything.
-2. `lgit update` in a terminal: downloads the release RPM, checks the sha256, stops the server, `sudo dnf install`, starts the server again.
+2. `lgit update` in a terminal: downloads this install's package (RPM, `.deb` or macOS), checks the sha256, stops the server, installs with `sudo dnf`, `apt-get` or `installer`, starts the server again.
 3. Then `lgit update` upgrades the `texlive*` packages with `sudo dnf upgrade` (`--no-tex` to skip). TeX Live is not pinned; the daily check records the number of waiting packages for Settings to show.
 
 ## 6. Safety rules
@@ -303,9 +321,9 @@ Besides the per-repo skills (`skills/`), the package has 7 shared skills for pap
 - `ruff check .`, `ruff format --check .`, `mypy leafgit`, `pytest` (100% coverage of `leafgit/` is required).
 - `tests/e2e_playwright.py` runs the real Web IDE with `pdflatex`.
 - External services (`overleaf`, `notebooklm`, `gh`, Firefox, `zenity`, `dnf`) are faked in tests.
-- CI builds the RPM, installs it for real on the `fedora-toolbox:45` image, runs `lgit up`/`down`, then `dnf remove`.
+- CI builds the RPM, installs it for real on the `fedora-toolbox:45` image, runs `lgit up`/`down`, then `dnf remove`. It does the same with the `.deb` on Ubuntu and Debian images and with the package on macOS runners; on Windows only the installer's files and its setup script (against a fake `wsl`) are tested, as hosted runners have no WSL2.
 - Branches: work in a worktree (not pushed) → `dev` → PR into `main`.
-- When `main` receives a version that has no `v<version>` tag yet, CI creates the tag and a GitHub Release with the RPM. The version is written in `pyproject.toml`, `leafgit/__init__.py` and `leafgit/web/app.py`.
+- When `main` receives a version that has no `v<version>` tag yet, CI creates the tag and a GitHub Release with every package, `install-macos.sh` and `SHA256SUMS`; a missing one fails the job. The version is written in `pyproject.toml`, `leafgit/__init__.py` and `leafgit/web/app.py`.
 
 ## 9. Known limitations
 

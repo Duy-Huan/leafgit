@@ -21,9 +21,12 @@ from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup
 
+from leafgit.cli_account import account_app
 from leafgit.cli_conflicts import conflicts_app, resolve_cmd
 from leafgit.cli_issues import issue_app
-from leafgit.cli_new import new_cmd
+from leafgit.cli_new import new_cmd, remotes_app
+from leafgit.cli_templates import templates_app
+from leafgit.cli_versions import versions_app
 from leafgit.cli_vscode import vscode_app
 from leafgit.compiler import LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
@@ -74,10 +77,14 @@ def _root_options(
 
 
 app.command("new")(new_cmd)
+app.add_typer(remotes_app, name="remotes")
 plugin_app = typer.Typer(help="The overleaf and notebooklm tools: versions and updates.")
 app.add_typer(plugin_app, name="plugin")
 git_app = typer.Typer(help="Commit the paper and push it to GitHub.", no_args_is_help=True)
 app.add_typer(git_app, name="git")
+app.add_typer(versions_app, name="version")
+app.add_typer(account_app, name="account")
+app.add_typer(templates_app, name="template")
 project_app = typer.Typer(help="Manage registered local LaTeX paper repositories.")
 app.add_typer(project_app, name="project")
 
@@ -231,6 +238,42 @@ def project_list() -> None:
         marker = "*" if active and active.name == proj.name else ""
         table.add_row(marker, proj.name, proj.overleaf_id, proj.engine, proj.local_path)
     console.print(table)
+
+
+@project_app.command("config")
+def project_config(
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+    apply: bool = typer.Option(False, "--apply", help="Use what the repository says here."),
+    keep: bool = typer.Option(False, "--keep", help="Write this computer's settings instead."),
+) -> None:
+    """Compare `.config/leafgit.yaml` (from GitHub) with this computer."""
+    from leafgit import manifest
+
+    proj = _get_project(project)
+    if apply and keep:
+        console.print("Error: give --apply or --keep, not both.")
+        raise typer.Exit(code=1)
+    with _cli_errors(manifest.ManifestError, OverleafError, RegistryError, ValueError):
+        found = manifest.differences(proj)
+        if not found:
+            console.print("This computer matches the repository's settings.")
+            return
+        for item in found:
+            line = f"{item['label']}: the repository says {item['repo']!r}, here {item['here']!r}"
+            console.print(line, markup=False, soft_wrap=True)
+        if not apply and not keep:
+            console.print("Choose with --apply or --keep.")
+            return
+        _require_person()
+        what = "Use the repository's settings here?" if apply else "Overwrite them with yours?"
+        if not typer.confirm(what, default=False):
+            raise typer.Exit(code=1)
+        if apply:
+            manifest.apply(ProjectRegistry(), proj.name)
+            console.print("Applied.")
+        else:
+            manifest.keep_mine(ProjectRegistry(), proj.name)
+            console.print("Kept this computer's settings and committed them.")
 
 
 @project_app.command("use")
@@ -904,6 +947,8 @@ def language_cmd(
     from leafgit.language import LANGUAGES, add_vietnamese_packages, has_vietnamese_setup
 
     try:
+        from leafgit import manifest
+
         registry = ProjectRegistry()
         proj = registry.get_project(project)
         if language:
@@ -911,6 +956,7 @@ def language_cmd(
                 console.print("Error: the language is 'en' or 'vi'.", markup=False)
                 raise typer.Exit(code=1)
             proj = registry.update_project(proj.name, language=language)
+            manifest.record(proj, "language")
     except RegistryError as exc:
         console.print(f"Error: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
@@ -1047,6 +1093,22 @@ def git_push_cmd(
     _push_to_github(GitManager(proj.path), proj.name)
 
 
+@git_app.command("pull")
+def git_pull_cmd(
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Merge what other computers pushed to GitHub (Overleaf is not touched)."""
+    from leafgit.sync_engine import SyncEngine
+
+    proj = _get_project(project)
+    engine = SyncEngine(proj.path, proj.overleaf_id, proj.name, OverleafClient(), EventBus())
+    with _git_errors():
+        report = engine.pull_github()
+    console.print(report.message, markup=False, soft_wrap=True)
+    if report.status == "conflict":
+        raise typer.Exit(code=1)
+
+
 @app.command("push")
 def push(
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
@@ -1115,12 +1177,23 @@ def compile_cmd(
     clean: bool = typer.Option(
         False, "--clean", help="Delete the files of earlier builds first (from scratch)."
     ),
+    highlight: bool | None = typer.Option(
+        None,
+        "--highlight/--no-highlight",
+        help="Coloured, clickable citations and bookmarks; remembered for this paper.",
+    ),
 ) -> None:
     """Compile the active LaTeX project locally using TeX Live."""
     proj = _get_project(project)
+    if highlight is not None:
+        proj = ProjectRegistry().update_project(proj.name, highlight_links=highlight)
     with _cli_errors(ValueError):  # an unknown --engine
         res = LatexCompiler().compile(
-            proj.path, main_tex=proj.main_tex, engine=engine or proj.engine, clean=clean
+            proj.path,
+            main_tex=proj.main_tex,
+            engine=engine or proj.engine,
+            clean=clean,
+            highlight=proj.highlight_links,
         )
     EventBus().publish_sync(
         SyncEvent(
@@ -1675,6 +1748,41 @@ def latex_lint_cmd(
         raise typer.Exit(code=1)
 
 
+@latex_app.command("spell")
+def latex_spell_cmd(
+    file: str | None = typer.Argument(None, help="File to check (default: the whole document)."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+    add: str = typer.Option("", "--add", help="Add a word to the paper's own dictionary."),
+) -> None:
+    """Check the spelling (English and Vietnamese) of the prose."""
+    from leafgit import latex_tools, spelling
+
+    proj = _get_project(project)
+    root = proj.path.resolve()
+    total = 0
+    with _cli_errors(spelling.SpellingError):
+        if add:
+            spelling.add_word(root, add)
+            console.print(f"Added '{add}' to {spelling.PERSONAL}", markup=False)
+            return
+        for rel in [file] if file else latex_tools.source_files(root, proj.main_tex):
+            path = (root / rel).resolve()
+            if not path.is_file() or not path.is_relative_to(root):
+                console.print(f"File not found: {rel}", markup=False)
+                raise typer.Exit(code=1)
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for item in spelling.check(root, text, proj.language):
+                total += 1
+                ideas = ", ".join(item["suggestions"])
+                console.print(
+                    f"{rel}:{item['line']}:{item['column']}: {item['word']}"
+                    f" ({item['language']}){': ' + ideas if ideas else ''}",
+                    markup=False,
+                    soft_wrap=True,
+                )
+    console.print(f"{total} misspelt word(s)", markup=False)
+
+
 @latex_app.command("wordcount")
 def latex_wordcount_cmd(
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
@@ -1945,12 +2053,12 @@ def serve_off_cmd() -> None:
 @serve_app.command("open")
 def serve_open_cmd() -> None:
     """Open the Web UI in this PC's own browser, signed in with the token."""
-    from leafgit import remote, server
+    from leafgit import platforms, remote, server
 
     with _remote_errors():
         port = server.up()
     page = server.login_page(port).as_uri() if server.auth_token() else server.url(port)
-    remote.host_output(["xdg-open", page])
+    remote.host_output(platforms.open_command(page))
     _say(f"If no browser opened, open this in it: {page}")
 
 
@@ -2131,7 +2239,7 @@ def connect_open_cmd(
     browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the Web UI."),
 ) -> None:
     """Connect to a saved server and open its Web UI (`lgit connect <name>`)."""
-    from leafgit import remote
+    from leafgit import platforms, remote
 
     with _remote_errors():
         address = remote.connect(None, name)["url"]
@@ -2140,7 +2248,7 @@ def connect_open_cmd(
         _say(f"Warning: {warning}")
     _say(f"Connected. Web UI of {name}: {address}")
     if browser:
-        remote.host_output(["xdg-open", address])
+        remote.host_output(platforms.open_command(address))
 
 
 @app.command("memory")

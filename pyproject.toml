@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "leafgit"
-version = "1.15.0"
+version = "1.16.0"
 description = "Local-first LaTeX authoring, GitHub version control, and Overleaf Free sync platform with CLI, MCP server, and Web IDE."
 readme = "README.md"
 requires-python = ">=3.11"

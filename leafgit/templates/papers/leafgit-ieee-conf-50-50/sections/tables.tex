@@ -1,0 +1,34 @@
+\section{Tables}
+\label{sec:tables}
+
+Table captions and numbers should be placed above the table, as in \cref{tab:table1}, in 8pt font. The usage of the \texttt{booktabs} package for pretty tables and the \texttt{siunitx} package to properly format and align numbers in table columns is highly encouraged.
+
+% Below is an example showing how to insert tables.
+% -------------------------------------------------------------------------
+\begin{table}[t]
+\centering
+\caption{Some experimental results with SI-SNR in [dB] and WER in [\%], in a well-formatted table without unnecessary and unsightly vertical lines.}
+\label{tab:table1}
+\sisetup{
+    reset-text-series = false, 
+    text-series-to-math = true, 
+    mode=text,
+    tight-spacing=true,
+    round-mode=places,
+    round-precision=2,
+    table-format=2.2,
+    table-number-alignment=center
+}
+\begin{tabular}{l*{2}{S[round-precision=1,table-format=2.1]S}}
+    \toprule
+    & \multicolumn{2}{c}{\textbf{Dataset A}} & \multicolumn{2}{c}{\textbf{Dataset B}}\\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+    & {SI-SNR $\uparrow$}& {WER $\downarrow$} & {SI-SNR $\uparrow$}& {WER $\downarrow$}\\
+    \midrule
+    No Processing &            0.0 &           98.76 &            0.0 &           87.65 \\
+    \midrule
+    Baseline      &            3.2 &           54.32 &            4.3 &           43.21 \\
+    Proposed      & \bfseries 12.3 & \bfseries 10.98 & \bfseries 23.4 & \bfseries 1.23 \\
+    \bottomrule
+\end{tabular}
+\end{table}

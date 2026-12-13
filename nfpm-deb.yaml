@@ -1,0 +1,77 @@
+# Debian, Ubuntu and their derivatives, and Windows through WSL2. `apt remove leafgit` takes it
+# out again. The Python libraries are bundled (see packaging/build_deb.sh).
+name: leafgit
+arch: "${LEAFGIT_ARCH}"
+platform: linux
+version: "${LEAFGIT_VERSION}"
+release: ""
+license: MIT
+homepage: https://github.com/Duy-Huan/leafgit
+maintainer: "LeafGit Contributors <noreply@github.com>"
+description: "Local-first LaTeX authoring, GitHub version control, and Overleaf Free sync platform."
+section: tex
+depends:
+  - python3 (>= 3.11)
+  - python3 (<< 3.15)
+  - ca-certificates
+  - nodejs
+  - git
+  - git-lfs
+  - gh
+  - ripgrep
+  - openssh-client
+  - tmux
+  - latexmk
+  - hunspell
+  - hunspell-en-us
+  - hunspell-vi
+  - texlive-latex-recommended
+  - texlive-latex-extra
+  - texlive-xetex
+  - texlive-luatex
+  - texlive-publishers
+  - texlive-science
+  - texlive-pictures
+  - texlive-bibtex-extra
+  - texlive-extra-utils
+  - texlive-lang-other
+  - texlive-fonts-recommended
+  - biber
+  - chktex
+  - latexdiff
+  - poppler-utils
+# The folder picker and the sign-in browser; a server over SSH needs neither.
+recommends:
+  - zenity
+  - firefox-esr | firefox
+scripts:
+  postremove: packaging/postremove.sh
+contents:
+  # Filled by packaging/build_deb.sh: LeafGit, the Python libraries and the two plugins.
+  - src: build/deb/root/
+    dst: /usr/lib/leafgit
+    type: tree
+  - src: vscode-extension/
+    dst: /usr/lib/leafgit/vscode-extension
+    type: tree
+  - src: packaging/lgit.py
+    dst: /usr/lib/leafgit/lgit.py
+    file_info:
+      mode: 0755
+  - src: packaging/notebooklm.py
+    dst: /usr/lib/leafgit/bin/notebooklm
+    file_info:
+      mode: 0755
+  - src: packaging/overleaf.py
+    dst: /usr/lib/leafgit/bin/overleaf
+    file_info:
+      mode: 0755
+  - src: ../lib/leafgit/lgit.py
+    dst: /usr/bin/lgit
+    type: symlink
+  - src: ../lib/leafgit/lgit.py
+    dst: /usr/bin/leafgit
+    type: symlink
+  - src: global-skills/
+    dst: /usr/share/leafgit/global-skills
+    type: tree

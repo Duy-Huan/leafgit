@@ -1,0 +1,45 @@
+# Exact versions bundled in the .deb and the macOS installer (Fedora uses its own packages).
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+# 48 is the last with Intel Mac wheels.
+cryptography==51.0.1 ; sys_platform != "darwin" or platform_machine == "arm64"
+cryptography==48.0.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
+fastapi==0.166.0
+filelock==4.4.2
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+httpx-sse==0.4.3
+idna==3.21
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+markdown-it-py==4.3.0
+mcp==1.30.0
+mdurl==0.1.2
+opentelemetry-api==1.46.1
+pycparser==3.12
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+PyJWT==2.15.1
+pypdf==7.3.1
+python-dotenv==1.2.4
+python-multipart==0.0.34
+PyYAML==6.0.4
+referencing==0.37.0
+rich==15.0.0
+rpds-py==2026.9.1
+shellingham==1.5.4
+sse-starlette==3.7.1
+starlette==1.10.0
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.56.0
+websockets==17.4

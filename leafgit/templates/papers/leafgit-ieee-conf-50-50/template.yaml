@@ -1,0 +1,15 @@
+tags: [leafgit-templates]
+authors: ieee-sps
+defaults:
+  en:
+    authors:
+    - name: Author A
+      affiliation: Affiliation 1, Address of Affiliation 1
+    - name: Author B
+      affiliation: Affiliation 2, Address of Affiliation 2
+  vi:
+    authors:
+    - name: Nguyễn Văn A
+      affiliation: Khoa Điện - Điện tử, Trường Đại học X
+    - name: Trần Thị B
+      affiliation: Khoa Công nghệ Thông tin, Trường Đại học Y

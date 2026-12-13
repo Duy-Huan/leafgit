@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""`lgit` as installed by the RPM, from /usr/lib/leafgit."""
+"""`lgit` as installed by a package, from /usr/lib/leafgit or /usr/local/lib/leafgit."""
 
 import os
 import sys

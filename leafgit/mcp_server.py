@@ -27,7 +27,7 @@ from leafgit.registry import ProjectConfig, ProjectRegistry, get_default_config_
 from leafgit.server import app_dir
 
 # A Git hook or agent setting written by a tool call would run code later.
-_OFF_LIMITS = {".git", ".claude", ".leafgit"}
+_OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
 _SENSITIVE_ARG_TOKENS = ("token", "secret", "password", "cookie", "api_key", "auth")
 
 
@@ -122,7 +122,7 @@ def _safe_project_path(root: Path, rel_path: str) -> Path:
         raise ValueError(f"Path '{rel_path}' resolves outside project root.")
     parts = {part.lower() for part in target.relative_to(resolved_root).parts}
     if parts & _OFF_LIMITS:
-        raise ValueError(f"Path '{rel_path}' is inside .git, .claude or .leafgit.")
+        raise ValueError(f"Path '{rel_path}' is inside .git, .claude, .leafgit or .config.")
     # A paper may contain LeafGit's own state (a repository at $HOME): links and cookies live there.
     private = (get_default_config_dir(), app_dir())
     if any(target.is_relative_to(folder.resolve()) for folder in private):
@@ -248,6 +248,7 @@ def compile_project(
         main_tex=proj.main_tex,
         engine=engine or proj.engine,
         clean=clean,
+        highlight=proj.highlight_links,
     )
     EventBus().publish_sync(
         SyncEvent(

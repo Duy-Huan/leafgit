@@ -315,6 +315,16 @@ class NotebookLMBridge:
         except (json.JSONDecodeError, KeyError, TypeError) as exc:
             raise NotebookLMError(f"Unexpected answer from '{self.cli_binary} list'.") from exc
 
+    def create_notebook(self, title: str) -> str:
+        """A new notebook on the account (only the author may ask); return its ID."""
+        if not title.strip() or title.startswith("-"):
+            raise ValueError(f"Invalid notebook title: {title!r}")
+        raw = self._run_cli(["create", title.strip(), "--json"])
+        try:
+            return str(json.loads(raw)["notebook"]["id"])
+        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise NotebookLMError(f"Unexpected answer from '{self.cli_binary} create'.") from exc
+
     def _parse_remote_sources(self, raw_out: str) -> list[dict[str, str]]:
         """Parse `notebooklm source list --json` output into normalized source dicts."""
         if not raw_out:

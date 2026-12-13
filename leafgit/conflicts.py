@@ -503,6 +503,17 @@ def _refresh_remote(engine: SyncEngine, found: ConflictSet) -> None:
     found.theirs = engine.git._run(["rev-parse", OVERLEAF_BRANCH])
 
 
+def _push_only(engine: SyncEngine, branch: str, push_github: bool) -> SyncReport:
+    """A paper without Overleaf has nothing else to sync once the merge is made."""
+    if push_github:
+        engine.git.push(branch=branch)
+    return SyncReport(
+        status="synced",
+        project=engine.project_name,
+        message="Merged and pushed to GitHub." if push_github else "Merged here.",
+    )
+
+
 def apply(
     engine: SyncEngine,
     token: str,
@@ -546,10 +557,17 @@ def apply(
             )
         save_draft(engine, {})
 
+        # A paper may have Overleaf and no GitHub: there is nothing to push to then.
+        push_github = (
+            push_github and engine.git.run_raw(["remote", "get-url", "origin"]).returncode == 0
+        )
         report: SyncReport | None = None
         error = ""
         try:
-            report = engine._sync_rounds(push_github)
+            if engine.overleaf_id in ("", "none", "local_only"):  # GitHub only
+                report = _push_only(engine, found.branch, push_github)
+            else:
+                report = engine._sync_rounds(push_github)
         except (OverleafError, GitError) as exc:
             error = str(exc)  # the resolution is committed; only the sync is left to do
     result = {

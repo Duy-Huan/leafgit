@@ -186,6 +186,26 @@ def cases(api: Api, paper: Path) -> None:
     bad = {"file": ("t.zip", b"not a zip", "application/zip")}
     g("POST", "/api/projects/new-zip", NO, data={**form, "name": "x3"}, files=bad)
     g("DELETE", "/api/projects/from-zip")
+    # Online remotes (fake GitHub and Overleaf; NotebookLM signed out: the step fails)
+    g("GET", "/api/remotes/options")
+    steps = "/api/projects/from-api/remotes"
+    g("POST", f"{steps}/github", NO, json={"mode": "create"})  # not ticked
+    ticked = {"mode": "create", "confirm": True}
+    g("POST", f"{steps}/github", json={**ticked, "visibility": "private"})
+    g("POST", f"{steps}/overleaf", json=ticked)
+    g("POST", f"{steps}/notebooklm", json=ticked, name="remotes: NotebookLM signed out")
+    g("GET", steps)
+    seen = "/api/projects/from-api/visibility"
+    g("GET", f"{seen}?refresh=1")
+    g("POST", f"{seen}/private", NO, json={})
+    g("POST", f"{seen}/private", NO, json={"confirm": True})  # it is private already
+    g("GET", "/api/projects/ghost/visibility", NO)
+    g("GET", "/api/projects/ghost/remotes", NO)
+    ghost = {"mode": "existing", "value": "matrix/x"}
+    g("POST", "/api/projects/ghost/remotes/github", NO, json=ghost)
+    cloned = {"name": "from-gh", "parent": str(base / "papers"), "github_repo": "matrix/from-api"}
+    g("POST", "/api/projects/new", json=cloned)
+    g("DELETE", "/api/projects/from-gh")
     g("POST", "/api/projects/matrix/activate")
     g("DELETE", "/api/projects/from-api")
     g("DELETE", "/api/projects/ghost", NO)
@@ -224,6 +244,12 @@ def cases(api: Api, paper: Path) -> None:
     g("PATCH", "/api/files", json={"path": "sections/a.tex", "new_path": "sections/b.tex"})
     g("PATCH", "/api/files", NO, json={"path": "ghost.tex", "new_path": "c.tex"})
     g("POST", "/api/files/upload?folder=images", files={"file": ("p.png", b"\x89PNG", "image/png")})
+    g("POST", "/api/files/upload?folder=images", NO, files={"file": ("p.png", b"x", "image/png")})
+    g(
+        "POST",
+        "/api/files/upload?folder=images&overwrite=true",
+        files={"file": ("p.png", b"y", "image/png")},
+    )
     g("POST", "/api/files/upload?folder=../..", NO, files={"file": ("p", b"x", "text/plain")})
     g("GET", "/api/files/download?path=images/p.png")
     g("GET", "/api/files/download?path=ghost", NO)
@@ -253,6 +279,20 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/compile", NO, json={"engine": "word"})
     g("POST", "/api/clean")
     g("POST", "/api/compile", json={"clean": True})
+    g("POST", "/api/spelling", json={"file": "main.tex", "text": "a reciever"})
+    g("POST", "/api/spelling/words", json={"word": "reciever"})
+    g("POST", "/api/spelling/words", NO, json={"word": "two words"})
+    g("GET", "/api/project/language?project=ghost", NO)
+    form = {"name": "from-ol", "overleaf_id": OL_ID}
+    g("POST", "/api/templates", data=form)
+    g("POST", "/api/templates", NO, data=form)
+    g("DELETE", "/api/templates/from-ol")
+    g("DELETE", "/api/templates/article", NO)
+    g("GET", "/api/compile/options")
+    g("POST", "/api/compile/options", json={"highlight": True})
+    g("POST", "/api/compile", json={})
+    g("POST", "/api/compile/options", json={"highlight": False})
+    g("POST", "/api/compile/options", NO, json={})
     g("GET", "/api/latex/outline")
     g("GET", "/api/latex/problems")
     g("GET", "/api/help")
@@ -290,7 +330,27 @@ def cases(api: Api, paper: Path) -> None:
     git(paper, "remote", "add", "origin", str(paper.parent / "apiremote.git"))
     g("POST", "/api/git/commit", json={"message": "and push", "push": True})
     g("POST", "/api/git/push", name="push with nothing new")
+    g("POST", "/api/git/fetch")
+    g("POST", "/api/versions", json={"name": "v-api", "message": "matrix"})
+    g("POST", "/api/versions", NO, json={"name": "v-api"})
+    g("GET", "/api/versions")
+    g("POST", "/api/versions/fetch")
+    g("GET", "/api/versions/v-api/changes")
+    g("GET", "/api/versions/v9/changes", NO)
+    g("POST", "/api/versions/v9/restore", NO)
+    g("POST", "/api/versions/v9/release", NO)
+    g("GET", "/api/account")
+    g("POST", "/api/account/sync", NO)
+    g("POST", "/api/account/setup", NO, json={})
+    g("POST", "/api/account/setup", json={"confirm": True})
+    g("POST", "/api/account/sync")
+    g("POST", "/api/account/off")
+    g("GET", "/api/project/config")
+    g("POST", "/api/project/config", json={"action": "keep"})
+    g("POST", "/api/project/config", NO, json={"action": "other"})
+    g("POST", "/api/git/pull")
     git(paper, "remote", "remove", "origin")
+    g("POST", "/api/git/pull", NO, name="pull without an origin")
     sha = git(paper, "rev-parse", "HEAD")
     g("GET", f"/api/git/commit/{sha}/diff")
     g("GET", "/api/git/commit/zzzz/diff", NO)
@@ -489,6 +549,7 @@ def cases(api: Api, paper: Path) -> None:
 
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
+    g("GET", "/api/agent/usage?refresh=true")
     session = {
         "agent_name": "claude",
         "session_title": "m",

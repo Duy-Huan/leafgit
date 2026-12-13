@@ -267,6 +267,7 @@ def test_compile_writes_everything_into_build(
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("shutil.which", lambda name: None)  # the engine alone
 
     res = LatexCompiler().compile(tmp_path, main_tex="paper/main.tex", engine="pdflatex")
 

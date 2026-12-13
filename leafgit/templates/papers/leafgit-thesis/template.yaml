@@ -1,0 +1,28 @@
+tags: [leafgit-templates]
+fields:
+- school
+- major
+- supervisor
+- city
+- date
+- covers
+authors: thesis
+defaults:
+  en:
+    school: University of Technology
+    major: 'MAJOR: ELECTRONICS AND TELECOMMUNICATIONS - 9520208'
+    supervisor: Dr. NGUYEN VAN A
+    city: City Name
+    date: 06/2027
+    covers: '2'
+    authors:
+    - name: PHD CANDIDATE NAME
+  vi:
+    school: Trường Đại học X
+    major: 'NGÀNH: ĐIỆN TỬ VIỄN THÔNG - 9520208'
+    supervisor: TS. NGUYỄN VĂN A
+    city: Thành phố X
+    date: 06/2027
+    covers: '2'
+    authors:
+    - name: HỌ TÊN NGHIÊN CỨU SINH

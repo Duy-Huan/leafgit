@@ -1,0 +1,45 @@
+% IEEE conference paper, IEEE Signal Processing Society template (ieeeconf.cls v1.1).
+% Modified by LeafGit: split into sections/, figures moved to images/.
+%
+% Modes: cameraready (default), singleanonymous (review, line numbers),
+%        doubleanonymous (review, authors hidden). Other options: 9pt, nohyperlinks.
+\documentclass[10pt]{ieeeconf}
+\usepackage{bm}
+\usepackage{siunitx}
+\robustify\bfseries
+\usepackage{booktabs}
+\usepackage[capitalize,nameinlink]{cleveref}
+\crefname{equation}{}{}
+\Crefname{equation}{Equation}{Equations}
+\graphicspath{{images/}}
+\newcommand{\RR}{\mathbb{R}}
+
+\title{@TITLE@}
+
+% \addauthor{Name}{affiliation ids}; \addaffiliation{id}{text}; \addemail{id}{address}.
+@AUTHORS@
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/review}
+\input{sections/submission}
+\input{sections/formatting}
+\input{sections/headings}
+\input{sections/figures}
+\input{sections/tables}
+\input{sections/equations}
+\input{sections/footnotes}
+\input{sections/references}
+\input{sections/acknowledgments}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+% Appendices only if the conference permits them.
+\appendix
+\input{sections/appendix}
+
+\end{document}

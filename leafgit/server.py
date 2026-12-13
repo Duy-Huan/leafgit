@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from leafgit import __version__
+from leafgit import __version__, platforms
 from leafgit.fsutil import atomic_write_text
 from leafgit.registry import get_default_config_dir
 
@@ -38,9 +38,11 @@ class SyncBusy(ServiceError):
     """Stopping now could cut a push to Overleaf in half."""
 
 
-# /usr/lib/leafgit when installed from the RPM, the checkout otherwise.
-ROOT = Path(__file__).resolve().parent.parent
-SKILLS_INSTALLER = Path("/usr/share/leafgit/global-skills/install-global-skills.sh")
+# The package's folder when installed, the checkout otherwise.
+ROOT = platforms.ROOT
+SKILLS_INSTALLER = (
+    ROOT if platforms.package_kind() == "macos" else Path("/usr/share/leafgit")
+) / "global-skills/install-global-skills.sh"
 
 
 def app_dir() -> Path:
@@ -50,7 +52,7 @@ def app_dir() -> Path:
 
 
 def is_installed() -> bool:
-    """Whether this process runs from the RPM (not a development checkout)."""
+    """Whether this process runs from a package (not a development checkout)."""
     return (ROOT / "lgit.py").is_file()
 
 
@@ -61,6 +63,8 @@ def setup_env() -> None:
     # Compiles and terminals started by LeafGit must not import its libraries.
     os.environ.pop("PYTHONPATH", None)
     paths = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p != str(ROOT / "bin")]
+    if platforms.package_kind() == "macos":  # Homebrew and MacTeX, whoever started us
+        paths += [p for p in platforms.MAC_PATHS if p not in paths]
     os.environ["PATH"] = os.pathsep.join([str(ROOT / "bin"), *paths])
     os.environ.setdefault("NOTEBOOKLM_HOME", str(get_default_config_dir() / "notebooklm"))
 
@@ -123,7 +127,7 @@ def running() -> dict[str, Any] | None:
     try:
         state = json.loads(_state_file().read_text(encoding="utf-8"))
         pid, port = int(state["pid"]), int(state["port"])
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        cmdline = platforms.cmdline(pid)
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if b"leafgit.cli" not in cmdline or str(port).encode() not in cmdline:
@@ -205,11 +209,7 @@ def no_sync(timeout: float | None = None) -> Iterator[None]:
 def _alive(pid: int) -> bool:
     with contextlib.suppress(ChildProcessError):
         os.waitpid(pid, os.WNOHANG)  # reap it when this process started it
-    try:
-        status = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return status.rpartition(")")[2].split()[0] != "Z"
+    return platforms.alive(pid)
 
 
 def down() -> bool:

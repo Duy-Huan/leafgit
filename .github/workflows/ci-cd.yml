@@ -48,7 +48,12 @@ jobs:
       - name: Mypy type check
         run: mypy leafgit
       - name: Shellcheck
-        run: shellcheck global-skills/install-global-skills.sh packaging/build_rpm.sh packaging/postinstall.sh
+        run: >-
+          shellcheck -x global-skills/install-global-skills.sh packaging/build_rpm.sh
+          packaging/build_deb.sh packaging/build_macos.sh packaging/build_windows.sh
+          packaging/build_npm.sh
+          packaging/postinstall.sh packaging/postremove.sh packaging/macos/install.sh
+          packaging/macos/uninstall.sh packaging/macos/preinstall packaging/macos/lgit
       - name: Global skills frontmatter
         run: python global-skills/verify_global_skills.py --source-only
 
@@ -68,6 +73,8 @@ jobs:
         run: pytest --cov=leafgit --cov-report=term-missing --cov-fail-under=100
       - name: VS Code extension logic (node --test, no VS Code needed)
         run: node --test vscode-extension/test/lib.test.js
+      - name: npm package launcher logic (node --test)
+        run: node --test packaging/npm/test/lgit.test.js
 
   e2e-playwright:
     name: Playwright E2E (Web IDE + Local pdflatex)
@@ -248,7 +255,7 @@ jobs:
       - name: Upload RPM artifact
         uses: actions/upload-artifact@v4
         with:
-          name: leafgit-rpm
+          name: leafgit-package-rpm
           path: dist/*.rpm
           retention-days: 14
 
@@ -260,7 +267,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: leafgit-rpm
+          name: leafgit-package-rpm
           path: dist
       - name: Install, run and remove
         run: |
@@ -291,9 +298,189 @@ jobs:
             if [ -e "$left" ]; then find "$left" | head -40; exit 1; fi
           done
 
+  deb:
+    name: Build .deb and Windows installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned nfpm
+        env:
+          NFPM_VERSION: "2.49.0"
+          NFPM_SHA256: "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+        run: |
+          TARBALL="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${TARBALL}" -o "/tmp/${TARBALL}"
+          echo "${NFPM_SHA256}  /tmp/${TARBALL}" | sha256sum -c -
+          sudo tar -xzf "/tmp/${TARBALL}" -C /usr/local/bin nfpm
+          rm -f "/tmp/${TARBALL}"
+          nfpm --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install NSIS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nsis
+      - name: Build the .deb packages
+        run: bash packaging/build_deb.sh
+      - name: Build the Windows installer
+        run: bash packaging/build_windows.sh
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: leafgit-package-deb
+          path: dist/*.deb
+          retention-days: 14
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: leafgit-package-windows
+          path: dist/*-windows-setup.exe
+          retention-days: 14
+
+  install-deb:
+    name: Install .deb (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: [deb]
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:latest", "debian:stable-slim"]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: leafgit-package-deb
+          path: dist
+      - name: Install, run and remove
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends curl ./dist/*_${{ matrix.arch }}.deb
+          test "$(command -v lgit)" = /usr/bin/lgit
+          lgit --help
+          lgit --version
+          lgit info | grep -q 'Package *.deb'
+          lgit mcp-config
+          { /usr/lib/leafgit/bin/overleaf projects 2>&1 || true; } | grep -q 'Not authenticated'
+          /usr/lib/leafgit/bin/notebooklm --version
+          lgit plugin list
+          lgit up
+          curl -fsS http://127.0.0.1:8765/ >/dev/null
+          echo 'raise SystemExit("shadowed")' > "$HOME/yaml.py"
+          lgit down && lgit up
+          curl -fsS http://127.0.0.1:8765/api/projects >/dev/null
+          lgit down
+          # The TeX packages are enough to compile a LeafGit paper.
+          git init -q /tmp/paper && cd /tmp/paper
+          lgit repo init --title "CI paper"
+          lgit register
+          lgit compile
+          mkdir -p /var/lib/leafgit/plugins/notebooklm
+          apt-get remove -y -qq leafgit
+          for left in /usr/lib/leafgit /var/lib/leafgit /usr/bin/lgit; do
+            if [ -e "$left" ]; then find "$left" | head -40; exit 1; fi
+          done
+
+  windows:
+    name: Windows installer (no WSL2 on hosted runners)
+    needs: [deb]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: leafgit-package-windows
+          path: dist
+      - name: Setup scripts against a fake wsl (Windows PowerShell 5.1 and PowerShell 7)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/packaging/windows_installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pwsh -NoProfile -File tests/packaging/windows_installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Install and uninstall the .exe (files only)
+        shell: pwsh
+        run: |
+          $exe = (Get-Item dist/*-windows-setup.exe).FullName
+          Start-Process $exe -ArgumentList "/S", "/NOSETUP" -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\LeafGit"
+          foreach ($name in "install.ps1", "uninstall.ps1", "uninstall.exe") {
+            if (-not (Test-Path "$dir\$name")) { throw "missing $name" }
+          }
+          if (@(Get-ChildItem "$dir\*.deb").Count -ne 2) { throw "the .deb files are missing" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait
+          if (Test-Path "$dir\install.ps1") { throw "uninstall left files" }
+
+  npm:
+    name: Build & Verify npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify npm version matches pyproject.toml
+        run: |
+          PY_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          NPM_VER=$(node -p 'require("./packaging/npm/package.json").version')
+          if [ "$PY_VER" != "$NPM_VER" ]; then
+            echo "Version mismatch: pyproject.toml=$PY_VER packaging/npm/package.json=$NPM_VER" >&2
+            exit 1
+          fi
+      - name: Build npm tarball
+        run: bash packaging/build_npm.sh
+      - name: Verify tarball contents and global install
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          TGZ="dist/leafgit-${VERSION}.tgz"
+          test -s "$TGZ"
+          FILES=$(tar -tzf "$TGZ")
+          for expected in \
+            package/bin/lgit.js \
+            package/lib/launcher.js \
+            package/lib/lgit.py \
+            package/lib/install-kind \
+            package/lib/requirements.txt \
+            package/lib/leafgit/web/static/index.html \
+            package/lib/bin/overleaf \
+            package/lib/bin/notebooklm \
+            package/lib/plugins/overleaf/overleaf-cli/bin/overleaf.mjs \
+            package/lib/plugins/notebooklm/vendor/notebooklm/notebooklm_cli.py; do
+            if ! grep -Fxq "$expected" <<< "$FILES"; then
+              echo "Missing expected path in npm tarball: ${expected}" >&2
+              exit 1
+            fi
+          done
+          npm install -g --prefix "$RUNNER_TEMP/npm-prefix" "./$TGZ"
+          export PATH="$RUNNER_TEMP/npm-prefix/bin:$PATH"
+          export LEAFGIT_APP_DIR="$RUNNER_TEMP/leafgit-app"
+          test "$(command -v lgit)" = "$RUNNER_TEMP/npm-prefix/bin/lgit"
+          lgit --version | grep -q "$VERSION"
+          lgit --help >/dev/null
+          lgit info | grep -q 'Package.*npm'
+          lgit mcp-config >/dev/null
+          lgit plugin list >/dev/null
+      - name: Upload npm tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: leafgit-package-npm
+          path: dist/leafgit-*.tgz
+          retention-days: 14
+
   release:
     name: Auto Tag & GitHub Release
-    needs: [lint-and-typecheck, test, e2e-playwright, test-matrix, agent-evals, rpm, install]
+    needs:
+      [lint-and-typecheck, test, e2e-playwright, test-matrix, agent-evals, rpm, install, deb, install-deb, windows, npm]
     if: >-
       always() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -303,7 +490,11 @@ jobs:
       needs.test-matrix.result == 'success' &&
       needs.agent-evals.result == 'success' &&
       needs.rpm.result == 'success' &&
-      needs.install.result == 'success'
+      needs.install.result == 'success' &&
+      needs.deb.result == 'success' &&
+      needs.install-deb.result == 'success' &&
+      needs.windows.result == 'success' &&
+      needs.npm.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -314,10 +505,11 @@ jobs:
         run: |
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
-      - name: Download RPM artifact
+      - name: Download every package
         uses: actions/download-artifact@v4
         with:
-          name: leafgit-rpm
+          pattern: leafgit-package-*
+          merge-multiple: true
           path: dist
       - name: Create Release Tag if not exists
         env:
@@ -327,15 +519,24 @@ jobs:
           if git rev-parse "$TAG" >/dev/null 2>&1; then
             echo "Tag $TAG already exists, skipping release creation."
           else
-            shopt -s nullglob
-            rpms=(dist/*.rpm)
-            if [ "${#rpms[@]}" -ne 1 ]; then
-              echo "Expected exactly one RPM artifact in dist/, found ${#rpms[@]}" >&2
-              exit 1
-            fi
+            VERSION="${TAG#v}"
+            assets=(
+              "dist/leafgit-$VERSION-1.noarch.rpm"
+              "dist/leafgit_${VERSION}_amd64.deb"
+              "dist/leafgit_${VERSION}_arm64.deb"
+              "dist/leafgit-$VERSION-windows-setup.exe"
+            )
+            for asset in "${assets[@]}"; do
+              if [ ! -s "$asset" ]; then
+                echo "Missing release asset: $asset" >&2
+                exit 1
+              fi
+            done
+            (cd dist && sha256sum "${assets[@]#dist/}" > SHA256SUMS)
+            assets+=(dist/SHA256SUMS)
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git tag -a "$TAG" -m "Release $TAG"
             git push origin "$TAG"
-            gh release create "$TAG" "${rpms[@]}" --notes-file "docs/releases/$TAG.md" --title "LeafGit $TAG"
+            gh release create "$TAG" "${assets[@]}" --notes-file "docs/releases/$TAG.md" --title "LeafGit $TAG"
           fi

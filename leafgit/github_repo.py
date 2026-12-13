@@ -56,6 +56,15 @@ def _gh(args: list[str]) -> str:
     return proc.stdout
 
 
+def run_gh(args: list[str]) -> str:
+    """`gh` without a prompt, bounded in time; leafgit/remotes.py creates repositories."""
+    return _gh(args)
+
+
+def run_gh_json(args: list[str]) -> Any:
+    return _json(args)
+
+
 def _json(args: list[str]) -> Any:
     raw = _gh(args)
     try:

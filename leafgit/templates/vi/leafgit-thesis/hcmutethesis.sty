@@ -1,0 +1,111 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{hcmutethesis}
+\RequirePackage{graphicx}
+\RequirePackage{vietnam}
+\RequirePackage{geometry}
+\RequirePackage{indentfirst}
+\RequirePackage{setspace}
+\RequirePackage{tikz}
+
+\def\thesislayout{\geometry{a4paper, left=30mm, right=20mm, top=25mm, bottom=25mm}}
+
+\newcommand{\@school}{}
+\newcommand{\cschool}[1]{\renewcommand{\@school}{#1}}
+\newcommand{\@city}{}
+\newcommand{\ccity}[1]{\renewcommand{\@city}{#1}}
+\newcommand{\@tname}{}
+\newcommand{\ctname}[1]{\renewcommand{\@tname}{#1}}
+\newcommand{\@stuname}{}
+\newcommand{\cstuname}[1]{\renewcommand{\@stuname}{#1}}
+\newcommand{\@sSupervise}{}
+\newcommand{\csSupervise}[1]{\renewcommand{\@sSupervise}{#1}}
+\newcommand{\@ttime}{\today}
+\newcommand{\cttime}[1]{\renewcommand{\@ttime}{#1}}
+\newcommand{\@mjname}{}
+\newcommand{\cmjname}[1]{\renewcommand{\@mjname}{#1}}
+
+\newcommand{\@logo}{}
+\newcommand{\clogo}[1]{\renewcommand{\@logo}{#1}}
+
+% The border of the cover pages: a heavy and a thin rule with a square fretwork ornament in each
+% corner, the usual shape of a foil-stamped thesis cover. Change the line widths or sizes here.
+\newcommand{\covercorner}{% drawn for the top left corner, in millimetres towards the page's middle
+  \draw[line width=1.4pt] (0,0) rectangle (7,-7);
+  \fill (2.2,-2.2) rectangle (4.8,-4.8);
+  \draw[line width=1.1pt] (7,-3.5) -- (13,-3.5) -- (13,0) (3.5,-7) -- (3.5,-13) -- (0,-13);
+  \draw[line width=1.1pt] (17,0) -- (17,-6.5) -- (10,-6.5) -- (10,-10) -- (6.5,-10) -- (6.5,-17) -- (0,-17);
+}
+% Drawn behind the page it is called on, from the paper's own size: right after one compile.
+\newcommand{\coverframe}{%
+  \AddToHookNext{shipout/background}{%
+    \put(20mm,\dimexpr14mm-\paperheight\relax){%
+      \begin{tikzpicture}
+        \coordinate (se) at (\dimexpr\paperwidth-30mm\relax,0);
+        \coordinate (nw) at (0,\dimexpr\paperheight-28mm\relax);
+        \draw[line width=2.4pt] (nw) rectangle (se);
+        \draw[line width=0.8pt] ([shift={(1.8mm,-1.8mm)}]nw) rectangle ([shift={(-1.8mm,1.8mm)}]se);
+        \foreach \corner/\sx/\sy/\dx/\dy in
+            {nw/1/1/1.8/-1.8, se/-1/-1/-1.8/1.8, {nw -| se}/-1/1/-1.8/-1.8, {nw |- se}/1/-1/1.8/1.8} {
+          \begin{scope}[shift={([shift={(\dx mm,\dy mm)}]\corner)}, x=\sx mm, y=\sy mm]
+            \covercorner
+          \end{scope}
+        }
+      \end{tikzpicture}}}%
+}
+
+% The small divider under the school's name.
+\newcommand{\coverdivider}{%
+  \tikz[baseline]{%
+    \draw[line width=0.8pt] (-22mm,0) -- (-4mm,0) (4mm,0) -- (22mm,0);
+    \fill (0,1.6mm) -- (1.6mm,0) -- (0,-1.6mm) -- (-1.6mm,0) -- cycle;
+    \fill (-2.8mm,0) circle (0.5mm) (2.8mm,0) circle (0.5mm);}%
+}
+
+% One cover page; frontmatter/cover.tex and titlepage.tex each print one.
+\def\coverpage{%
+\pagestyle{empty}%
+\begin{titlepage}
+\coverframe
+\begin{center}
+\vspace*{3mm}
+{\large BỘ GIÁO DỤC VÀ ĐÀO TẠO\\
+\textbf{\MakeUppercase{\@school}}\par}
+\vspace{3mm}
+\coverdivider\par
+\vspace{6mm}
+\@logo\par
+\vspace{1.2cm}
+{\large\bfseries \MakeUppercase{\@stuname}\par}
+\vspace{1.8cm}
+{\fontsize{18}{25}\selectfont \@tname\par}
+\vspace{2cm}
+{\fontsize{20}{24}\selectfont\bfseries LUẬN ÁN TIẾN SĨ\par}
+\vspace{1cm}
+{\fontsize{14}{18}\selectfont \@mjname\par}
+\vspace{6mm}
+{\fontsize{14}{18}\selectfont Hướng dẫn khoa học: \@sSupervise\par}
+\vfill
+{\fontsize{13}{16}\selectfont\bfseries \MakeUppercase{\@city}, \@ttime\par}
+\vspace*{3mm}
+\end{center}
+\end{titlepage}
+}
+
+\newenvironment{abstract}{%
+  \titlepage\null\normalsize
+  \begin{center}{\bfseries TÓM TẮT NỘI DUNG}\end{center}}
+  {\par\vfil\null\endtitlepage}
+\newenvironment{acknowledgments}{%
+  \titlepage\null\normalsize
+  \begin{center}{\bfseries LỜI CẢM ƠN}\end{center}
+  \quotation}
+  {\endquotation\endtitlepage}
+\newenvironment{declaration}{%
+  \titlepage\null\normalsize
+  \begin{center}{\bfseries LỜI CAM ĐOAN}\end{center}
+  \quotation}
+  {\endquotation\endtitlepage}
+\newenvironment{abbreviation}{%
+  \titlepage\null\normalsize
+  \begin{center}{\bfseries Danh mục các từ viết tắt}\end{center}}
+  {\par\vfil\null\endtitlepage}

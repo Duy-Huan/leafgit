@@ -7,9 +7,9 @@ route, MCP tool or page handler has no case.
 
 | Surface | Inventory taken from the code | Cases | Passed | Failed | Without a case |
 | --- | --- | --- | --- | --- | --- |
-| CLI (`lgit`) | 111 commands | 251 | 251 | 0 | 0 |
-| HTTP, WebSocket and MCP | 200 route, 64 MCP tool | 523 | 523 | 0 | 0 |
-| Web IDE (Playwright) | 351 `on*` handlers and the listeners attached from JS | 398 | 398 | 0 | 0 |
+| CLI (`lgit`) | 127 commands | 302 | 302 | 0 | 0 |
+| HTTP, WebSocket and MCP | 226 route, 64 MCP tool | 573 | 573 | 0 | 0 |
+| Web IDE (Playwright) | 389 `on*` handlers and the listeners attached from JS | 422 | 422 | 0 | 0 |
 
 ## Not in the matrix (does not count as passing)
 
@@ -28,6 +28,12 @@ not every possible input. Branch column: `ok` is the success path,
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
+| account off | `lgit account off` | ok | passed |
+| account setup | `lgit account setup` | refused | passed |
+| account setup | `lgit account setup` | ok | passed |
+| account status | `lgit account status` | ok | passed |
+| account sync | `lgit account sync` | refused | passed |
+| account sync | `lgit account sync` | ok | passed |
 | attach | `lgit attach ghost` | refused | passed |
 | auth github | `lgit auth github (gh already signed in)` | ok | passed |
 | auth github | `lgit auth github --logout` | ok | passed |
@@ -52,6 +58,8 @@ not every possible input. Branch column: `ok` is the success path,
 | bootstrap | `lgit bootstrap $QA/nowhere --dir $QA/boot2` | refused | passed |
 | clean | `lgit clean` | ok | passed |
 | compile | `lgit compile --clean` | ok | passed |
+| compile | `lgit compile --highlight` | ok | passed |
+| compile | `lgit compile --no-highlight` | ok | passed |
 | compile | `lgit compile` | ok | passed |
 | compile | `lgit compile --engine word` | refused | passed |
 | config | `lgit config` | ok | passed |
@@ -92,6 +100,8 @@ not every possible input. Branch column: `ok` is the success path,
 | git commit | `lgit git commit -m the rest --push` | ok | passed |
 | git commit | `lgit git commit -m kept here` | ok | passed |
 | git commit | `lgit git commit -m push fails --push` | refused | passed |
+| git pull | `lgit git pull` | ok | passed |
+| git pull | `lgit git pull -p ghost` | refused | passed |
 | git push | `lgit git push` | refused | passed |
 | git push | `lgit git push` | ok | passed |
 | git push | `lgit git push -p ghost` | refused | passed |
@@ -123,6 +133,9 @@ not every possible input. Branch column: `ok` is the success path,
 | latex outline | `lgit latex outline -p ghost` | refused | passed |
 | latex problems | `lgit latex problems` | ok | passed |
 | latex problems | `lgit latex problems -p ghost` | refused | passed |
+| latex spell | `lgit latex spell` | ok | passed |
+| latex spell | `lgit latex spell --add beamforming` | ok | passed |
+| latex spell | `lgit latex spell ghost.tex` | refused | passed |
 | latex wordcount | `lgit latex wordcount` | ok | passed |
 | latex wordcount | `lgit latex wordcount -p ghost` | refused | passed |
 | link | `lgit link overleaf aaaaaaaaaaaaaaaaaaaaaaaa` | refused | passed |
@@ -150,7 +163,12 @@ not every possible input. Branch column: `ok` is the success path,
 | monitor | `lgit monitor --events 5` | ok | passed |
 | new | `lgit new t-article -t article --parent $QA/made` | ok | passed |
 | new | `lgit new t-ieee -t ieee --parent $QA/made` | ok | passed |
+| new | `lgit new t-leafgit-ieee-conf-50-50 -t leafgit-ieee-conf-50-50 --parent $QA/made` | ok | passed |
+| new | `lgit new t-leafgit-ieee-journal-50-50 -t leafgit-ieee-journal-50-50 --parent $QA/made` | ok | passed |
+| new | `lgit new t-leafgit-ieee-journal-100 -t leafgit-ieee-journal-100 --parent $QA/made` | ok | passed |
+| new | `lgit new t-leafgit-conference-beamer-slide -t leafgit-conference-beamer-slide --parent $QA/made` | ok | passed |
 | new | `lgit new t-thesis -t thesis --parent $QA/made` | ok | passed |
+| new | `lgit new t-leafgit-thesis -t leafgit-thesis --parent $QA/made` | ok | passed |
 | new | `lgit new t-article -t article --parent $QA/made` | refused | passed |
 | new | `lgit new t-bad -t novel --parent $QA/made` | refused | passed |
 | new | `lgit new ../escape -t article --parent $QA/made` | refused | passed |
@@ -161,6 +179,12 @@ not every possible input. Branch column: `ok` is the success path,
 | new | `lgit new two --from-zip $QA/made/template.zip --parent $QA/made -t article` | refused | passed |
 | new | `lgit new evil --from-zip $QA/made/evil.zip --parent $QA/made` | refused | passed |
 | new | `lgit new --no-memory writes no .agents/` | ok | passed |
+| new | `lgit new on1 --github create --parent $QA/made` | refused | passed |
+| new | `lgit new on2 --github create --visibility internal --parent $QA/made` | refused | passed |
+| new | `lgit new on3 --github create --overleaf create --parent $QA/made` | ok | passed |
+| new | `lgit new on4 --github create:on4-repo --private --parent $QA/made` | ok | passed |
+| new | `lgit new on5 --notebooklm create --parent $QA/made` | refused | passed |
+| new | `lgit new (guided, no terminal)` | refused | passed |
 | nlm ask | `lgit nlm ask (degraded: local sources)` | ok | passed |
 | nlm ask | `lgit nlm ask ` | refused | passed |
 | nlm bind | `lgit nlm bind made-up-notebook` | refused | passed |
@@ -191,6 +215,7 @@ not every possible input. Branch column: `ok` is the success path,
 | project add | `lgit project add second $QA/papers/second` | ok | passed |
 | project add | `lgit project add second $QA/papers/matrix` | refused | passed |
 | project add | `lgit project add bad $QA/nowhere` | refused | passed |
+| project config | `lgit project config` | ok | passed |
 | project list | `lgit project list` | ok | passed |
 | project remove | `lgit project remove second` | ok | passed |
 | project remove | `lgit project remove second` | refused | passed |
@@ -214,6 +239,18 @@ not every possible input. Branch column: `ok` is the success path,
 | remote open | `lgit remote open nobody` | refused | passed |
 | remote publish | `lgit remote publish claude https://claude.ai/code/session_1` | ok | passed |
 | remote publish | `lgit remote publish claude javascript:alert(1)` | refused | passed |
+| remotes | `lgit remotes -p on3` | ok | passed |
+| remotes | `lgit remotes -p on5 --retry` | refused | passed |
+| remotes | `lgit remotes -p on5 --retry` | refused | passed |
+| remotes | `lgit remotes -p on5 --retry` | ok | passed |
+| remotes | `lgit remotes -p on5 --github matrix/ghost` | refused | passed |
+| remotes | `lgit remotes -p ghost` | refused | passed |
+| remotes visibility | `lgit remotes visibility -p on3` | ok | passed |
+| remotes visibility | `lgit remotes visibility private -p on3` | refused | passed |
+| remotes visibility | `lgit remotes visibility private -p on3` | ok | passed |
+| remotes visibility | `lgit remotes visibility private -p on3` | refused | passed |
+| remotes visibility | `lgit remotes visibility public -p on3` | refused | passed |
+| remotes visibility | `lgit remotes visibility -p on1` | refused | passed |
 | repo check | `lgit repo check $QA/papers/layout` | ok | passed |
 | repo check | `lgit repo check --all` | ok | passed |
 | repo check | `lgit repo check $QA/nowhere` | refused | passed |
@@ -257,6 +294,13 @@ not every possible input. Branch column: `ok` is the success path,
 | sync | `lgit sync --direction sideways` | refused | passed |
 | sync | `lgit sync that conflicts` | refused | passed |
 | sync | `lgit sync (Overleaf session expired)` | refused | passed |
+| template add | `lgit template add from-ol --from-overleaf aaaaaaaaaaaaaaaaaaaaaaaa` | ok | passed |
+| template add | `lgit template add from-ol --from-overleaf aaaaaaaaaaaaaaaaaaaaaaaa` | refused | passed |
+| template add | `lgit template add article --from-overleaf aaaaaaaaaaaaaaaaaaaaaaaa` | refused | passed |
+| template list | `lgit template list` | ok | passed |
+| template remove | `lgit template remove from-ol` | refused | passed |
+| template remove | `lgit template remove from-ol` | ok | passed |
+| template remove | `lgit template remove article` | refused | passed |
 | ui | `lgit ui serves the Web IDE` | ok | passed |
 | ui | `lgit ui --port 99999` | refused | passed |
 | unlock | `lgit unlock overleaf` | refused | passed |
@@ -264,12 +308,19 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 42471` | ok | passed |
+| up | `lgit up --port 48891` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
 | update | `lgit update --check (no network)` | refused | passed |
 | update | `lgit update from a source checkout` | refused | passed |
+| version create | `lgit version create v1.0 -m first` | ok | passed |
+| version create | `lgit version create v1.0` | refused | passed |
+| version fetch | `lgit version fetch` | ok | passed |
+| version list | `lgit version list` | ok | passed |
+| version release | `lgit version release v1.0` | refused | passed |
+| version restore | `lgit version restore v1.0` | ok | passed |
+| version restore | `lgit version restore v9` | refused | passed |
 | vscode install | `lgit vscode install` | refused | passed |
 | vscode install | `lgit vscode install <declined>` | refused | passed |
 | vscode install | `lgit vscode install <no network>` | refused | passed |
@@ -296,23 +347,27 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_34c51f9e -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_54d34312 -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/orca/workers/{dispatch_id} | `DELETE /api/orca/workers/ctx_x -> 400` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
+| DELETE /api/projects/{name} | `DELETE /api/projects/from-gh -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-api -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/ghost -> 404` | refused | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_2642a38ec4ce428fbb2252fef2a93204 -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_51a33c5cd1b64696869bf4a84828192f -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/skills/{skill_name} | `DELETE /api/skills/mine -> 200` | ok | passed |
 | DELETE /api/skills/{skill_name} | `DELETE /api/skills/mine -> 404` | refused | passed |
+| DELETE /api/templates/{name} | `DELETE /api/templates/from-ol -> 200` | ok | passed |
+| DELETE /api/templates/{name} | `DELETE /api/templates/article -> 400` | refused | passed |
 | DELETE /vscode/{path:path} | `DELETE /vscode/echo -> 200` | ok | passed |
 | GET / | `GET / -> 200` | ok | passed |
+| GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/8deeffa0_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/9e6dc28f_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
 | GET /api/agent/remotes | `GET /api/agent/remotes -> 200` | ok | passed |
@@ -323,6 +378,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/agent/sessions/{session_id}/context | `GET /api/agent/sessions/999999/context -> 404` | refused | passed |
 | GET /api/agent/sessions/{session_id}/handoff | `GET /api/agent/sessions/1/handoff -> 200` | ok | passed |
 | GET /api/agent/sessions/{session_id}/handoff | `GET /api/agent/sessions/999999/handoff -> 404` | refused | passed |
+| GET /api/agent/usage | `GET /api/agent/usage -> 200` | ok | passed |
 | GET /api/auth/browser-login/{provider} | `GET /api/auth/browser-login/overleaf -> 200` | ok | passed |
 | GET /api/auth/browser-login/{provider} | `GET /api/auth/browser-login/dropbox -> 422` | refused | passed |
 | GET /api/auth/status | `GET /api/auth/status -> 200` | ok | passed |
@@ -337,6 +393,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `the fake claude's Remote Control link is stored on the chat` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 404` | refused | passed |
+| GET /api/compile/options | `GET /api/compile/options -> 200` | ok | passed |
 | GET /api/conflicts | `GET /api/conflicts -> 200` | ok | passed |
 | GET /api/conflicts | `GET /api/conflicts -> 422` | refused | passed |
 | GET /api/daemon/status | `GET /api/daemon/status -> 200` | ok | passed |
@@ -348,7 +405,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/content | `GET /api/files/content -> 400` | refused | passed |
 | GET /api/files/download | `GET /api/files/download -> 200` | ok | passed |
 | GET /api/files/download | `GET /api/files/download -> 404` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/14bb18e7e785414db365d3533c6891359c322d63/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/1c266838298b1c011fb8aa4cbb3fdf3c44fcd591/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -413,10 +470,17 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/overleaf/parity | `parity with an expired session` | refused | passed |
 | GET /api/pdf | `no PDF before the first compile` | refused | passed |
 | GET /api/pdf | `GET /api/pdf -> 200` | ok | passed |
+| GET /api/project/config | `GET /api/project/config -> 200` | ok | passed |
+| GET /api/project/language | `GET /api/project/language -> 404` | refused | passed |
 | GET /api/project/language | `GET /api/project/language -> 200` | ok | passed |
 | GET /api/projects | `GET /api/projects -> 200` | ok | passed |
+| GET /api/projects/{name}/remotes | `GET /api/projects/from-api/remotes -> 200` | ok | passed |
+| GET /api/projects/{name}/remotes | `GET /api/projects/ghost/remotes -> 404` | refused | passed |
+| GET /api/projects/{name}/visibility | `GET /api/projects/from-api/visibility -> 200` | ok | passed |
+| GET /api/projects/{name}/visibility | `GET /api/projects/ghost/visibility -> 404` | refused | passed |
 | GET /api/pty/sessions | `GET /api/pty/sessions -> 200` | ok | passed |
 | GET /api/remote-sync/pending | `GET /api/remote-sync/pending -> 200` | ok | passed |
+| GET /api/remotes/options | `GET /api/remotes/options -> 200` | ok | passed |
 | GET /api/reviews | `GET /api/reviews -> 200` | ok | passed |
 | GET /api/reviews/{review_file}/matrix | `GET /api/reviews/r1.md/matrix -> 200` | ok | passed |
 | GET /api/reviews/{review_file}/matrix | `GET /api/reviews/ghost.md/matrix -> 404` | refused | passed |
@@ -438,6 +502,9 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/system/node | `GET /api/system/node -> 200` | ok | passed |
 | GET /api/system/update | `GET /api/system/update -> 200` | ok | passed |
 | GET /api/templates | `GET /api/templates -> 200` | ok | passed |
+| GET /api/versions | `GET /api/versions -> 200` | ok | passed |
+| GET /api/versions/{name}/changes | `GET /api/versions/v-api/changes -> 200` | ok | passed |
+| GET /api/versions/{name}/changes | `GET /api/versions/v9/changes -> 400` | refused | passed |
 | GET /api/vscode/extension.vsix | `GET /api/vscode/extension.vsix -> 200` | ok | passed |
 | GET /api/vscode/info | `GET /api/vscode/info -> 200` | ok | passed |
 | GET /api/vscode/server | `GET /api/vscode/server -> 200` | ok | passed |
@@ -455,6 +522,11 @@ not every possible input. Branch column: `ok` is the success path,
 | PATCH /api/files | `PATCH /api/files -> 200` | ok | passed |
 | PATCH /api/files | `PATCH /api/files -> 404` | refused | passed |
 | PATCH /vscode/{path:path} | `PATCH /vscode/echo -> 200` | ok | passed |
+| POST /api/account/off | `POST /api/account/off -> 200` | ok | passed |
+| POST /api/account/setup | `POST /api/account/setup -> 400` | refused | passed |
+| POST /api/account/setup | `POST /api/account/setup -> 200` | ok | passed |
+| POST /api/account/sync | `POST /api/account/sync -> 400` | refused | passed |
+| POST /api/account/sync | `POST /api/account/sync -> 200` | ok | passed |
 | POST /api/agent/attachments | `POST /api/agent/attachments -> 201` | ok | passed |
 | POST /api/agent/attachments | `POST /api/agent/attachments -> 422` | refused | passed |
 | POST /api/agent/remotes/publish | `POST /api/agent/remotes/publish -> 201` | ok | passed |
@@ -486,13 +558,17 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/14d92c813ac7/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/14d92c813ac7/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/f2e725a791bc/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/f2e725a791bc/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 400` | refused | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
+| POST /api/compile | `POST /api/compile -> 200` | ok | passed |
+| POST /api/compile/options | `POST /api/compile/options -> 200` | ok | passed |
+| POST /api/compile/options | `POST /api/compile/options -> 200` | ok | passed |
+| POST /api/compile/options | `POST /api/compile/options -> 422` | refused | passed |
 | POST /api/conflicts/apply | `apply: moved` | refused | passed |
 | POST /api/conflicts/apply | `apply: open hunk` | refused | passed |
 | POST /api/conflicts/apply | `POST /api/conflicts/apply -> 200` | ok | passed |
@@ -506,14 +582,19 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/files | `POST /api/files -> 400` | refused | passed |
 | POST /api/files | `POST /api/files -> 400` | refused | passed |
 | POST /api/files/upload | `POST /api/files/upload -> 201` | ok | passed |
+| POST /api/files/upload | `POST /api/files/upload -> 409` | refused | passed |
+| POST /api/files/upload | `POST /api/files/upload -> 201` | ok | passed |
 | POST /api/files/upload | `POST /api/files/upload -> 400` | refused | passed |
 | POST /api/git/commit | `POST /api/git/commit -> 200` | ok | passed |
 | POST /api/git/commit | `POST /api/git/commit -> 400` | refused | passed |
 | POST /api/git/commit | `POST /api/git/commit -> 400` | refused | passed |
 | POST /api/git/commit | `POST /api/git/commit -> 200` | ok | passed |
 | POST /api/git/commit | `make an event` | ok | passed |
+| POST /api/git/fetch | `POST /api/git/fetch -> 200` | ok | passed |
 | POST /api/git/merge-branch | `POST /api/git/merge-branch -> 200` | ok | passed |
 | POST /api/git/merge-branch | `POST /api/git/merge-branch -> 400` | refused | passed |
+| POST /api/git/pull | `POST /api/git/pull -> 200` | ok | passed |
+| POST /api/git/pull | `pull without an origin` | refused | passed |
 | POST /api/git/push | `push without an origin` | refused | passed |
 | POST /api/git/push | `push with nothing new` | ok | passed |
 | POST /api/github/issues | `POST /api/github/issues -> 201` | ok | passed |
@@ -542,14 +623,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_838ff91027/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_cb00ce619b/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_331da011ff/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_6b65443d22/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_3ab6d34b7b/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_260e794cdc/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_cb00ce619b/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_d58451e4a5/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_3ab6d34b7b/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_6b65443d22/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_57fd24b976/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_260e794cdc/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -596,6 +677,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/overleaf/push | `POST /api/overleaf/push -> 200` | ok | passed |
 | POST /api/overleaf/push | `/api/overleaf/push with an expired session` | refused | passed |
 | POST /api/overleaf/push | `/api/overleaf/push: names the sign-in` | refused | passed |
+| POST /api/project/config | `POST /api/project/config -> 200` | ok | passed |
+| POST /api/project/config | `POST /api/project/config -> 422` | refused | passed |
 | POST /api/projects | `POST /api/projects -> 201` | ok | passed |
 | POST /api/projects | `POST /api/projects -> 409` | refused | passed |
 | POST /api/projects | `POST /api/projects -> 400` | refused | passed |
@@ -603,12 +686,20 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/projects/new | `POST /api/projects/new -> 201` | ok | passed |
 | POST /api/projects/new | `POST /api/projects/new -> 400` | refused | passed |
 | POST /api/projects/new | `POST /api/projects/new -> 400` | refused | passed |
+| POST /api/projects/new | `POST /api/projects/new -> 201` | ok | passed |
 | POST /api/projects/new-zip | `POST /api/projects/new-zip -> 201` | ok | passed |
 | POST /api/projects/new-zip | `POST /api/projects/new-zip -> 400` | refused | passed |
 | POST /api/projects/new-zip | `POST /api/projects/new-zip -> 400` | refused | passed |
 | POST /api/projects/{name}/activate | `POST /api/projects/matrix/activate -> 200` | ok | passed |
 | POST /api/projects/{name}/activate | `POST /api/projects/ghost/activate -> 404` | refused | passed |
 | POST /api/projects/{name}/activate | `POST /api/projects/matrix/activate -> 200` | ok | passed |
+| POST /api/projects/{name}/remotes/{service} | `POST /api/projects/from-api/remotes/github -> 400` | refused | passed |
+| POST /api/projects/{name}/remotes/{service} | `POST /api/projects/from-api/remotes/github -> 200` | ok | passed |
+| POST /api/projects/{name}/remotes/{service} | `POST /api/projects/from-api/remotes/overleaf -> 200` | ok | passed |
+| POST /api/projects/{name}/remotes/{service} | `remotes: NotebookLM signed out` | ok | passed |
+| POST /api/projects/{name}/remotes/{service} | `POST /api/projects/ghost/remotes/github -> 404` | refused | passed |
+| POST /api/projects/{name}/visibility/private | `POST /api/projects/from-api/visibility/private -> 400` | refused | passed |
+| POST /api/projects/{name}/visibility/private | `POST /api/projects/from-api/visibility/private -> 400` | refused | passed |
 | POST /api/remote-sync/dispatch | `POST /api/remote-sync/dispatch -> 200` | ok | passed |
 | POST /api/remote-sync/dispatch | `chat /leafgit-ask answers: sent` | ok | passed |
 | POST /api/remote-sync/dispatch | `chat /leafgit-ask answers` | ok | passed |
@@ -646,6 +737,9 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/search/grep | `POST /api/search/grep -> 400` | refused | passed |
 | POST /api/search/replace | `POST /api/search/replace -> 200` | ok | passed |
 | POST /api/search/replace | `POST /api/search/replace -> 400` | refused | passed |
+| POST /api/spelling | `POST /api/spelling -> 200` | ok | passed |
+| POST /api/spelling/words | `POST /api/spelling/words -> 200` | ok | passed |
+| POST /api/spelling/words | `POST /api/spelling/words -> 400` | refused | passed |
 | POST /api/sync/3way | `POST /api/sync/3way -> 200` | ok | passed |
 | POST /api/sync/3way | `POST /api/sync/3way -> 200` | ok | passed |
 | POST /api/sync/3way | `/api/sync/3way with an expired session` | refused | passed |
@@ -656,11 +750,18 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/system/node | `POST /api/system/node -> 200` | ok | passed |
 | POST /api/system/node | `POST /api/system/node -> 422` | refused | passed |
 | POST /api/system/update/check | `update check without network` | ok | passed |
+| POST /api/templates | `POST /api/templates -> 201` | ok | passed |
+| POST /api/templates | `POST /api/templates -> 400` | refused | passed |
 | POST /api/tikz/blocks | `POST /api/tikz/blocks -> 200` | ok | passed |
 | POST /api/tikz/blocks | `POST /api/tikz/blocks -> 422` | refused | passed |
 | POST /api/tikz/render | `POST /api/tikz/render -> 200` | ok | passed |
 | POST /api/tikz/render | `a broken block is reported` | ok | passed |
 | POST /api/tikz/render | `POST /api/tikz/render -> 422` | refused | passed |
+| POST /api/versions | `POST /api/versions -> 201` | ok | passed |
+| POST /api/versions | `POST /api/versions -> 400` | refused | passed |
+| POST /api/versions/fetch | `POST /api/versions/fetch -> 200` | ok | passed |
+| POST /api/versions/{name}/release | `POST /api/versions/v9/release -> 400` | refused | passed |
+| POST /api/versions/{name}/restore | `POST /api/versions/v9/restore -> 400` | refused | passed |
 | POST /api/vscode/start | `not installed` | refused | passed |
 | POST /api/vscode/start | `POST /api/vscode/start -> 200` | ok | passed |
 | POST /vscode/echo | `POST /vscode/echo -> 403` | refused | passed |
@@ -684,7 +785,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_849eeee384', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_9c72bc1193', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -710,7 +811,7 @@ not every possible input. Branch column: `ok` is the success path,
 | export_zip | `export_zip(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_849eeee384')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_9c72bc1193')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -740,8 +841,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='c91f86f848da61ae3109', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='c91f86f848da61ae3109', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='25390f80e27887cbb3f4', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='25390f80e27887cbb3f4', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | list_paper_skills | `list_paper_skills()` | ok | passed |
 | list_paper_skills | `list_paper_skills(project='ghost')` | refused | passed |
@@ -781,8 +882,8 @@ not every possible input. Branch column: `ok` is the success path,
 | orchestra_status | `orchestra_status(project='ghost')` | refused | passed |
 | poll_pending_prompts | `poll_pending_prompts()` | ok | passed |
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='f9f4bdce6cf7409ca759', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='f9f4bdce6cf7409ca759', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='e7477e23e6744d0e957e', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='e7477e23e6744d0e957e', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
@@ -833,6 +934,9 @@ not every possible input. Branch column: `ok` is the success path,
 | AI suggest | `no model available is said once` | ok (stubbed service) | passed |
 | AI suggest | `typing on drops the request in flight` | ok | passed |
 | AI suggest | `turned off again` | ok | passed |
+| Accounts | `set up the LeafGit account` | ok | passed |
+| Accounts | `sync the account` | ok | passed |
+| Accounts | `stop using the account` | ok | passed |
 | Accounts | `without the host's Firefox the Overleaf sign-in is off` | refused | passed |
 | Accounts | `without the host's Firefox the NotebookLM sign-in is off` | refused | passed |
 | Accounts | `sign in to GitHub by device code` | ok | passed |
@@ -896,6 +1000,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Command palette | `run: Check for LeafGit Updates` | ok | passed |
 | Compile | `button compiles and renders the PDF` | ok | passed |
 | Compile | `Recompile from scratch deletes the old build files, then compiles` | ok | passed |
+| Compile | `highlight citations is remembered and recompiles` | ok | passed |
 | Compile | `Clear cached files deletes the build files and says which` | ok | passed |
 | Compile | `Ctrl+S saves and compiles` | ok | passed |
 | Compile | `a LaTeX error shows diagnostics` | refused | passed |
@@ -925,6 +1030,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Conflicts | `apply merges and syncs the chosen versions` | ok | passed |
 | Conflicts | `the other source is a link away` | ok | passed |
 | Conflicts | `unsaved text in the editor must be saved first` | refused | passed |
+| Editor | `undo and redo keep to the file on screen` | ok | passed |
+| Editor | `a misspelt word is underlined, fixed and added to the dictionary` | ok | passed |
+| Editor | `spell checking can be switched off and on` | ok | passed |
 | Files | `click a file opens it` | ok | passed |
 | Files | `new file, then Cancel` | ok | passed |
 | Files | `new file, then Escape` | ok | passed |
@@ -940,6 +1048,8 @@ not every possible input. Branch column: `ok` is the success path,
 | Files | `rename` | ok | passed |
 | Files | `drag a file into a folder` | ok | passed |
 | Files | `drop a file from the computer` | ok | passed |
+| Files | `drop a folder from the computer keeps its structure` | ok | passed |
+| Files | `a dropped file that exists is replaced only after asking` | ok | passed |
 | Files | `delete needs a second click` | ok | passed |
 | Find | `button opens and ✕ closes the bar` | ok | passed |
 | Find | `Ctrl+F opens it` | ok | passed |
@@ -956,6 +1066,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Git | `commit only the chosen files` | ok | passed |
 | Git | `commit and push` | ok | passed |
 | Git | `push what is committed but not pushed` | ok | passed |
+| Git | `pull from GitHub` | ok | passed |
+| Git | `settings from the repository: keep` | ok | passed |
+| Git | `settings from the repository: apply` | ok | passed |
 | Help | `the ? button explains commands and skills` | ok | passed |
 | Help | `the user guide has a table of contents` | ok | passed |
 | Help | `search narrows the list` | ok | passed |
@@ -1026,13 +1139,17 @@ not every possible input. Branch column: `ok` is the success path,
 | New project | `close with ✕` | ok | passed |
 | New project | `close with a click outside` | ok | passed |
 | New project | `close with Escape` | ok | passed |
-| New project | `an Overleaf ID disables the template choice` | ok | passed |
+| New project | `an existing project offers its own files; why one is off` | ok | passed |
+| New project | `a new repository is public unless chosen; a tick is needed` | refused | passed |
 | New project | `a folder with files is refused` | refused | passed |
 | New project | `create from a template` | ok | passed |
 | New project | `Browse walks the folders and picks one` | ok | passed |
 | New project | `Browse starts at home for a missing folder, and closes` | ok | passed |
 | New project | `a ZIP switches the other sources off, Clear brings them back` | ok | passed |
 | New project | `import a ZIP, keep it as a template, show what was left out` | ok | passed |
+| New project | `GitHub and Overleaf; a failed step is retried alone` | ok | passed |
+| New project | `the repository shows as public, follows GitHub, goes private` | ok | passed |
+| New project | `an existing project that differs goes to the resolver` | ok | passed |
 | NotebookLM | `bind without an ID is refused` | refused | passed |
 | NotebookLM | `bind without a sign-in is refused` | refused | passed |
 | NotebookLM | `show the add-source box; add and 2-way sync report why` | refused | passed |
@@ -1176,6 +1293,10 @@ not every possible input. Branch column: `ok` is the success path,
 | SyncTeX | `the button shows the line in the PDF` | ok | passed |
 | SyncTeX | `Ctrl+Alt+J does the same` | ok | passed |
 | SyncTeX | `an unavailable synctex is explained` | refused | passed |
+| Templates | `list, and open the Overleaf Gallery` | ok | passed |
+| Templates | `save an Overleaf project as my template, then remove it` | ok | passed |
+| Templates | `create a paper from an Overleaf project` | ok | passed |
+| Templates | `New Project links to the templates tab` | ok | passed |
 | Terminal | `switch between processes and terminal` | ok | passed |
 | Terminal | `start shell` | ok | passed |
 | Terminal | `start claude` | ok | passed |
@@ -1206,6 +1327,10 @@ not every possible input. Branch column: `ok` is the success path,
 | VS Code tab | `follows the active project` | ok (stubbed service) | passed |
 | VS Code tab | `a file changed there is reloaded in the editor` | ok | passed |
 | VS Code tab | `typing is saved first; Compile there keeps what VS Code wrote` | ok | passed |
+| Versions | `create a version` | ok | passed |
+| Versions | `get the versions from GitHub` | ok | passed |
+| Versions | `a release needs a GitHub repository` | refused | passed |
+| Versions | `go back to a version` | ok | passed |
 | Words | `the button counts the prose` | ok | passed |
 | Worktrees | `refresh and preview a branch` | ok | passed |
 | Worktrees | `merge a branch` | ok | passed |

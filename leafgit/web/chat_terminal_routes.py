@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 
 from leafgit import chat_terminal as term
 from leafgit.agent_sessions import AgentSessionStore
+from leafgit.agent_usage import claude_statusline_settings
 from leafgit.remote_bridge import install_remote_command_and_hooks, remote_command_installed
 from leafgit.web.pty_manager import PtyManager, PtySession
 
@@ -69,6 +71,7 @@ def chat_terminal_router(
     pty_manager: PtyManager,
     session_store: AgentSessionStore,
     chat_busy: Callable[[str], bool],
+    config_dir: Path | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -151,7 +154,12 @@ def chat_terminal_router(
 
         if running is None:
             pty_manager.kill(terminal)  # one that ended and still shows why
-            args = term.cli_args(provider, native, proj.name, remote=remote)
+            settings = (
+                claude_statusline_settings(config_dir)
+                if provider == "claude" and config_dir is not None
+                else ""
+            )
+            args = term.cli_args(provider, native, proj.name, remote=remote, settings_json=settings)
             try:
                 pty_manager.get_or_create(terminal, provider, proj.path, args=args)
             except OSError as exc:

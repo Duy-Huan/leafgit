@@ -14,7 +14,22 @@
 
 ---
 
-## 1. Install (inside a Fedora Toolbx)
+## 1. Install
+
+Each GitHub release carries, side by side, a package for every system and `SHA256SUMS`. There is no npm package, and nothing is signed (signing needs paid accounts).
+
+| System | File | Install |
+|---|---|---|
+| Fedora (Toolbx) | `leafgit-<version>-1.noarch.rpm` | the steps below |
+| Debian 12+, Ubuntu 24.04+ | `leafgit_<version>_amd64.deb` / `_arm64.deb` | `sudo apt update && sudo apt install ./leafgit_*.deb` |
+| macOS | `leafgit-<version>-macos-arm64.pkg` / `-x86_64.pkg` | `curl -fsSL https://github.com/Duy-Huan/leafgit/releases/latest/download/install-macos.sh \| bash` |
+| Windows (WSL2) | `leafgit-<version>-windows-setup.exe` | run it (`wsl --install` first if WSL is not set up) |
+
+Opening an unsigned installer: on **macOS** use System Settings → Privacy & Security → **Open Anyway**; on **Windows** SmartScreen, **More info** → **Run anyway**. Requirements, sign-ins, updating and removing per system are in the [User Guide](docs/USER_GUIDE.md). `lgit update` always fetches the package matching the way you installed.
+
+The rest of this section is the Fedora install.
+
+### Inside a Fedora Toolbx
 
 LeafGit is one `noarch` RPM that you install **inside** the toolbox your agent CLIs run in. Nothing is installed on the host.
 
@@ -221,7 +236,7 @@ lgit issue approve REV-001                   # or: reject REV-001 --note "..." (
 lgit issue export-rebuttal --with-latexdiff <base commit>
 ```
 
-`lgit new` sets up Git (`main` plus a `dev` work branch), the standard layout and, unless `--no-memory`, `.agents/` (memory, skills, tickets), which never goes to Overleaf. It never creates or links an Overleaf project: run `lgit link overleaf` yourself. Agents may take a ticket as far as `needs_review`; only you approve it. That is a workflow rule, not a security barrier: an agent with a terminal can still edit the files.
+`lgit new` sets up Git (`main` plus a `dev` work branch), the standard layout and, unless `--no-memory`, `.agents/` (memory, skills, tickets), which never goes to Overleaf. GitHub, Overleaf and NotebookLM are optional: create or pick each one (`--github`, `--overleaf`, `--notebooklm`, or plain `lgit new` to be guided); nothing is created without your confirmation, and a new GitHub repository is public unless you choose otherwise. Agents may take a ticket as far as `needs_review`; only you approve it. That is a workflow rule, not a security barrier: an agent with a terminal can still edit the files.
 
 ## Work on Your Home PC From a Laptop (SSH)
 
@@ -303,4 +318,7 @@ pytest                              # 100% coverage of leafgit/
 lgit ui                             # dev server on http://127.0.0.1:8765
 
 NFPM=/path/to/nfpm packaging/build_rpm.sh   # dist/leafgit-<version>-1.noarch.rpm
+NFPM=/path/to/nfpm packaging/build_deb.sh   # dist/leafgit_<version>_{amd64,arm64}.deb
+packaging/build_windows.sh                  # after build_deb.sh; needs makensis
+packaging/build_macos.sh                    # on a Mac
 ```

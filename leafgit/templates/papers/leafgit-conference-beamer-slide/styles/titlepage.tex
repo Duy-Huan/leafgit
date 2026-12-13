@@ -1,0 +1,73 @@
+% Title page with the picture: see main.tex.
+\TPGrid{16}{64}
+\textblockorigin{0mm}{0mm}
+\setlength{\parindent}{0mm}
+\setlength{\imageheight}{54.9191919\TPVertModule}
+\setlength{\logoheight}{4\TPVertModule}
+\setlength{\bandeorwidth}{3.203125\logoheight}
+\setlength{\banderougewidth}{\paperwidth}
+\addtolength{\banderougewidth}{-\bandeorwidth}
+\setlength{\bandeorheight}{\TPVertModule}
+\setlength{\banderougeheight}{\TPVertModule}
+\setlength{\textwidth}{\paperwidth}
+\addtolength{\textwidth}{-2\TPHorizModule}
+
+\def\titlefmt{\bfseries\fontsize{16}{18}\selectfont \inserttitle\par}
+\def\subtitlefmt{\mdseries\fontsize{11}{12}\selectfont \insertinstitute\par}
+\def\authorfmt{\bfseries\fontsize{12}{14}\selectfont \insertauthor\par}
+\def\sigle{\bfseries\fontsize{14}{14}\selectfont \insertshortinstitute}
+
+%%%
+%%% Page de titre
+%%%
+
+\begin{frame}[plain]
+  %% bandeau identitaire
+  \begin{textblock*}{\paperwidth}[0,1](0mm,56\TPVertModule)
+    \textcolor{ulgray_red}{\rule{\banderougewidth}{\banderougeheight}}% % bande rouge
+    \textcolor{ulgray_gold}{\rule{\bandeorwidth}{\bandeorheight}}           % bande or
+  \end{textblock*}
+
+  %% logo
+  \begin{textblock*}{3cm}(\dimexpr\paperwidth-3.2cm\relax,57.5\TPVertModule)
+    \schoollogo{\logoheight}
+  \end{textblock*}
+
+  %% fond
+  \begin{textblock*}{\paperwidth}(0mm,0mm)
+    \textcolor{ulgray_red!80!black}{\rule{\paperwidth}{\imageheight}}
+  \end{textblock*}
+
+  %% titre
+  \begin{textblock*}{\banderougewidth}(0.8\TPHorizModule,4\TPVertModule)
+
+    \textcolor{white}{\titlefmt}
+  \end{textblock*}
+
+  %% sous-titre (premiers pas)
+  \begin{textblock*}{\banderougewidth}(0.8\TPHorizModule,9\TPVertModule)
+    %\bidicontour{black}{\textcolor{white}{
+    \textcolor{white}{\subtitlefmt}
+    %}}
+  \end{textblock*}
+  
+   %% auteurs
+  \begin{textblock*}{\textwidth}(0.8\TPHorizModule,23\TPVertModule)
+    \textcolor{white}{\authorfmt}
+  \end{textblock*}
+
+%  %% class
+%   \begin{textblock*}{\textwidth}(0.8\TPHorizModule,44\TPVertModule)
+%     \classfmt
+%   \end{textblock*}
+  
+   %% sigle
+  \begin{textblock*}{\textwidth}(0.8\TPHorizModule,46\TPVertModule)
+    \textcolor{white}{\sigle}
+  \end{textblock*}
+  
+  %% date
+  \begin{textblock*}{\textwidth}(0.8\TPHorizModule,50\TPVertModule)
+    \textcolor{white}{\insertdate}
+  \end{textblock*}
+\end{frame}

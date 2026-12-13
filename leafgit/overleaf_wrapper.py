@@ -31,6 +31,7 @@ IGNORED_DIRS = {
     ".agents",  # agent memory, tickets and skills: never for co-authors
     ".claude",
     ".leafgit",
+    ".config",  # LeafGit's project file (manifest.py): not part of the paper
     "build",  # LaTeX build outputs (see compiler.BUILD_DIR)
     ".paper_materials",
     "skills",
@@ -321,6 +322,16 @@ class OverleafClient:
     def list_projects(self) -> list[dict[str, Any]]:
         """List Overleaf projects accessible by the current session."""
         return self._extract_list(self._parse_json(self._run(["projects"])), "projects")
+
+    def create_project(self, name: str) -> str:
+        """A new blank project on the account (only the author may ask); return its ID."""
+        if not name.strip() or name.startswith("-"):
+            raise ValueError(f"Invalid Overleaf project name: {name!r}")
+        data = self._parse_json(self._run(["create-project", name.strip()]))
+        found = data.get("project_id") or data.get("_id") if isinstance(data, dict) else None
+        if not found:
+            raise OverleafCommandError("Overleaf did not say which project it created.")
+        return _validate_project_id(str(found))
 
     def check_session(self) -> bool:
         """Return True if the current Overleaf session is valid, False if expired."""

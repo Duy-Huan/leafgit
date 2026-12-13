@@ -75,7 +75,14 @@ def terminal_id(provider: str, chat_uid: str) -> str:
     return f"{TERMINAL_PREFIX}{provider}_{chat_uid}"
 
 
-def cli_args(provider: str, native_id: str, project: str, *, remote: bool) -> list[str]:
+def cli_args(
+    provider: str,
+    native_id: str,
+    project: str,
+    *,
+    remote: bool,
+    settings_json: str = "",
+) -> list[str]:
     """Arguments of the interactive CLI, in the chat's native session.
 
     Without `native_id` (a chat the CLI has not answered yet) only claude can be told which
@@ -90,6 +97,8 @@ def cli_args(provider: str, native_id: str, project: str, *, remote: bool) -> li
     if remote:
         name = re.sub(r"[^A-Za-z0-9_.]+", "-", f"LeafGit-{project}")[:60]
         args += ["--remote-control", name]
+    if settings_json:
+        args += ["--settings", settings_json]
     return args
 
 

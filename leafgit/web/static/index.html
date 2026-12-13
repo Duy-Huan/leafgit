@@ -241,6 +241,7 @@
     #pdfPane { max-width: calc(100% - 280px); }
     #tabIde[data-layout-mode="latex"] :is(#pdfPane, #splitResizer) { display: none; }
     #tabIde[data-layout-mode="pdf"] :is(#editorPane, #splitResizer) { display: none; }
+    #tabIde[data-layout-mode="pdf"] #editorTools { visibility: hidden; }
     #tabIde[data-layout-mode="pdf"] #pdfPane { width: 100% !important; max-width: none; border-left: 0; }
     .layout-mode-btn { padding: 2px 10px; font-size: 11px; font-weight: 500; border-radius: 6px; color: #a1a1aa; }
     .layout-mode-btn:hover { color: #f4f4f5; }
@@ -363,6 +364,7 @@
     .lw-diag-resizer:hover, .lw-diag-resizer:focus-visible { background: var(--accent); }
     .lw-fix-btn { font-size: 10px; border: 1px solid currentColor; border-radius: 6px; padding: 0 5px; margin-left: 6px; opacity: 0.85; }
     .cm-diagnostic { white-space: pre-line; }
+    .cm-lintRange.cm-spell { background-image: none; text-decoration: underline wavy #e5484d; text-underline-offset: 3px; }
     /* AI ghost text and the completion list */
     .cm-lw-ghost { color: #7d8590; opacity: 0.8; white-space: pre-wrap; font-style: italic; }
     .cm-tooltip-autocomplete > ul { max-height: 16em !important; }
@@ -390,8 +392,8 @@
       header > div:first-child > div.relative { min-width: 0 !important; max-width: 4.5rem !important; flex-shrink: 1; }
       header > div:first-child { min-width: 0; flex: 1 1 0; }
       header > div:last-child { gap: 4px !important; }
-      #editorPane > div:first-child { overflow-x: auto; white-space: nowrap; }
-      #editorPane > div:first-child > div { flex-wrap: nowrap; }
+      #editorTools { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; margin: 0 6px; }
+      #editorTools span#currentFileLabel, #editorTools span#compileStatusLabel { display: inline !important; }
     }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -462,7 +464,7 @@
         <button id="btnCompile" onclick="saveAndCompile()" class="px-3 py-1.5 rounded-l-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition shadow-sm">
           ▶ Compile
         </button>
-        <button id="btnCompileMenu" type="button" title="More compile options" onclick="document.getElementById('compileDropdownMenu').classList.toggle('hidden')" class="px-1.5 py-1.5 rounded-r-lg border-l border-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-xs text-white transition shadow-sm">▾</button>
+        <button id="btnCompileMenu" type="button" title="More compile options" onclick="document.getElementById('compileDropdownMenu').classList.toggle('hidden'); loadCompileOptions()" class="px-1.5 py-1.5 rounded-r-lg border-l border-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-xs text-white transition shadow-sm">▾</button>
         <div id="compileDropdownMenu" class="hidden absolute right-0 top-10 w-60 bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl p-1.5 space-y-1 z-50 text-left">
           <button id="btnCompileScratch" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); saveAndCompile(true)" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
             Recompile from scratch
@@ -472,6 +474,11 @@
             Clear cached files
             <span class="block text-[10px] text-zinc-500">Delete the build files only</span>
           </button>
+          <label class="flex items-start gap-2 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100 cursor-pointer border-t border-zinc-800">
+            <input id="chkHighlight" type="checkbox" onchange="setHighlight(this.checked)" class="mt-0.5" />
+            <span>Highlight citations and bookmarks
+              <span class="block text-[10px] text-zinc-500">Coloured, clickable links in the PDF; your .tex files are not changed</span></span>
+          </label>
         </div>
       </div>
       <!-- Decluttered Overleaf / 3-Way Sync Dropdown -->
@@ -527,15 +534,47 @@
       <label class="block space-y-1"><span>Where</span>
         <select id="npWhere" onchange="chooseProjectHost('new', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select></label>
       <label class="block space-y-1"><span>Name</span>
-        <input id="npName" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*" title="Letters, digits, '.', '_' and '-'" placeholder="neurips2027" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1" /></label>
+        <input id="npName" oninput="updateNewProjectSource()" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*" title="Letters, digits, '.', '_' and '-'" placeholder="neurips2027" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1" /></label>
       <div class="space-y-1"><label for="npParent">Create it in</label>
         <div class="flex gap-2"><input id="npParent" required class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1 font-mono" />
           <button id="npBrowse" type="button" onclick="togglePathBrowser('npBrowser', document.getElementById('npParent').value)" class="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-100">Browse…</button></div>
         <div id="npBrowser" class="hidden space-y-1.5"></div></div>
       <label class="block space-y-1"><span>Template</span>
         <select id="npTemplate" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select></label>
-      <label class="block space-y-1"><span>Or copy an Overleaf project you already have (its ID)</span>
-        <input id="npOverleaf" placeholder="Empty: use the template" oninput="updateNewProjectSource()" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 font-mono disabled:opacity-50" /></label>
+      <button id="npGallery" type="button" onclick="closeNewProject(); openSettings('templates')" class="text-[11px] text-emerald-400 hover:underline">More templates: Overleaf Gallery, or add your own…</button>
+      <fieldset class="space-y-2 border border-zinc-800 rounded-lg p-2.5">
+        <legend class="px-1">Online (optional)</legend>
+        <div id="npChecking" class="hidden text-zinc-400">Checking your accounts…</div>
+        <div class="space-y-1">
+          <div class="flex items-center gap-2"><label for="npMode-github" class="w-20 shrink-0">GitHub</label>
+            <select id="npMode-github" onchange="updateNewProjectSource()" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1 disabled:opacity-50">
+              <option value="none">None</option><option value="create">Create a repository</option><option value="existing">Use an existing repository</option></select></div>
+          <input id="npName-github" aria-label="Name of the new GitHub repository" maxlength="100" placeholder="Same as the project name" oninput="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1" />
+          <select id="npPick-github" aria-label="Existing GitHub repository" onchange="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select>
+          <div id="npWhy-github" class="hidden text-amber-300 break-words"></div>
+          <label id="npVisibilityRow" class="hidden flex items-center gap-2"><span class="w-20 shrink-0">Visibility</span>
+            <select id="npVisibility" onchange="updateNewProjectSource()" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1">
+              <option value="public">Public: anyone can read it</option><option value="private">Private</option><option value="internal">Internal (organization only)</option></select></label>
+          <div id="npPublicWarn" role="note" class="hidden text-amber-300">⚠ Anyone can read the whole repository, including unpublished text, .paper_materials and others/. Double-blind venues may treat that as revealing the authors; you can make it private before submitting.</div>
+        </div>
+        <div class="space-y-1">
+          <div class="flex items-center gap-2"><label for="npMode-overleaf" class="w-20 shrink-0">Overleaf</label>
+            <select id="npMode-overleaf" onchange="updateNewProjectSource()" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1 disabled:opacity-50">
+              <option value="none">None</option><option value="create">Create a project</option><option value="existing">Use an existing project</option></select></div>
+          <input id="npName-overleaf" aria-label="Name of the new Overleaf project" maxlength="100" placeholder="Same as the project name" oninput="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1" />
+          <select id="npPick-overleaf" aria-label="Existing Overleaf project" onchange="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select>
+          <div id="npWhy-overleaf" class="hidden text-amber-300 break-words"></div>
+        </div>
+        <div class="space-y-1">
+          <div class="flex items-center gap-2"><label for="npMode-notebooklm" class="w-20 shrink-0">NotebookLM</label>
+            <select id="npMode-notebooklm" onchange="updateNewProjectSource()" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1 disabled:opacity-50">
+              <option value="none">None</option><option value="create">Create a notebook</option><option value="existing">Use an existing notebook</option></select></div>
+          <input id="npName-notebooklm" aria-label="Name of the new NotebookLM notebook" maxlength="100" placeholder="Same as the project name" oninput="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1" />
+          <select id="npPick-notebooklm" aria-label="Existing NotebookLM notebook" onchange="updateNewProjectSource()" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select>
+          <div id="npWhy-notebooklm" class="hidden text-amber-300 break-words"></div>
+        </div>
+        <label id="npConfirmRow" class="hidden flex items-start gap-2 text-amber-200"><input id="npConfirm" type="checkbox" class="mt-0.5" /> <span id="npConfirmText"></span></label>
+      </fieldset>
       <div class="space-y-1"><label for="npZip">Or import a template ZIP (e.g. downloaded from Overleaf)</label>
         <div class="flex gap-2"><input id="npZip" type="file" accept=".zip,application/zip" onchange="updateNewProjectSource()" class="flex-1 min-w-0 text-zinc-300 disabled:opacity-50" />
           <button id="npZipClear" type="button" onclick="document.getElementById('npZip').value = ''; updateNewProjectSource()" class="hidden shrink-0 px-2 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Clear</button></div>
@@ -574,6 +613,13 @@
     <button type="button" onclick="document.getElementById('npNotice').classList.add('hidden')" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Close</button>
   </div>
 
+  <!-- New Project: what happened with GitHub, Overleaf and NotebookLM, step by step -->
+  <div id="npRemotePanel" role="status" class="hidden fixed bottom-4 right-4 z-40 w-96 max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-y-auto p-3 space-y-2 bg-[#16161b] border border-zinc-700 rounded-xl shadow-2xl text-xs text-zinc-100">
+    <div class="flex items-center justify-between"><strong id="npRemoteTitle"></strong>
+      <button type="button" onclick="npCloseRemotes()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Close</button></div>
+    <div id="npRemoteList" class="space-y-2"></div>
+  </div>
+
   <!-- Settings (accounts, paper links, projects, sync, agents, appearance, updates) -->
   <div id="authModal" onclick="if(event.target===this) closeAuthModal()" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-3xl h-[85vh] flex flex-col bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl text-xs text-zinc-100">
@@ -584,9 +630,10 @@
       <div class="flex flex-1 min-h-0 flex-col sm:flex-row">
         <nav class="sm:w-36 shrink-0 p-2 border-b sm:border-b-0 sm:border-r border-zinc-800 flex sm:block gap-1 overflow-x-auto">
           <button id="settingsNav-accounts" type="button" onclick="showSettings('accounts')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Accounts</button>
-          <button id="settingsNav-paper" type="button" onclick="showSettings('paper')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Active paper</button>
+          <button id="settingsNav-paper" type="button" onclick="showSettings('paper')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Project settings</button>
           <button id="settingsNav-projects" type="button" onclick="showSettings('projects')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Projects</button>
           <button id="settingsNav-remote" type="button" onclick="showSettings('remote')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Remote</button>
+          <button id="settingsNav-templates" type="button" onclick="showSettings('templates')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Templates</button>
           <button id="settingsNav-sync" type="button" onclick="showSettings('sync')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Auto-sync</button>
           <button id="settingsNav-agents" type="button" onclick="showSettings('agents')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Agents</button>
           <button id="settingsNav-appearance" type="button" onclick="showSettings('appearance')" class="w-full text-left px-2.5 py-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800">Appearance</button>
@@ -596,6 +643,21 @@
         <div class="flex-1 overflow-y-auto p-4">
           <section id="settings-accounts" class="space-y-4">
           <p class="text-[11px] text-zinc-400">Saved locally (0600) so 3-way auto-sync runs without permission prompts.</p>
+      <!-- GitHub as the LeafGit account -->
+      <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-zinc-200">LeafGit account (on your GitHub)</span>
+          <span id="accountBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">Not set up</span>
+        </div>
+        <p class="text-[11px] text-zinc-400">A private repository <code>leafgit-config</code> shares your list of papers and your templates between computers. No cookie, token or path is stored.</p>
+        <div class="flex items-center justify-end gap-2">
+          <button id="btnAccountSetup" type="button" onclick="setupAccount()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium">Set up</button>
+          <button id="btnAccountSync" type="button" onclick="syncAccount()" class="hidden px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">Sync account</button>
+          <button id="btnAccountOff" type="button" onclick="leaveAccount()" class="hidden px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Stop using</button>
+        </div>
+        <div id="accountResult" class="hidden text-[11px] text-zinc-300 space-y-1"></div>
+      </div>
+
       <!-- GitHub Section -->
       <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
         <div class="flex items-center justify-between">
@@ -648,17 +710,19 @@
       </div>
           </section>
           <section id="settings-paper" class="space-y-4 hidden">
-      <!-- Which Overleaf project and notebook the active paper uses -->
+      <label class="block space-y-1"><span class="font-semibold text-zinc-200">Project</span>
+        <select id="settingsProject" onchange="loadProjectLinks(this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100"></select></label>
+      <!-- Which Overleaf project and notebook the paper uses -->
       <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
         <div class="flex items-center justify-between">
-          <span class="font-semibold text-zinc-200">Links of the active paper</span>
+          <span class="font-semibold text-zinc-200">Links</span>
           <span id="linksProject" class="text-[10px] text-zinc-500"></span>
         </div>
         <div id="linkRow-overleaf"></div>
         <div id="linkRow-notebooklm"></div>
       </div>
 
-      <!-- Language the active paper is written in: agents writing it are bound to it -->
+      <!-- Language the paper is written in: agents writing it are bound to it -->
       <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
         <label class="block space-y-1"><span class="font-semibold text-zinc-200">Writing language</span>
           <select id="paperLanguage" onchange="saveLanguage()" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100">
@@ -690,6 +754,32 @@
         <div id="openProjectStatus" class="hidden text-[11px] text-slate-300 font-mono"></div>
         <div id="folderBrowser" class="hidden space-y-1.5"></div>
       </div>
+          </section>
+          <section id="settings-templates" class="space-y-4 hidden">
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+            <span class="font-semibold text-zinc-200">Templates</span>
+            <ul id="templateList" class="space-y-1"></ul>
+          </div>
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+            <span class="font-semibold text-zinc-200">Overleaf Gallery</span>
+            <p class="text-[11px] text-zinc-400">Press <b>Open as Template</b> there: Overleaf makes a project in your account. Come back, refresh, and pick it below.</p>
+            <div class="flex gap-2">
+              <button id="btnGallery" type="button" onclick="openGallery()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Browse Overleaf Gallery ↗</button>
+              <button id="btnGalleryRefresh" type="button" onclick="loadTemplateSources()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Refresh my projects</button>
+            </div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
+            <span class="font-semibold text-zinc-200">Add your own</span>
+            <input id="tplName" type="text" placeholder="Template name (e.g. my-lab)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
+            <label class="block text-[11px] text-zinc-400">From an Overleaf project
+              <select id="tplOverleaf" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100"></select></label>
+            <label class="block text-[11px] text-zinc-400">or from a ZIP file
+              <input id="tplZip" type="file" accept=".zip" class="block w-full text-xs" /></label>
+            <div class="flex gap-2">
+              <button id="btnTemplateAdd" type="button" onclick="addTemplate()" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Save as my template</button>
+              <button id="btnTemplatePaper" type="button" onclick="paperFromOverleaf()" class="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs">Create a paper from this project</button>
+            </div>
+          </div>
           </section>
           <section id="settings-remote" class="space-y-4 hidden">
           <p class="text-[11px] text-zinc-400">Servers are other computers with LeafGit, reached over SSH with your key. No password is stored.</p>
@@ -768,6 +858,10 @@
             <span class="font-semibold text-zinc-200">Theme</span>
             <div><button type="button" onclick="toggleThemeMode()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed">Switch dark / light</button></div>
           </div>
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
+            <span class="font-semibold text-zinc-200">Editor</span>
+            <label class="flex items-center gap-2 text-xs text-zinc-200"><input id="chkSpelling" type="checkbox" onchange="toggleSpelling(this.checked)" /> Check spelling (English and Vietnamese)</label>
+          </div>
           </section>
           <section id="settings-info" class="space-y-3 hidden">
             <div class="flex items-center justify-between">
@@ -791,7 +885,7 @@
             <p id="updPlugins" class="text-zinc-400 whitespace-pre-line"></p>
             <p id="updMessage" class="text-[11px] text-zinc-300"></p>
             <div id="updHow" class="hidden space-y-1">
-              <p class="text-zinc-400">In a terminal of the toolbox (dnf asks for its password):</p>
+              <p id="updWhere" class="text-zinc-400">In a terminal of the toolbox (dnf asks for its password):</p>
               <div class="flex items-center gap-2">
                 <code id="updCommand" class="bg-slate-950 px-2 py-1 rounded border border-slate-800 text-emerald-300">lgit update</code>
                 <button type="button" onclick="copyTextToClipboard('lgit update', 'Copied')" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Copy</button>
@@ -818,6 +912,7 @@
 
   <!-- Sync conflict resolver: the status pill and the full-screen picker -->
   <style>
+    .drop-target { outline: 2px dashed #38bdf8; outline-offset: -2px; background: rgb(56 189 248 / 0.08); }
     .cf-text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .cf-mark-local { background: rgb(16 185 129 / 0.3); border-radius: 2px; }
     .cf-mark-remote { background: rgb(14 165 233 / 0.3); border-radius: 2px; }
@@ -859,8 +954,40 @@
   <!-- TAB 1: Overleaf-like Split-Pane LaTeX IDE + Overleaf AI-Mode Inline Scoped Edit -->
   <main id="tabIde" data-layout-mode="both" class="flex-1 flex flex-col min-h-0 relative">
     <!-- IDE toolbar: file tree toggle and the Overleaf-style view mode switcher -->
-    <div id="layoutIdeBar" class="h-8 shrink-0 bg-slate-900 border-b border-slate-800 px-2 flex items-center justify-between text-xs">
+    <div id="layoutIdeBar" class="min-h-9 py-1 shrink-0 bg-slate-900 border-b border-slate-800 px-2 flex items-center justify-between text-xs">
       <button id="layoutTreeToggle" type="button" onclick="layoutToggleTree()" class="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition" title="Show / hide the file tree (Ctrl+B)" aria-label="Toggle file tree"><svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span>Files</span></button>
+      <div id="editorTools" class="flex-1 min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 mx-3 text-[11px] text-slate-400">
+          <span id="currentFileLabel" class="font-mono text-slate-200">No file selected</span>
+          <button id="btnUndo" type="button" onclick="cmHistory('undo')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+          <button id="btnRedo" type="button" onclick="cmHistory('redo')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+          <button id="btnSpell" type="button" onclick="toggleSpelling()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px]" title="Check spelling (English and Vietnamese)">ABC ✓</button>
+          <button id="btnToggleFind" onclick="toggleFindBar()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Find / Grep / Replace (Ctrl+F)">
+            🔍 Find / Grep
+          </button>
+          <button id="btnTikz" onclick="tikzOpen()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Edit TikZ with live preview">
+            📐 TikZ
+          </button>
+          <button id="btnOpenInlineAi" onclick="openInlineAiFromEditorSelection()" class="px-2 py-0.5 rounded bg-[#2a1f1a] hover:bg-[#382720] border border-[#d97757]/50 text-[11px] text-[#f2a68d] font-medium transition" title="Edit ONLY the highlighted LaTeX lines with AI (Ctrl+I)">
+            ✨ AI Edit Selection
+          </button>
+          <button id="btnTicketFromSelection" onclick="ticketFromSelection()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Create a Revision Ticket for the highlighted LaTeX lines">
+            ＋ Ticket
+          </button>
+          <button id="btnToggleLiveDiff" onclick="toggleLiveDiff()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-amber-300 font-medium transition" title="Show real-time minor-segment Git diff vs HEAD with per-hunk Revert">
+            ± Live Diff (<span id="liveDiffCount">0</span>)
+          </button>
+          <span class="w-px h-4 bg-slate-700 mx-0.5"></span>
+        <button id="lwOutlineBtn" type="button" onclick="lwToggleOutline()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Document outline: sections, figures, labels">☰ Outline</button>
+        <button id="lwSyncBtn" type="button" onclick="lwForwardSearch()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Show this line in the PDF (Ctrl+Alt+J). Double-click the PDF to jump back.">⇄ PDF</button>
+        <button id="lwWordBtn" type="button" onclick="lwShowWords()" class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-300" title="Word count">Words: –</button>
+        <button id="btnAiSuggest" type="button" onclick="lwToggleSuggest()" aria-pressed="false" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 whitespace-nowrap" title="Grey AI suggestions while you type; text near the cursor is sent to the selected model">
+            👻 AI suggest: Off
+        </button>
+        <label class="flex items-center gap-1 cursor-pointer select-none" title="Save and compile 2 s after you stop typing">
+          <input id="lwAutoCompile" type="checkbox" onchange="lwSetAutoCompile(this.checked)" class="accent-emerald-500" /><span>Auto-compile</span>
+        </label>
+        <span id="compileStatusLabel" class="ml-auto text-slate-400 whitespace-nowrap">Ready</span>
+      </div>
       <div class="flex items-center gap-0.5 bg-slate-950 border border-slate-800 rounded-lg p-0.5" role="group" aria-label="View mode">
         <button id="layoutModeLatex" type="button" onclick="layoutSetMode('latex')" class="layout-mode-btn" title="LaTeX only" aria-pressed="false">LaTeX</button>
         <button id="layoutModeBoth" type="button" onclick="layoutSetMode('both')" class="layout-mode-btn" title="Both: editor and PDF side by side" aria-pressed="true">Both</button>
@@ -895,47 +1022,12 @@
 
     <!-- Center Pane: Editor -->
     <section id="editorPane" class="flex-1 flex flex-col min-w-[280px] bg-slate-950">
-      <div class="h-9 bg-slate-900/70 border-b border-slate-800 px-3 flex items-center justify-between text-xs text-slate-400">
-        <div class="flex items-center gap-2">
-          <span id="currentFileLabel" class="font-mono text-slate-200">No file selected</span>
-          <button id="btnToggleFind" onclick="toggleFindBar()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Find / Grep / Replace (Ctrl+F)">
-            🔍 Find / Grep
-          </button>
-          <button id="btnTikz" onclick="tikzOpen()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Edit TikZ with live preview">
-            📐 TikZ
-          </button>
-          <button id="btnOpenInlineAi" onclick="openInlineAiFromEditorSelection()" class="px-2 py-0.5 rounded bg-[#2a1f1a] hover:bg-[#382720] border border-[#d97757]/50 text-[11px] text-[#f2a68d] font-medium transition" title="Edit ONLY the highlighted LaTeX lines with AI (Ctrl+I)">
-            ✨ AI Edit Selection
-          </button>
-          <button id="btnTicketFromSelection" onclick="ticketFromSelection()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Create a Revision Ticket for the highlighted LaTeX lines">
-            ＋ Ticket
-          </button>
-          <button id="btnToggleLiveDiff" onclick="toggleLiveDiff()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-amber-300 font-medium transition" title="Show real-time minor-segment Git diff vs HEAD with per-hunk Revert">
-            ± Live Diff (<span id="liveDiffCount">0</span>)
-          </button>
-        </div>
-        <span id="compileStatusLabel" class="text-slate-400">Ready</span>
-      </div>
-
       <div id="aiSuggestBar" class="hidden px-3 py-1 flex flex-wrap items-center gap-x-2 gap-y-1 bg-slate-900/60 border-b border-slate-800 text-[11px] text-slate-400">
         <label for="aiSuggestModel">Text near the cursor is sent to</label>
         <select id="aiSuggestModel" onchange="lwPickSuggestModel(this.value)" class="bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-slate-200 max-w-[16rem]">
           <option value="claude|haiku">Claude · haiku (fast)</option>
         </select>
         <span>Tab accepts · Esc dismisses</span>
-      </div>
-
-      <!-- lw: LaTeX Workshop bar -->
-      <div id="lwBar" class="h-7 bg-slate-900/40 border-b border-slate-800 px-3 flex items-center gap-2 text-[11px] text-slate-400">
-        <button id="lwOutlineBtn" type="button" onclick="lwToggleOutline()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Document outline: sections, figures, labels">☰ Outline</button>
-        <button id="lwSyncBtn" type="button" onclick="lwForwardSearch()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Show this line in the PDF (Ctrl+Alt+J). Double-click the PDF to jump back.">⇄ PDF</button>
-        <button id="lwWordBtn" type="button" onclick="lwShowWords()" class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-300" title="Word count">Words: –</button>
-        <button id="btnAiSuggest" type="button" onclick="lwToggleSuggest()" aria-pressed="false" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 whitespace-nowrap" title="Grey AI suggestions while you type; text near the cursor is sent to the selected model">
-            👻 AI suggest: Off
-        </button>
-        <label class="flex items-center gap-1 cursor-pointer select-none ml-auto" title="Save and compile 2 s after you stop typing">
-          <input id="lwAutoCompile" type="checkbox" onchange="lwSetAutoCompile(this.checked)" class="accent-emerald-500" /><span>Auto-compile</span>
-        </label>
       </div>
 
       <!-- Stale-TeX Guard Banner: warns when a sibling Git worktree has newer/live edits for currentFile -->
@@ -1121,14 +1213,41 @@
         <div id="gitSummary" class="text-xs text-slate-300 space-y-1">Loading git status...</div>
         <div id="gitFiles" class="max-h-40 overflow-y-auto text-xs space-y-0.5"></div>
         <input id="commitMessage" type="text" placeholder="Commit message (e.g., Refine Section 3)" class="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500" />
+        <div id="repoRow" class="hidden flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <a id="repoLink" target="_blank" rel="noopener noreferrer" class="text-emerald-400 hover:underline break-all"></a>
+          <span id="repoVisibility" class="px-2 py-0.5 rounded border border-slate-700"></span>
+          <button type="button" id="repoRefresh" onclick="loadRepoVisibility(true)" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700" title="Read it from GitHub again">⟳</button>
+          <button type="button" id="repoMakePrivate" onclick="makeRepoPrivate()" class="hidden px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700 text-amber-100">Make private…</button>
+        </div>
         <div id="gitPushNote" class="text-xs text-slate-400"></div>
+        <div id="configDiff" class="hidden rounded border border-amber-700 bg-amber-950 text-amber-100 text-xs p-2 space-y-1">
+          <div class="font-semibold">The repository's settings differ from this computer</div>
+          <div id="configDiffList"></div>
+          <div class="flex gap-2">
+            <button type="button" id="btnConfigApply" onclick="chooseConfig('apply')" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Use the repository's…</button>
+            <button type="button" id="btnConfigKeep" onclick="chooseConfig('keep')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Keep mine</button>
+          </div>
+        </div>
         <div class="flex items-center justify-end gap-2">
+          <button id="btnGitPull" onclick="gitPull()" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-xs font-semibold text-white" title="Merge what other computers pushed; Overleaf is not touched">Pull from GitHub</button>
           <button id="btnGitPush" onclick="gitPush()" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white">Push</button>
           <button id="btnGitCommit" onclick="gitCommit(false)" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Commit</button>
           <button id="btnGitCommitPush" onclick="gitCommit(true)" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Commit &amp; Push</button>
         </div>
       </div>
 
+    </div>
+
+    <!-- Versions: tags shared with GitHub -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2 mb-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-sm font-semibold text-emerald-400 mr-auto">Versions</h2>
+        <input id="versionName" type="text" placeholder="v1.0" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs" />
+        <input id="versionMessage" type="text" placeholder="What this version is" class="flex-1 min-w-40 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs" />
+        <button type="button" id="btnVersionCreate" onclick="createVersion()" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Create version</button>
+        <button type="button" id="btnVersionFetch" onclick="fetchVersions()" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs">Get from GitHub</button>
+      </div>
+      <ul id="versionList" class="text-xs space-y-1 max-h-48 overflow-y-auto"></ul>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1736,6 +1855,15 @@
             <button type="button" onclick="loadOrcaStatus()" class="text-[10px] text-sky-400 hover:underline">↻ Sync</button>
           </div>
           <div id="orcaWorkersList" class="space-y-1.5 text-[11px] text-zinc-500">No Orca workers dispatched yet.</div>
+        </div>
+
+        <!-- Usage limits of each AI agent -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">AI usage limits</span>
+            <button type="button" onclick="loadAgentUsage(true)" class="text-[10px] text-zinc-400 hover:text-zinc-200">↻ Refresh</button>
+          </div>
+          <div id="agentUsageList" class="space-y-1.5 text-[11px] text-zinc-500">Loading…</div>
         </div>
 
         <!-- Active Native Agents -->
@@ -2392,13 +2520,102 @@
       return window.cmView ? window.cmView.state.doc.toString() : document.getElementById('fallbackEditor').value;
     };
 
+    // As in Overleaf, every file keeps its own undo history: Ctrl+Z never brings the text of
+    // another file into the one on screen.
+    const cmStates = new Map();
+    let cmFileKey = '';
+
     window.setEditorValue = function(text) {
-      if (window.cmView) {
-        window.cmView.dispatch({ changes: { from: 0, to: window.cmView.state.doc.length, insert: text } });
-      } else {
+      const view = window.cmView;
+      if (!view) {
         document.getElementById('fallbackEditor').value = text;
+        return;
       }
+      const key = `${document.getElementById('projectPickerName').textContent}\n${currentFile}`;
+      if (key === cmFileKey) {
+        // The same file changed from outside (an agent, a revert): this can be undone.
+        if (view.state.doc.toString() !== text) {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+        }
+        return;
+      }
+      if (cmFileKey) {
+        cmStates.delete(cmFileKey);
+        cmStates.set(cmFileKey, view.state);
+        if (cmStates.size > 30) cmStates.delete(cmStates.keys().next().value);
+      }
+      cmFileKey = key;
+      const kept = cmStates.get(key);
+      view.setState(kept && kept.doc.toString() === text.replace(/\r\n?/g, '\n') ? kept : window.cmNewState(text));
+      window.applyEditorTheme();
+      window.lwForceLint?.();
     };
+
+    let spellOn = true;
+    try { spellOn = localStorage.getItem('lgit_spell') !== 'off'; } catch (_) { /* private mode */ }
+    let spellComplained = '';
+
+    function showSpelling() {
+      const button = document.getElementById('btnSpell');
+      button.setAttribute('aria-pressed', String(spellOn));
+      button.classList.toggle('text-emerald-300', spellOn);
+      button.classList.toggle('text-slate-500', !spellOn);
+      button.classList.toggle('line-through', !spellOn);
+      document.getElementById('chkSpelling').checked = spellOn;
+    }
+
+    function toggleSpelling(on = !spellOn) {
+      spellOn = on;
+      try { localStorage.setItem('lgit_spell', on ? 'on' : 'off'); } catch (_) { /* private mode */ }
+      showSpelling();
+      window.lwForceLint?.();
+    }
+
+    async function addSpellingWord(word) {
+      const res = await fetch('/api/spelling/words', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word }),
+      });
+      if (!res.ok) return showToast('Could not add the word', true);
+      showToast(`Added “${word}” to this paper's dictionary`);
+      window.lwForceLint?.();
+    }
+
+    // Source of the editor's second linter: the misspelt words, as Overleaf marks them.
+    async function spellLint(view) {
+      const file = currentFile;
+      if (!spellOn || !file || !file.endsWith('.tex')) return [];
+      const doc = view.state.doc;
+      const res = await fetch('/api/spelling', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file, text: doc.toString() }),
+      }).catch(() => null);
+      if (!res || !res.ok) return [];
+      const data = await res.json();
+      if (data.error && data.error !== spellComplained) showToast(data.error, true);
+      spellComplained = data.error;
+      return data.problems.map(p => {
+        const from = lwOffset(doc, p.line, p.column);
+        const to = lwOffset(doc, p.end_line, p.end_column);
+        return {
+          from, to, severity: 'info', source: 'spell', markClass: 'cm-spell',
+          message: `Spelling (${p.language}): ${p.word}`,
+          actions: [
+            ...p.suggestions.map(text => ({ name: text, apply: (v, a, b) => v.dispatch({ changes: { from: a, to: b, insert: text }, userEvent: 'input.spell' }) })),
+            { name: 'Add to dictionary', apply: () => addSpellingWord(p.word) },
+          ],
+        };
+      });
+    }
+
+    function cmHistory(action) {
+      const run = action === 'redo' ? window.cmRedo : window.cmUndo;
+      if (!window.cmView || !run) return;
+      run(window.cmView);
+      window.cmView.focus();
+    }
 
     function switchTab(tab) {
       const wasVscode = vscodeShown();
@@ -2609,6 +2826,21 @@
       await refreshPdf();
     }
 
+    async function loadCompileOptions() {
+      const res = await fetch('/api/compile/options');
+      if (res.ok) document.getElementById('chkHighlight').checked = (await res.json()).highlight;
+    }
+
+    async function setHighlight(highlight) {
+      const res = await fetch('/api/compile/options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ highlight }),
+      });
+      if (!res.ok) return showToast('Could not save the compile option', true);
+      saveAndCompile();
+    }
+
     async function switchProject(name) {
       currentFile = null;
       selectedFolder = '';
@@ -2626,6 +2858,7 @@
       cfChoices = {};
       cfFile = 0;
       cfCheck();
+      npPendingRemotes();
       showToast(`Switched to ${name}`);
     }
 
@@ -2699,6 +2932,7 @@
       document.getElementById('npError').classList.add('hidden');
       document.getElementById('newProjectModal').classList.remove('hidden');
       document.getElementById('npName').focus();
+      await npLoadRemotes();
     }
 
     function closeNewProject() {
@@ -2706,14 +2940,86 @@
       document.getElementById('npBrowser').classList.add('hidden');
     }
 
-    // A template, an Overleaf project or a ZIP: choosing one switches the others off.
+    // The three optional remotes. Nothing is created without the author's tick.
+    const NP_REMOTES = { github: ['GitHub', 'repository'], overleaf: ['Overleaf', 'project'], notebooklm: ['NotebookLM', 'notebook'] };
+
+    async function npLoadRemotes() {
+      const el = id => document.getElementById(id);
+      el('npVisibility').value = 'public';
+      for (const key of Object.keys(NP_REMOTES)) {
+        el(`npMode-${key}`).value = 'none';
+        el(`npName-${key}`).value = '';
+        el(`npMode-${key}`).disabled = true;
+        el(`npWhy-${key}`).classList.add('hidden');
+      }
+      updateNewProjectSource();
+      el('npChecking').classList.remove('hidden');
+      const data = await hostRequest('/api/remotes/options');
+      el('npChecking').classList.add('hidden');
+      if (!data) return;
+      for (const key of Object.keys(NP_REMOTES)) {
+        const found = data[key];
+        const mode = el(`npMode-${key}`);
+        mode.disabled = !found.ok;
+        if (!found.ok) mode.value = 'none';
+        el(`npPick-${key}`).innerHTML = found.items.map(item =>
+          `<option value="${escHtml(item.id)}">${escHtml(item.title || item.id)}${item.linked_to?.length ? escHtml(` (used by ${item.linked_to.join(', ')})`) : ''}</option>`).join('');
+        mode.querySelector('[value="existing"]').disabled = !found.items.length;
+        el(`npWhy-${key}`).textContent = found.reason;
+        el(`npWhy-${key}`).classList.toggle('hidden', found.ok);
+      }
+      updateNewProjectSource();
+    }
+
+    // What the author chose, per service: {mode, value} or nothing.
+    function npWishes() {
+      const el = id => document.getElementById(id);
+      return Object.keys(NP_REMOTES).flatMap(service => {
+        const mode = el(`npMode-${service}`).value;
+        if (mode === 'none' || el(`npMode-${service}`).disabled) return [];
+        const value = el(mode === 'create' ? `npName-${service}` : `npPick-${service}`).value.trim();
+        return [{ service, mode, value }];
+      });
+    }
+
+    // A template or a ZIP; without either, the files of an existing repository or project.
     function updateNewProjectSource() {
       const el = id => document.getElementById(id);
       const zip = el('npZip').files[0];
-      const overleaf = Boolean(el('npOverleaf').value.trim());
-      el('npTemplate').disabled = Boolean(zip) || overleaf;
-      el('npOverleaf').disabled = Boolean(zip);
-      el('npZip').disabled = overleaf;
+      const wishes = npWishes();
+      for (const service of Object.keys(NP_REMOTES)) {
+        const mode = el(`npMode-${service}`).value;
+        el(`npName-${service}`).classList.toggle('hidden', mode !== 'create');
+        el(`npPick-${service}`).classList.toggle('hidden', mode !== 'existing');
+      }
+      const newRepo = el('npMode-github').value === 'create';
+      const visibility = el('npVisibility').value;
+      el('npVisibilityRow').classList.toggle('hidden', !newRepo);
+      // 'internal' exists only for an organization's repository.
+      el('npName-github').setCustomValidity(newRepo && visibility === 'internal' && !el('npName-github').value.includes('/')
+        ? 'Internal needs an organization: give the name as organization/name.' : '');
+      const creating = wishes.filter(w => w.mode === 'create').map(w => {
+        const kind = w.service === 'github' ? `${visibility === 'public' ? 'PUBLIC' : visibility} ` : '';
+        const name = w.value || el('npName').value.trim() || 'with the project name';
+        return `a ${kind}${NP_REMOTES[w.service][0]} ${NP_REMOTES[w.service][1]} (${name})`;
+      });
+      const open = wishes.some(w => w.service === 'github' && w.mode === 'create') && visibility === 'public';
+      el('npPublicWarn').classList.toggle('hidden', !(newRepo && visibility === 'public'));
+      const text = creating.length ? `Create ${creating.join(', ')} on my account.${open ? ' PUBLIC repository: anyone can read it.' : ''}` : '';
+      if (el('npConfirmText').textContent !== text) el('npConfirm').checked = false;  // a tick is for what it said
+      el('npConfirmText').textContent = text;
+      el('npConfirmRow').classList.toggle('hidden', !text);
+      el('npConfirm').required = Boolean(text);
+      const template = el('npTemplate');
+      const files = wishes.some(w => w.mode === 'existing' && w.service !== 'notebooklm');
+      const own = template.querySelector('option[value=""]');
+      if (files && !own) {
+        template.insertAdjacentHTML('afterbegin', '<option value="">Files of the existing repository / project</option>');
+        template.value = '';
+      } else if (!files && own) {
+        own.remove();
+      }
+      template.disabled = Boolean(zip);
       el('npZipClear').classList.toggle('hidden', !zip);
       el('npZipOptions').classList.toggle('hidden', !zip);
       const keep = Boolean(zip) && el('npSaveTemplate').checked;
@@ -2736,15 +3042,86 @@
         body.append('file', zip);
         return ['/api/projects/new-zip', { method: 'POST', body }];
       }
-      const overleaf = value('npOverleaf');
+      const template = value('npTemplate') || null;
+      const picked = service => npWishes().find(w => w.service === service && w.mode === 'existing')?.value || null;
+      const github = template ? null : picked('github');  // a clone keeps its history
       return ['/api/projects/new', jsonRequest('POST', {
-        ...fields, template: overleaf ? null : value('npTemplate'), overleaf_id: overleaf || null,
+        ...fields, template, github_repo: github, overleaf_id: template || github ? null : picked('overleaf'),
       })];
+    }
+
+    let npRun = null;  // the steps of the project being set up: {project, steps}
+
+    function npRenderRemotes() {
+      const box = document.getElementById('npRemotePanel');
+      box.classList.toggle('hidden', !npRun);
+      if (!npRun) return;
+      document.getElementById('npRemoteTitle').textContent = `Online setup of ${npRun.project}`;
+      const colour = { done: 'text-emerald-300', failed: 'text-rose-300', conflict: 'text-amber-300', waiting: 'text-amber-300' };
+      document.getElementById('npRemoteList').innerHTML = npRun.steps.map((step, index) => `
+        <div data-step="${escHtml(step.service)}" class="space-y-1 border-t border-zinc-800 pt-2">
+          <div class="flex items-center gap-2"><span class="flex-1 font-semibold">${NP_REMOTES[step.service][0]}</span><span class="${colour[step.status] || 'text-zinc-400'}">${escHtml(step.status)}</span></div>
+          <div class="break-words text-zinc-300">${escHtml(step.message || '')}</div>
+          ${['done', 'working', 'queued'].includes(step.status) ? '' : `<div class="flex gap-2">
+            ${step.status === 'conflict' ? `<button type="button" onclick="openConflicts()" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Resolve conflicts…</button>` : ''}
+            <button type="button" onclick="npRetry(${index})" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Retry</button></div>`}
+        </div>`).join('');
+    }
+
+    async function npRunStep(run, step) {
+      Object.assign(step, { status: 'working', message: '' });
+      if (npRun === run) npRenderRemotes();
+      let result = { status: 'failed', message: 'Could not reach LeafGit.' };
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(run.project)}/remotes/${step.service}`,
+          jsonRequest('POST', { mode: step.mode, value: step.value, visibility: step.visibility, confirm: step.mode === 'create' }));
+        const data = await res.json().catch(() => ({}));
+        result = res.ok ? data : { status: 'failed', message: typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}` };
+      } catch (_) {}
+      Object.assign(step, { status: result.status, message: result.message });
+      if (npRun === run) npRenderRemotes();
+    }
+
+    async function npAfterSteps(project) {
+      if (document.getElementById('projectPickerName').textContent !== project) return;
+      await loadFiles();
+      await loadGitStatus();
+      cfCheck();
+    }
+
+    async function npSetUp(project, wishes) {
+      const run = npRun = { project, steps: wishes.map(w => ({ ...w, status: 'queued', message: '' })) };
+      for (const step of run.steps) await npRunStep(run, step);
+      await npAfterSteps(project);
+    }
+
+    async function npRetry(index) {
+      const run = npRun;
+      await npRunStep(run, run.steps[index]);
+      await npAfterSteps(run.project);
+    }
+
+    // Steps left over from before, for example after reloading the page.
+    async function npPendingRemotes() {
+      const project = document.getElementById('projectPickerName').textContent;
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(project)}/remotes`);
+        if (!res.ok) return;
+        const { steps } = await res.json();
+        if (!steps.some(step => step.status !== 'done')) return;
+        npRun = { project, steps };
+        npRenderRemotes();
+      } catch (_) {}
+    }
+
+    function npCloseRemotes() {
+      npRun = null;
+      npRenderRemotes();
     }
 
     async function createNewProject(event) {
       event.preventDefault();
-      const overleaf = document.getElementById('npOverleaf').value.trim();
+      const wishes = npWishes().map(w => ({ ...w, visibility: document.getElementById('npVisibility').value }));
       const button = document.getElementById('npCreate');
       const error = document.getElementById('npError');
       button.disabled = true;
@@ -2763,10 +3140,7 @@
           }
           await switchProject(data.name);
           loadHosts();
-          if (overleaf) {  // the author links it; creating never does
-            openSettings('paper');
-            showToast(`Created. Link it to Overleaf project ${overleaf} to sync.`);
-          }
+          if (wishes.length) await npSetUp(data.name, wishes);
           return;
         }
         message = typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}`;
@@ -3124,13 +3498,30 @@
     function dropOnFolder(event, folder) {
       event.preventDefault();
       event.stopPropagation();
+      clearDropTarget();
+      const items = [...(event.dataTransfer.items || [])];
+      const entries = items.map(item => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)).filter(Boolean);
+      if (entries.some(entry => entry.isDirectory)) return uploadEntries(entries, folder);
       if (event.dataTransfer.files.length) return uploadFiles(event.dataTransfer.files, folder);
       const source = event.dataTransfer.getData('text/leafgit-path');
       if (source && parentOf(source) !== folder) moveEntry(source, joinPath(folder, nameOf(source)));
     }
 
     const fileListEl = document.getElementById('fileList');
-    fileListEl.addEventListener('dragover', event => event.preventDefault());
+    function clearDropTarget() {
+      document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+    }
+    fileListEl.addEventListener('dragover', event => {
+      event.preventDefault();
+      const hasFiles = [...(event.dataTransfer.types || [])].includes('Files');
+      if (!hasFiles) return;
+      clearDropTarget();
+      const row = event.target.closest ? event.target.closest('li') : null;
+      (row || fileListEl).classList.add('drop-target');
+    });
+    fileListEl.addEventListener('dragleave', event => {
+      if (!fileListEl.contains(event.relatedTarget)) clearDropTarget();
+    });
     fileListEl.addEventListener('drop', event => dropOnFolder(event, ''));
     fileListEl.addEventListener('click', event => {
       if (event.target === fileListEl) { selectedFolder = ''; renderTree(); }
@@ -3261,14 +3652,60 @@
       document.getElementById('uploadInput').click();
     }
 
-    async function uploadFiles(files, folder = uploadFolder) {
-      let count = 0;
-      for (const file of [...files]) {
+    // One file; an existing name is only replaced after the author agrees.
+    async function uploadOne(file, folder) {
+      const send = overwrite => {
         const body = new FormData();
         body.append('file', file);
-        if (await fileRequest(`/api/files/upload?folder=${encodeURIComponent(folder)}`, { method: 'POST', body })) count++;
+        const flag = overwrite ? '&overwrite=true' : '';
+        return fetch(`/api/files/upload?folder=${encodeURIComponent(folder)}${flag}`, { method: 'POST', body });
+      };
+      let res = await send(false);
+      if (res.status === 409) {
+        const name = joinPath(folder, file.name);
+        if (!confirm(`${name} already exists. Replace it?`)) return false;
+        res = await send(true);
       }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(typeof data.detail === 'string' ? data.detail : 'Upload failed', true);
+        return false;
+      }
+      return true;
+    }
+
+    async function uploadFiles(files, folder = uploadFolder) {
+      let count = 0;
+      for (const file of [...files]) if (await uploadOne(file, folder)) count++;
       document.getElementById('uploadInput').value = '';
+      if (!count) return;
+      revealFolder(folder);
+      showToast(`Uploaded ${count} file(s)`);
+      await loadFiles();
+    }
+
+    // Dropped folders: walk them with the browser's entry API and keep their structure.
+    async function readAllEntries(directory) {
+      const reader = directory.createReader();
+      const all = [];
+      for (;;) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!batch.length) return all;
+        all.push(...batch);
+      }
+    }
+
+    async function uploadEntries(entries, folder) {
+      let count = 0;
+      const walk = async (entry, into) => {
+        if (entry.isFile) {
+          const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+          if (await uploadOne(file, into)) count++;
+        } else if (entry.isDirectory) {
+          for (const child of await readAllEntries(entry)) await walk(child, joinPath(into, entry.name));
+        }
+      };
+      for (const entry of entries) await walk(entry, folder);
       if (!count) return;
       revealFolder(folder);
       showToast(`Uploaded ${count} file(s)`);
@@ -4024,12 +4461,57 @@
       document.getElementById('branchBadge').textContent = `branch: ${data.status.branch}`;
       document.getElementById('branchBadge').title = data.status.branch;  // it may be cut off
       renderGitCard(data);
+      loadRepoVisibility(false);
+      if (data.remote.remote) checkGitHub();
+      loadConfigDiff();
+      loadVersions();
       document.getElementById('gitDiff').textContent = data.diff || '(working tree clean)';
       document.getElementById('gitLog').innerHTML = data.log
         .map(c => `<li><span class="text-emerald-400">${escHtml(c.sha)}</span> <span class="text-slate-500">${escHtml(c.date)}</span> ${escHtml(c.message)}</li>`)
         .join('');
       await loadGitTree();
       await loadDaemonStatus();
+    }
+
+    // Who can read the paper's GitHub repository, as GitHub says now (never as it was made).
+    let repoAsked = 0;
+    let repoRefreshing = '';  // the project being read from GitHub right now
+    async function loadRepoVisibility(refresh) {
+      const project = document.getElementById('projectPickerName').textContent;
+      // A plain reload would answer from the cache and discard what the refresh brings.
+      if (!refresh && repoRefreshing === project) return;
+      if (refresh) repoRefreshing = project;
+      const asked = ++repoAsked;
+      let found = null;
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(project)}/visibility${refresh ? '?refresh=1' : ''}`);
+        if (res.ok) found = await res.json();
+      } catch (_) {}
+      if (asked !== repoAsked) return;
+      repoRefreshing = '';
+      renderRepoVisibility(project, found);
+    }
+
+    function renderRepoVisibility(project, found) {
+      const el = id => document.getElementById(id);
+      el('repoRow').classList.toggle('hidden', !found?.slug);
+      if (!found?.slug) return;
+      const open = found.visibility === 'public';
+      el('repoRow').dataset.project = project;
+      el('repoLink').href = found.url;
+      el('repoLink').textContent = `GitHub: ${found.slug}`;
+      el('repoVisibility').textContent = open ? '⚠ public' : found.visibility;
+      el('repoVisibility').title = open ? 'Anyone can read the whole repository; double-blind venues may treat that as revealing the authors.' : '';
+      el('repoVisibility').classList.toggle('text-amber-300', open);
+      el('repoMakePrivate').classList.toggle('hidden', !open);
+    }
+
+    async function makeRepoPrivate() {
+      const project = document.getElementById('repoRow').dataset.project;
+      if (!confirm('Make this repository private? Forks, clones and cached copies made while it was public are not removed.')) return;
+      const data = await hostRequest(`/api/projects/${encodeURIComponent(project)}/visibility/private`, jsonRequest('POST', { confirm: true }));
+      if (data) showToast(`${data.slug} is now ${data.visibility}`);
+      await loadRepoVisibility(true);
     }
 
     let daemonRunning = false;
@@ -4090,6 +4572,7 @@
       if (!dryRun) {
         await loadFiles();
         await loadGitStatus();
+        loadRepoVisibility(true);
       }
     }
 
@@ -4269,12 +4752,15 @@
       let note = 'No remote: add an origin to push.';
       if (remote.remote) {
         note = ahead ? `${ahead} commit(s) not pushed` : 'Everything is pushed';
-        if (behind) note += `; ${behind} on GitHub not here yet (use Sync)`;
+        if (behind) note += `; GitHub has ${behind} new commit(s) (Pull from GitHub)`;
       }
       document.getElementById('gitPushNote').textContent = note;
       const push = document.getElementById('btnGitPush');
       push.textContent = ahead ? `Push (${ahead})` : 'Push';
       push.disabled = !remote.remote || !ahead;
+      const pull = document.getElementById('btnGitPull');
+      pull.textContent = behind ? `Pull from GitHub (${behind})` : 'Pull from GitHub';
+      pull.disabled = !remote.remote;
     }
 
     function gitError(detail) {
@@ -4300,6 +4786,119 @@
       if (!data.commit) showToast('Nothing to commit');
       else if (data.push_error) showToast(`Committed ${data.commit}, but the push failed: ${data.push_error}`, true);
       else showToast(data.pushed ? `Committed ${data.commit} and pushed` : `Committed ${data.commit}`);
+      loadGitStatus();
+    }
+
+    function renderVersions(found) {
+      document.getElementById('versionList').innerHTML = found.length ? found.map(v => `
+        <li class="flex items-center gap-2">
+          <span class="font-semibold">${escHtml(v.name)}</span>
+          <span class="text-slate-500">${escHtml(v.date.slice(0, 10))}</span>
+          <span class="px-1.5 rounded border border-slate-700">${escHtml(v.state)}</span>
+          <span class="truncate mr-auto text-slate-400">${escHtml(v.message)}</span>
+          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
+          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
+        </li>`).join('') : '<li class="text-slate-500">No versions yet</li>';
+    }
+
+    async function versionCall(path, body) {
+      const res = await fetch(`/api/versions${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { showToast(gitError(data.detail), true); return null; }
+      return data;
+    }
+
+    async function loadVersions() {
+      const res = await fetch('/api/versions');
+      if (res.ok) renderVersions((await res.json()).versions);
+    }
+
+    async function fetchVersions() {
+      const data = await versionCall('/fetch');
+      if (data) renderVersions(data.versions);
+    }
+
+    async function createVersion() {
+      const name = document.getElementById('versionName').value.trim();
+      if (!name) return showToast('Name the version, e.g. v1.0', true);
+      const data = await versionCall('', { name, message: document.getElementById('versionMessage').value });
+      if (!data) return;
+      const pdf = data.tracked_pdfs.length ? ` The compiled PDF is tracked by Git: ${data.tracked_pdfs.join(', ')}.` : '';
+      showToast(data.error ? `Created ${name}, but the push failed: ${data.error}` : `Created ${name}.${pdf}`, !!(data.error || pdf));
+      document.getElementById('versionName').value = '';
+      document.getElementById('versionMessage').value = '';
+      loadGitStatus();
+    }
+
+    async function restoreVersion(name) {
+      const res = await fetch(`/api/versions/${encodeURIComponent(name)}/changes`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(gitError(data.detail), true);
+      if (!data.changes.length) return showToast(`The files are already as in ${name}`);
+      const list = data.changes.slice(0, 20).map(c => `${c.change}: ${c.path}`).join('\n');
+      const more = data.changes.length > 20 ? `\n… ${data.changes.length - 20} more` : '';
+      if (!confirm(`Make the files as in ${name}, in a new commit?\n\n${list}${more}`)) return;
+      if (!await versionCall(`/${encodeURIComponent(name)}/restore`)) return;
+      showToast(`The files are as in ${name}`);
+      loadGitStatus();
+    }
+
+    async function releaseVersion(name) {
+      if (!confirm(`Publish ${name} as a GitHub Release with the two ZIP files?`)) return;
+      const data = await versionCall(`/${encodeURIComponent(name)}/release`);
+      if (data) showToast(`Released: ${data.url}`);
+    }
+
+    async function loadConfigDiff() {
+      const res = await fetch('/api/project/config');
+      if (!res.ok) return;
+      const data = await res.json();
+      const found = data.differences;
+      document.getElementById('configDiff').classList.toggle('hidden', !found.length && !data.error);
+      document.getElementById('configDiffList').innerHTML = data.error ? escHtml(data.error) : found
+        .map(d => `<div>${escHtml(d.label)}: repository <b>${escHtml(d.repo)}</b>, here <b>${escHtml(d.here) || 'none'}</b></div>`)
+        .join('');
+      for (const id of ['btnConfigApply', 'btnConfigKeep']) {
+        document.getElementById(id).classList.toggle('hidden', !!data.error);
+      }
+    }
+
+    async function chooseConfig(action) {
+      // The file may point at another Overleaf project, and a sync would then write there.
+      if (action === 'apply' && !confirm("Use the repository's settings on this computer? A different Overleaf project or notebook becomes the linked one.")) return;
+      const res = await fetch('/api/project/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(gitError(data.detail), true);
+      showToast(action === 'apply' ? "Using the repository's settings" : 'Kept the settings of this computer');
+      loadGitStatus();
+    }
+
+    // Once in a while per paper: has another computer pushed something?
+    const githubAsked = {};
+    async function checkGitHub() {
+      const project = document.getElementById('projectPickerName').textContent;
+      if (Date.now() - (githubAsked[project] || 0) < 300000) return;
+      githubAsked[project] = Date.now();
+      const res = await fetch('/api/git/fetch', { method: 'POST' }).catch(() => null);
+      const data = res && res.ok ? await res.json() : null;
+      if (!data || !data.behind) return;
+      if (project === document.getElementById('projectPickerName').textContent) loadGitStatus();
+    }
+
+    async function gitPull() {
+      const res = await fetch('/api/git/pull', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(gitError(data.detail), true);
+      showToast(data.message, data.status === 'conflict');
+      if (data.status === 'conflict') openConflicts('github');
       loadGitStatus();
     }
 
@@ -5730,7 +6329,47 @@
       loadAgentProcesses();
     }
 
+    function formatUsageReset(epoch) {
+      if (!epoch) return 'reset time unknown';
+      const secs = epoch - Math.floor(Date.now() / 1000);
+      if (secs <= 0) return 'resetting now';
+      const mins = Math.round(secs / 60);
+      if (mins < 60) return `resets in ${mins} min`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 48) return `resets in ${hours} h ${mins % 60} min`;
+      return `resets in ${Math.round(hours / 24)} days`;
+    }
+
+    async function loadAgentUsage(refresh = false) {
+      const box = document.getElementById('agentUsageList');
+      if (!box) return;
+      const res = await fetch(`/api/agent/usage${refresh ? '?refresh=true' : ''}`).catch(() => null);
+      if (!res || !res.ok) { box.textContent = 'Usage limits unavailable.'; return; }
+      const agents = (await res.json()).agents || {};
+      box.innerHTML = Object.entries(agents).map(([p, snap]) => {
+        const pm = providerMeta(p);
+        const rows = (snap.windows || []).map(w => {
+          if (w.disabled) return `<div class="flex justify-between text-zinc-500"><span>${escHtml(w.label)}</span><span>not in use</span></div>`;
+          if (w.used_percent === null || w.used_percent === undefined) {
+            return `<div class="flex justify-between text-zinc-500"><span>${escHtml(w.label)}</span><span>unknown</span></div>`;
+          }
+          const pct = Math.max(0, Math.min(100, w.used_percent));
+          const color = pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-400' : 'bg-emerald-500';
+          return `<div class="space-y-0.5"><div class="flex justify-between text-zinc-300"><span>${escHtml(w.label)}</span><span>${pct}% used · ${escHtml(formatUsageReset(w.resets_at))}</span></div>`
+            + `<div class="h-1 rounded bg-zinc-800"><div class="h-1 rounded ${color}" style="width:${pct}%"></div></div></div>`;
+        }).join('');
+        const note = snap.note ? `<div class="text-[10px] text-zinc-500">${escHtml(snap.note)}</div>` : '';
+        return `<div class="p-2.5 rounded-xl bg-[#101014] border border-zinc-800/90 space-y-1" data-usage="${escHtml(p)}">`
+          + `<span class="${pm.text} font-semibold">${pm.icon} ${pm.name}</span>${rows || '<div class="text-zinc-500">unknown</div>'}${note}</div>`;
+      }).join('');
+    }
+    setInterval(() => {
+      const panel = document.getElementById('agentProcessesPanel');
+      if (panel && panel.offsetParent !== null) loadAgentUsage(false);
+    }, 60000);
+
     async function loadAgentProcesses() {
+      loadAgentUsage(false);
       const procBox = document.getElementById('liveAgentProcessesList');
       const feedBox = document.getElementById('liveProcessFeed');
       const countEl = document.getElementById('liveProcessCount');
@@ -6847,9 +7486,13 @@
       }));
     }
 
+    // Project settings is about the project picked there, not always the active one.
+    let settingsProject = '';
+    const forSettings = url => settingsProject ? `${url}?project=${encodeURIComponent(settingsProject)}` : url;
+
     async function changeLink(service, url, options) {
       renderLinkRow(service, null);
-      const res = await fetch(url, options).catch(() => null);
+      const res = await fetch(forSettings(url), options).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : {};
       if (res && res.ok) return renderLinkRow(service, body);
       const detail = typeof body.detail === 'string' ? body.detail : 'Request failed';
@@ -6863,12 +7506,12 @@
     }
 
     async function loadLanguage() {
-      const res = await fetch('/api/project/language').catch(() => null);
+      const res = await fetch(forSettings('/api/project/language')).catch(() => null);
       if (res && res.ok) showLanguage(await res.json());
     }
 
     async function saveLanguage(addPackages = false) {
-      const data = await hostRequest('/api/project/language', {
+      const data = await hostRequest(forSettings('/api/project/language'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: document.getElementById('paperLanguage').value, add_packages: addPackages }),
@@ -6880,12 +7523,19 @@
       if (addPackages) await loadFiles();
     }
 
-    function loadProjectLinks() {
+    async function loadProjectLinks(name = '') {
+      // The rows of the last visit go at once: they may belong to another project.
+      for (const service of Object.keys(LINK_LABELS)) renderLinkRow(service, null);
+      const list = await fetch('/api/projects').then(r => r.json()).catch(() => null);
+      const select = document.getElementById('settingsProject');
+      settingsProject = name || list?.active_project || '';
+      select.replaceChildren(...(list?.projects || []).map(p => new Option(p.name, p.name)));
+      select.value = settingsProject;
       loadLanguage();
       for (const service of Object.keys(LINK_LABELS)) changeLink(service, `/api/links/${service}`);
     }
 
-    const SETTINGS_SECTIONS = ['accounts', 'paper', 'projects', 'remote', 'sync', 'agents', 'appearance', 'updates', 'info'];
+    const SETTINGS_SECTIONS = ['accounts', 'paper', 'projects', 'templates', 'remote', 'sync', 'agents', 'appearance', 'updates', 'info'];
 
     function showSettings(section) {
       if (section === 'info') loadSystemInfo();
@@ -6895,9 +7545,87 @@
         document.getElementById(`settingsNav-${key}`).classList.toggle('bg-zinc-800', key === section);
       }
       if (section === 'paper') loadProjectLinks();
+      if (section === 'templates') loadTemplates();
       if (section === 'sync') loadDaemonStatus();
       if (section === 'agents') { loadMcpTools(); loadNodeConfig(); }
       if (section === 'updates') loadUpdateStatus();
+    }
+
+    async function loadTemplates() {
+      const data = await hostRequest('/api/templates');
+      if (!data) return;
+      document.getElementById('templateList').replaceChildren(...data.templates.map(t => {
+        const row = document.createElement('li');
+        row.className = 'flex items-center gap-2';
+        const name = document.createElement('span');
+        name.className = 'flex-1 min-w-0 truncate';
+        name.textContent = `${t.name} (${t.source})`;
+        row.append(name);
+        if (t.source === 'user') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700';
+          button.textContent = 'Remove';
+          button.onclick = () => removeTemplate(t.name);
+          row.append(button);
+        }
+        return row;
+      }));
+      loadTemplateSources();
+    }
+
+    // Overleaf projects seen before the Gallery was opened: the others are marked new.
+    let galleryKnown = null;
+
+    async function loadTemplateSources() {
+      const data = await hostRequest('/api/remotes/options');
+      if (!data) return;
+      const found = data.overleaf;
+      const select = document.getElementById('tplOverleaf');
+      const picked = select.value; // a late answer must not undo the author's choice
+      select.replaceChildren(new Option(found.ok ? 'Choose a project…' : found.reason, ''), ...found.items.map(item => {
+        const fresh = galleryKnown && !galleryKnown.has(item.id);
+        return new Option(`${fresh ? 'NEW · ' : ''}${item.title || item.id}`, item.id);
+      }));
+      const fresh = found.items.find(item => galleryKnown && !galleryKnown.has(item.id));
+      if (fresh) select.value = fresh.id;
+      else if (found.items.some(item => item.id === picked)) select.value = picked;
+    }
+
+    function openGallery() {
+      galleryKnown = new Set([...document.getElementById('tplOverleaf').options].map(o => o.value));
+      window.open('https://www.overleaf.com/latex/templates', '_blank', 'noopener');
+    }
+
+    async function addTemplate() {
+      const form = new FormData();
+      const zip = document.getElementById('tplZip').files[0];
+      form.append('name', document.getElementById('tplName').value.trim());
+      if (zip) form.append('file', zip);
+      else form.append('overleaf_id', document.getElementById('tplOverleaf').value);
+      const data = await hostRequest('/api/templates', { method: 'POST', body: form });
+      if (!data) return;
+      showToast(`Added the template ${data.name}${data.skipped.length ? `; left out ${data.skipped.join(', ')}` : ''}`);
+      document.getElementById('tplName').value = '';
+      document.getElementById('tplZip').value = '';
+      loadTemplates();
+    }
+
+    async function removeTemplate(name) {
+      if (!confirm(`Delete your template ${name}?`)) return;
+      if (!await hostRequest(`/api/templates/${encodeURIComponent(name)}`, { method: 'DELETE' })) return;
+      showToast(`Removed the template ${name}`);
+      loadTemplates();
+    }
+
+    async function paperFromOverleaf() {
+      const id = document.getElementById('tplOverleaf').value;
+      if (!id) return showToast('Choose an Overleaf project first', true);
+      closeAuthModal();
+      await openNewProject();
+      document.getElementById('npMode-overleaf').value = 'existing';
+      document.getElementById('npPick-overleaf').value = id;
+      updateNewProjectSource();
     }
 
     let systemInfoText = '';
@@ -6908,7 +7636,7 @@
       if (!res.ok) { box.textContent = 'Could not read the information.'; return; }
       const info = await res.json();
       const groups = [
-        ['LeafGit', [['Version', info.leafgit + (info.installed ? '' : ' (development checkout)')], ['Author', info.author], ['System', info.system], ['Toolbox', info.toolbox], ['TeX Live', info.texlive], ['Python', info.python]]],
+        ['LeafGit', [['Version', info.leafgit + (info.installed ? '' : ' (development checkout)')], ['Author', info.author], ['Package', info.package], ['System', info.system], ['Toolbox', info.toolbox], ['TeX Live', info.texlive], ['Python', info.python]]],
         ['Plugins', info.plugins.map(p => [p.name, p.version ? `${p.version} (${p.source})` : p.source])],
         ['Tools', Object.entries(info.tools)],
         ['Agents', Object.entries(info.agents)],
@@ -6930,8 +7658,69 @@
       document.getElementById('authModal').classList.remove('hidden');
       loadProjectLinks();
       loadAuthStatus();
+      loadAccount();
       refreshHostBridgeStatus();
       showSettings(section);
+    }
+
+    function showAccount(data) {
+      const badge = document.getElementById('accountBadge');
+      badge.textContent = data.linked ? data.repo : 'Not set up';
+      badge.className = `text-[10px] px-2 py-0.5 rounded-full ${data.linked ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+      document.getElementById('btnAccountSetup').classList.toggle('hidden', data.linked);
+      document.getElementById('btnAccountSync').classList.toggle('hidden', !data.linked);
+      document.getElementById('btnAccountOff').classList.toggle('hidden', !data.linked);
+    }
+
+    async function loadAccount() {
+      const res = await fetch('/api/account').catch(() => null);
+      if (res && res.ok) showAccount(await res.json());
+    }
+
+    function accountSays(lines) {
+      const box = document.getElementById('accountResult');
+      box.innerHTML = lines.map(line => `<div>${escHtml(line)}</div>`).join('');
+      box.classList.toggle('hidden', !lines.length);
+    }
+
+    async function accountPost(path, body) {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { accountSays([data.detail || 'The account request failed.']); return null; }
+      return data;
+    }
+
+    async function setupAccount() {
+      if (!window.confirm('Use the private repository leafgit-config on your GitHub, creating it if needed?')) return;
+      const data = await accountPost('/api/account/setup', { confirm: true });
+      if (!data) return;
+      showAccount(data);
+      accountSays(['Account ready. Use Sync account to share this computer.']);
+    }
+
+    async function syncAccount() {
+      accountSays(['Syncing…']);
+      const data = await accountPost('/api/account/sync');
+      if (!data) return;
+      const lines = [`Synced with ${data.repo}.`];
+      const away = data.projects.filter(p => !p.here);
+      if (away.length) lines.push('Papers not on this computer (add each with New Project, picking its GitHub repository):', ...away.map(p => `${p.name}: ${p.github}`));
+      const labels = { received: 'Templates received', sent: 'Templates shared', differ: 'Templates that differ (each computer keeps its own)', left_out: 'Templates left out (links or too large)' };
+      for (const [key, label] of Object.entries(labels)) {
+        if (data.templates[key].length) lines.push(`${label}: ${data.templates[key].join(', ')}`);
+      }
+      accountSays(lines);
+    }
+
+    async function leaveAccount() {
+      const data = await accountPost('/api/account/off');
+      if (!data) return;
+      showAccount(data);
+      accountSays(['This computer no longer uses the account. GitHub keeps the repository.']);
     }
 
     function openAuthModal() {
@@ -6962,6 +7751,7 @@
       const release = data.release || {};
       const available = Boolean(data.managed && release.available);
       document.getElementById('updVersion').textContent = data.version;
+      if (data.where) document.getElementById('updWhere').textContent = data.where;
       document.getElementById('updLatest').textContent = release.latest || 'not checked';
       const notes = document.getElementById('updNotes');
       const link = String(release.notes || '');
@@ -8074,7 +8864,8 @@
     // Initialize
     fetch('/api/events').then(r => r.json()).then(d => (d.events || []).forEach(appendEvent));
     connectWs();
-    takeRequestedProject().finally(() => { loadProjects(); loadHosts(); });
+    showSpelling();
+    takeRequestedProject().finally(() => { loadProjects().then(npPendingRemotes); loadHosts(); });
   </script>
 
   <!-- LaTeX Workshop features (area lw): outline, problems, SyncTeX forward search, completion, word count, auto-compile -->
@@ -9090,6 +9881,8 @@
         { Compartment },
         { tags },
         { linter, lintGutter, forceLinting },
+        { EditorState, StateEffect: CmEffect },
+        { undo, redo },
       ] = await Promise.all([
         import('codemirror'),
         import('@codemirror/theme-one-dark'),
@@ -9098,6 +9891,8 @@
         import('@codemirror/state'),
         import('@lezer/highlight'),
         import('@codemirror/lint'),
+        import('@codemirror/state'),
+        import('@codemirror/commands'),
       ]);
       const fallback = document.getElementById('fallbackEditor');
       const initial = fallback.value;
@@ -9119,15 +9914,33 @@
       const themeNow = () => (document.documentElement.classList.contains('light')
         ? [syntaxHighlighting(lwLight)] : [oneDarkTheme, syntaxHighlighting(lwDark)]);
       window.applyEditorTheme = () => window.cmView.dispatch({ effects: editorTheme.reconfigure(themeNow()) });
+      const extra = []; // what is added to the running editor later; a new file gets it too
+      // Linting runs after an edit; this asks for it without one (dictionary, spelling on/off).
+      const relint = CmEffect.define();
+      const lintConfig = { delay: 600, needsRefresh: u => u.transactions.some(tr => tr.effects.some(e => e.is(relint))) };
+      const setup = () => [
+        basicSetup, EditorView.lineWrapping, editorTheme.of(themeNow()), StreamLanguage.define(stex),
+        // Spelling gets its own underline and no dot in the margin.
+        lintGutter({ markerFilter: found => found.filter(d => d.source !== 'spell') }),
+        linter(async view => (await Promise.all([window.lwLint(view), window.spellLint(view)])).flat(), lintConfig),
+        ...extra,
+      ];
       window.cmView = new EditorView({
         doc: initial,
-        extensions: [
-          basicSetup, EditorView.lineWrapping, editorTheme.of(themeNow()), StreamLanguage.define(stex),
-          lintGutter(), linter(view => window.lwLint(view), { delay: 600 }),
-        ],
+        extensions: setup(),
         parent: document.getElementById('editorHost'),
       });
-      window.lwForceLint = () => forceLinting(window.cmView);
+      window.cmNewState = doc => EditorState.create({ doc, extensions: setup() });
+      window.cmAppend = extensions => {
+        extra.push(extensions);
+        window.cmView.dispatch({ effects: CmEffect.appendConfig.of(extensions) });
+      };
+      window.cmUndo = undo;
+      window.cmRedo = redo;
+      window.lwForceLint = () => {
+        window.cmView.dispatch({ effects: relint.of(null) });
+        forceLinting(window.cmView);
+      };
     } catch (_) {
       // Offline mode: fallback textarea remains active seamlessly
     }
@@ -9206,15 +10019,13 @@
         return true;
       };
       window.lwCompletionOpen = view => completionStatus(view.state) !== null;
-      window.cmView.dispatch({
-        effects: StateEffect.appendConfig.of([
+      window.cmAppend([
           // The list's keys are bound here so that Enter can be looked at first.
           autocompletion({ override: [lwSource], defaultKeymap: false, interactionDelay: 0, activateOnTypingDelay: 30 }),
           Prec.highest(keymap.of([{ key: 'Enter', run: lwEnter }, ...completionKeymap, { key: 'Tab', run: acceptCompletion }])),
           keymap.of([indentWithTab]),  // nothing open: Tab and Shift-Tab indent
           LwView.updateListener.of(update => { if (update.docChanged) window.lwOnEdit(); }),
-        ]),
-      });
+      ]);
     } catch (_) {
       // Offline: completion stays off; the rest of the editor works
     }
@@ -9265,8 +10076,7 @@
       };
       window.lwGhostShow = (pos, text) => window.cmView.dispatch({ effects: setGhost.of({ pos, text }) });
       window.lwGhostClear = () => clear(window.cmView);
-      window.cmView.dispatch({
-        effects: StateEffect.appendConfig.of([
+      window.cmAppend([
           ghost,
           Prec.highest(keymap.of([{ key: 'Tab', run: accept }, { key: 'Escape', run: clear }])),
           GhostView.updateListener.of(update => {
@@ -9276,8 +10086,7 @@
             // The completion list always wins over ghost text.
             if (window.lwCompletionOpen?.(update.view) && update.state.field(ghost, false)) queueMicrotask(() => clear(update.view));
           }),
-        ]),
-      });
+      ]);
     } catch (_) {
       // Offline: no ghost text
     }

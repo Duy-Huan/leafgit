@@ -105,6 +105,9 @@ def link(
         bridge.set_lock(False)
         bridge.bind_notebook(wanted, title=chosen["title"])
         bridge.set_lock(True)
+    from leafgit.manifest import record  # it reads the links through this module
+
+    record(registry.get_project(proj.name), kind)
     return {"project": proj.name, "service": kind, "id": wanted, "title": chosen["title"]}
 
 

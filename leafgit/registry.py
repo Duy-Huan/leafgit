@@ -43,6 +43,7 @@ class ProjectConfig(BaseModel):
     engine: LatexEngine = "pdflatex"
     branch: str = "main"
     language: Language = "en"  # what the paper is written in
+    highlight_links: bool = False  # coloured, clickable citations and bookmarks in the PDF
 
     @property
     def path(self) -> Path:
@@ -68,6 +69,11 @@ def get_default_config_dir() -> Path:
     if env_dir:
         return Path(env_dir).expanduser()
     return Path.home() / ".config" / "leafgit"
+
+
+def default_projects_dir() -> Path:
+    """Where new papers go unless the author picks another folder: ~/leafgit/<name>."""
+    return Path.home() / "leafgit"
 
 
 class ProjectRegistry:

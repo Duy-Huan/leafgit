@@ -1,0 +1,17 @@
+tags: [leafgit-templates]
+fields:
+- keywords
+authors: ieee-journal
+defaults:
+  en:
+    keywords: IEEE, IEEEtran, journal, paper, template
+    authors:
+    - name: First Author
+      affiliation: Department of Electrical Engineering, University X
+    - name: Second Author
+  vi:
+    keywords: IEEE, IEEEtran, tạp chí, bài báo, mẫu
+    authors:
+    - name: Nguyễn Văn A
+      affiliation: Khoa Điện - Điện tử, Trường Đại học X
+    - name: Trần Thị B

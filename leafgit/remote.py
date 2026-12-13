@@ -28,7 +28,7 @@ from typing import Any
 
 import yaml
 
-from leafgit import __version__, server
+from leafgit import __version__, platforms, server
 from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitError, GitManager
 from leafgit.registry import ProjectRegistry, get_default_config_dir
@@ -375,11 +375,7 @@ def _runs(pid: object, argument: str) -> bool:
     """Whether the recorded process is still the one started here (numbers get reused)."""
     if not isinstance(pid, int) or pid <= 1:
         return False
-    try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        return False
-    return argument.encode() in cmdline.split(b"\0")
+    return argument.encode() in platforms.cmdline(pid)
 
 
 def _forward(upstream: int, port: int) -> str:
@@ -618,7 +614,8 @@ def serve_checks(user: str) -> list[tuple[str, bool, str]]:
         (
             "tmux (terminals survive disconnects)",
             shutil.which("tmux") is not None,
-            "in the toolbox: sudo dnf install tmux",
+            ("in the toolbox: " if platforms.package_kind() == "rpm" else "")
+            + platforms.install_hint("tmux"),
         ),
     ]
 

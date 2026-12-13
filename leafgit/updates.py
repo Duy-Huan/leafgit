@@ -1,9 +1,15 @@
-"""New releases of LeafGit and of the TeX Live packages: look for them, install with dnf."""
+"""New releases of LeafGit and of the TeX Live packages: look for them and install them.
+
+Each install gets its own kind of package: dnf for the RPM, apt for the .deb (also inside
+WSL2 on Windows) and Apple's installer for the macOS package.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import platform
 import re
 import subprocess
 import sys
@@ -12,13 +18,13 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from leafgit import __version__, plugins, server
+from leafgit import __version__, platforms, plugins, server
 from leafgit.desktop import Desktop
 
 REPOSITORY = "Duy-Huan/leafgit"
 RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 DOWNLOADS = f"https://github.com/{REPOSITORY}/releases/download"
-MAX_RPM = 200 * 1024 * 1024
+MAX_PACKAGE = 200 * 1024 * 1024
 CHECK_EVERY = 24 * 3600
 TEX = "texlive*"  # not pinned: papers are compiled with what Fedora currently ships
 
@@ -34,7 +40,7 @@ def version_tuple(text: str) -> tuple[int, ...]:
 
 
 def latest_release() -> tuple[str, str, str]:
-    """Version of the newest release, the page describing it and the sha256 of its RPM."""
+    """Version of the newest release, its page and the sha256 of this install's package."""
     request = urllib.request.Request(RELEASE_API, headers={"User-Agent": "LeafGit"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
@@ -45,12 +51,44 @@ def latest_release() -> tuple[str, str, str]:
         notes = str(data.get("html_url", ""))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise UpdateError(f"Could not ask GitHub: {exc}") from exc
-    digest = digests.get(rpm_name(version), "").removeprefix("sha256:")
+    digest = digests.get(package_name(version), "").removeprefix("sha256:")
     return version, notes, digest
 
 
 def rpm_name(version: str) -> str:
     return f"leafgit-{version}-1.noarch.rpm"
+
+
+def package_name(version: str) -> str:
+    """The release file this install updates itself with."""
+    kind, machine = platforms.package_kind(), platform.machine()
+    if kind == "deb":
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine)
+        if not arch:
+            raise UpdateError(f"There is no .deb for {machine}.")
+        return f"leafgit_{version}_{arch}.deb"
+    if kind == "macos":
+        arch = {"x86_64": "x86_64", "arm64": "arm64"}.get(machine)
+        if not arch:
+            raise UpdateError(f"There is no macOS package for {machine}.")
+        return f"leafgit-{version}-macos-{arch}.pkg"
+    return rpm_name(version)
+
+
+def installer() -> str:
+    """The program that installs this kind of package; it asks for the password."""
+    return {"rpm": "dnf", "deb": "apt", "macos": "installer", "npm": "npm"}[
+        platforms.package_kind()
+    ]
+
+
+def install_command(package: Path) -> list[str]:
+    kind = platforms.package_kind()
+    if kind == "deb":
+        return ["sudo", "apt-get", "install", str(package)]
+    if kind == "macos":
+        return ["sudo", "installer", "-pkg", str(package), "-target", "/"]
+    return ["sudo", "dnf", "install", str(package)]
 
 
 def _output(command: list[str]) -> tuple[int, str]:
@@ -62,13 +100,34 @@ def _output(command: list[str]) -> tuple[int, str]:
 
 
 def tex_year() -> str:
-    """Which TeX Live is installed, or "" if it is not from Fedora's packages."""
-    code, out = _output(["rpm", "-q", "--qf", "%{VERSION}", "texlive-base"])
+    """Which TeX Live is installed, or "" if it cannot be told."""
+    kind = platforms.package_kind()
+    if kind in ("macos", "npm"):  # MacTeX, BasicTeX or system TeX outside the package manager
+        found = re.search(r"TeX Live [^\n]*version (\d{4})", _output(["tlmgr", "--version"])[1])
+        return found[1] if found else ""
+    if kind == "deb":
+        code, out = _output(["dpkg-query", "-W", "-f", "${Version}", "texlive-base"])
+    else:
+        code, out = _output(["rpm", "-q", "--qf", "%{VERSION}", "texlive-base"])
     return out[:4] if code == 0 else ""
 
 
+def _apt_tex() -> list[str] | None:
+    """The TeX Live packages apt would upgrade, from its own lists (no password needed)."""
+    code, out = _output(["apt-get", "-s", "upgrade"])
+    if code != 0:
+        return None
+    return [line.split()[1] for line in out.splitlines() if line.startswith("Inst texlive")]
+
+
 def tex_pending(refresh: bool = False) -> int | None:
-    """How many TeX Live packages have an update; None if dnf cannot say."""
+    """How many TeX Live packages have an update; None if nothing can say."""
+    kind = platforms.package_kind()
+    if kind in ("macos", "npm"):
+        return None
+    if kind == "deb":
+        names = _apt_tex()
+        return None if names is None else len(names)
     command = ["dnf", "-q", "check-upgrade", *(["--refresh"] if refresh else []), TEX]
     code, out = _output(command)
     if code not in (0, 100):  # 100: there are updates
@@ -98,23 +157,23 @@ def check(config_dir: Path | None = None) -> bool:
 
 def download(version: str, digest: str, folder: Path) -> Path:
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise UpdateError(f"Release {version} has no checksum for {rpm_name(version)}.")
-    address = f"{DOWNLOADS}/v{version}/{rpm_name(version)}"
+        raise UpdateError(f"Release {version} has no checksum for {package_name(version)}.")
+    address = f"{DOWNLOADS}/v{version}/{package_name(version)}"
     try:
         with urllib.request.urlopen(address, timeout=300) as response:
-            content = response.read(MAX_RPM + 1)
+            content = response.read(MAX_PACKAGE + 1)
     except OSError as exc:
         raise UpdateError(f"Download failed: {exc}") from exc
-    if len(content) > MAX_RPM or hashlib.sha256(content).hexdigest() != digest:
+    if len(content) > MAX_PACKAGE or hashlib.sha256(content).hexdigest() != digest:
         raise UpdateError("The downloaded file does not match the release; nothing installed.")
-    target = folder / rpm_name(version)
+    target = folder / package_name(version)
     target.write_bytes(content)
     return target
 
 
 def _need_terminal() -> None:
     if not sys.stdin.isatty():
-        raise UpdateError("Run `lgit update` in a terminal: dnf asks for your password.")
+        raise UpdateError(f"Run `lgit update` in a terminal: {installer()} asks for your password.")
 
 
 def update(
@@ -152,6 +211,16 @@ def update_plugins(
 
 
 def update_tex(say: Callable[[str], None]) -> None:
+    kind = platforms.package_kind()
+    if kind == "macos":
+        say("TeX Live on macOS is updated with: sudo tlmgr update --self --all")
+        return
+    if kind == "npm":
+        say("Update TeX Live with your system package manager or tlmgr.")
+        return
+    if kind == "deb":  # apt's lists are only as new as the last `apt-get update`
+        _need_terminal()
+        subprocess.run(["sudo", "apt-get", "update"], check=False)
     pending = tex_pending(refresh=True)
     if pending is None:
         say("Could not check the TeX Live packages; try again later.")
@@ -161,8 +230,11 @@ def update_tex(say: Callable[[str], None]) -> None:
         return
     _need_terminal()
     say(f"Updating {pending} TeX Live package(s)...")
-    if subprocess.run(["sudo", "dnf", "upgrade", "--refresh", TEX], check=False).returncode:
-        raise UpdateError("dnf did not update TeX Live.")
+    command = ["sudo", "dnf", "upgrade", "--refresh", TEX]
+    if kind == "deb":
+        command = ["sudo", "apt-get", "install", "--only-upgrade", *(_apt_tex() or [])]
+    if subprocess.run(command, check=False).returncode:
+        raise UpdateError(f"{installer()} did not update TeX Live.")
     say(f"TeX Live {tex_year()} packages updated.")
 
 
@@ -172,16 +244,25 @@ def _update_leafgit(say: Callable[[str], None]) -> None:
     if version_tuple(version) <= version_tuple(__version__):
         say(f"{__version__} is the newest version.")
         return
+    if platforms.package_kind() == "npm":
+        say(f"Installed via npm. Update with: npm install -g leafgit@{version}")
+        return
     _need_terminal()
     with tempfile.TemporaryDirectory() as tmp:
         say(f"Downloading {version}...")
         package = download(version, digest, Path(tmp))
+        if platforms.package_kind() == "deb":  # apt reads it as its own unprivileged user
+            os.chmod(tmp, 0o755)
+            package.chmod(0o644)
         state = server.running()
         server.down()
-        installed = subprocess.run(["sudo", "dnf", "install", str(package)], check=False)
+        installed = subprocess.run(install_command(package), check=False)
     if state:
         # The new files, not the modules this process already holds.
-        subprocess.run(["/usr/bin/lgit", "up", "--port", str(state["port"])], check=False)
+        command = [platforms.launcher(), "up", "--port", str(state["port"])]
+        subprocess.run(command, check=False)
     if installed.returncode != 0:
-        raise UpdateError(f"dnf did not install {version}; {__version__} is still in use.")
+        raise UpdateError(
+            f"{installer()} did not install {version}; {__version__} is still in use."
+        )
     say(f"Updated to {version}.")
