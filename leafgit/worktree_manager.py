@@ -1,0 +1,241 @@
+"""Native Git worktree management under `.leafgit/worktrees/`.
+
+Keeps GitHub and Overleaf strictly on `main`: worktrees live inside `.leafgit/worktrees/`,
+excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignore`).
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from leafgit.worktree_registry import (
+    BRANCH_PREFIX,
+    WORKTREES_REL,
+    WorktreeRecord,
+    WorktreeRegistry,
+    WorktreeRegistryError,
+)
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_EXCLUDE_ENTRY = ".leafgit/"
+
+
+class WorktreeError(Exception):
+    """Raised when a native Git worktree operation fails or is refused."""
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        text=True,
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+    if check and proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip() or f"git {' '.join(args)} failed"
+        raise WorktreeError(detail)
+    return proc
+
+
+def slugify_name(name: str) -> str:
+    """Turn a user-chosen worktree label into a safe lowercase slug."""
+    slug = _SLUG_RE.sub("-", name.strip().lower()).strip("-")[:48]
+    if not slug:
+        raise WorktreeError("Worktree name must contain at least one letter or digit.")
+    return slug
+
+
+def git_common_dir(repo_path: Path) -> Path:
+    """Return the resolved `.git` common directory (works from repo root or any worktree)."""
+    raw = _git(repo_path, "rev-parse", "--git-common-dir").stdout.strip()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (repo_path / path).resolve()
+    return path
+
+
+def ensure_git_exclude(repo_path: Path) -> Path:
+    """Idempotently add `.leafgit/` to `<git-common-dir>/info/exclude` (keeps .gitignore clean)."""
+    exclude = git_common_dir(repo_path) / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    lines = [line.strip() for line in existing.splitlines()]
+    if _EXCLUDE_ENTRY not in lines:
+        sep = "" if (not existing or existing.endswith("\n")) else "\n"
+        exclude.write_text(f"{existing}{sep}{_EXCLUDE_ENTRY}\n", encoding="utf-8")
+    return exclude
+
+
+def guard_git_clean(args: list[str], cwd: Path, repo_root: Path) -> None:
+    """Refuse `git clean` with `-x`/`-X` on the repository root so `.leafgit/worktrees/` is safe."""
+    if cwd.resolve() != repo_root.resolve():
+        return
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in ("-x", "-X") or (
+            arg.startswith("-") and not arg.startswith("--") and ("x" in arg or "X" in arg)
+        ):
+            raise WorktreeError(
+                "Refused `git clean -x` on repo root: it would delete .leafgit/worktrees/."
+            )
+
+
+def list_git_worktrees(repo_path: Path) -> list[dict[str, str]]:
+    """Parse `git worktree list --porcelain` into a list of dicts."""
+    out = _git(repo_path, "worktree", "list", "--porcelain").stdout.strip()
+    return [
+        {line.partition(" ")[0]: line.partition(" ")[2].strip() for line in block.splitlines()}
+        for block in out.split("\n\n")
+        if block
+    ]
+
+
+def create_worktree(
+    repo_path: Path,
+    name: str,
+    *,
+    base_ref: str = "HEAD",
+    activate: bool = True,
+) -> WorktreeRecord:
+    """Create a local Git worktree under `.leafgit/worktrees/<slug>` and register it."""
+    root = repo_path.resolve()
+    slug = slugify_name(name)
+    worktree_id = f"wt-{slug}"
+    branch = f"{BRANCH_PREFIX}{slug}"
+    rel_path = f"{WORKTREES_REL}/{slug}"
+    target = root / rel_path
+
+    ensure_git_exclude(root)
+    registry = WorktreeRegistry(root)
+    if registry.get(worktree_id) is not None or target.exists():
+        raise WorktreeError(f"Worktree '{slug}' already exists.")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _git(root, "worktree", "add", "-b", branch, str(target), base_ref)
+
+    record = WorktreeRecord(
+        worktree_id=worktree_id,
+        name=name.strip(),
+        branch=branch,
+        rel_path=rel_path,
+        created_at=datetime.now(UTC).isoformat(),
+    )
+    return registry.register(record, activate=activate)
+
+
+def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -> WorktreeRecord:
+    """Remove a registered Git worktree and its local branch."""
+    root = repo_path.resolve()
+    registry = WorktreeRegistry(root)
+    record = registry.get(worktree_id)
+    if record is None:
+        raise WorktreeError(f"Worktree '{worktree_id}' not found.")
+
+    wt_path = root / record.rel_path
+    if wt_path.exists():
+        args = ["worktree", "remove", *(["--force"] if force else []), str(wt_path)]
+        _git(root, *args)
+    _git(root, "worktree", "prune", check=False)
+    _git(root, "branch", "-D", record.branch, check=False)
+    return registry.remove(worktree_id)
+
+
+def resolve_workspace_path(
+    repo_path: Path, worktree_id: str | None = None
+) -> tuple[Path, bool, WorktreeRecord | None]:
+    """Return `(workspace_path, is_main, record)` for the requested or active worktree."""
+    root = repo_path.resolve()
+    if worktree_id == "main":
+        return root, True, None
+    registry = WorktreeRegistry(root)
+    record = registry.active() if worktree_id is None else registry.get(worktree_id)
+    if record is None:
+        if worktree_id is not None:
+            raise WorktreeError(f"Worktree '{worktree_id}' not found.")
+        return root, True, None
+    wt_path = (root / record.rel_path).resolve()
+    if not wt_path.is_dir():
+        raise WorktreeError(f"Worktree folder is missing on disk: {record.rel_path}")
+    return wt_path, False, record
+
+
+def worktree_diff_stats(workspace_path: Path, *, base_ref: str = "main") -> dict[str, Any]:
+    """Return added/deleted line counts against `base_ref` plus uncommitted dirty count."""
+    added = deleted = files = 0
+    diff = _git(workspace_path, "diff", "--numstat", f"{base_ref}...HEAD", check=False)
+    if diff.returncode == 0:
+        for line in diff.stdout.splitlines():
+            parts = line.split("\t")
+            files += 1
+            if parts[0].isdigit():
+                added += int(parts[0])
+            if parts[1].isdigit():
+                deleted += int(parts[1])
+    status = _git(workspace_path, "status", "--porcelain", check=False)
+    dirty_lines = [line for line in status.stdout.splitlines() if line.strip()]
+    return {
+        "added": added,
+        "deleted": deleted,
+        "files": files,
+        "dirty": len(dirty_lines),
+    }
+
+
+def read_main_file(repo_path: Path, rel_path: str, *, ref: str = "main") -> str:
+    """Read a file from `main` (read-only) via `git show <ref>:<rel_path>`."""
+    clean = rel_path.strip().lstrip("/")
+    posix = PurePosixPath(clean)
+    if not clean or posix.is_absolute() or ".." in posix.parts or clean.startswith("-"):
+        raise WorktreeError(f"Invalid repository path: {rel_path!r}")
+    if ref.startswith("-") or not ref.strip():
+        raise WorktreeError(f"Invalid Git ref: {ref!r}")
+    return _git(repo_path.resolve(), "show", f"{ref}:{posix.as_posix()}").stdout
+
+
+def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
+    """Return full status of `main` and all registered native worktrees for UI/CLI/MCP."""
+    root = repo_path.resolve()
+    registry = WorktreeRegistry(root)
+    try:
+        data = registry.load()
+    except WorktreeRegistryError as exc:
+        raise WorktreeError(str(exc)) from exc
+    branch_proc = _git(root, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    main_branch = branch_proc.stdout.strip() or "main"
+    main_stats = worktree_diff_stats(root, base_ref=main_branch)
+
+    entries: list[dict[str, Any]] = []
+    for rec in data.worktrees.values():
+        wt_path = root / rec.rel_path
+        exists = wt_path.is_dir()
+        stats = (
+            worktree_diff_stats(wt_path, base_ref=main_branch)
+            if exists
+            else {
+                "added": 0,
+                "deleted": 0,
+                "files": 0,
+                "dirty": 0,
+            }
+        )
+        entries.append(
+            {
+                **rec.model_dump(mode="json"),
+                "active": data.active_worktree_id == rec.worktree_id,
+                "exists": exists,
+                **stats,
+            }
+        )
+    return {
+        "main_branch": main_branch,
+        "main_dirty": main_stats["dirty"],
+        "active_worktree_id": data.active_worktree_id,
+        "worktrees": entries,
+    }

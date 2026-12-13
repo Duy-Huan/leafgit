@@ -2478,8 +2478,6 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
         ui.api("GET", "/api/agent/usage")
         ui.shown('#agentUsageList [data-usage="codex"]')
         ui.has("#agentUsageList", "12% used")
-        ui.click(ui.on("loadOrcaStatus()"))
-        ui.api("GET", "/api/orca/status")
     with ui.case("Inspector", "a touched file opens in the editor", STUB):
         stub(ui, "**/api/agent/sessions/*/context", {"modified_files": ["main.tex"]})
         ui.click('[onclick^="selectAgentSession"]')
@@ -2542,63 +2540,6 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
     with ui.case("Inspector", "✕ closes the drawer"):
         ui.click('#ptyDrawerPanel [onclick^="togglePtyDrawer()"]')
         ui.gone("#ptyDrawerPanel")
-
-
-@flow
-def orca(ui: UI, paths: Paths) -> None:
-    tab(ui, "Agents")
-    with ui.case("Orca", "turn the pool on and off"):
-        ui.page.locator("#orcaPoolToggle").set_checked(True, force=True)
-        ui.api("POST", "/api/orca/config")
-        ui.shown("#orcaRoutingBar")
-        for name in ("auto", "claude", "agy", "codex"):
-            ui.click(f"[data-orca-agent={name}]")
-        ui.page.locator("#orcaPoolToggle").set_checked(False, force=True)
-        ui.gone("#orcaRoutingBar")
-    with ui.case("Orca", "bridge panel: save an address, copy the sidecar command"):
-        ui.click("#btnOrcaBridgeConfig")
-        ui.shown("#orcaBridgeConfigPanel")
-        ui.fill("#orcaBridgeUrlInput", "http://127.0.0.1:9")
-        ui.fill("#orcaBridgeTokenInput", "t")
-        ui.click("#btnSaveOrcaBridge")
-        ui.toast("Saved external Orca Bridge")
-        ui.click(ui.on("copyOrcaSidecarCommand()"))
-        ui.toast("sidecar")
-    with ui.case("Orca", "sync, merge and stop a worker", STUB):
-        status = {
-            "enabled": False,
-            "configured": True,
-            "online": True,
-            "bridge_url": "",
-            "workers": [
-                {
-                    "dispatch_id": "d1",
-                    "agent": "claude",
-                    "status": "done",
-                    "prompt": "p",
-                    "branch": "side",
-                }
-            ],
-        }
-        stub(ui, "**/api/orca/status**", status)
-        stub(ui, "**/api/orca/workers/d1/sync", {"ok": True, "output": "o"})
-        stub(ui, "**/api/orca/workers/d1", {"ok": True})
-        if not ui.page.locator("#ptyDrawerPanel").is_visible():
-            ui.click("#btnTogglePtyDrawer")
-        ui.click("#btnInspectorProcesses")
-        ui.click(ui.on("loadOrcaStatus()"))
-        ui.click('[onclick^="syncOrcaWorker"]')
-        ui.api("POST", "/api/orca/workers/d1/sync")
-        ui.click('#orcaWorkersList [onclick^="mergeWorktreeBranch"]')
-        ui.api("POST", "/api/git/merge-branch")
-        ui.click('[onclick^="stopOrcaWorker"]')
-        ui.api("DELETE", "/api/orca/workers/d1")
-        for pattern in (
-            "**/api/orca/status**",
-            "**/api/orca/workers/d1/sync",
-            "**/api/orca/workers/d1",
-        ):
-            ui.page.unroute(pattern)
 
 
 @flow

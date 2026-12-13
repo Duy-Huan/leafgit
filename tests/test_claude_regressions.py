@@ -9,7 +9,6 @@ import subprocess
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,7 +23,6 @@ from leafgit.compiler import LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError, GitManager
 from leafgit.mcp_server import write_latex_file
-from leafgit.orca_pool import OrcaPoolClient
 from leafgit.overleaf_wrapper import OverleafClient, OverleafCommandError
 from leafgit.registry import ProjectRegistry, RegistryError
 from leafgit.remote_bridge import AGENT_BRIDGE_SCRIPT
@@ -313,16 +311,6 @@ def test_bridge_continues_the_agy_conversation(
     assert run("agy", "two", "chat", None) == "OK"  # type: ignore[operator]
     resumed = fake.run.call_args.args[0][-2:] == ["--conversation", "c-1"]
     assert resumed is writable
-
-
-def test_orca_token_is_never_committed(sample_git_repo: Path) -> None:
-    client = OrcaPoolClient(sample_git_repo)
-    client.config_path.parent.mkdir(parents=True)
-    (client.sessions_dir / ".gitignore").write_text("other", encoding="utf-8")
-    client.configure(bridge_url="http://127.0.0.1:1", auth_token="s3cret", enabled=False)
-    GitManager(sample_git_repo).commit("all")
-    tracked = GitManager(sample_git_repo)._run(["ls-files"])
-    assert "orca_pool.json" not in tracked
 
 
 def test_invalid_hook_url_is_a_client_error(sample_git_repo: Path, config_dir: Path) -> None:
@@ -1204,45 +1192,6 @@ def test_crlf_files_sync_despite_overleaf_storing_lf(
     remote["dos.tex"] = b"one\nweb\n"
     assert engine.sync_bidirectional(push_github=False).status == "synced"
     assert dos.read_bytes() == b"one\r\nweb\r\n"
-
-
-def test_sidecar_reads_the_envelope_of_the_real_orca_cli(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from leafgit.orca_pool import _worker_text, export_sidecar_script
-
-    sidecar: dict[str, Any] = {"__name__": "sidecar"}
-    exec(export_sidecar_script(tmp_path / "s.py").read_text(encoding="utf-8"), sidecar)
-    monkeypatch.setenv("ORCA_CLI_COMMAND", "orca-ide")
-    answers = [
-        '{"ok":true,"result":{"taskId":"task_1","status":"ready"}}',
-        '{"ok":false,"error":{"code":"no_run"}}',
-    ]
-    monkeypatch.setattr(
-        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, answers.pop(0), "")
-    )
-    assert sidecar["run_orca"](["x"]) == {
-        "ok": True,
-        "data": {"taskId": "task_1", "status": "ready"},
-    }
-    failed = sidecar["run_orca"](["x"])
-    assert failed["ok"] is False and "no_run" in failed["error"]
-
-    def message(role: str, kind: str, text: str) -> dict[str, Any]:
-        return {"role": role, "blocks": [{"type": kind, "text": text}]}
-
-    transcript = {
-        "transcript": {
-            "messages": [
-                message("user", "text", "the long preamble"),
-                message("assistant", "text", "PONG"),
-                message("assistant", "tool-call", ""),
-                message("reasoning", "text", "thinking"),
-            ]
-        }
-    }
-    assert _worker_text(transcript) == "PONG"
-    assert _worker_text({"output": "plain"}) == "plain"
 
 
 def _remote_server(remote: dict[str, bytes], swallowed: set[str]) -> OverleafClient:

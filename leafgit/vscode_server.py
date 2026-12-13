@@ -59,6 +59,9 @@ SETTINGS: dict[str, Any] = {
     "chat.disableAIFeatures": True,  # no Copilot panel over the paper
     "workbench.secondarySideBar.defaultVisibility": "hidden",
     "workbench.colorTheme": "Default Dark Modern",
+    "files.watcherExclude": {"**/.leafgit/**": True},
+    "search.exclude": {"**/.leafgit/**": True},
+    "files.exclude": {"**/.leafgit/**": True},
 }
 
 _ARCH = {"x86_64": "amd64", "aarch64": "arm64"}

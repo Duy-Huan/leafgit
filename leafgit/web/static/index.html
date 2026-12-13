@@ -1747,50 +1747,6 @@
             <!-- Pending Attachments Preview Strip (Images + Files) -->
             <div id="chatAttachmentStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-2"></div>
 
-            <!-- Mode Toggle Bar: Direct Remote (/leafgit-remote) <-> External ai-agents Orca Pool -->
-            <div class="px-3.5 pt-2.5 pb-1.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <div class="flex items-center gap-2 flex-wrap">
-                <label class="inline-flex items-center gap-2 cursor-pointer select-none" title="Toggle between Direct Remote Session (/leafgit-remote) and external ai-agents Orca Pool">
-                  <span id="orcaModeLabelDirect" class="font-medium text-zinc-200">Direct Remote</span>
-                  <input id="orcaPoolToggle" type="checkbox" onchange="toggleOrcaPoolMode(this.checked)" class="sr-only peer" />
-                  <span class="relative w-9 h-5 rounded-full bg-zinc-700 peer-checked:bg-sky-600 transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4"></span>
-                  <span id="orcaModeLabelPool" class="font-medium text-zinc-400">🐋 Orca Pool</span>
-                </label>
-                <span id="orcaHealthDot" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700/70">Orca: offline</span>
-              </div>
-              <button id="btnOrcaBridgeConfig" type="button" onclick="toggleOrcaBridgePanel()" class="px-2 py-0.5 rounded-lg bg-[#24262e] hover:bg-[#2f323d] border border-zinc-700/70 text-[10px] text-zinc-200 transition">⚙ Orca Bridge</button>
-            </div>
-
-            <!-- Collapsible Orca Bridge Config Panel (for an external Orca bridge) -->
-            <div id="orcaBridgeConfigPanel" class="hidden px-3.5 py-2.5 bg-[#121318] border-b border-zinc-800/80 space-y-2 text-[11px]">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-sky-300">External <code class="font-mono">ai-agents</code> Orca Sidecar Connection</span>
-                <button type="button" onclick="copyOrcaSidecarCommand()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200">📋 Copy Sidecar Cmd</button>
-              </div>
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <input id="orcaBridgeUrlInput" type="text" placeholder="http://ai-agents:8766" class="flex-1 min-w-[180px] bg-[#181920] border border-zinc-700 rounded-lg px-2.5 py-1 font-mono text-[11px] text-zinc-100 focus:outline-none focus:border-sky-500" />
-                <input id="orcaBridgeTokenInput" type="password" placeholder="Optional Bearer token" class="w-40 bg-[#181920] border border-zinc-700 rounded-lg px-2.5 py-1 font-mono text-[11px] text-zinc-100 focus:outline-none focus:border-sky-500" />
-                <button id="btnSaveOrcaBridge" type="button" onclick="saveOrcaBridgeConfig()" class="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">Save &amp; Ping</button>
-              </div>
-              <div class="text-[10px] text-zinc-400">
-                Run inside your <code class="font-mono text-zinc-300">ai-agents</code> box: <code class="font-mono text-sky-300">lgit orca export-sidecar &amp;&amp; python3 leafgit_orca_sidecar.py --port 8766</code>
-              </div>
-            </div>
-
-            <!-- Orca Pool Routing Bar (shown when 🐋 Orca Pool toggle is ON) -->
-            <div id="orcaRoutingBar" class="hidden px-3.5 py-2 bg-[#161a24] border-b border-sky-900/50 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <div class="flex items-center gap-1 flex-wrap" id="orcaAgentChips">
-                <button type="button" data-orca-agent="auto" onclick="selectOrcaAgent('auto')" class="px-2 py-0.5 rounded-full bg-sky-600 text-white font-semibold">@auto</button>
-                <button type="button" data-orca-agent="claude" onclick="selectOrcaAgent('claude')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">✦ Claude</button>
-                <button type="button" data-orca-agent="agy" onclick="selectOrcaAgent('agy')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">◈ Agy</button>
-                <button type="button" data-orca-agent="codex" onclick="selectOrcaAgent('codex')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">⬡ Codex</button>
-              </div>
-              <label class="flex items-center gap-1.5 text-[10px] text-zinc-300 cursor-pointer select-none" title="Isolated Worktree (new-child) creates a separate Git branch/folder so parallel agents never overwrite your active main.tex">
-                <input id="orcaIsolatedWorktreeCheck" type="checkbox" class="accent-sky-500" />
-                <span>Isolated Worktree (<code class="font-mono text-sky-300">new-child</code>)</span>
-              </label>
-            </div>
-
             <!-- Auto-Growing Textarea (supports native / commands & Ctrl+V image paste!) -->
             <textarea
               id="chatComposerInput"
@@ -1846,17 +1802,8 @@
         </div>
       </div>
 
-      <!-- Inspector Tab A: Live Agent Processes & Real-Time Execution Stream (Claude · Agy · Codex) -->
+      <!-- Inspector Tab A: Live Agent Processes & Real-Time Execution Stream (Claude · Agy · Codex · Gemini) -->
       <div id="agentProcessesPanel" class="flex-1 overflow-y-auto space-y-3.5 pr-0.5 text-xs">
-        <!-- External Orca Pool Workers -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[10px] uppercase tracking-wider font-semibold text-sky-400">🐋 Orca Pool Workers (External)</span>
-            <button type="button" onclick="loadOrcaStatus()" class="text-[10px] text-sky-400 hover:underline">↻ Sync</button>
-          </div>
-          <div id="orcaWorkersList" class="space-y-1.5 text-[11px] text-zinc-500">No Orca workers dispatched yet.</div>
-        </div>
-
         <!-- Usage limits of each AI agent -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
@@ -6690,11 +6637,6 @@
       const input = document.getElementById('chatComposerInput');
       const rawText = input.value.trim();
       if (!rawText && !pendingAttachments.length) return;
-      if (window.orcaPoolEnabled && rawText && !rawText.startsWith('/')) {
-        input.value = '';
-        await dispatchToOrca(rawText);
-        return;
-      }
       if (TERMINAL_ONLY_COMMANDS.has(rawText.split(/\s/)[0].toLowerCase())) {
         input.value = '';
         await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
@@ -8466,134 +8408,7 @@
       if (_staleWarningBranch) mergeWorktreeBranch(_staleWarningBranch);
     }
 
-    // ── v1.4.0 Pillar B: Decoupled External Orca Pool Interface (ai-agents Box) ──────
-    window.orcaPoolEnabled = false;
-    let selectedOrcaAgent = 'auto';
-
-    function selectOrcaAgent(agent) {
-      selectedOrcaAgent = agent;
-      document.querySelectorAll('#orcaAgentChips [data-orca-agent]').forEach(btn => {
-        const active = btn.getAttribute('data-orca-agent') === agent;
-        btn.className = active
-          ? 'px-2 py-0.5 rounded-full bg-sky-600 text-white font-semibold'
-          : 'px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300';
-      });
-    }
-
-    function toggleOrcaBridgePanel() {
-      document.getElementById('orcaBridgeConfigPanel')?.classList.toggle('hidden');
-    }
-
-    function applyOrcaToggleUi(enabled) {
-      window.orcaPoolEnabled = Boolean(enabled);
-      const chk = document.getElementById('orcaPoolToggle');
-      if (chk) chk.checked = window.orcaPoolEnabled;
-      document.getElementById('orcaRoutingBar')?.classList.toggle('hidden', !window.orcaPoolEnabled);
-      const lblDirect = document.getElementById('orcaModeLabelDirect');
-      const lblPool = document.getElementById('orcaModeLabelPool');
-      if (lblDirect) lblDirect.className = window.orcaPoolEnabled ? 'font-medium text-zinc-500' : 'font-medium text-zinc-100';
-      if (lblPool) lblPool.className = window.orcaPoolEnabled ? 'font-semibold text-sky-300' : 'font-medium text-zinc-400';
-    }
-
-    async function toggleOrcaPoolMode(enabled) {
-      applyOrcaToggleUi(enabled);
-      await fetch('/api/orca/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: Boolean(enabled) }),
-      });
-      await loadOrcaStatus();
-    }
-
-    async function saveOrcaBridgeConfig() {
-      const bridge_url = (document.getElementById('orcaBridgeUrlInput')?.value || '').trim();
-      const auth_token = (document.getElementById('orcaBridgeTokenInput')?.value || '').trim();
-      const res = await fetch('/api/orca/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bridge_url, auth_token: auth_token || undefined }),
-      });
-      if (!res.ok) return showToast('Failed to save Orca Bridge URL', true);
-      showToast('Saved external Orca Bridge config!');
-      await loadOrcaStatus();
-    }
-
-    async function copyOrcaSidecarCommand() {
-      const res = await fetch('/api/orca/sidecar');
-      if (!res.ok) return;
-      const d = await res.json();
-      navigator.clipboard?.writeText(d.command || '');
-      showToast('Copied ai-agents sidecar command!');
-    }
-
-    async function loadOrcaStatus() {
-      const res = await fetch('/api/orca/status');
-      if (!res.ok) return;
-      const d = await res.json();
-      applyOrcaToggleUi(d.enabled);
-      const urlInp = document.getElementById('orcaBridgeUrlInput');
-      if (urlInp && !urlInp.value && d.bridge_url) urlInp.value = d.bridge_url;
-      const dot = document.getElementById('orcaHealthDot');
-      if (dot) {
-        dot.textContent = d.online ? 'Orca: online' : (d.configured ? 'Orca: offline' : 'Orca: not connected');
-        dot.className = `text-[10px] px-2 py-0.5 rounded-full border ${
-          d.online
-            ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
-            : 'bg-zinc-800 text-zinc-400 border-zinc-700/70'
-        }`;
-      }
-      const listEl = document.getElementById('orcaWorkersList');
-      if (listEl) {
-        const workers = d.workers || [];
-        listEl.innerHTML = workers.length
-          ? workers.map(w => `
-              <div class="p-2 rounded-lg bg-[#1a1c24] border border-zinc-800 space-y-1">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="font-mono text-sky-300 truncate">${escHtml(w.dispatch_id)}</span>
-                  <span class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">${escHtml(w.agent)} · ${escHtml(w.status)}</span>
-                </div>
-                <div class="text-[10px] text-zinc-400 truncate">${escHtml(w.prompt || '')}</div>
-                <div class="flex items-center gap-1 pt-0.5">
-                  <button type="button" onclick="syncOrcaWorker(${jsArg(w.dispatch_id)})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-sky-300">↻ Sync</button>
-                  ${w.branch ? `<button type="button" onclick="mergeWorktreeBranch(${jsArg(w.branch)})" class="px-1.5 py-0.5 rounded bg-emerald-900/70 hover:bg-emerald-800 text-[10px] text-emerald-200">🔀 Merge</button>` : ''}
-                  <button type="button" onclick="stopOrcaWorker(${jsArg(w.dispatch_id)})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-rose-900/70 text-[10px] text-rose-300">■ Stop</button>
-                </div>
-              </div>`).join('')
-          : '<div class="text-[11px] text-zinc-500">No Orca workers dispatched yet.</div>';
-      }
-    }
-
-    async function dispatchToOrca(promptText) {
-      const worktree_mode = document.getElementById('orcaIsolatedWorktreeCheck')?.checked ? 'new-child' : 'current';
-      const res = await fetch('/api/orca/dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: promptText, agent: selectedOrcaAgent, worktree_mode }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Orca dispatch failed (check ⚙ Orca Bridge)', true);
-      showToast(`Dispatched to Orca (${d.worker?.agent}, ${worktree_mode})`);
-      await loadOrcaStatus();
-      await loadAgentSessions(false);
-    }
-
-    async function syncOrcaWorker(dispatchId) {
-      const res = await fetch(`/api/orca/workers/${encodeURIComponent(dispatchId)}/sync`, { method: 'POST' });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Orca sync failed', true);
-      showToast(`Synced output from ${dispatchId}`);
-      await loadAgentSessions(false);
-    }
-
-    async function stopOrcaWorker(dispatchId) {
-      const res = await fetch(`/api/orca/workers/${encodeURIComponent(dispatchId)}`, { method: 'DELETE' });
-      if (!res.ok) return showToast('Could not stop worker', true);
-      showToast(`Stopped ${dispatchId}`);
-      await loadOrcaStatus();
-    }
-
     loadWorktreesMonitor();
-    loadOrcaStatus();
 
     function connectWs() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -8631,10 +8446,9 @@
           loadNotebookLMStatus();
           loadAgentProcesses();
         } else if (
-          ev.event_type === 'orca_pool_updated' ||
+          ev.event_type === 'worktree_updated' ||
           ev.event_type === 'worktree_merged'
         ) {
-          loadOrcaStatus();
           loadWorktreesMonitor();
           if (currentFile) checkFileFreshness(currentFile);
           loadAgentProcesses();

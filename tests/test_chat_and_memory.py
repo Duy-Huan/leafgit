@@ -336,11 +336,6 @@ def test_bad_names_are_refused_instead_of_guessed(
     assert call("orchestra_save_outline", outline_json="text") == 400
     assert call("read_latex_file", rel_path="main.tex", project="ghost") == 404
 
-    out = tmp_path / "no" / "such" / "dir"
-    out.parent.parent.write_text("a file, not a folder", encoding="utf-8")
-    res = runner.invoke(cli_app, ["orca", "export-sidecar", "--out", str(out / "s.py")])
-    assert res.exit_code == 1 and "cannot write" in res.output
-
 
 def test_sse_disconnect_sends_one_response() -> None:
     import asyncio

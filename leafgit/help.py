@@ -82,11 +82,6 @@ PAPER_SKILLS: dict[str, tuple[str, str]] = {
         "back to the local .bib and notes when NotebookLM is unavailable.",
         "Related work, baseline comparisons, answering reviewers.",
     ),
-    "orca_pool": (
-        "Splits work between several agents (Claude, agy, codex) on worktrees without them "
-        "overwriting each other.",
-        "When several agents work at once.",
-    ),
 }
 
 COMMANDS: dict[str, tuple[str, str]] = {

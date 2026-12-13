@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import http.server
-import importlib.util
 import json
 import py_compile
 import shutil
 import subprocess
 import threading
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -31,7 +27,6 @@ from leafgit.bib_manager import (
     verify_citations,
 )
 from leafgit.notebooklm_bridge import NotebookLMBridge
-from leafgit.orca_pool import OrcaPoolClient, export_sidecar_script
 from leafgit.overleaf_wrapper import OverleafCommandError
 from leafgit.registry import ProjectRegistry
 from leafgit.remote_bridge import (
@@ -210,76 +205,6 @@ def test_remote_bridge_code_injection_and_queue_locking(tmp_path: Path) -> None:
     assert not errors
     claimed = pop_pending_prompts(repo, provider="claude")
     assert len(claimed) == 10
-
-
-def test_orca_pool_dispatch_id_validation_and_sidecar_handler(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    client = OrcaPoolClient(repo)
-    client.configure(bridge_url="http://ai-agents:8766", auth_token="secret-tok", enabled=True)
-    assert (client.config_path.stat().st_mode & 0o777) == 0o600
-
-    # Path traversal / option injection in dispatch_id blocked before HTTP call
-    with pytest.raises(ValueError, match="Invalid dispatch_id"):
-        client.send_followup("../health", "hi")
-    with pytest.raises(ValueError, match="Invalid dispatch_id"):
-        client.stop_worker("--force")
-
-    # Non-dict JSON response from sidecar /dispatch handled gracefully
-    class _ListResp:
-        status_code = 200
-        text = "[]"
-
-        def json(self) -> Any:
-            return []
-
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: _ListResp())
-    w = client.dispatch("Polish abstract")
-    assert w["dispatch_id"] == ""
-
-    # Test exported sidecar script HTTP handler directly for auth, bad JSON, invalid dispatch_id
-    sidecar_path = export_sidecar_script(tmp_path / "sidecar.py")
-    spec = importlib.util.spec_from_file_location("leafgit_sidecar_test", sidecar_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    handler_cls = mod.make_handler("", "tok-abc")
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        # Unauthorized request -> 401
-        with pytest.raises(urllib.error.HTTPError) as e401:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3)
-        assert e401.value.code == 401
-
-        # Malformed JSON -> 400
-        bad_req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/dispatch",
-            data=b"{bad",
-            headers={"Authorization": "Bearer tok-abc", "Content-Length": "4"},
-            method="POST",
-        )
-        with pytest.raises(urllib.error.HTTPError) as e400:
-            urllib.request.urlopen(bad_req, timeout=3)
-        assert e400.value.code == 400
-
-        # Invalid dispatch_id -> 400
-        bad_id_req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/workers/--evil/read",
-            headers={"Authorization": "Bearer tok-abc"},
-            method="GET",
-        )
-        with pytest.raises(urllib.error.HTTPError) as e_id:
-            urllib.request.urlopen(bad_id_req, timeout=3)
-        assert e_id.value.code == 400
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_mcp_server_safety_redaction_and_cli_hardening(
