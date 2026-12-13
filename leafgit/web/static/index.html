@@ -454,6 +454,29 @@
       </div>
       <span id="serverBadge" class="hidden shrink-0 max-w-[12rem] truncate text-[11px] font-bold px-2 py-0.5 rounded-md border border-violet-700 text-violet-300"></span>
       <span id="branchBadge" class="hidden md:inline min-w-0 truncate text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-400">branch: -</span>
+      <div id="headerWorktreeWrap" class="relative shrink-0">
+        <button id="btnHeaderWorktreeSwitcher" type="button" onclick="toggleHeaderWorktreePopover()" class="flex items-center gap-1.5 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition" title="Switch or manage Git worktrees">
+          <span id="headerWorktreeDot" class="w-1.5 h-1.5 rounded-full bg-zinc-400 shrink-0"></span>
+          <span id="headerWorktreeLabel" class="font-mono max-w-[10rem] truncate">main</span>
+          <span id="headerWorktreeDiff" class="hidden text-[10px] font-mono text-emerald-400">+0 -0</span>
+          <span id="headerWorktreeCount" class="text-[10px] px-1.5 rounded bg-zinc-800 text-zinc-400">0 wt</span>
+          <span class="text-zinc-500">▾</span>
+        </button>
+        <div id="headerWorktreePopover" class="hidden whitespace-normal absolute left-0 top-9 w-96 max-w-[92vw] bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl text-xs text-zinc-200 z-50 overflow-hidden">
+          <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+            <div>
+              <div class="font-semibold text-zinc-100">Worktrees &amp; Workspaces</div>
+              <div class="text-[10px] text-zinc-500">Switch isolated workspaces for IDE, Agents &amp; Popup Chat</div>
+            </div>
+            <button type="button" onclick="loadNativeWorktrees()" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300" title="Refresh worktrees">↻</button>
+          </div>
+          <div id="headerWorktreeList" class="max-h-72 overflow-y-auto p-2 space-y-1.5"></div>
+          <div class="p-2 border-t border-zinc-800 bg-[#141418] flex items-center gap-1.5">
+            <input id="headerNewWorktreeInput" type="text" placeholder="New worktree name (e.g. revise-intro)..." onkeydown="if(event.key==='Enter'){event.preventDefault();createWorktreeFromHeader();}" class="flex-1 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-emerald-500" />
+            <button id="btnHeaderCreateWorktree" type="button" onclick="createWorktreeFromHeader()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold shrink-0">+ Create</button>
+          </div>
+        </div>
+      </div>
       <button id="worktreeAlertPill" type="button" onclick="switchTab('sync')" class="hidden min-w-0 truncate text-[10px] px-2 py-0.5 rounded-full bg-amber-950/80 hover:bg-amber-900/80 text-amber-300 border border-amber-600/60 font-medium transition" title="Other Git worktrees have newer or live edits — click to inspect">⚠ 0 worktrees</button>
       <span id="wsBadge" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-800/60">WS: connecting</span>
     </div>
@@ -1224,6 +1247,17 @@
         <button id="btnClosePopupChat" type="button" onclick="togglePopupChat()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
       </div>
       <div id="popupContextBar" class="px-3 py-1 bg-[#101014] border-b border-zinc-800/80 text-[10px] text-zinc-400 truncate">Context: active file &amp; selection</div>
+      <div id="popupModelBar" class="px-3 py-1.5 bg-[#141418] border-b border-zinc-800/80 flex items-center gap-1.5 text-[11px]">
+        <select id="popupModelSelect" onchange="onPopupModelChange(this.value)" title="Select AI provider &amp; model for Popup Chat" class="flex-1 min-w-0 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-emerald-500">
+          <option value="claude|">✦ Claude · Auto</option>
+        </select>
+        <select id="popupEffortSelect" onchange="onPopupEffortChange(this.value)" title="Reasoning effort" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-1.5 py-1 text-[11px] text-zinc-300 focus:outline-none focus:border-emerald-500">
+          <option value="low">low</option>
+          <option value="medium" selected>medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
+        </select>
+      </div>
       <div id="popupChatTimeline" class="flex-1 overflow-y-auto p-3 space-y-2.5 text-zinc-200"></div>
       <div class="p-2.5 border-t border-zinc-800 bg-[#141418] flex gap-1.5">
         <input id="popupChatInput" type="text" placeholder="Ask about this file or selection..." class="flex-1 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500" />
@@ -1654,10 +1688,11 @@
     <aside id="agentSidebarPanel" class="w-72 shrink-0 bg-[#17171a] border-r border-zinc-800/80 flex flex-col transition-all">
       <!-- Top Action: Separate Native Provider Switcher + New Mapped Session -->
       <div class="p-3.5 space-y-2.5 border-b border-zinc-800/70">
-        <div class="grid grid-cols-3 gap-1 bg-[#111113] p-1 rounded-xl border border-zinc-800/90 text-[11px] font-medium">
+        <div class="grid grid-cols-4 gap-1 bg-[#111113] p-1 rounded-xl border border-zinc-800/90 text-[10px] font-medium">
           <button id="btnProviderTabClaude" type="button" onclick="selectProviderWorkspace('claude')" class="py-1 rounded-lg bg-[#2a1f1a] text-[#f2a68d] transition">✦ Claude</button>
           <button id="btnProviderTabAgy" type="button" onclick="selectProviderWorkspace('agy')" class="py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition">◈ Agy</button>
           <button id="btnProviderTabCodex" type="button" onclick="selectProviderWorkspace('codex')" class="py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition">⬡ Codex</button>
+          <button id="btnProviderTabGemini" type="button" onclick="selectProviderWorkspace('gemini')" class="py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition">✧ Gemini</button>
         </div>
         <button id="btnNewAgentChat" onclick="startNewAgentChat()" class="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition shadow-sm">
           <span>＋</span>
@@ -1669,6 +1704,7 @@
             <option value="claude">Claude CLI</option>
             <option value="agy">Antigravity (agy)</option>
             <option value="codex">OpenAI Codex</option>
+            <option value="gemini">Google Gemini</option>
           </select>
           <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#111113] border border-zinc-800 text-[11px] text-zinc-400 cursor-pointer" title="Filter sessions with Git commit">
             <input id="agentHasCommitCheck" type="checkbox" onchange="loadAgentSessions()" class="accent-amber-500" />
@@ -1712,12 +1748,13 @@
         <div class="pt-1 space-y-1 text-[10px] text-zinc-500">
           <div class="flex items-center justify-between">
             <span>MCP SSE Live</span>
-            <span class="text-emerald-400 font-mono">● :8765/mcp/sse</span>
+            <span id="mcpSsePortLabel" class="text-emerald-400 font-mono">● /mcp/sse</span>
           </div>
-          <div class="grid grid-cols-3 gap-1">
+          <div class="grid grid-cols-4 gap-1">
             <button onclick="copyMcpSseUrl('claude')" class="truncate px-1.5 py-1 rounded bg-[#111113] hover:bg-zinc-800 border border-zinc-800 text-zinc-400 font-mono text-center" title="Copy Claude MCP SSE URL">claude</button>
             <button onclick="copyMcpSseUrl('agy')" class="truncate px-1.5 py-1 rounded bg-[#111113] hover:bg-zinc-800 border border-zinc-800 text-zinc-400 font-mono text-center" title="Copy Antigravity MCP SSE URL">agy</button>
             <button onclick="copyMcpSseUrl('codex')" class="truncate px-1.5 py-1 rounded bg-[#111113] hover:bg-zinc-800 border border-zinc-800 text-zinc-400 font-mono text-center" title="Copy Codex MCP SSE URL">codex</button>
+            <button onclick="copyMcpSseUrl('gemini')" class="truncate px-1.5 py-1 rounded bg-[#111113] hover:bg-zinc-800 border border-zinc-800 text-zinc-400 font-mono text-center" title="Copy Gemini MCP SSE URL">gemini</button>
           </div>
         </div>
       </div>
@@ -1936,6 +1973,7 @@
           <button id="btnPtyClaude" onclick="connectPty('claude')" class="px-2 py-1 rounded-lg bg-[#2a1f1a] hover:bg-[#382720] border border-[#d97757]/40 text-[11px] font-semibold text-[#f2a68d]">claude</button>
           <button id="btnPtyAgy" onclick="connectPty('agy')" class="px-2 py-1 rounded-lg bg-[#132430] hover:bg-[#193040] border border-sky-500/40 text-[11px] font-semibold text-sky-300">agy</button>
           <button id="btnPtyCodex" onclick="connectPty('codex')" class="px-2 py-1 rounded-lg bg-[#122620] hover:bg-[#18352c] border border-emerald-500/40 text-[11px] font-semibold text-emerald-300">codex</button>
+          <button id="btnPtyGemini" onclick="connectPty('gemini')" class="px-2 py-1 rounded-lg bg-violet-950/70 hover:bg-violet-900/70 border border-violet-500/40 text-[11px] font-semibold text-violet-300">gemini</button>
           <button id="btnPtyBash" onclick="connectPty('sh')" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-semibold text-zinc-200">shell</button>
           <button onclick="sendRemoteControlCommand()" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-amber-300" title="Remote Control for this chat">/remote</button>
           <button onclick="detachPty()" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300" title="Detach while keeping /remote-control alive">Detach</button>
@@ -5647,6 +5685,9 @@
       if (provider === 'codex') {
         return { icon: '⬡', name: 'Codex', text: 'text-emerald-300', dot: 'bg-emerald-400', pill: 'bg-[#122620] border-emerald-500/50 text-emerald-300' };
       }
+      if (provider === 'gemini') {
+        return { icon: '✧', name: 'Gemini', text: 'text-violet-300', dot: 'bg-violet-400', pill: 'bg-violet-950/70 border-violet-500/50 text-violet-300' };
+      }
       return { icon: '✦', name: 'Claude', text: 'text-[#f2a68d]', dot: 'bg-[#d97757]', pill: 'bg-[#2a1f1a] border-[#d97757]/50 text-[#f2a68d]' };
     }
 
@@ -5878,10 +5919,12 @@
             <span class="text-sky-300">◈ Antigravity</span>
             <span>·</span>
             <span class="text-emerald-300">⬡ Codex</span>
+            <span>·</span>
+            <span class="text-violet-300">✧ Gemini</span>
           </div>
           <h3 class="text-2xl font-semibold tracking-tight text-zinc-100">What are we writing today?</h3>
           <p class="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-            Pick any model from the <strong>Claude · Antigravity · Codex</strong> pool, paste screenshots (<kbd class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-mono">Ctrl+V</kbd>), drop PDFs or CSV logs, and connect to Remote Web Sessions.
+            Pick any model from the <strong>Claude · Antigravity · Codex · Gemini</strong> pool, paste screenshots (<kbd class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-mono">Ctrl+V</kbd>), drop PDFs or CSV logs, and connect to Remote Web Sessions.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto text-left">
             <button onclick="fillQuickPrompt('Read our BibTeX papers with read_cited_paper and draft Section 2 Related Work following skills/ieee_conference.md.')" class="p-3.5 rounded-2xl bg-[#18181c] hover:bg-[#202026] border border-zinc-800/90 transition space-y-1">
@@ -6375,6 +6418,7 @@
         claude: { id: 'btnProviderTabClaude', active: 'py-1 rounded-lg bg-[#2a1f1a] text-[#f2a68d] transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-[#f2a68d] transition' },
         agy: { id: 'btnProviderTabAgy', active: 'py-1 rounded-lg bg-[#132430] text-sky-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition' },
         codex: { id: 'btnProviderTabCodex', active: 'py-1 rounded-lg bg-[#122620] text-emerald-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition' },
+        gemini: { id: 'btnProviderTabGemini', active: 'py-1 rounded-lg bg-violet-950/70 text-violet-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition' },
       };
       for (const [k, cfg] of Object.entries(styles)) {
         const el = document.getElementById(cfg.id);
@@ -6453,7 +6497,7 @@
       const events = evRes && evRes.ok ? (await evRes.json()).events || [] : [];
 
       // 1. Render real mapped process card per native provider (Claude / Agy / Codex)
-      const providers = ['claude', 'agy', 'codex'];
+      const providers = ['claude', 'agy', 'codex', 'gemini'];
       procBox.innerHTML = providers.map(p => {
         const pm = providerMeta(p);
         const latest = sessions.find(s => (s.agent_name || '').toLowerCase().includes(p));
@@ -8547,6 +8591,57 @@
       if (!res || !res.ok) return;
       window.v17ScannerData = await res.json();
       renderModelPicker();
+      renderPopupModelSelect();
+    }
+
+    function renderPopupModelSelect() {
+      const sel = document.getElementById('popupModelSelect');
+      if (!sel || !window.v17ScannerData) return;
+      const providers = window.v17ScannerData.providers || {};
+      const curProv = document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      const curModel = document.getElementById('activeChatModelId')?.value || '';
+      const curVal = `${curProv}|${curModel}`;
+      const groups = Object.values(providers).map(p => {
+        const pm = providerMeta(p.provider);
+        const statusTag = p.status === 'available' ? '' : ` [${p.status}]`;
+        const opts = (p.models || []).map(m => {
+          const val = `${p.provider}|${m.id}`;
+          return `<option value="${escHtml(val)}">${escHtml(pm.icon)} ${escHtml(m.label)}${escHtml(statusTag)}</option>`;
+        }).join('');
+        return opts ? `<optgroup label="${escHtml(pm.name)} (${escHtml(p.status)})">${opts}</optgroup>` : '';
+      }).filter(Boolean).join('');
+      if (groups) {
+        sel.innerHTML = groups;
+        if ([...sel.options].some(o => o.value === curVal)) {
+          sel.value = curVal;
+        } else {
+          const matchProv = [...sel.options].find(o => o.value.startsWith(`${curProv}|`));
+          if (matchProv) sel.value = matchProv.value;
+        }
+      }
+      const effSel = document.getElementById('popupEffortSelect');
+      if (effSel) {
+        const provInfo = providers[curProv] || {};
+        effSel.disabled = !provInfo.supports_effort;
+        effSel.value = window.v17Effort || 'medium';
+      }
+    }
+
+    function onPopupModelChange(val) {
+      const [provider, modelId = ''] = String(val || 'claude|').split('|');
+      const providers = window.v17ScannerData?.providers || {};
+      const pInfo = providers[provider] || {};
+      const mObj = (pInfo.models || []).find(m => m.id === modelId);
+      selectScannerModel(provider, modelId, mObj ? mObj.label : (modelId || 'Auto'));
+    }
+
+    function onPopupEffortChange(level) {
+      const idx = V17_EFFORTS.indexOf(level);
+      if (idx >= 0) {
+        const slider = document.getElementById('effortSlider');
+        if (slider) slider.value = String(idx);
+        setReasoningEffort(idx);
+      }
     }
 
     function toggleModelPicker() {
@@ -8596,12 +8691,15 @@
         document.getElementById('handoffPendingBadge')?.classList.remove('hidden');
       }
       document.getElementById('modelPickerPopover')?.classList.add('hidden');
+      renderPopupModelSelect();
     }
 
     function setReasoningEffort(idx) {
       window.v17Effort = V17_EFFORTS[Number(idx)] || 'medium';
       const lbl = document.getElementById('effortValueLabel');
       if (lbl) lbl.textContent = window.v17Effort;
+      const popEff = document.getElementById('popupEffortSelect');
+      if (popEff) popEff.value = window.v17Effort;
     }
 
     function toggleUsagePopover() {
@@ -8697,7 +8795,130 @@
       if (badge) badge.textContent = active ? `+${active.added} -${active.deleted}` : '+0 -0';
       const popTag = document.getElementById('popupWorktreeTag');
       if (popTag) popTag.textContent = active ? active.name : (d.main_branch || 'main');
+      renderHeaderWorktreeSwitcher(d);
       syncPermissionUi();
+    }
+
+    function toggleHeaderWorktreePopover() {
+      const pop = document.getElementById('headerWorktreePopover');
+      if (!pop) return;
+      const opening = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden');
+      if (opening) loadNativeWorktrees();
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('headerWorktreeWrap');
+      const pop = document.getElementById('headerWorktreePopover');
+      if (wrap && pop && !pop.classList.contains('hidden') && !wrap.contains(e.target)) {
+        pop.classList.add('hidden');
+      }
+    });
+
+    function renderHeaderWorktreeSwitcher(d) {
+      const wts = d.worktrees || [];
+      const mainBranch = d.main_branch || 'main';
+      const activeId = window.v17ActiveWorktree || 'main';
+      const activeWt = wts.find(w => w.worktree_id === activeId);
+      const isWt = Boolean(activeWt);
+      const btn = document.getElementById('btnHeaderWorktreeSwitcher');
+      const dot = document.getElementById('headerWorktreeDot');
+      const lbl = document.getElementById('headerWorktreeLabel');
+      const diffEl = document.getElementById('headerWorktreeDiff');
+      const cntEl = document.getElementById('headerWorktreeCount');
+      if (btn) {
+        btn.className = isWt
+          ? 'flex items-center gap-1.5 bg-emerald-950/60 hover:bg-emerald-950 border border-emerald-600/60 rounded-lg px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition'
+          : 'flex items-center gap-1.5 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition';
+      }
+      if (dot) dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${isWt ? 'bg-emerald-400' : 'bg-zinc-400'}`;
+      if (lbl) lbl.textContent = isWt ? `wt: ${activeWt.name}` : mainBranch;
+      if (diffEl) {
+        diffEl.classList.toggle('hidden', !isWt);
+        if (isWt) diffEl.textContent = `+${activeWt.added || 0} -${activeWt.deleted || 0}`;
+      }
+      if (cntEl) cntEl.textContent = `${wts.length} wt`;
+      const list = document.getElementById('headerWorktreeList');
+      if (!list) return;
+      const mainActive = !isWt;
+      const mainBadge = window.v17ProtectMain
+        ? '<span class="px-1.5 py-0.5 rounded bg-zinc-800 text-[10px] text-zinc-400">Protected</span>'
+        : '<span class="px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/60 text-[10px] text-amber-300">Direct Mode</span>';
+      const mainRow = `
+        <div class="p-2 rounded-xl border ${mainActive ? 'bg-zinc-800/70 border-zinc-600' : 'bg-[#141418] border-zinc-800'} flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono font-semibold text-zinc-100 truncate">${escHtml(mainBranch)}</span>
+              ${mainBadge}
+            </div>
+            <div class="text-[10px] text-zinc-500">Primary repository workspace</div>
+          </div>
+          ${mainActive
+            ? '<span class="px-2 py-0.5 rounded-md bg-emerald-950/80 border border-emerald-700/60 text-[10px] font-semibold text-emerald-300 shrink-0">Active</span>'
+            : `<button type="button" onclick="switchActiveWorktree('main'); document.getElementById('headerWorktreePopover')?.classList.add('hidden')" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-100 shrink-0">Switch</button>`}
+        </div>`;
+      const wtRows = wts.map(w => {
+        const cur = w.worktree_id === activeId;
+        const stats = `+${w.added || 0} -${w.deleted || 0}`;
+        const dirtyTag = w.dirty ? '<span class="px-1 py-0.5 rounded bg-amber-950/80 text-[10px] text-amber-300">dirty</span>' : '';
+        return `
+          <div class="p-2 rounded-xl border ${cur ? 'bg-emerald-950/40 border-emerald-600/60' : 'bg-[#141418] border-zinc-800'} space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono font-semibold text-zinc-100 truncate">${escHtml(w.name)}</span>
+                  <span class="font-mono text-[10px] text-emerald-400">${escHtml(stats)}</span>
+                  ${dirtyTag}
+                </div>
+                <div class="font-mono text-[10px] text-zinc-500 truncate">${escHtml(w.branch)}</div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${cur
+                  ? '<span class="px-2 py-0.5 rounded-md bg-emerald-600 text-[10px] font-semibold text-white">Active</span>'
+                  : `<button type="button" onclick="switchActiveWorktree(${jsArg(w.worktree_id)}); document.getElementById('headerWorktreePopover')?.classList.add('hidden')" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-100">Switch</button>`}
+                <button type="button" onclick="openMergeCenterForWorktree(${jsArg(w.worktree_id)})" class="px-2 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 text-[11px] text-emerald-200" title="Open Merge Center">Merge</button>
+                <button type="button" onclick="deleteWorktreeFromHeader(${jsArg(w.worktree_id)})" class="px-1.5 py-1 rounded-lg bg-zinc-800 hover:bg-rose-900 text-[11px] text-zinc-400 hover:text-rose-200" title="Delete worktree">✕</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+      list.innerHTML = mainRow + (wtRows || '<div class="text-center text-[11px] text-zinc-500 py-3">No isolated worktrees yet. Create one below.</div>');
+    }
+
+    async function createWorktreeFromHeader() {
+      const inp = document.getElementById('headerNewWorktreeInput');
+      const name = (inp?.value || '').trim();
+      if (!name) return showToast('Enter a worktree name first', true);
+      const res = await fetch('/api/worktrees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not create worktree', true);
+      if (inp) inp.value = '';
+      await loadNativeWorktrees();
+      if (d.worktree?.worktree_id) {
+        await switchActiveWorktree(d.worktree.worktree_id);
+      }
+      showToast(`Created worktree ${d.worktree?.name}`);
+    }
+
+    async function openMergeCenterForWorktree(wid) {
+      document.getElementById('headerWorktreePopover')?.classList.add('hidden');
+      if (window.v17ActiveWorktree !== wid) {
+        await switchActiveWorktree(wid);
+      }
+      await openMergeCenter();
+    }
+
+    async function deleteWorktreeFromHeader(wid) {
+      if (!confirm(`Delete worktree ${wid} and its local branch?`)) return;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}?force=true`, { method: 'DELETE' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not delete worktree', true);
+      await loadNativeWorktrees();
+      showToast('Worktree deleted');
     }
 
     async function switchActiveWorktree(wid) {
@@ -8706,6 +8927,7 @@
       window.v17ActiveWorktree = wid;
       await loadNativeWorktrees();
       if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) loadPopupTranscript();
+      if (typeof loadFiles === 'function') loadFiles();
       showToast(`Switched workspace to ${wid}`);
     }
 
@@ -8802,6 +9024,8 @@
       if (!panel.classList.contains('hidden')) {
         const ctx = document.getElementById('popupContextBar');
         if (ctx) ctx.textContent = currentFile ? `Context: ${currentFile}` : 'Context: active workspace';
+        if (!window.v17ScannerData) scanAgentModels(false);
+        else renderPopupModelSelect();
         loadPopupTranscript();
       }
     }
@@ -8852,6 +9076,13 @@
     }
 
     loadNativeWorktrees();
+    (function initMcpPortLabel() {
+      const el = document.getElementById('mcpSsePortLabel');
+      if (el) {
+        const portPart = location.port ? `:${location.port}` : '';
+        el.textContent = `● ${portPart}/mcp/sse`;
+      }
+    })();
 
     function connectWs() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
