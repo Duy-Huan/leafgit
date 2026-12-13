@@ -48,29 +48,41 @@ def _main_branch(repo_path: Path) -> str:
 
 
 def worktree_diff(repo_path: Path, worktree_id: str) -> dict[str, Any]:
-    """Return file-level stats and unified diff of a worktree against `main`."""
+    """Return per-file stats, statuses, patches, and unified diff of a worktree against `main`."""
     root = repo_path.resolve()
     wt_path, is_main, rec = resolve_workspace_path(root, worktree_id)
     if is_main or rec is None:
         raise WorktreeError("Diff requires a worktree ID, not 'main'.")
     main_br = _main_branch(root)
-    numstat = _git(wt_path, "diff", "--numstat", f"{main_br}...HEAD", check=False).stdout
+    base_ref = _git(wt_path, "merge-base", main_br, "HEAD", check=False).stdout.strip() or main_br
+    status_out = _git(wt_path, "diff", "--name-status", base_ref, check=False).stdout
+    statuses: dict[str, str] = {}
+    for line in status_out.splitlines():
+        parts = line.split("\t")
+        statuses[parts[-1]] = parts[0][:1]
+    numstat = _git(wt_path, "diff", "--numstat", base_ref, check=False).stdout
     files: list[dict[str, Any]] = []
     for line in numstat.splitlines():
         parts = line.split("\t")
+        rel = parts[2]
+        file_patch = _git(wt_path, "diff", base_ref, "--", rel, check=False).stdout
         files.append(
             {
-                "path": parts[2],
+                "path": rel,
+                "status": statuses.get(rel, "M"),
                 "added": int(parts[0]) if parts[0].isdigit() else 0,
                 "deleted": int(parts[1]) if parts[1].isdigit() else 0,
+                "patch": file_patch,
             }
         )
-    patch = _git(wt_path, "diff", f"{main_br}...HEAD", check=False).stdout
+    patch = _git(wt_path, "diff", base_ref, check=False).stdout
     return {
         "worktree_id": rec.worktree_id,
         "branch": rec.branch,
         "base": main_br,
         "files": files,
+        "added": sum(f["added"] for f in files),
+        "deleted": sum(f["deleted"] for f in files),
         "diff": patch,
     }
 

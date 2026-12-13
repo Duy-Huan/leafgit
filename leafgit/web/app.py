@@ -581,6 +581,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _workspace_root(proj: Any) -> Path:
+        """Return the active worktree directory (or primary repo root when on main)."""
+        if not (proj.path / ".leafgit" / "registry" / "worktrees.json").exists():
+            return Path(proj.path)
+        from leafgit.worktree_manager import resolve_workspace_path
+
+        wt_path, _, _ = resolve_workspace_path(proj.path)
+        return wt_path
+
     @fastapi_app.get("/", response_class=HTMLResponse)
     def index(request: Request, token: str | None = Query(None)) -> Response:
         if resolved_token and token is not None:  # `lgit serve open`: token in, cookie out
@@ -676,7 +685,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/files")
     def list_files() -> dict[str, Any]:
         proj = _active_project()
-        root = proj.path
+        root = _workspace_root(proj)
         items: list[dict[str, Any]] = []
         folders: list[str] = []
         for path in sorted(root.rglob("*")):
@@ -697,8 +706,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/files", status_code=201)
     def create_entry(req: CreateEntryRequest) -> dict[str, str]:
         proj = _active_project()
-        target = _tree_path(proj.path, req.path)
-        rel = target.relative_to(proj.path.resolve())
+        root = _workspace_root(proj)
+        target = _tree_path(root, req.path)
+        rel = target.relative_to(root.resolve())
         if target.exists():
             raise HTTPException(status_code=409, detail=f"Already exists: {rel.as_posix()}")
         try:
@@ -733,7 +743,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.patch("/api/files")
     def move_entry(req: MoveEntryRequest) -> dict[str, str]:
         proj = _active_project()
-        root = proj.path.resolve()
+        root = _workspace_root(proj).resolve()
         source = _existing_entry(root, req.path, proj.main_tex)
         target = _tree_path(root, req.new_path)
         if target.exists():
@@ -752,8 +762,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.delete("/api/files")
     def delete_entry(path: str = Query(...)) -> dict[str, str]:
         proj = _active_project()
-        target = _existing_entry(proj.path, path, proj.main_tex)
-        rel = target.relative_to(proj.path.resolve()).as_posix()
+        root = _workspace_root(proj)
+        target = _existing_entry(root, path, proj.main_tex)
+        rel = target.relative_to(root.resolve()).as_posix()
         if target.is_dir():
             shutil.rmtree(target)
         else:
@@ -768,9 +779,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         file: UploadFile = File(...),
     ) -> dict[str, str]:
         proj = _active_project()
+        root = _workspace_root(proj)
         name = Path(file.filename or "").name
-        target = _tree_path(proj.path, f"{folder}/{name}" if folder else name)
-        rel = target.relative_to(proj.path.resolve()).as_posix()
+        target = _tree_path(root, f"{folder}/{name}" if folder else name)
+        rel = target.relative_to(root.resolve()).as_posix()
         data = await file.read()
         if target.exists() and not (overwrite and target.is_file()):
             raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
@@ -786,7 +798,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/files/download")
     def download_entry(path: str = Query(...)) -> FileResponse:
         proj = _active_project()
-        target = _safe_path(proj.path, path)
+        target = _safe_path(_workspace_root(proj), path)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"File not found: {path}")
         return FileResponse(path=target, filename=target.name)
@@ -794,7 +806,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/files/content")
     def read_file(path: str = Query(...)) -> dict[str, str]:
         proj = _active_project()
-        target = _safe_path(proj.path, path)
+        target = _safe_path(_workspace_root(proj), path)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"File not found: {path}")
         return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
@@ -802,7 +814,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.put("/api/files/content")
     def save_file(req: SaveFileRequest) -> dict[str, Any]:
         proj = _active_project()
-        target = _writable_path(proj.path, req.path)
+        target = _writable_path(_workspace_root(proj), req.path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(req.content, encoding="utf-8")
         bus.publish_sync(
@@ -818,10 +830,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/search/grep")
     def search_grep(req: GrepRequest) -> dict[str, Any]:
         proj = _active_project()
+        root = _workspace_root(proj)
         pattern = _compile_search_pattern(req.query, req.regex, req.case_sensitive)
         matches: list[dict[str, Any]] = []
-        for path in _iter_text_files(proj.path, req.file_path):
-            rel = path.relative_to(proj.path).as_posix()
+        for path in _iter_text_files(root, req.file_path):
+            rel = path.relative_to(root).as_posix()
             for lineno, line in enumerate(
                 path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
             ):
@@ -840,6 +853,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/search/replace")
     def search_replace(req: ReplaceRequest) -> dict[str, Any]:
         proj = _active_project()
+        root = _workspace_root(proj)
         pattern = _compile_search_pattern(req.query, req.regex, req.case_sensitive)
         if pattern.search("") is not None:
             raise HTTPException(
@@ -848,12 +862,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         files_modified: list[str] = []
         total_replacements = 0
         if req.file_path is not None:
-            _writable_path(proj.path, req.file_path)
+            _writable_path(root, req.file_path)
         # Outside regex mode the replacement is literal: "\textbf" must not become TAB + "extbf".
         replacement: Any = req.replacement if req.regex else lambda _match: req.replacement
         # Compute every file first so a bad group reference cannot leave a half-done replace.
         pending: list[tuple[Path, str, int]] = []
-        for path in _iter_text_files(proj.path, req.file_path):
+        for path in _iter_text_files(root, req.file_path):
             try:
                 original = path.read_bytes().decode("utf-8")
             except UnicodeDecodeError:
@@ -866,7 +880,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 pending.append((path, updated, count))
         for path, updated, count in pending:
             path.write_bytes(updated.encode("utf-8"))
-            files_modified.append(path.relative_to(proj.path).as_posix())
+            files_modified.append(path.relative_to(root).as_posix())
             total_replacements += count
         if files_modified:
             bus.publish_sync(
@@ -898,7 +912,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     def compile_project(req: CompileRequest) -> dict[str, Any]:
         proj = _active_project()
         res = LatexCompiler().compile(
-            project_dir=proj.path,
+            project_dir=_workspace_root(proj),
             main_tex=proj.main_tex,
             engine=req.engine or proj.engine,
             clean=req.clean,
@@ -1047,7 +1061,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         proj = _active_project()
         from leafgit.compiler import pdf_path_for
 
-        pdf_path = pdf_path_for(proj.path, proj.main_tex)
+        pdf_path = pdf_path_for(_workspace_root(proj), proj.main_tex)
         if not pdf_path.exists():
             raise HTTPException(status_code=404, detail="Compiled PDF not found. Compile first.")
         # Read in one go: a compile may be rewriting the file, and a length announced before
