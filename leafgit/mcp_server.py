@@ -195,9 +195,20 @@ def export_zip(project: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
-def read_latex_file(rel_path: str, project: str | None = None) -> dict[str, Any]:
-    """Read a LaTeX or BibTeX file from the active or specified project."""
+def read_latex_file(
+    rel_path: str, project: str | None = None, ref: str | None = None
+) -> dict[str, Any]:
+    """Read a LaTeX or BibTeX file from the active or specified project (or `ref='main'`)."""
     proj = _resolve_project(project)
+    if ref:
+        from leafgit.worktree_manager import read_main_file
+
+        return {
+            "project": proj.name,
+            "path": rel_path,
+            "ref": ref,
+            "content": read_main_file(proj.path, rel_path, ref=ref),
+        }
     target = _safe_project_path(proj.path, rel_path)
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {rel_path}")

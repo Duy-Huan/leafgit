@@ -15,6 +15,14 @@ from leafgit.worktree_manager import (
     create_worktree,
     worktree_status_summary,
 )
+from leafgit.worktree_merge import (
+    ai_resolve_conflicts,
+    apply_conflict_resolutions,
+    merge_to_main,
+    sync_from_main,
+    validate_merge,
+    worktree_diff,
+)
 from leafgit.worktree_registry import WorktreeRegistry, WorktreeRegistryError
 
 
@@ -22,6 +30,20 @@ class CreateWorktreeRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     base_ref: str = Field("HEAD", max_length=120)
     activate: bool = True
+
+
+class ResolveConflictsRequest(BaseModel):
+    provider: str = "claude"
+    model: str | None = None
+
+
+class ApplyResolutionsRequest(BaseModel):
+    resolutions: dict[str, str]
+    commit: bool = True
+
+
+class MergeWorktreeRequest(BaseModel):
+    compile_check: bool = False
 
 
 def worktree_router(
@@ -100,5 +122,85 @@ def worktree_router(
             )
         )
         return {"project": proj.name, **result}
+
+    @router.get("/api/worktrees/{worktree_id}/diff")
+    def diff_worktree_api(worktree_id: str) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            return {"project": proj.name, **worktree_diff(proj.path, worktree_id)}
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/api/worktrees/{worktree_id}/sync-from-main")
+    def sync_worktree_api(worktree_id: str) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            return {"project": proj.name, **sync_from_main(proj.path, worktree_id)}
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/api/worktrees/{worktree_id}/resolve-conflicts")
+    def resolve_worktree_conflicts_api(
+        worktree_id: str, req: ResolveConflictsRequest
+    ) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = ai_resolve_conflicts(
+                proj.path, worktree_id, provider=req.provider, model=req.model
+            )
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/apply-resolutions")
+    def apply_worktree_resolutions_api(
+        worktree_id: str, req: ApplyResolutionsRequest
+    ) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = apply_conflict_resolutions(
+                proj.path, worktree_id, req.resolutions, commit=req.commit
+            )
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/validate")
+    def validate_worktree_api(worktree_id: str, req: MergeWorktreeRequest) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = validate_merge(
+                proj.path,
+                worktree_id,
+                compile_check=req.compile_check,
+                main_tex=proj.main_tex,
+                engine=proj.engine,
+            )
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/merge")
+    async def merge_worktree_api(worktree_id: str, req: MergeWorktreeRequest) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = merge_to_main(
+                proj.path,
+                worktree_id,
+                compile_check=req.compile_check,
+                main_tex=proj.main_tex,
+                engine=proj.engine,
+            )
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await bus.publish(
+            SyncEvent(
+                event_type="worktree_merged",
+                project=proj.name,
+                message=f"Merged {worktree_id} into {res['into']}",
+                payload=res,
+            )
+        )
+        return {"project": proj.name, **res}
 
     return router

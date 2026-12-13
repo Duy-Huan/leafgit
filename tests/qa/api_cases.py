@@ -771,6 +771,27 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/worktrees")
     g("POST", "/api/worktrees", json={"name": "qa-api-wt"})
     g("POST", "/api/worktrees", NO, json={"name": "qa-api-wt"})
+    g("GET", "/api/worktrees/wt-qa-api-wt/diff")
+    g("GET", "/api/worktrees/main/diff", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/sync-from-main")
+    g("POST", "/api/worktrees/main/sync-from-main", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/resolve-conflicts", json={})
+    g("POST", "/api/worktrees/main/resolve-conflicts", NO, json={})
+    g(
+        "POST",
+        "/api/worktrees/wt-qa-api-wt/apply-resolutions",
+        json={"resolutions": {}, "commit": False},
+    )
+    g(
+        "POST",
+        "/api/worktrees/main/apply-resolutions",
+        NO,
+        json={"resolutions": {}, "commit": False},
+    )
+    g("POST", "/api/worktrees/wt-qa-api-wt/validate", json={"compile_check": False})
+    g("POST", "/api/worktrees/main/validate", NO, json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
     g("POST", "/api/worktrees/main/activate")
     g("POST", "/api/worktrees/wt-nope/activate", NO)
     g("DELETE", "/api/worktrees/wt-qa-api-wt")
