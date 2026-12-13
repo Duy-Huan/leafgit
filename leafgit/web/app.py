@@ -210,6 +210,10 @@ class UndoCheckpointRequest(BaseModel):
     checkpoint_sha: str = ""
 
 
+class DirtyFilesRequest(BaseModel):
+    files: list[str] = Field(default_factory=list)
+
+
 class ResolveSelectionRequest(BaseModel):
     page: int = 1
     x_pt: float = 72.0
@@ -1799,6 +1803,31 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     usage_tracker = AgentUsageTracker(config_dir or get_default_config_dir())
     model_scanner = ModelScanner()
     session_context_tokens: dict[int, dict[str, Any]] = {}
+    dirty_buffers: dict[str, list[str]] = {}
+
+    @fastapi_app.get("/api/ide/dirty-files")
+    def get_dirty_files() -> dict[str, Any]:
+        proj = _active_project()
+        return {"project": proj.name, "files": dirty_buffers.get(proj.name, [])}
+
+    @fastapi_app.post("/api/ide/dirty-files")
+    def set_dirty_files(req: DirtyFilesRequest) -> dict[str, Any]:
+        proj = _active_project()
+        clean = [f.strip() for f in req.files if f.strip()]
+        dirty_buffers[proj.name] = clean
+        return {"project": proj.name, "files": clean}
+
+    @fastapi_app.get("/api/popup/transcript")
+    def get_popup_transcript(worktree_id: str | None = Query(None)) -> dict[str, Any]:
+        from leafgit.handoff_compiler import read_transcript
+
+        proj = _active_project()
+        wid = (worktree_id or "").strip() or "main"
+        return {
+            "project": proj.name,
+            "worktree_id": wid,
+            "turns": read_transcript(proj.path, wid, popup=True, limit=50),
+        }
 
     @fastapi_app.get("/api/agent/scanner")
     def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
