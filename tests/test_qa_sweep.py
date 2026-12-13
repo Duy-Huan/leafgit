@@ -21,7 +21,6 @@ from leafgit.bib_manager import (
 from leafgit.cli import app as cli_app
 from leafgit.git_ops import GitError, GitManager
 from leafgit.materials import MaterialsManager
-from leafgit.orca_pool import OrcaPoolClient
 from leafgit.orchestra import PaperOrchestra
 from leafgit.overleaf_wrapper import OverleafAuthError, OverleafClient
 from leafgit.registry import ProjectRegistry
@@ -119,8 +118,6 @@ def test_vietnamese_tikz_gets_the_font_encoding() -> None:
 def test_wrong_input_gets_a_clear_message(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(GitError, match="No such branch"):
         GitManager(project).merge_branch("nope")
-    with pytest.raises(ValueError, match="http"):
-        OrcaPoolClient(project).configure(bridge_url="notaurl")
     with pytest.raises(ValueError, match="Use one of"):
         MaterialsManager(project).list_materials("nope")
 

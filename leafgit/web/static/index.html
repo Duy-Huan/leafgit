@@ -731,6 +731,17 @@
         <button id="btnAddVietnamese" type="button" onclick="saveLanguage(true)" class="hidden px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Add Vietnamese LaTeX packages to the main file</button>
       </div>
 
+      <!-- Protect main branch (v1.17.0): blocks direct AI writes on main unless disabled -->
+      <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
+        <label class="flex items-center justify-between gap-3 cursor-pointer">
+          <div>
+            <div class="font-semibold text-zinc-200">Protect <code class="font-mono">main</code> branch</div>
+            <div class="text-[11px] text-zinc-400">When enabled, AI agents cannot edit <code class="font-mono">main</code> directly (except controlled Inline AI Edit). Use a Worktree instead.</div>
+          </div>
+          <input id="chkProtectMainBranch" type="checkbox" checked onchange="saveProtectMain(this.checked)" class="accent-emerald-500 w-4 h-4 shrink-0" />
+        </label>
+      </div>
+
           </section>
           <section id="settings-projects" class="space-y-4 hidden">
       <!-- Register New Local Paper Repo -->
@@ -1200,6 +1211,23 @@
           <input id="inlineAiPromptInput" type="text" onkeydown="if(event.key==='Enter'){event.preventDefault();submitInlineAiEdit();}else if(event.key==='Escape'){closeInlineAiPopup();}" placeholder="How should this change?" class="flex-1 bg-[#0e0e12] border border-zinc-700 focus:border-[#d97757] rounded-xl px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none" />
           <button id="btnSendInlineAi" type="button" onclick="submitInlineAiEdit()" class="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs shrink-0 disabled:opacity-40">Send ↑</button>
         </div>
+      </div>
+    </div>
+    <!-- Floating IDE Popup Chat (v1.17.0: shared Worktree & Control Bar, separate popup_transcript.jsonl) -->
+    <button id="btnTogglePopupChat" type="button" onclick="togglePopupChat()" class="fixed bottom-4 right-5 z-40 px-3 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xl border border-emerald-400/30" title="Open IDE Popup Chat">💬 AI Chat</button>
+    <div id="idePopupChatPanel" class="hidden fixed bottom-16 right-5 z-40 w-[400px] max-w-[92vw] h-[480px] bg-[#141418] border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
+      <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between bg-[#141418]">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="font-semibold text-zinc-100">IDE Popup Chat</span>
+          <span id="popupWorktreeTag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-300 truncate">main</span>
+        </div>
+        <button id="btnClosePopupChat" type="button" onclick="togglePopupChat()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
+      </div>
+      <div id="popupContextBar" class="px-3 py-1 bg-[#101014] border-b border-zinc-800/80 text-[10px] text-zinc-400 truncate">Context: active file &amp; selection</div>
+      <div id="popupChatTimeline" class="flex-1 overflow-y-auto p-3 space-y-2.5 text-zinc-200"></div>
+      <div class="p-2.5 border-t border-zinc-800 bg-[#141418] flex gap-1.5">
+        <input id="popupChatInput" type="text" placeholder="Ask about this file or selection..." class="flex-1 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500" />
+        <button id="btnSendPopupChat" type="button" onclick="sendPopupChatMessage()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Send</button>
       </div>
     </div>
   </main>
@@ -1743,53 +1771,59 @@
           <!-- Floating / Slash Command Autocomplete Menu -->
           <div id="slashCommandMenu" class="hidden absolute left-0 right-0 bottom-full mb-2 bg-[#18181d] border border-zinc-700/90 rounded-2xl shadow-2xl p-2 z-30 max-h-60 overflow-y-auto"></div>
 
-          <div class="bg-[#1b1b20] border border-zinc-700/80 focus-within:border-zinc-500 rounded-2xl shadow-2xl transition overflow-hidden">
-            <!-- Pending Attachments Preview Strip (Images + Files) -->
-            <div id="chatAttachmentStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-2"></div>
-
-            <!-- Mode Toggle Bar: Direct Remote (/leafgit-remote) <-> External ai-agents Orca Pool -->
-            <div class="px-3.5 pt-2.5 pb-1.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <div class="flex items-center gap-2 flex-wrap">
-                <label class="inline-flex items-center gap-2 cursor-pointer select-none" title="Toggle between Direct Remote Session (/leafgit-remote) and external ai-agents Orca Pool">
-                  <span id="orcaModeLabelDirect" class="font-medium text-zinc-200">Direct Remote</span>
-                  <input id="orcaPoolToggle" type="checkbox" onchange="toggleOrcaPoolMode(this.checked)" class="sr-only peer" />
-                  <span class="relative w-9 h-5 rounded-full bg-zinc-700 peer-checked:bg-sky-600 transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4"></span>
-                  <span id="orcaModeLabelPool" class="font-medium text-zinc-400">🐋 Orca Pool</span>
-                </label>
-                <span id="orcaHealthDot" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700/70">Orca: offline</span>
-              </div>
-              <button id="btnOrcaBridgeConfig" type="button" onclick="toggleOrcaBridgePanel()" class="px-2 py-0.5 rounded-lg bg-[#24262e] hover:bg-[#2f323d] border border-zinc-700/70 text-[10px] text-zinc-200 transition">⚙ Orca Bridge</button>
-            </div>
-
-            <!-- Collapsible Orca Bridge Config Panel (for an external Orca bridge) -->
-            <div id="orcaBridgeConfigPanel" class="hidden px-3.5 py-2.5 bg-[#121318] border-b border-zinc-800/80 space-y-2 text-[11px]">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-sky-300">External <code class="font-mono">ai-agents</code> Orca Sidecar Connection</span>
-                <button type="button" onclick="copyOrcaSidecarCommand()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200">📋 Copy Sidecar Cmd</button>
+          <div class="bg-[#1b1b20] border border-zinc-700/80 focus-within:border-zinc-500 rounded-2xl shadow-2xl transition overflow-visible relative">
+            <!-- Unified Chat Control Bar (v1.17.0): 2-col Model Picker · Usage Ring · 4-level Permission -->
+            <div id="unifiedChatControlBar" class="px-3 pt-2 pb-1.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+              <div class="flex items-center gap-1.5 flex-wrap relative">
+                <button id="btnModelPicker" type="button" onclick="toggleModelPicker()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#121216] hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 font-medium transition">
+                  <span id="modelPickerLabel">✦ Claude · Auto</span>
+                  <span class="text-zinc-500">▾</span>
+                </button>
+                <span id="handoffPendingBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-700/60 text-[10px] text-amber-300">0-token Handoff ready</span>
+                <!-- Usage Indicator Ring (Context Window % + Quota tooltip) -->
+                <button id="usageRingBtn" type="button" onclick="toggleUsagePopover()" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#121216] hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300" title="Context window &amp; quota usage">
+                  <svg id="usageRingSvg" class="w-4 h-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+                    <circle cx="10" cy="10" r="7" fill="none" stroke="#27272a" stroke-width="2.5"></circle>
+                    <circle id="usageRingArc" cx="10" cy="10" r="7" fill="none" stroke="#10b981" stroke-width="2.5" stroke-dasharray="44" stroke-dashoffset="44"></circle>
+                  </svg>
+                  <span id="usageRingPct">—</span>
+                </button>
+                <!-- 2-Column Model & Agent Picker Popover -->
+                <div id="modelPickerPopover" class="hidden absolute left-0 bottom-9 z-50 w-[460px] max-w-[90vw] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-2.5 space-y-2 text-[11px]">
+                  <div class="flex items-center justify-between gap-2">
+                    <input id="modelPickerSearch" type="text" oninput="renderModelPicker()" placeholder="Search models..." class="flex-1 bg-[#0c0c10] border border-zinc-800 rounded-lg px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-zinc-600" />
+                    <button id="btnRefreshScanner" type="button" onclick="scanAgentModels(true)" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">↻ Refresh</button>
+                  </div>
+                  <div class="grid grid-cols-[130px_1fr] gap-2 min-h-[150px]">
+                    <div id="modelPickerProviders" class="space-y-1 border-r border-zinc-800 pr-2"></div>
+                    <div id="modelPickerModels" class="space-y-1 max-h-48 overflow-y-auto"></div>
+                  </div>
+                  <div class="pt-2 border-t border-zinc-800 flex items-center justify-between gap-3">
+                    <span class="text-zinc-400">Reasoning effort: <strong id="effortValueLabel" class="text-zinc-200">medium</strong></span>
+                    <input id="effortSlider" type="range" min="0" max="3" step="1" value="1" oninput="setReasoningEffort(this.value)" class="w-36 accent-emerald-500" />
+                  </div>
+                </div>
+                <!-- Usage Popover -->
+                <div id="usageRingPopover" class="hidden absolute left-28 bottom-9 z-50 w-64 bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
+                  <div class="font-semibold text-zinc-200">Context &amp; Quota Usage</div>
+                  <div id="usagePopoverBody" class="text-zinc-400 space-y-1">Context: unknown</div>
+                  <button id="btnTriggerHandoff" type="button" onclick="triggerManualHandoff()" class="w-full px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">Compact / 0-token Handoff</button>
+                </div>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
-                <input id="orcaBridgeUrlInput" type="text" placeholder="http://ai-agents:8766" class="flex-1 min-w-[180px] bg-[#181920] border border-zinc-700 rounded-lg px-2.5 py-1 font-mono text-[11px] text-zinc-100 focus:outline-none focus:border-sky-500" />
-                <input id="orcaBridgeTokenInput" type="password" placeholder="Optional Bearer token" class="w-40 bg-[#181920] border border-zinc-700 rounded-lg px-2.5 py-1 font-mono text-[11px] text-zinc-100 focus:outline-none focus:border-sky-500" />
-                <button id="btnSaveOrcaBridge" type="button" onclick="saveOrcaBridgeConfig()" class="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">Save &amp; Ping</button>
-              </div>
-              <div class="text-[10px] text-zinc-400">
-                Run inside your <code class="font-mono text-zinc-300">ai-agents</code> box: <code class="font-mono text-sky-300">lgit orca export-sidecar &amp;&amp; python3 leafgit_orca_sidecar.py --port 8766</code>
+                <span id="directModeBadge" class="hidden px-2 py-0.5 rounded-full bg-rose-950/80 border border-rose-700/60 text-[10px] text-rose-300">main (Direct AI Edit)</span>
+                <button id="btnUndoDirectRun" type="button" onclick="undoDirectModeRun()" class="hidden px-2 py-0.5 rounded-lg bg-amber-900/60 hover:bg-amber-800 text-[10px] text-amber-200">↶ Undo Run</button>
+                <select id="permissionSelect" onchange="setChatPermission(this.value)" class="bg-[#121216] border border-zinc-700/80 rounded-lg px-2 py-1 text-[11px] text-zinc-200" title="Agent permission level">
+                  <option value="ask">Ask for approval</option>
+                  <option value="accept_edits">Accept edits</option>
+                  <option value="approve_safe">Approve for me</option>
+                  <option value="full">Full access</option>
+                </select>
               </div>
             </div>
 
-            <!-- Orca Pool Routing Bar (shown when 🐋 Orca Pool toggle is ON) -->
-            <div id="orcaRoutingBar" class="hidden px-3.5 py-2 bg-[#161a24] border-b border-sky-900/50 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <div class="flex items-center gap-1 flex-wrap" id="orcaAgentChips">
-                <button type="button" data-orca-agent="auto" onclick="selectOrcaAgent('auto')" class="px-2 py-0.5 rounded-full bg-sky-600 text-white font-semibold">@auto</button>
-                <button type="button" data-orca-agent="claude" onclick="selectOrcaAgent('claude')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">✦ Claude</button>
-                <button type="button" data-orca-agent="agy" onclick="selectOrcaAgent('agy')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">◈ Agy</button>
-                <button type="button" data-orca-agent="codex" onclick="selectOrcaAgent('codex')" class="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">⬡ Codex</button>
-              </div>
-              <label class="flex items-center gap-1.5 text-[10px] text-zinc-300 cursor-pointer select-none" title="Isolated Worktree (new-child) creates a separate Git branch/folder so parallel agents never overwrite your active main.tex">
-                <input id="orcaIsolatedWorktreeCheck" type="checkbox" class="accent-sky-500" />
-                <span>Isolated Worktree (<code class="font-mono text-sky-300">new-child</code>)</span>
-              </label>
-            </div>
+            <!-- Pending Attachments Preview Strip (Images + Files) -->
+            <div id="chatAttachmentStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-2"></div>
 
             <!-- Auto-Growing Textarea (supports native / commands & Ctrl+V image paste!) -->
             <textarea
@@ -1823,7 +1857,21 @@
               </div>
             </div>
           </div>
-          <div class="mt-1.5 text-center text-[10px] text-zinc-500">
+          <!-- Worktree Switcher Footer Bar (v1.17.0) -->
+          <div id="worktreeSwitcherBar" class="mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#141418] border border-zinc-800/90 flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-400">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-zinc-500">Local</span><span>·</span>
+              <select id="worktreeSelect" onchange="switchActiveWorktree(this.value)" class="bg-[#0e0e12] border border-zinc-800 rounded-lg px-2 py-0.5 text-[11px] text-zinc-200">
+                <option value="main">main (base)</option>
+              </select>
+              <span id="worktreeDiffBadge" class="font-mono text-[10px] text-emerald-400">+0 -0</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btnNewWorktree" type="button" onclick="createNewWorktreePrompt()" class="px-2 py-0.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200">+ New Worktree</button>
+              <button id="btnOpenMergeCenter" type="button" onclick="openMergeCenter()" class="px-2 py-0.5 rounded-lg bg-emerald-900/60 hover:bg-emerald-800 border border-emerald-700/50 text-[10px] text-emerald-200">Merge Center</button>
+            </div>
+          </div>
+          <div class="mt-1 text-center text-[10px] text-zinc-500">
             Chat messages go to the CLI headless; terminal <span class="font-mono">/commands</span> run in this chat's own CLI Terminal.</div>
         </div>
       </div>
@@ -1846,17 +1894,8 @@
         </div>
       </div>
 
-      <!-- Inspector Tab A: Live Agent Processes & Real-Time Execution Stream (Claude · Agy · Codex) -->
+      <!-- Inspector Tab A: Live Agent Processes & Real-Time Execution Stream (Claude · Agy · Codex · Gemini) -->
       <div id="agentProcessesPanel" class="flex-1 overflow-y-auto space-y-3.5 pr-0.5 text-xs">
-        <!-- External Orca Pool Workers -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[10px] uppercase tracking-wider font-semibold text-sky-400">🐋 Orca Pool Workers (External)</span>
-            <button type="button" onclick="loadOrcaStatus()" class="text-[10px] text-sky-400 hover:underline">↻ Sync</button>
-          </div>
-          <div id="orcaWorkersList" class="space-y-1.5 text-[11px] text-zinc-500">No Orca workers dispatched yet.</div>
-        </div>
-
         <!-- Usage limits of each AI agent -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between">
@@ -1910,6 +1949,28 @@
         </div>
       </div>
     </aside>
+
+    <!-- Modal: Worktree Merge Center (v1.17.0) -->
+    <div id="mergeCenterModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="w-full max-w-3xl max-h-[85vh] bg-[#141418] border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
+        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+          <div class="font-semibold text-zinc-100">Worktree Merge Center · <span id="mergeCenterTitle" class="font-mono text-emerald-300"></span></div>
+          <button id="btnCloseMergeCenter" type="button" onclick="closeMergeCenter()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
+        </div>
+        <div class="p-4 flex-1 overflow-y-auto space-y-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="btnSyncFromMain" type="button" onclick="syncMergeCenterFromMain()" class="px-2.5 py-1 rounded-lg bg-sky-900/70 hover:bg-sky-800 text-sky-200 font-medium">↻ Update from main</button>
+            <button id="btnAiResolveConflicts" type="button" onclick="resolveMergeCenterConflicts()" class="hidden px-2.5 py-1 rounded-lg bg-amber-900/70 hover:bg-amber-800 text-amber-200 font-medium">✦ AI Resolve Conflicts</button>
+            <button id="btnValidateMerge" type="button" onclick="validateMergeCenter()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">✓ Validate</button>
+            <label class="inline-flex items-center gap-1.5 text-zinc-400"><input id="chkMergeCompileGate" type="checkbox" class="accent-emerald-500" /> pdflatex gate</label>
+            <button id="btnMergeIntoMain" type="button" onclick="executeWorktreeMerge()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Merge into main</button>
+            <button id="btnDeleteWorktreeCenter" type="button" onclick="deleteWorktreeInCenter()" class="ml-auto px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200">Delete Worktree</button>
+          </div>
+          <div id="mergeCenterStatus" class="text-[11px] text-zinc-400"></div>
+          <pre id="mergeCenterDiff" class="max-h-96 overflow-auto bg-[#0b0b0e] border border-zinc-800 rounded-xl p-3 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap"></pre>
+        </div>
+      </div>
+    </div>
 
     <!-- Modal: Connect Remote Session (Claude Web, Antigravity Web & Codex Web) -->
     <div id="remoteConnectModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -4703,6 +4764,7 @@
 
     async function loadGitTree() {
       loadWorktreesMonitor();
+
       const res = await fetch(`/api/git/tree?limit=${gtLimit}`);
       if (!res.ok) return;
       const data = await res.json();
@@ -6690,11 +6752,6 @@
       const input = document.getElementById('chatComposerInput');
       const rawText = input.value.trim();
       if (!rawText && !pendingAttachments.length) return;
-      if (window.orcaPoolEnabled && rawText && !rawText.startsWith('/')) {
-        input.value = '';
-        await dispatchToOrca(rawText);
-        return;
-      }
       if (TERMINAL_ONLY_COMMANDS.has(rawText.split(/\s/)[0].toLowerCase())) {
         input.value = '';
         await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
@@ -6753,8 +6810,14 @@
             prompt: [content || 'See the attached files.', ...refs].join(' '),
             run: true,
             session_id: sessionId,
+            effort: window.v17Effort || 'medium',
+            permission: window.v17Permission || 'ask',
+            worktree_id: window.v17ActiveWorktree || 'main',
+            pending_handoff: Boolean(window.v17PendingHandoff),
           }),
         }).catch(() => null);
+      window.v17PendingHandoff = false;
+      document.getElementById('handoffPendingBadge')?.classList.add('hidden');
       let sent = await dispatch();
       if (sent && sent.status === 409) {  // the CLI Terminal holds this native session
         const why = (await sent.json()).detail;
@@ -8466,134 +8529,329 @@
       if (_staleWarningBranch) mergeWorktreeBranch(_staleWarningBranch);
     }
 
-    // ── v1.4.0 Pillar B: Decoupled External Orca Pool Interface (ai-agents Box) ──────
-    window.orcaPoolEnabled = false;
-    let selectedOrcaAgent = 'auto';
-
-    function selectOrcaAgent(agent) {
-      selectedOrcaAgent = agent;
-      document.querySelectorAll('#orcaAgentChips [data-orca-agent]').forEach(btn => {
-        const active = btn.getAttribute('data-orca-agent') === agent;
-        btn.className = active
-          ? 'px-2 py-0.5 rounded-full bg-sky-600 text-white font-semibold'
-          : 'px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300';
-      });
-    }
-
-    function toggleOrcaBridgePanel() {
-      document.getElementById('orcaBridgeConfigPanel')?.classList.toggle('hidden');
-    }
-
-    function applyOrcaToggleUi(enabled) {
-      window.orcaPoolEnabled = Boolean(enabled);
-      const chk = document.getElementById('orcaPoolToggle');
-      if (chk) chk.checked = window.orcaPoolEnabled;
-      document.getElementById('orcaRoutingBar')?.classList.toggle('hidden', !window.orcaPoolEnabled);
-      const lblDirect = document.getElementById('orcaModeLabelDirect');
-      const lblPool = document.getElementById('orcaModeLabelPool');
-      if (lblDirect) lblDirect.className = window.orcaPoolEnabled ? 'font-medium text-zinc-500' : 'font-medium text-zinc-100';
-      if (lblPool) lblPool.className = window.orcaPoolEnabled ? 'font-semibold text-sky-300' : 'font-medium text-zinc-400';
-    }
-
-    async function toggleOrcaPoolMode(enabled) {
-      applyOrcaToggleUi(enabled);
-      await fetch('/api/orca/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: Boolean(enabled) }),
-      });
-      await loadOrcaStatus();
-    }
-
-    async function saveOrcaBridgeConfig() {
-      const bridge_url = (document.getElementById('orcaBridgeUrlInput')?.value || '').trim();
-      const auth_token = (document.getElementById('orcaBridgeTokenInput')?.value || '').trim();
-      const res = await fetch('/api/orca/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bridge_url, auth_token: auth_token || undefined }),
-      });
-      if (!res.ok) return showToast('Failed to save Orca Bridge URL', true);
-      showToast('Saved external Orca Bridge config!');
-      await loadOrcaStatus();
-    }
-
-    async function copyOrcaSidecarCommand() {
-      const res = await fetch('/api/orca/sidecar');
-      if (!res.ok) return;
-      const d = await res.json();
-      navigator.clipboard?.writeText(d.command || '');
-      showToast('Copied ai-agents sidecar command!');
-    }
-
-    async function loadOrcaStatus() {
-      const res = await fetch('/api/orca/status');
-      if (!res.ok) return;
-      const d = await res.json();
-      applyOrcaToggleUi(d.enabled);
-      const urlInp = document.getElementById('orcaBridgeUrlInput');
-      if (urlInp && !urlInp.value && d.bridge_url) urlInp.value = d.bridge_url;
-      const dot = document.getElementById('orcaHealthDot');
-      if (dot) {
-        dot.textContent = d.online ? 'Orca: online' : (d.configured ? 'Orca: offline' : 'Orca: not connected');
-        dot.className = `text-[10px] px-2 py-0.5 rounded-full border ${
-          d.online
-            ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
-            : 'bg-zinc-800 text-zinc-400 border-zinc-700/70'
-        }`;
-      }
-      const listEl = document.getElementById('orcaWorkersList');
-      if (listEl) {
-        const workers = d.workers || [];
-        listEl.innerHTML = workers.length
-          ? workers.map(w => `
-              <div class="p-2 rounded-lg bg-[#1a1c24] border border-zinc-800 space-y-1">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="font-mono text-sky-300 truncate">${escHtml(w.dispatch_id)}</span>
-                  <span class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">${escHtml(w.agent)} · ${escHtml(w.status)}</span>
-                </div>
-                <div class="text-[10px] text-zinc-400 truncate">${escHtml(w.prompt || '')}</div>
-                <div class="flex items-center gap-1 pt-0.5">
-                  <button type="button" onclick="syncOrcaWorker(${jsArg(w.dispatch_id)})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-sky-300">↻ Sync</button>
-                  ${w.branch ? `<button type="button" onclick="mergeWorktreeBranch(${jsArg(w.branch)})" class="px-1.5 py-0.5 rounded bg-emerald-900/70 hover:bg-emerald-800 text-[10px] text-emerald-200">🔀 Merge</button>` : ''}
-                  <button type="button" onclick="stopOrcaWorker(${jsArg(w.dispatch_id)})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-rose-900/70 text-[10px] text-rose-300">■ Stop</button>
-                </div>
-              </div>`).join('')
-          : '<div class="text-[11px] text-zinc-500">No Orca workers dispatched yet.</div>';
-      }
-    }
-
-    async function dispatchToOrca(promptText) {
-      const worktree_mode = document.getElementById('orcaIsolatedWorktreeCheck')?.checked ? 'new-child' : 'current';
-      const res = await fetch('/api/orca/dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: promptText, agent: selectedOrcaAgent, worktree_mode }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Orca dispatch failed (check ⚙ Orca Bridge)', true);
-      showToast(`Dispatched to Orca (${d.worker?.agent}, ${worktree_mode})`);
-      await loadOrcaStatus();
-      await loadAgentSessions(false);
-    }
-
-    async function syncOrcaWorker(dispatchId) {
-      const res = await fetch(`/api/orca/workers/${encodeURIComponent(dispatchId)}/sync`, { method: 'POST' });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Orca sync failed', true);
-      showToast(`Synced output from ${dispatchId}`);
-      await loadAgentSessions(false);
-    }
-
-    async function stopOrcaWorker(dispatchId) {
-      const res = await fetch(`/api/orca/workers/${encodeURIComponent(dispatchId)}`, { method: 'DELETE' });
-      if (!res.ok) return showToast('Could not stop worker', true);
-      showToast(`Stopped ${dispatchId}`);
-      await loadOrcaStatus();
-    }
-
     loadWorktreesMonitor();
-    loadOrcaStatus();
+
+    // ── v1.17.0 Unified Chat Control Bar, Worktree Switcher, Merge Center & Popup Chat ──
+    const V17_EFFORTS = ['low', 'medium', 'high', 'max'];
+    window.v17Effort = 'medium';
+    window.v17Permission = 'ask';
+    window.v17ActiveWorktree = 'main';
+    window.v17PendingHandoff = false;
+    window.v17ProtectMain = true;
+    window.v17ScannerData = null;
+    window.v17PickerProvider = 'claude';
+    window.v17CheckpointSha = '';
+
+    async function scanAgentModels(refresh = false) {
+      const res = await fetch(`/api/agent/scanner${refresh ? '?refresh=true' : ''}`).catch(() => null);
+      if (!res || !res.ok) return;
+      window.v17ScannerData = await res.json();
+      renderModelPicker();
+    }
+
+    function toggleModelPicker() {
+      const pop = document.getElementById('modelPickerPopover');
+      if (!pop) return;
+      const opening = pop.classList.contains('hidden');
+      document.getElementById('usageRingPopover')?.classList.add('hidden');
+      pop.classList.toggle('hidden');
+      if (opening) scanAgentModels(false);
+    }
+
+    function renderModelPicker() {
+      const provBox = document.getElementById('modelPickerProviders');
+      const modBox = document.getElementById('modelPickerModels');
+      if (!provBox || !modBox || !window.v17ScannerData) return;
+      const providers = window.v17ScannerData.providers || {};
+      const statusColor = s => s === 'available' ? 'bg-emerald-400' : (s === 'rate_limited' ? 'bg-rose-400' : 'bg-zinc-600');
+      provBox.innerHTML = Object.values(providers).map(p => {
+        const active = p.provider === window.v17PickerProvider;
+        return `<button type="button" onclick="pickScannerProvider(${jsArg(p.provider)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between ${active ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}"><span>${escHtml(p.provider)}</span><span class="w-2 h-2 rounded-full ${statusColor(p.status)}" title="${escHtml(p.status)}"></span></button>`;
+      }).join('');
+      const current = providers[window.v17PickerProvider] || { models: [], status: 'missing_cli' };
+      const q = (document.getElementById('modelPickerSearch')?.value || '').trim().toLowerCase();
+      const models = (current.models || []).filter(m => !q || (m.label + ' ' + m.id).toLowerCase().includes(q));
+      const slider = document.getElementById('effortSlider');
+      if (slider) slider.disabled = !current.supports_effort;
+      modBox.innerHTML = models.length
+        ? models.map(m => `<button type="button" onclick="selectScannerModel(${jsArg(current.provider)}, ${jsArg(m.id)}, ${jsArg(m.label)})" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-zinc-800"><div class="text-zinc-200 font-medium">${escHtml(m.label)}</div><div class="text-[10px] text-zinc-500">${escHtml(m.tier || '')} · ${escHtml(current.status)}</div></button>`).join('')
+        : `<div class="text-zinc-500 p-2">No models (${escHtml(current.status)})</div>`;
+    }
+
+    function pickScannerProvider(provider) {
+      window.v17PickerProvider = provider;
+      renderModelPicker();
+    }
+
+    function selectScannerModel(provider, modelId, label) {
+      const sel = document.getElementById('activeChatAgentSelect');
+      const prev = sel ? sel.value : '';
+      if (sel) sel.value = provider;
+      const mid = document.getElementById('activeChatModelId');
+      if (mid) mid.value = modelId;
+      const lbl = document.getElementById('modelPickerLabel');
+      if (lbl) lbl.textContent = `${provider} · ${label}`;
+      if (prev && prev !== provider && selectedAgentSessionId) {
+        window.v17PendingHandoff = true;
+        document.getElementById('handoffPendingBadge')?.classList.remove('hidden');
+      }
+      document.getElementById('modelPickerPopover')?.classList.add('hidden');
+    }
+
+    function setReasoningEffort(idx) {
+      window.v17Effort = V17_EFFORTS[Number(idx)] || 'medium';
+      const lbl = document.getElementById('effortValueLabel');
+      if (lbl) lbl.textContent = window.v17Effort;
+    }
+
+    function toggleUsagePopover() {
+      const pop = document.getElementById('usageRingPopover');
+      if (!pop) return;
+      document.getElementById('modelPickerPopover')?.classList.add('hidden');
+      pop.classList.toggle('hidden');
+      if (!pop.classList.contains('hidden')) refreshUsageRing();
+    }
+
+    async function refreshUsageRing() {
+      if (!selectedAgentSessionId) return;
+      const res = await fetch(`/api/agent/context/${selectedAgentSessionId}`).catch(() => null);
+      if (!res || !res.ok) return;
+      const d = await res.json();
+      window.v17CheckpointSha = d.checkpoint_sha || '';
+      const pctEl = document.getElementById('usageRingPct');
+      const arc = document.getElementById('usageRingArc');
+      const body = document.getElementById('usagePopoverBody');
+      if (d.percent === null || d.percent === undefined) {
+        if (pctEl) pctEl.textContent = '—';
+        if (arc) arc.setAttribute('stroke-dashoffset', '44');
+        if (body) body.textContent = 'Context: unknown (appears after a turn)';
+      } else {
+        if (pctEl) pctEl.textContent = `${Math.round(d.percent)}%`;
+        if (arc) arc.setAttribute('stroke-dashoffset', String(Math.max(0, 44 - (44 * d.percent) / 100)));
+        if (body) body.textContent = `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`;
+      }
+    }
+
+    function triggerManualHandoff() {
+      window.v17PendingHandoff = true;
+      document.getElementById('handoffPendingBadge')?.classList.remove('hidden');
+      document.getElementById('usageRingPopover')?.classList.add('hidden');
+      showToast('0-token Handoff armed for next turn');
+    }
+
+    function setChatPermission(level) {
+      window.v17Permission = level;
+      syncPermissionUi();
+    }
+
+    function syncPermissionUi() {
+      const isMain = !window.v17ActiveWorktree || window.v17ActiveWorktree === 'main';
+      const locked = isMain && window.v17ProtectMain;
+      const sel = document.getElementById('permissionSelect');
+      if (sel) {
+        if (locked) { sel.value = 'ask'; window.v17Permission = 'ask'; }
+        [...sel.options].forEach(o => { o.disabled = locked && o.value !== 'ask'; });
+      }
+      document.getElementById('directModeBadge')?.classList.toggle('hidden', !(isMain && !window.v17ProtectMain));
+      document.getElementById('btnUndoDirectRun')?.classList.toggle('hidden', !(isMain && !window.v17ProtectMain));
+    }
+
+    async function saveProtectMain(enabled) {
+      const projName = document.getElementById('settingsProject')?.value || '';
+      if (!projName) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(projName)}/protect-main`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ protect_main_branch: Boolean(enabled) }),
+      });
+      if (!res.ok) return showToast('Could not save main branch protection', true);
+      window.v17ProtectMain = Boolean(enabled);
+      syncPermissionUi();
+      showToast(enabled ? 'main branch protected' : 'main Direct AI Edit enabled');
+    }
+
+    async function undoDirectModeRun() {
+      const res = await fetch('/api/worktrees/undo-checkpoint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkpoint_sha: window.v17CheckpointSha || '' }),
+      });
+      if (!res.ok) return showToast('Undo checkpoint failed', true);
+      showToast('Restored main from checkpoint');
+      if (currentFile) openFile(currentFile);
+    }
+
+    async function loadNativeWorktrees() {
+      const res = await fetch('/api/worktrees').catch(() => null);
+      if (!res || !res.ok) return;
+      const d = await res.json();
+      window.v17ActiveWorktree = d.active_worktree_id || 'main';
+      const sel = document.getElementById('worktreeSelect');
+      if (sel) {
+        sel.innerHTML = `<option value="main">${escHtml(d.main_branch || 'main')} (base)</option>` +
+          (d.worktrees || []).map(w => `<option value="${escHtml(w.worktree_id)}">${escHtml(w.name)} (${escHtml(w.branch)})</option>`).join('');
+        sel.value = window.v17ActiveWorktree;
+      }
+      const active = (d.worktrees || []).find(w => w.worktree_id === window.v17ActiveWorktree);
+      const badge = document.getElementById('worktreeDiffBadge');
+      if (badge) badge.textContent = active ? `+${active.added} -${active.deleted}` : '+0 -0';
+      const popTag = document.getElementById('popupWorktreeTag');
+      if (popTag) popTag.textContent = active ? active.name : (d.main_branch || 'main');
+      syncPermissionUi();
+    }
+
+    async function switchActiveWorktree(wid) {
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/activate`, { method: 'POST' });
+      if (!res.ok) return showToast('Could not switch worktree', true);
+      window.v17ActiveWorktree = wid;
+      await loadNativeWorktrees();
+      if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) loadPopupTranscript();
+      showToast(`Switched workspace to ${wid}`);
+    }
+
+    async function createNewWorktreePrompt() {
+      const name = prompt('New worktree name (e.g. intro-polish):');
+      if (!name || !name.trim()) return;
+      const res = await fetch('/api/worktrees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not create worktree', true);
+      await loadNativeWorktrees();
+      showToast(`Created worktree ${d.worktree?.name}`);
+    }
+
+    async function openMergeCenter() {
+      if (!window.v17ActiveWorktree || window.v17ActiveWorktree === 'main') {
+        return showToast('Switch to a Worktree first to open Merge Center', true);
+      }
+      document.getElementById('mergeCenterModal')?.classList.remove('hidden');
+      document.getElementById('mergeCenterTitle').textContent = window.v17ActiveWorktree;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/diff`);
+      const d = await res.json().catch(() => ({}));
+      document.getElementById('mergeCenterDiff').textContent = d.diff || '(No committed diff against main yet)';
+      document.getElementById('mergeCenterStatus').textContent = `${(d.files || []).length} file(s) changed vs ${d.base || 'main'}`;
+    }
+
+    function closeMergeCenter() {
+      document.getElementById('mergeCenterModal')?.classList.add('hidden');
+    }
+
+    async function syncMergeCenterFromMain() {
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/sync-from-main`, { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Sync from main failed', true);
+      document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', d.status !== 'conflicts');
+      document.getElementById('mergeCenterStatus').textContent = `Sync status: ${d.status}`;
+      showToast(`Update from main: ${d.status}`);
+    }
+
+    async function resolveMergeCenterConflicts() {
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/resolve-conflicts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: document.getElementById('activeChatAgentSelect')?.value || 'claude' }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'AI conflict resolution failed', true);
+      document.getElementById('mergeCenterDiff').textContent = (d.proposals || []).map(p => p.diff || p.content).join('\n\n') || '(No conflicts)';
+      showToast('AI conflict proposals ready for review');
+    }
+
+    async function validateMergeCenter() {
+      const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ compile_check }),
+      });
+      const d = await res.json().catch(() => ({}));
+      document.getElementById('mergeCenterStatus').textContent = d.ok ? '✓ Ready to merge into main' : (d.errors || [d.detail]).join(' · ');
+    }
+
+    async function executeWorktreeMerge() {
+      const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ compile_check }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Merge failed', true);
+      showToast(`Merged into ${d.into} (${d.commit})`);
+      closeMergeCenter();
+      await loadNativeWorktrees();
+    }
+
+    async function deleteWorktreeInCenter() {
+      if (!confirm(`Delete worktree ${window.v17ActiveWorktree} and its local branch?`)) return;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}?force=true`, { method: 'DELETE' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not delete worktree', true);
+      closeMergeCenter();
+      await loadNativeWorktrees();
+      showToast('Worktree deleted');
+    }
+
+    function togglePopupChat() {
+      const panel = document.getElementById('idePopupChatPanel');
+      if (!panel) return;
+      panel.classList.toggle('hidden');
+      if (!panel.classList.contains('hidden')) {
+        const ctx = document.getElementById('popupContextBar');
+        if (ctx) ctx.textContent = currentFile ? `Context: ${currentFile}` : 'Context: active workspace';
+        loadPopupTranscript();
+      }
+    }
+
+    async function loadPopupTranscript() {
+      const wid = window.v17ActiveWorktree || 'main';
+      const res = await fetch(`/api/popup/transcript?worktree_id=${encodeURIComponent(wid)}`).catch(() => null);
+      if (!res || !res.ok) return;
+      const d = await res.json();
+      const box = document.getElementById('popupChatTimeline');
+      if (!box) return;
+      box.innerHTML = (d.turns || []).length
+        ? d.turns.map(t => `<div class="p-2 rounded-xl ${t.role === 'user' ? 'bg-zinc-800/80 text-zinc-100' : 'bg-[#101014] border border-zinc-800 text-zinc-300'}"><div class="text-[10px] text-zinc-500 mb-0.5">${escHtml(t.role)}${t.provider ? ' · ' + escHtml(t.provider) : ''}</div><div class="whitespace-pre-wrap">${escHtml(t.content)}</div></div>`).join('')
+        : '<div class="text-zinc-500 text-center py-6">Separate Popup Chat history for this workspace.</div>';
+    }
+
+    async function sendPopupChatMessage() {
+      const inp = document.getElementById('popupChatInput');
+      const text = (inp?.value || '').trim();
+      if (!text) return;
+      inp.value = '';
+      const agent = document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      const createRes = await fetch('/api/agent/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_name: agent, session_title: `Popup: ${text.slice(0, 40)}`, user_intent: text, agent_response_summary: '' }),
+      });
+      if (!createRes.ok) return showToast('Could not start popup turn', true);
+      const sess = await createRes.json();
+      const ctxPrefix = currentFile ? `[File: ${currentFile}]\n` : '';
+      await fetch('/api/remote-sync/dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: agent,
+          session_uid: sess.session_uid || '',
+          model_name: document.getElementById('activeChatModelId')?.value || null,
+          prompt: ctxPrefix + text,
+          run: true,
+          session_id: sess.id,
+          effort: window.v17Effort || 'medium',
+          permission: window.v17Permission || 'ask',
+          worktree_id: window.v17ActiveWorktree || 'main',
+          popup: true,
+        }),
+      });
+      setTimeout(loadPopupTranscript, 600);
+    }
+
+    loadNativeWorktrees();
 
     function connectWs() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -8631,11 +8889,11 @@
           loadNotebookLMStatus();
           loadAgentProcesses();
         } else if (
-          ev.event_type === 'orca_pool_updated' ||
+          ev.event_type === 'worktree_updated' ||
           ev.event_type === 'worktree_merged'
         ) {
-          loadOrcaStatus();
           loadWorktreesMonitor();
+
           if (currentFile) checkFileFreshness(currentFile);
           loadAgentProcesses();
         } else {

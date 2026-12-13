@@ -116,21 +116,6 @@ DEFAULT_SKILLS: dict[str, str] = {
         "reason: use only what those files say, tell the author the reason once, and suggest "
         "signing in again in Settings > Accounts.\n"
     ),
-    "orca_pool": (
-        "# LeafGit Orca Multi-Agent Pool & Worktree Co-Authoring Skill\n\n"
-        "## Purpose\n"
-        "Coordinate Claude Code (`claude`), Antigravity (`antigravity`), and OpenAI Codex "
-        "(`codex`) via the external `ai-agents` Orca box while preserving `/leafgit-remote` "
-        "real-time session sync and preventing stale `.tex` reads.\n\n"
-        "## Mandatory Co-Authoring Rules\n"
-        "1. Always call `git_worktrees_status()` before major edits to ensure no sibling worktree "
-        "already has unmerged commits on the same `.tex` file.\n"
-        "2. Use `orca_dispatch(prompt, agent='auto'|'claude'|'agy'|'codex')` with "
-        "`worktree_mode='current'` for single quick tasks, and `orca_dispatch_fleet(...)` "
-        "`new-child` worktrees) for parallel multi-agent tasks (e.g., prose + TikZ + refs).\n"
-        "3. After a worker completes, call `orca_sync_and_merge(dispatch_id, merge=True)` or let "
-        "the human review the diff in Tab 2 Worktree Monitor before merging.\n"
-    ),
 }
 
 CORE_MCP_SKILLS: dict[str, str] = dict(DEFAULT_SKILLS)

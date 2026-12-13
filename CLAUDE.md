@@ -161,7 +161,7 @@ These paths are destructive: mirror mode deletes local files absent from the Ove
 
 ### Embedded scripts
 
-`remote_bridge.py` and `orca_pool.py` hold standalone, stdlib-only Python scripts as string literals (Claude Code hook, agent bridge, Orca sidecar) that get written out and run elsewhere. They cannot import `leafgit`. Some `def`s that look top-level in a grep of these files are inside those strings and are not importable module functions.
+`remote_bridge.py` holds standalone, stdlib-only Python scripts as string literals (Claude Code hook, agent bridge) that get written out and run elsewhere. They cannot import `leafgit`. Some `def`s that look top-level in a grep of this file are inside those strings and are not importable module functions.
 
 ## Testing
 

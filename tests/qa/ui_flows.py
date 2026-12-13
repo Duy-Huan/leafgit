@@ -2478,8 +2478,6 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
         ui.api("GET", "/api/agent/usage")
         ui.shown('#agentUsageList [data-usage="codex"]')
         ui.has("#agentUsageList", "12% used")
-        ui.click(ui.on("loadOrcaStatus()"))
-        ui.api("GET", "/api/orca/status")
     with ui.case("Inspector", "a touched file opens in the editor", STUB):
         stub(ui, "**/api/agent/sessions/*/context", {"modified_files": ["main.tex"]})
         ui.click('[onclick^="selectAgentSession"]')
@@ -2542,63 +2540,6 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
     with ui.case("Inspector", "✕ closes the drawer"):
         ui.click('#ptyDrawerPanel [onclick^="togglePtyDrawer()"]')
         ui.gone("#ptyDrawerPanel")
-
-
-@flow
-def orca(ui: UI, paths: Paths) -> None:
-    tab(ui, "Agents")
-    with ui.case("Orca", "turn the pool on and off"):
-        ui.page.locator("#orcaPoolToggle").set_checked(True, force=True)
-        ui.api("POST", "/api/orca/config")
-        ui.shown("#orcaRoutingBar")
-        for name in ("auto", "claude", "agy", "codex"):
-            ui.click(f"[data-orca-agent={name}]")
-        ui.page.locator("#orcaPoolToggle").set_checked(False, force=True)
-        ui.gone("#orcaRoutingBar")
-    with ui.case("Orca", "bridge panel: save an address, copy the sidecar command"):
-        ui.click("#btnOrcaBridgeConfig")
-        ui.shown("#orcaBridgeConfigPanel")
-        ui.fill("#orcaBridgeUrlInput", "http://127.0.0.1:9")
-        ui.fill("#orcaBridgeTokenInput", "t")
-        ui.click("#btnSaveOrcaBridge")
-        ui.toast("Saved external Orca Bridge")
-        ui.click(ui.on("copyOrcaSidecarCommand()"))
-        ui.toast("sidecar")
-    with ui.case("Orca", "sync, merge and stop a worker", STUB):
-        status = {
-            "enabled": False,
-            "configured": True,
-            "online": True,
-            "bridge_url": "",
-            "workers": [
-                {
-                    "dispatch_id": "d1",
-                    "agent": "claude",
-                    "status": "done",
-                    "prompt": "p",
-                    "branch": "side",
-                }
-            ],
-        }
-        stub(ui, "**/api/orca/status**", status)
-        stub(ui, "**/api/orca/workers/d1/sync", {"ok": True, "output": "o"})
-        stub(ui, "**/api/orca/workers/d1", {"ok": True})
-        if not ui.page.locator("#ptyDrawerPanel").is_visible():
-            ui.click("#btnTogglePtyDrawer")
-        ui.click("#btnInspectorProcesses")
-        ui.click(ui.on("loadOrcaStatus()"))
-        ui.click('[onclick^="syncOrcaWorker"]')
-        ui.api("POST", "/api/orca/workers/d1/sync")
-        ui.click('#orcaWorkersList [onclick^="mergeWorktreeBranch"]')
-        ui.api("POST", "/api/git/merge-branch")
-        ui.click('[onclick^="stopOrcaWorker"]')
-        ui.api("DELETE", "/api/orca/workers/d1")
-        for pattern in (
-            "**/api/orca/status**",
-            "**/api/orca/workers/d1/sync",
-            "**/api/orca/workers/d1",
-        ):
-            ui.page.unroute(pattern)
 
 
 @flow
@@ -3127,3 +3068,84 @@ def conflicts(ui: UI, paths: Paths) -> None:
         ui.toast("Save main.tex first")
         ui.gone("#conflictModal")
     ui.js(post, ["/api/projects/matrix/activate", {}])
+
+
+@flow
+def v17_workspace(ui: UI, paths: Paths) -> None:
+    tab(ui, "Agents")
+    with ui.case("Control bar", "2-col Model Picker, search, refresh, effort and usage ring"):
+        ui.click("#btnModelPicker")
+        ui.shown("#modelPickerPopover")
+        ui.api("GET", "/api/agent/scanner")
+        ui.click("#btnRefreshScanner")
+        ui.api("GET", "/api/agent/scanner")
+        ui.fill("#modelPickerSearch", "opus")
+        ui.fill("#modelPickerSearch", "")
+        ui.page.locator("#modelPickerProviders button").first.click()
+        ui.page.locator("#modelPickerModels button").first.click()
+        ui.gone("#modelPickerPopover")
+        ui.click("#btnModelPicker")
+        ui.page.locator("#effortSlider").fill("2")
+        ui.page.locator("#effortSlider").dispatch_event("input")
+        ui.has("#effortValueLabel", "high")
+        ui.click("#usageRingBtn")
+        ui.shown("#usageRingPopover")
+        ui.click("#btnTriggerHandoff")
+        ui.shown("#handoffPendingBadge")
+    with ui.case("Permissions", "protect_main_branch toggle, Direct Mode badge and Undo Run"):
+        settings(ui, "paper")
+        ui.page.locator("#chkProtectMainBranch").uncheck()
+        ui.api("POST", "/api/projects/.*/protect-main")
+        ui.click(ui.on("closeAuthModal()"))
+        tab(ui, "Agents")
+        ui.shown("#directModeBadge")
+        ui.page.locator("#permissionSelect").select_option("accept_edits")
+        ui.click("#btnUndoDirectRun")
+        ui.api("POST", "/api/worktrees/undo-checkpoint")
+        settings(ui, "paper")
+        ui.page.locator("#chkProtectMainBranch").check()
+        ui.api("POST", "/api/projects/.*/protect-main")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Worktrees", "create, switch, Merge Center, validate, sync, resolve and delete"):
+        tab(ui, "Agents")
+        ui.js("window.__origPrompt = window.prompt; window.prompt = () => 'ui-wt';")
+        ui.click("#btnNewWorktree")
+        ui.js("window.prompt = window.__origPrompt;")
+        ui.api("POST", "/api/worktrees")
+        ui.page.locator("#worktreeSelect").select_option("main")
+        ui.api("POST", "/api/worktrees/main/activate")
+        ui.page.locator("#worktreeSelect").select_option("wt-ui-wt")
+        ui.api("POST", "/api/worktrees/wt-ui-wt/activate")
+        ui.toast("Switched workspace to wt-ui-wt")
+        ui.click("#btnOpenMergeCenter")
+        ui.shown("#mergeCenterModal")
+        ui.api("GET", "/api/worktrees/wt-ui-wt/diff")
+        ui.click("#btnSyncFromMain")
+        ui.api("POST", "/api/worktrees/wt-ui-wt/sync-from-main")
+        ui.js("document.getElementById('btnAiResolveConflicts').classList.remove('hidden')")
+        ui.click("#btnAiResolveConflicts")
+        ui.api("POST", "/api/worktrees/wt-ui-wt/resolve-conflicts")
+        ui.click("#btnValidateMerge")
+        ui.api("POST", "/api/worktrees/wt-ui-wt/validate")
+        ui.click("#btnMergeIntoMain")
+        ui.api("POST", "/api/worktrees/wt-ui-wt/merge", None)
+        ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
+        ui.click("#btnDeleteWorktreeCenter")
+        ui.js("window.confirm = window.__origConfirm;")
+        ui.api("DELETE", "/api/worktrees/wt-ui-wt")
+        ui.gone("#mergeCenterModal")
+        ui.click("#btnOpenMergeCenter")
+        ui.toast("Switch to a Worktree")
+        ui.js("document.getElementById('mergeCenterModal').classList.remove('hidden')")
+        ui.click("#btnCloseMergeCenter")
+        ui.gone("#mergeCenterModal")
+    with ui.case("Popup Chat", "open floating IDE Popup Chat and send a message"):
+        tab(ui, "Ide")
+        ui.click("#btnTogglePopupChat")
+        ui.shown("#idePopupChatPanel")
+        ui.api("GET", "/api/popup/transcript")
+        ui.fill("#popupChatInput", "Check intro")
+        ui.click("#btnSendPopupChat")
+        ui.api("POST", "/api/remote-sync/dispatch")
+        ui.click("#btnClosePopupChat")
+        ui.gone("#idePopupChatPanel")

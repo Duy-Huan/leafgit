@@ -195,9 +195,20 @@ def export_zip(project: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
-def read_latex_file(rel_path: str, project: str | None = None) -> dict[str, Any]:
-    """Read a LaTeX or BibTeX file from the active or specified project."""
+def read_latex_file(
+    rel_path: str, project: str | None = None, ref: str | None = None
+) -> dict[str, Any]:
+    """Read a LaTeX or BibTeX file from the active or specified project (or `ref='main'`)."""
     proj = _resolve_project(project)
+    if ref:
+        from leafgit.worktree_manager import read_main_file
+
+        return {
+            "project": proj.name,
+            "path": rel_path,
+            "ref": ref,
+            "content": read_main_file(proj.path, rel_path, ref=ref),
+        }
     target = _safe_project_path(proj.path, rel_path)
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {rel_path}")
@@ -1123,96 +1134,6 @@ def git_worktrees_status(project: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
-def orca_pool_status(project: str | None = None) -> dict[str, Any]:
-    """Check connection status and active workers of the external ai-agents Orca box."""
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _resolve_project(project)
-    return {"project": proj.name, **OrcaPoolClient(proj.path).status()}
-
-
-@mcp.tool()
-def orca_dispatch(
-    prompt: str,
-    agent: str = "auto",
-    worktree_mode: str | None = None,
-    model: str | None = None,
-    project: str | None = None,
-) -> dict[str, Any]:
-    """Dispatch a paper task to Claude, Antigravity (agy), or Codex via the external Orca box."""
-    from leafgit.agent_sessions import AgentSessionStore
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _resolve_project(project)
-    store = AgentSessionStore()
-    worker = OrcaPoolClient(proj.path).dispatch(
-        prompt=prompt,
-        agent=agent,
-        worktree_mode=worktree_mode,
-        model=model,
-        session_store=store,
-        project=proj.name,
-    )
-    return {"project": proj.name, "worker": worker}
-
-
-@mcp.tool()
-def orca_dispatch_fleet(
-    objective: str,
-    subtasks: list[dict[str, str]],
-    project: str | None = None,
-) -> dict[str, Any]:
-    """Fan out parallel specialist workers across isolated new-child Git worktrees in Orca."""
-    from leafgit.agent_sessions import AgentSessionStore
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _resolve_project(project)
-    store = AgentSessionStore()
-    res = OrcaPoolClient(proj.path).dispatch_fleet(
-        objective=objective, subtasks=subtasks, session_store=store, project=proj.name
-    )
-    return {"project": proj.name, **res}
-
-
-@mcp.tool()
-def orca_send_followup(
-    dispatch_id: str,
-    message: str,
-    interrupt: bool = False,
-    project: str | None = None,
-) -> dict[str, Any]:
-    """Send a follow-up turn or interrupt to an active --keep-open Orca worker."""
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _resolve_project(project)
-    res = OrcaPoolClient(proj.path).send_followup(
-        dispatch_id=dispatch_id, message=message, interrupt=interrupt
-    )
-    return {"project": proj.name, **res}
-
-
-@mcp.tool()
-def orca_sync_and_merge(
-    dispatch_id: str,
-    merge: bool = False,
-    branch: str = "",
-    project: str | None = None,
-) -> dict[str, Any]:
-    """Sync Orca worker output into Tab 5 remote timeline and optionally merge its worktree."""
-    from leafgit.agent_sessions import AgentSessionStore
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _resolve_project(project)
-    store = AgentSessionStore()
-    res = OrcaPoolClient(proj.path).sync_worker(
-        dispatch_id=dispatch_id, session_store=store, project=proj.name
-    )
-    if merge and branch.strip():
-        res["merge"] = GitManager(proj.path).merge_branch(branch.strip())
-    return {"project": proj.name, **res}
-
-
-@mcp.tool()
 def check_repo_layout(project: str | None = None) -> dict[str, Any]:
     """Report where a paper repo differs from the standard source tree. Run before a sync."""
     from leafgit.repo_layout import check_report
@@ -1341,11 +1262,6 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "export_zip": export_zip,
     "switch_project": switch_project,
     "git_worktrees_status": git_worktrees_status,
-    "orca_pool_status": orca_pool_status,
-    "orca_dispatch": orca_dispatch,
-    "orca_dispatch_fleet": orca_dispatch_fleet,
-    "orca_send_followup": orca_send_followup,
-    "orca_sync_and_merge": orca_sync_and_merge,
     "notebooklm_status": notebooklm_status,
     "notebooklm_sync_sources": notebooklm_sync_sources,
     "notebooklm_delete_source": notebooklm_delete_source,

@@ -195,6 +195,23 @@ class RemoteDispatchRequest(BaseModel):
     prompt: str
     run: bool = False  # run the CLI here and put its reply in the chat `session_id`
     session_id: int | None = None
+    effort: str | None = None
+    permission: str | None = None
+    worktree_id: str | None = None
+    popup: bool = False
+    pending_handoff: bool = False
+
+
+class ProtectMainRequest(BaseModel):
+    protect_main_branch: bool
+
+
+class UndoCheckpointRequest(BaseModel):
+    checkpoint_sha: str = ""
+
+
+class DirtyFilesRequest(BaseModel):
+    files: list[str] = Field(default_factory=list)
 
 
 class ResolveSelectionRequest(BaseModel):
@@ -316,31 +333,6 @@ class NotebookLMNoteRequest(BaseModel):
 
 class GitMergeBranchRequest(BaseModel):
     branch: str
-
-
-class OrcaConfigRequest(BaseModel):
-    bridge_url: str | None = None
-    auth_token: str | None = None
-    enabled: bool | None = None
-    default_worktree: str | None = None
-
-
-class OrcaDispatchRequest(BaseModel):
-    prompt: str
-    agent: str = "auto"
-    worktree_mode: str | None = None
-    model: str | None = None
-    effort: str | None = None
-
-
-class OrcaFleetRequest(BaseModel):
-    objective: str = ""
-    subtasks: list[dict[str, str]]
-
-
-class OrcaFollowupRequest(BaseModel):
-    message: str
-    interrupt: bool = False
 
 
 def _safe_path(root: Path, rel_path: str) -> Path:
@@ -488,6 +480,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.web.scm_routes import scm_router
     from leafgit.web.version_routes import version_router
     from leafgit.web.vscode_routes import vscode_router
+    from leafgit.web.worktree_routes import worktree_router
+    from leafgit.worktree_lifecycle import WorkspacePinRegistry
 
     mcp_http = create_mcp_http_manager()
 
@@ -507,7 +501,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         task.add_done_callback(agent_tasks.discard)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.16.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.17.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -626,6 +620,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     fastapi_app.include_router(
         chat_terminal_router(_active_project, pty_manager, session_store, _chat_busy, config_dir)
     )
+    workspace_pins = WorkspacePinRegistry()
+    fastapi_app.include_router(worktree_router(_active_project, bus, workspace_pins))
     fastapi_app.include_router(conflicts_router(_active_project, bus, lambda: OverleafClient()))
 
     @fastapi_app.get("/api/projects")
@@ -1801,9 +1797,77 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.model_scanner import ModelScanner, context_window_for
     from leafgit.registry import get_default_config_dir
 
     usage_tracker = AgentUsageTracker(config_dir or get_default_config_dir())
+    model_scanner = ModelScanner()
+    session_context_tokens: dict[int, dict[str, Any]] = {}
+    dirty_buffers: dict[str, list[str]] = {}
+
+    @fastapi_app.get("/api/ide/dirty-files")
+    def get_dirty_files() -> dict[str, Any]:
+        proj = _active_project()
+        return {"project": proj.name, "files": dirty_buffers.get(proj.name, [])}
+
+    @fastapi_app.post("/api/ide/dirty-files")
+    def set_dirty_files(req: DirtyFilesRequest) -> dict[str, Any]:
+        proj = _active_project()
+        clean = [f.strip() for f in req.files if f.strip()]
+        dirty_buffers[proj.name] = clean
+        return {"project": proj.name, "files": clean}
+
+    @fastapi_app.get("/api/popup/transcript")
+    def get_popup_transcript(worktree_id: str | None = Query(None)) -> dict[str, Any]:
+        from leafgit.handoff_compiler import read_transcript
+
+        proj = _active_project()
+        wid = (worktree_id or "").strip() or "main"
+        return {
+            "project": proj.name,
+            "worktree_id": wid,
+            "turns": read_transcript(proj.path, wid, popup=True, limit=50),
+        }
+
+    @fastapi_app.get("/api/agent/scanner")
+    def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
+        """Scan claude/codex/agy/gemini CLI availability, auth state, and 429 cooldowns."""
+        return model_scanner.scan(refresh=refresh)
+
+    @fastapi_app.get("/api/agent/context/{session_id}")
+    def agent_context_usage(session_id: int) -> dict[str, Any]:
+        """Context window % and Direct Mode checkpoint for a session (never fakes 0%)."""
+        return session_context_tokens.get(
+            session_id,
+            {
+                "context_tokens": None,
+                "max_tokens": None,
+                "percent": None,
+                "checkpoint_sha": "",
+            },
+        )
+
+    @fastapi_app.post("/api/projects/{name}/protect-main")
+    def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
+        reg = _registry()
+        try:
+            proj = reg.get_project(name)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        proj.protect_main_branch = req.protect_main_branch
+        reg.save()
+        return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
+
+    @fastapi_app.post("/api/worktrees/undo-checkpoint")
+    def undo_direct_checkpoint(req: UndoCheckpointRequest) -> dict[str, Any]:
+        from leafgit import permissions
+
+        proj = _active_project()
+        try:
+            res = permissions.undo_checkpoint(proj.path, req.checkpoint_sha)
+        except permissions.PermissionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
 
     @fastapi_app.get("/api/agent/usage")
     async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -2157,46 +2221,122 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"project": proj.name, **result}
 
     async def _chat_turn(proj: ProjectConfig, req: RemoteDispatchRequest, sid: int) -> None:
-        from leafgit import chat_changes
+        import time
+
+        from leafgit import chat_changes, handoff_compiler, permissions
         from leafgit.agent_runner import AgentError, run_agent, split_command
         from leafgit.language import writing_rule
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
 
         changes: list[dict[str, Any]] = []
+        # Resolve workspace (main or active/requested worktree) and pin this run to it.
+        try:
+            workspace_path, is_main, wt_rec = resolve_workspace_path(proj.path, req.worktree_id)
+        except WorktreeError:
+            workspace_path, is_main, wt_rec = proj.path, True, None
+        wid = wt_rec.worktree_id if wt_rec else "main"
+        run_id = f"run-{sid}-{int(time.time() * 1000)}"
+        workspace_pins.pin(run_id, wid)
         # One turn at a time per chat (the CLI continues one conversation), and one editing turn
-        # per paper, so that each knows which changes are its own.
-        async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
-            try:
-                mode, prompt = split_command(req.prompt)
-                prompt = f"{prompt}\n\n[{writing_rule(proj.language)}]"
-                fixing = agent_locks.setdefault(f"fix:{proj.path}", asyncio.Lock())
-                async with fixing if mode == "agent" else contextlib.nullcontext():
-                    before = None  # what to show as changes; a folder without Git has none
-                    if mode == "agent":
-                        with contextlib.suppress(ValueError):
-                            before = chat_changes.snapshot(proj.path)
-                    provider = "agy" if req.provider == "antigravity" else req.provider
-                    # The native session this chat continues, kept per chat and CLI.
-                    known = session_store.native_session(sid, provider)
-                    conversations = {req.session_uid: known} if known else {}
-                    try:
-                        reply = await asyncio.to_thread(
-                            run_agent,
-                            req.provider,
-                            prompt,
-                            proj.path,
-                            session_uid=req.session_uid,
-                            model=req.model_name,
-                            mode=mode,
-                            conversations=conversations,
-                            on_usage=usage_tracker.record_claude,
+        # per workspace (Read-Parallel / Write-Queue), so each knows which changes are its own.
+        try:
+            async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
+                try:
+                    mode, prompt = split_command(req.prompt)
+                    if req.pending_handoff:
+                        hb = handoff_compiler.compile_handoff(
+                            proj.path, workspace_path, wid, popup=req.popup
                         )
-                    finally:  # a turn that failed half way has still changed files
-                        if (native := conversations.get(req.session_uid, "")) != known:
-                            session_store.set_native_session(sid, provider, native)
-                        if before is not None and (done := chat_changes.record(proj.path, before)):
-                            changes.append(done)
-            except (AgentError, ValueError, OSError) as exc:
-                reply = f"⚠️ {exc}"
+                        prompt = f"{hb}\n\n{prompt}"
+                    prompt = f"{prompt}\n\n[{writing_rule(proj.language)}]"
+                    eff_perm = (
+                        permissions.effective_permission(
+                            req.permission,
+                            is_main=is_main,
+                            protect_main_branch=proj.protect_main_branch,
+                        )
+                        if req.permission
+                        else None
+                    )
+                    fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
+                    async with fixing if mode == "agent" else contextlib.nullcontext():
+                        before = None  # what to show as changes; a folder without Git has none
+                        checkpoint_sha = ""
+                        if mode == "agent":
+                            with contextlib.suppress(ValueError):
+                                before = chat_changes.snapshot(workspace_path)
+                            if is_main and not proj.protect_main_branch:
+                                checkpoint_sha = permissions.create_checkpoint(workspace_path)
+                        provider = "agy" if req.provider == "antigravity" else req.provider
+                        # The native session this chat continues, kept per chat and CLI.
+                        known = session_store.native_session(sid, provider)
+                        conversations = {req.session_uid: known} if known else {}
+
+                        def _record_tokens(tok: dict[str, int]) -> None:
+                            max_tok = context_window_for(provider, req.model_name)
+                            ctx = tok.get("context_tokens", 0)
+                            pct = round(min(100.0, (ctx / max_tok) * 100.0), 1) if max_tok else None
+                            session_context_tokens[sid] = {
+                                "context_tokens": ctx,
+                                "max_tokens": max_tok,
+                                "percent": pct,
+                                "checkpoint_sha": checkpoint_sha,
+                            }
+
+                        try:
+                            reply = await asyncio.to_thread(
+                                run_agent,
+                                req.provider,
+                                prompt,
+                                workspace_path,
+                                session_uid=req.session_uid,
+                                model=req.model_name,
+                                mode=mode,
+                                effort=req.effort,
+                                permission=eff_perm,
+                                conversations=conversations,
+                                on_usage=usage_tracker.record_claude,
+                                on_tokens=_record_tokens,
+                                on_rate_limit=lambda msg: model_scanner.record_rate_limit(
+                                    provider, reason=msg
+                                ),
+                            )
+                        finally:  # a turn that failed half way has still changed files
+                            if (native := conversations.get(req.session_uid, "")) != known:
+                                session_store.set_native_session(sid, provider, native)
+                            if before is not None and (
+                                done := chat_changes.record(workspace_path, before)
+                            ):
+                                changes.append(done)
+                            if checkpoint_sha and sid not in session_context_tokens:
+                                session_context_tokens[sid] = {
+                                    "context_tokens": None,
+                                    "max_tokens": None,
+                                    "percent": None,
+                                    "checkpoint_sha": checkpoint_sha,
+                                }
+                except (AgentError, ValueError, OSError) as exc:
+                    reply = f"⚠️ {exc}"
+        finally:
+            workspace_pins.unpin(run_id)
+        with contextlib.suppress(OSError):
+            handoff_compiler.append_turn(
+                proj.path,
+                wid,
+                role="user",
+                content=req.prompt,
+                provider=req.provider,
+                popup=req.popup,
+            )
+            handoff_compiler.append_turn(
+                proj.path,
+                wid,
+                role="assistant",
+                content=reply,
+                provider=req.provider,
+                model=req.model_name or "",
+                popup=req.popup,
+            )
         session_store.add_message(sid, "assistant", reply, attachments=changes, repo_path=proj.path)
         await bus.publish(
             SyncEvent(
@@ -2206,6 +2346,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 payload={
                     "session_id": sid,
                     "session_uid": req.session_uid,
+                    "worktree_id": wid,
                     "changed": [f["path"] for c in changes for f in c["files"]],
                 },
             )
@@ -2869,154 +3010,6 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 event_type="worktree_merged",
                 project=proj.name,
                 message=f"[worktree] Merged branch '{req.branch}' -> HEAD {res['head_sha']}",
-                payload=res,
-            )
-        )
-        return {"project": proj.name, **res}
-
-    @fastapi_app.get("/api/orca/status")
-    def orca_status_api() -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient
-
-        proj = _active_project()
-        return {"project": proj.name, **OrcaPoolClient(proj.path).status()}
-
-    @fastapi_app.post("/api/orca/config")
-    async def orca_config_api(req: OrcaConfigRequest) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient
-
-        proj = _active_project()
-        try:
-            res = OrcaPoolClient(proj.path).configure(
-                bridge_url=req.bridge_url,
-                auth_token=req.auth_token,
-                enabled=req.enabled,
-                default_worktree=req.default_worktree,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
-            SyncEvent(
-                event_type="orca_pool_updated",
-                project=proj.name,
-                message=f"[orca] Updated bridge config (enabled={res['enabled']})",
-                payload=res,
-            )
-        )
-        return {"project": proj.name, **res}
-
-    @fastapi_app.get("/api/orca/sidecar")
-    def orca_sidecar_api() -> dict[str, Any]:
-        from leafgit.orca_pool import ORCA_SIDECAR_SCRIPT
-
-        return {
-            "filename": "leafgit_orca_sidecar.py",
-            "command": "python3 leafgit_orca_sidecar.py --port 8766 --leafgit-url http://127.0.0.1:8765",
-            "script": ORCA_SIDECAR_SCRIPT,
-        }
-
-    @fastapi_app.post("/api/orca/dispatch")
-    async def orca_dispatch_api(req: OrcaDispatchRequest) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-        proj = _active_project()
-        try:
-            worker = OrcaPoolClient(proj.path).dispatch(
-                prompt=req.prompt,
-                agent=req.agent,
-                worktree_mode=req.worktree_mode,
-                model=req.model,
-                effort=req.effort,
-                session_store=session_store,
-                project=proj.name,
-            )
-        except (ValueError, OrcaPoolError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
-            SyncEvent(
-                event_type="orca_pool_updated",
-                project=proj.name,
-                message=f"[orca] Dispatched {worker['dispatch_id']} ({worker['agent']})",
-                payload=worker,
-            )
-        )
-        return {"project": proj.name, "worker": worker}
-
-    @fastapi_app.post("/api/orca/fleet")
-    async def orca_fleet_api(req: OrcaFleetRequest) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-        proj = _active_project()
-        try:
-            res = OrcaPoolClient(proj.path).dispatch_fleet(
-                objective=req.objective,
-                subtasks=req.subtasks,
-                session_store=session_store,
-                project=proj.name,
-            )
-        except (ValueError, OrcaPoolError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
-            SyncEvent(
-                event_type="orca_pool_updated",
-                project=proj.name,
-                message=f"[orca] Dispatched fleet ({res['count']} parallel workers)",
-                payload=res,
-            )
-        )
-        return {"project": proj.name, **res}
-
-    @fastapi_app.post("/api/orca/workers/{dispatch_id}/send")
-    async def orca_send_api(dispatch_id: str, req: OrcaFollowupRequest) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-        proj = _active_project()
-        try:
-            res = OrcaPoolClient(proj.path).send_followup(
-                dispatch_id=dispatch_id, message=req.message, interrupt=req.interrupt
-            )
-        except (ValueError, OrcaPoolError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, **res}
-
-    @fastapi_app.post("/api/orca/workers/{dispatch_id}/sync")
-    async def orca_sync_api(dispatch_id: str) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-        proj = _active_project()
-        try:
-            res = OrcaPoolClient(proj.path).sync_worker(
-                dispatch_id=dispatch_id, session_store=session_store, project=proj.name
-            )
-        except OrcaPoolError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
-            SyncEvent(
-                event_type="remote_sync_turn",
-                project=proj.name,
-                message=f"[orca] Synced output from {dispatch_id}",
-                payload=res["session"],
-            )
-        )
-        return {"project": proj.name, **res}
-
-    @fastapi_app.delete("/api/orca/workers/{dispatch_id}")
-    async def orca_stop_api(
-        dispatch_id: str,
-        release: bool = Query(False),
-    ) -> dict[str, Any]:
-        from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-        proj = _active_project()
-        try:
-            res = OrcaPoolClient(proj.path).stop_worker(dispatch_id=dispatch_id, release=release)
-        except OrcaPoolError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
-            SyncEvent(
-                event_type="orca_pool_updated",
-                project=proj.name,
-                message=f"[orca] Worker {dispatch_id} -> {res['status']}",
                 payload=res,
             )
         )

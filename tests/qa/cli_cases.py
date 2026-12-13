@@ -486,13 +486,13 @@ def run_matrix(base: Path) -> list[Result]:
     c("remote open", ["nobody"], NO)
 
     # Orca (no runtime)
-    c("orca status", [])
-    c("orca connect", ["http://127.0.0.1:9", "--token", "t"])
-    c("orca connect", ["ftp://x"], NO)
-    c("orca export-sidecar", ["--out", str(base / "sidecar.py")])
-    c("orca export-sidecar", ["--out", str(paper / "main.tex" / "s.py")], NO)
-    c("orca dispatch", ["hello"], NO)
-    c("orca send", ["ctx_none", "hello"], NO)
+    c("worktree list", [])
+    c("worktree create", ["qa-wt"])
+    c("worktree create", ["qa-wt"], NO)
+    c("worktree switch", ["main"])
+    c("worktree switch", ["wt-nope"], NO)
+    c("worktree remove", ["wt-qa-wt"])
+    c("worktree remove", ["wt-qa-wt"], NO)
 
     # Bootstrap
     c("bootstrap", [str(paper), "--dir", str(base / "boot"), "--name", "boot"])

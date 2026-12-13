@@ -287,11 +287,21 @@ const commands = {
   },
 };
 
+function syncDirtyBuffers() {
+  const dirty = vscode.workspace.textDocuments
+    .filter(doc => doc.isDirty && doc.uri.scheme === 'file')
+    .map(doc => vscode.workspace.asRelativePath(doc.uri, false));
+  request('POST', '/api/ide/dirty-files', undefined, { files: dirty }).catch(() => {});
+}
+
 function activate(context) {
   secrets = context.secrets;
   output = vscode.window.createOutputChannel('LeafGit');
   context.subscriptions.push(
     output,
+    vscode.workspace.onDidChangeTextDocument(() => syncDirtyBuffers()),
+    vscode.workspace.onDidSaveTextDocument(() => syncDirtyBuffers()),
+    vscode.workspace.onDidCloseTextDocument(() => syncDirtyBuffers()),
     vscode.workspace.registerTextDocumentContentProvider(lib.REF_SCHEME, new RefContent()),
     vscode.workspace.registerTextDocumentContentProvider(lib.GH_SCHEME, new GhContent()),
     vscode.window.registerUriHandler({

@@ -44,6 +44,7 @@ class ProjectConfig(BaseModel):
     branch: str = "main"
     language: Language = "en"  # what the paper is written in
     highlight_links: bool = False  # coloured, clickable citations and bookmarks in the PDF
+    protect_main_branch: bool = True  # block direct AI writes on main unless disabled
 
     @property
     def path(self) -> Path:

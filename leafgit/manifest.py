@@ -29,12 +29,13 @@ from leafgit.registry import (
 
 MANIFEST = ".config/leafgit.yaml"
 MAX_BYTES = 16_384
-SETTINGS = ("main_tex", "engine", "language")
+SETTINGS = ("main_tex", "engine", "language", "protect_main_branch")
 FIELDS = (*SETTINGS, *links.SERVICES)
 LABELS = {
     "main_tex": "Main document",
     "engine": "LaTeX engine",
     "language": "Writing language",
+    "protect_main_branch": "Protect main branch",
     "overleaf": "Overleaf project",
     "notebooklm": "NotebookLM notebook",
 }
@@ -68,6 +69,7 @@ class Manifest(BaseModel):
     main_tex: str = "main.tex"
     engine: LatexEngine = "pdflatex"
     language: Language = "en"
+    protect_main_branch: bool = True
     overleaf: Remote = Field(default_factory=Remote)
     notebooklm: Remote = Field(default_factory=Remote)
 

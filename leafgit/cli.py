@@ -124,8 +124,6 @@ app.add_typer(nlm_app, name="nlm")
 overleaf_app = typer.Typer(help="The signed-in Overleaf account.", no_args_is_help=True)
 app.add_typer(overleaf_app, name="overleaf")
 
-orca_app = typer.Typer(help="Decoupled Orca Pool interface (connects to external ai-agents box).")
-app.add_typer(orca_app, name="orca")
 
 serve_app = typer.Typer(help="On the PC: let a laptop work here over SSH.", no_args_is_help=True)
 app.add_typer(serve_app, name="serve")
@@ -152,6 +150,10 @@ connect_app = typer.Typer(
 app.add_typer(connect_app, name="connect")
 
 console = Console()
+
+from leafgit.cli_worktrees import build_worktree_app  # noqa: E402
+
+app.add_typer(build_worktree_app(lambda: _get_project(), console), name="worktree")
 
 _URL_CREDS_RE = re.compile(r"(https?://)([^/\s@]+)@")
 
@@ -1896,96 +1898,6 @@ def worktrees_cmd(
             f"{role} {wt['branch']} ({wt['head_sha']}) — {wt['freshness']} "
             f"(+{wt['ahead']}/-{wt['behind']})"
         )
-
-
-@orca_app.command("status")
-def orca_status_cmd(
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """Show connection status of the external ai-agents Orca box and active workers."""
-    from leafgit.orca_pool import OrcaPoolClient
-
-    proj = _get_project(project)
-    st = OrcaPoolClient(proj.path).status()
-    state = "[green]online[/green]" if st["online"] else "[yellow]offline[/yellow]"
-    console.print(
-        f"Orca Bridge: {st['bridge_url'] or '(not configured)'} | {state} | "
-        f"Enabled: {st['enabled']} | Workers: {len(st['workers'])}"
-    )
-
-
-@orca_app.command("connect")
-def orca_connect_cmd(
-    bridge_url: str = typer.Argument(..., help="External ai-agents Orca sidecar URL."),
-    token: str = typer.Option("", "--token", help="Optional Bearer token."),
-    enable: bool = typer.Option(True, "--enable/--no-enable", help="Enable Orca Pool toggle."),
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """Configure LeafGit to connect to your external ai-agents Orca sidecar."""
-    from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-    proj = _get_project(project)
-    with _cli_errors(ValueError, OrcaPoolError):
-        st = OrcaPoolClient(proj.path).configure(
-            bridge_url=bridge_url, auth_token=token, enabled=enable
-        )
-    console.print(f"[green]Saved Orca Bridge:[/green] {st['bridge_url']} (online={st['online']})")
-
-
-@orca_app.command("export-sidecar")
-def orca_export_sidecar_cmd(
-    out: Path = typer.Option(
-        Path("leafgit_orca_sidecar.py"), "--out", "-o", help="Destination path for sidecar script."
-    ),
-) -> None:
-    """Export zero-dependency leafgit_orca_sidecar.py to run inside your ai-agents box."""
-    from leafgit.orca_pool import export_sidecar_script
-
-    try:
-        written = export_sidecar_script(out)
-    except OSError as exc:
-        console.print(Text(f"Error: cannot write {out}: {exc.strerror}", style="red"))
-        raise typer.Exit(code=1) from exc
-    console.print(f"[green]Exported Orca sidecar ->[/green] {written}")
-
-
-@orca_app.command("dispatch")
-def orca_dispatch_cmd(
-    prompt: str = typer.Argument(..., help="Prompt to dispatch (supports @claude/@agy/@codex)."),
-    agent: str = typer.Option("auto", "--agent", "-a", help="auto | claude | agy | codex."),
-    worktree: str = typer.Option("current", "--worktree", "-w", help="current | new-child."),
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """Dispatch a task to your external ai-agents Orca box."""
-    from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-    proj = _get_project(project)
-    with _cli_errors(ValueError, OrcaPoolError):
-        worker = OrcaPoolClient(proj.path).dispatch(
-            prompt=prompt, agent=agent, worktree_mode=worktree
-        )
-    console.print(
-        f"[green]Dispatched {worker['dispatch_id']}[/green] -> agent={worker['agent']} "
-        f"worktree={worker['worktree_mode']}"
-    )
-
-
-@orca_app.command("send")
-def orca_send_cmd(
-    dispatch_id: str = typer.Argument(..., help="Orca worker dispatch ID."),
-    message: str = typer.Argument(..., help="Follow-up message."),
-    interrupt: bool = typer.Option(False, "--interrupt", help="Interrupt active turn."),
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """Send a follow-up turn to a running/finished --keep-open Orca worker."""
-    from leafgit.orca_pool import OrcaPoolClient, OrcaPoolError
-
-    proj = _get_project(project)
-    with _cli_errors(ValueError, OrcaPoolError):
-        OrcaPoolClient(proj.path).send_followup(
-            dispatch_id=dispatch_id, message=message, interrupt=interrupt
-        )
-    console.print(f"[green]Sent follow-up to {dispatch_id}[/green]")
 
 
 @app.command("up")

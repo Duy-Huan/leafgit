@@ -549,7 +549,16 @@ def cases(api: Api, paper: Path) -> None:
 
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
+    g("GET", "/api/agent/scanner")
+    g("GET", "/api/agent/context/999")
+    g("GET", "/api/ide/dirty-files")
+    g("POST", "/api/ide/dirty-files", json={"files": ["main.tex"]})
+    g("GET", "/api/popup/transcript")
     g("GET", "/api/agent/usage?refresh=true")
+    g("POST", "/api/projects/matrix/protect-main", json={"protect_main_branch": True})
+    g("POST", "/api/projects/ghost/protect-main", NO, json={"protect_main_branch": True})
+    g("POST", "/api/worktrees/undo-checkpoint", json={"checkpoint_sha": ""})
+    g("POST", "/api/worktrees/undo-checkpoint", NO, json={"checkpoint_sha": "--bad"})
     session = {
         "agent_name": "claude",
         "session_title": "m",
@@ -763,15 +772,34 @@ def cases(api: Api, paper: Path) -> None:
     note_id = note.get("id") or note.get("note", {}).get("id") or "none"
     g("DELETE", f"/api/notebooklm/notes/{note_id}")
     g("DELETE", "/api/notebooklm/notes/ghost", NO)
-    g("GET", "/api/orca/status")
-    g("POST", "/api/orca/config", json={"bridge_url": "http://127.0.0.1:9", "enabled": True})
-    g("POST", "/api/orca/config", NO, json={"bridge_url": "ftp://x"})
-    g("GET", "/api/orca/sidecar")
-    g("POST", "/api/orca/dispatch", NO, json={"prompt": "hi"})
-    g("POST", "/api/orca/fleet", NO, json={"subtasks": []})
-    g("POST", "/api/orca/workers/ctx_x/send", NO, json={"message": "m"})
-    g("POST", "/api/orca/workers/ctx_x/sync", NO)
-    g("DELETE", "/api/orca/workers/ctx_x", NO)
+    g("GET", "/api/worktrees")
+    g("POST", "/api/worktrees", json={"name": "qa-api-wt"})
+    g("POST", "/api/worktrees", NO, json={"name": "qa-api-wt"})
+    g("GET", "/api/worktrees/wt-qa-api-wt/diff")
+    g("GET", "/api/worktrees/main/diff", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/sync-from-main")
+    g("POST", "/api/worktrees/main/sync-from-main", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/resolve-conflicts", json={})
+    g("POST", "/api/worktrees/main/resolve-conflicts", NO, json={})
+    g(
+        "POST",
+        "/api/worktrees/wt-qa-api-wt/apply-resolutions",
+        json={"resolutions": {}, "commit": False},
+    )
+    g(
+        "POST",
+        "/api/worktrees/main/apply-resolutions",
+        NO,
+        json={"resolutions": {}, "commit": False},
+    )
+    g("POST", "/api/worktrees/wt-qa-api-wt/validate", json={"compile_check": False})
+    g("POST", "/api/worktrees/main/validate", NO, json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-qa-api-wt/merge", NO, json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
+    g("POST", "/api/worktrees/main/activate")
+    g("POST", "/api/worktrees/wt-nope/activate", NO)
+    g("DELETE", "/api/worktrees/wt-qa-api-wt")
+    g("DELETE", "/api/worktrees/wt-qa-api-wt", NO)
 
     # Other computers
     g("GET", "/api/hosts")
@@ -997,12 +1025,7 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("notebooklm_delete_source", NO, source_key="ghost")
     tool("notebooklm_query", question="what is attention", says="degraded")
     tool("notebooklm_query", NO, question="")
-    tool("orca_pool_status")
-    tool("orca_pool_status", NO, project="ghost")
-    tool("orca_dispatch", NO, prompt="hi")
-    tool("orca_dispatch_fleet", NO, objective="o", subtasks=[])
-    tool("orca_send_followup", NO, dispatch_id="ctx_x", message="m")
-    tool("orca_sync_and_merge", NO, dispatch_id="ctx_x")
+
     tool("leafgit_issue_list")
     tool("leafgit_issue_list", NO, status="nonsense")
     tool("leafgit_issue_create", source="R2", type="minor-wording", target="main.tex#L1-L1")

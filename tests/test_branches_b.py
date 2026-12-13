@@ -11,15 +11,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import httpx
 import pytest
 from typer.testing import CliRunner
 
 from leafgit import cli, mcp_server, model_pool
-from leafgit.agent_sessions import AgentSessionStore, current_agent_source
+from leafgit.agent_sessions import current_agent_source
 from leafgit.model_pool import LiveModelPool, _parse_cli_models_output
 from leafgit.notebooklm_bridge import NotebookLMBridge, _extract_bib_urls
-from leafgit.orca_pool import OrcaPoolClient
 from leafgit.orchestra import PaperOrchestra
 from leafgit.overleaf_wrapper import OverleafClient, referenced_pdfs
 from leafgit.registry import ProjectRegistry
@@ -141,38 +139,6 @@ def test_notebooklm_answer_that_is_not_the_expected_shape(
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: _Proc(0, answer))
     result = bridge.query("What is it?", use_cache=False)
     assert result.answer
-
-
-# --- orca_pool ---
-
-
-class _Reply:
-    def __init__(self, payload: Any) -> None:
-        self.status_code = 200
-        self._payload = payload
-        self.text = str(payload)
-
-    def json(self) -> Any:
-        return self._payload
-
-
-def test_orca_health_without_a_list_of_agents_and_stopping_another_worker(
-    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(httpx, "get", lambda url, **kw: _Reply({"online": True, "agents": "x"}))
-    monkeypatch.setattr(
-        httpx,
-        "post",
-        lambda url, **kw: _Reply({"dispatch_id": "disp_01", "branch": "b", "worktree_path": "/w"}),
-    )
-    monkeypatch.setattr(httpx, "delete", lambda url, **kw: _Reply({"ok": True}))
-    client = OrcaPoolClient(sample_git_repo)
-    status = client.configure(bridge_url="http://box:8766", auth_token="t", enabled=True)
-    assert status["online"] is True
-    client.dispatch("Polish abstract", session_store=AgentSessionStore(config_dir=config_dir))
-    # A worker the pool has not recorded is stopped on the box and nothing local changes
-    assert client.stop_worker("disp_99")["status"] == "stopped"
-    assert client.status()["workers"][0]["status"] != "stopped"
 
 
 # --- orchestra ---
