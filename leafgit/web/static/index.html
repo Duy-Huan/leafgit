@@ -1841,7 +1841,7 @@
             </div>
           </div>
           <!-- Worktree Switcher Footer Bar (v1.17.0) -->
-          <div id="worktreeSwitcherBar" class="mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#15151a] border border-zinc-800/90 flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-400">
+          <div id="worktreeSwitcherBar" class="mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#141418] border border-zinc-800/90 flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-400">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-zinc-500">Local</span><span>·</span>
               <select id="worktreeSelect" onchange="switchActiveWorktree(this.value)" class="bg-[#0e0e12] border border-zinc-800 rounded-lg px-2 py-0.5 text-[11px] text-zinc-200">
@@ -1958,7 +1958,7 @@
     <!-- Floating IDE Popup Chat (v1.17.0: shared Worktree & Control Bar, separate popup_transcript.jsonl) -->
     <button id="btnTogglePopupChat" type="button" onclick="togglePopupChat()" class="fixed bottom-4 right-4 z-40 px-3 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xl border border-emerald-400/30" title="Open IDE Popup Chat">💬 AI Chat</button>
     <div id="idePopupChatPanel" class="hidden fixed bottom-16 right-4 z-40 w-[400px] max-w-[92vw] h-[480px] bg-[#141418] border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
-      <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between bg-[#18181f]">
+      <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between bg-[#141418]">
         <div class="flex items-center gap-2 min-w-0">
           <span class="font-semibold text-zinc-100">IDE Popup Chat</span>
           <span id="popupWorktreeTag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-300 truncate">main</span>
@@ -1967,7 +1967,7 @@
       </div>
       <div id="popupContextBar" class="px-3 py-1 bg-[#101014] border-b border-zinc-800/80 text-[10px] text-zinc-400 truncate">Context: active file &amp; selection</div>
       <div id="popupChatTimeline" class="flex-1 overflow-y-auto p-3 space-y-2.5 text-zinc-200"></div>
-      <div class="p-2.5 border-t border-zinc-800 bg-[#18181f] flex gap-1.5">
+      <div class="p-2.5 border-t border-zinc-800 bg-[#141418] flex gap-1.5">
         <input id="popupChatInput" type="text" placeholder="Ask about this file or selection..." class="flex-1 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500" />
         <button id="btnSendPopupChat" type="button" onclick="sendPopupChatMessage()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Send</button>
       </div>

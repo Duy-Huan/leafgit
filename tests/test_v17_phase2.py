@@ -149,10 +149,15 @@ def test_handoff_compiler_zero_token_context(sample_git_repo: Path) -> None:
     assert "..." in block
     assert "<git_status>" in block and "<git_diff_stat>" in block and "[truncated]" in block
 
-    # Clean empty worktree handoff
+    # Clean empty worktree handoff (exclude .leafgit/ so git status is truly clean)
+    from leafgit.worktree_manager import ensure_git_exclude
+
+    ensure_git_exclude(repo)
     subprocess.run(["git", "checkout", "--", "main.tex"], cwd=repo, check=True)
     empty = compile_handoff(repo, repo, "wt-empty")
-    assert "<recent_turns>" not in empty and "<git_diff>" not in empty
+    assert (
+        "<recent_turns>" not in empty and "<git_status>" not in empty and "<git_diff>" not in empty
+    )
 
 
 # ---- model_scanner.py ------------------------------------------------------
@@ -393,3 +398,75 @@ def test_phase2_web_endpoints_and_handoff_turn(
             ).status_code
             == 400
         )
+
+        # Direct Mode turn with plain-text reply (no tokens) still stores checkpoint_sha
+        fake_cli("claude", "print('plain reply')")
+        (sample_git_repo / "main.tex").write_text("dirty again\n", encoding="utf-8")
+        sid2 = client.post(
+            "/api/agent/sessions",
+            json={
+                "agent_name": "claude",
+                "session_title": "p2-plain",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()["id"]
+        assert client.post(
+            "/api/remote-sync/dispatch",
+            json={"prompt": "hi", "run": True, "session_id": sid2, "permission": "full"},
+        ).json()["running"]
+        for _ in range(200):
+            ctx2 = client.get(f"/api/agent/context/{sid2}").json()
+            if ctx2.get("checkpoint_sha"):
+                break
+            time.sleep(0.02)
+        assert ctx2["checkpoint_sha"] and ctx2["percent"] is None
+
+
+def test_agent_runner_and_handoff_edge_branches(fake_cli: Fake, sample_git_repo: Path) -> None:
+    # Handoff with untracked-only file (status non-empty, diff empty)
+    (sample_git_repo / "only_untracked.txt").write_text("u\n", encoding="utf-8")
+    block = compile_handoff(sample_git_repo, sample_git_repo, "wt-u")
+    assert "<git_status>" in block and "<git_diff>" not in block
+    (sample_git_repo / "only_untracked.txt").unlink()
+
+    # Gemini edge branches
+    gem_edge = (
+        '[]\n{"type": "message", "role": "assistant", "content": "  ", '
+        '"usage": {"input_tokens": 5}}'
+    )
+    assert agent_runner._gemini_reply(gem_edge, "s1", None) != ""
+
+    # Claude edge branches
+    c_edge = "\n".join(
+        [
+            "[]",
+            json.dumps({"type": "result", "result": None}),
+            json.dumps({"type": "assistant", "message": "not-a-dict"}),
+        ]
+    )
+    assert agent_runner._claude_reply(c_edge) == ""
+
+    # Codex edge branches
+    x_edge = "\n".join(
+        [
+            "[]",
+            json.dumps({"type": "thread.started", "thread_id": "t-1"}),
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}),
+            json.dumps({"type": "turn.completed", "usage": {}}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 400}}),
+            json.dumps({"type": "unknown.event"}),
+            json.dumps({"type": "error", "message": "boom"}),
+        ]
+    )
+    x_conv: dict[str, str] = {}
+    out_x, err_x = agent_runner._codex_reply(x_edge, "", "s", x_conv)
+    assert out_x == "ok" and "boom" in err_x and x_conv["s"] == "t-1"
+    assert agent_runner._codex_reply(x_edge, "", "s", None)[0] == "ok"
+
+    # Non-429 failure with on_rate_limit provided
+    fake_cli("claude", "sys.exit('other error')")
+    rl: list[str] = []
+    with pytest.raises(AgentError, match="other error"):
+        run_agent("claude", "hi", sample_git_repo, mode="text", on_rate_limit=rl.append)
+    assert rl == []

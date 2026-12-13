@@ -283,3 +283,39 @@ def test_exclude_adds_newline_and_diff_handles_binary(sample_git_repo: Path) -> 
     assert json.loads((repo / ".leafgit/registry/worktrees.json").read_text())["version"] == 1
     with pytest.raises(WorktreeError):
         read_main_file(repo, "does-not-exist.tex", ref=main_branch)
+
+
+def test_git_worktree_legacy_routes_mcp_and_remote_bridge(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    from leafgit import mcp_server
+    from leafgit.agent_sessions import AgentSessionStore
+    from leafgit.remote_bridge import process_remote_sync_event
+
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("paper")
+
+    # MCP git_worktrees_status
+    st = mcp_server.git_worktrees_status()
+    assert st["project"] == "paper" and isinstance(st["worktrees"], list)
+
+    # remote_bridge sync with assistant-only message (no user_msg)
+    store = AgentSessionStore(config_dir=config_dir)
+    process_remote_sync_event(
+        {"provider": "claude", "assistant_message": "assistant only"},
+        session_store=store,
+        repo_path=sample_git_repo,
+        project="paper",
+    )
+
+    rec = create_worktree(sample_git_repo, "Git Route WT")
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        assert client.get("/api/git/worktrees").status_code == 200
+        assert client.get("/api/git/file-freshness", params={"path": "main.tex"}).status_code == 200
+        assert (
+            client.get("/api/git/worktree-diff", params={"branch": rec.branch}).status_code == 200
+        )
+        assert client.get("/api/git/worktree-diff", params={"branch": "no-such"}).status_code == 400
+        assert client.post("/api/git/merge-branch", json={"branch": rec.branch}).status_code == 200
+        assert client.post("/api/git/merge-branch", json={"branch": "no-such"}).status_code == 400
