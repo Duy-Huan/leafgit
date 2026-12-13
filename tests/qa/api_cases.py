@@ -549,7 +549,12 @@ def cases(api: Api, paper: Path) -> None:
 
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
+    g("GET", "/api/agent/scanner")
+    g("GET", "/api/agent/context/999")
     g("GET", "/api/agent/usage?refresh=true")
+    g("POST", "/api/projects/paper/protect-main", json={"protect_main_branch": True})
+    g("POST", "/api/worktrees/undo-checkpoint", json={"checkpoint_sha": ""})
+    g("POST", "/api/worktrees/undo-checkpoint", NO, json={"checkpoint_sha": "--bad"})
     session = {
         "agent_name": "claude",
         "session_title": "m",

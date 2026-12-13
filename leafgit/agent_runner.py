@@ -18,8 +18,25 @@ from leafgit.chat_terminal import COMMANDS
 from leafgit.language import writing_rule
 
 TIMEOUT = 300
-_ALIASES = {"claude": "claude", "agy": "agy", "antigravity": "agy", "codex": "codex"}
+_ALIASES = {
+    "claude": "claude",
+    "agy": "agy",
+    "antigravity": "agy",
+    "codex": "codex",
+    "gemini": "gemini",
+}
 _NO_CONVERSATION = ("No conversation found", "no rollout found")  # claude, codex
+_RATE_LIMIT_RE = re.compile(
+    r"\b429\b|rate[ _-]?limit|too many requests|quota exceeded|resource_exhausted",
+    re.IGNORECASE,
+)
+_VALID_EFFORTS = frozenset({"low", "medium", "high", "max"})
+_CLAUDE_SAFE_TOOLS = (
+    "Edit,Write,Read,Grep,Glob,"
+    "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
+    "Bash(bibtex:*),Bash(biber:*),Bash(chktex:*),"
+    "Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+)
 
 
 class AgentError(Exception):
@@ -90,6 +107,12 @@ _LIMITS: dict[str, dict[str, list[str]]] = {
         "ask": ["--sandbox", "--mode", "plan"],
         "agent": ["--mode", "accept-edits"],
     },
+    "gemini": {
+        "text": ["--approval-mode", "plan"],
+        "suggest": ["--approval-mode", "plan"],
+        "ask": ["--approval-mode", "plan"],
+        "agent": ["--approval-mode", "auto_edit"],
+    },
 }
 
 _ASK_PROMPT = (
@@ -131,27 +154,84 @@ def split_command(message: str) -> tuple[str, str]:
     return "agent", message  # a plain request, a skill or a custom command of the CLI
 
 
+def _effort_flags(provider: str, effort: str | None) -> list[str]:
+    lvl = (effort or "").strip().lower()
+    if lvl not in _VALID_EFFORTS or provider == "gemini":
+        return []
+    if provider == "codex":
+        mapped = "xhigh" if lvl == "max" else lvl
+        return ["-c", f'model_reasoning_effort="{mapped}"']
+    return ["--effort", lvl]
+
+
+def _permission_flags(provider: str, permission: str | None, mode: str) -> list[str]:
+    if mode != "agent" or not permission:
+        return list(_LIMITS[provider].get(mode, []))
+    level = permission.strip().lower()
+    if provider == "claude":
+        if level == "ask":
+            return ["--tools", "Read,Grep,Glob", "--strict-mcp-config"]
+        if level == "accept_edits":
+            return ["--permission-mode", "acceptEdits"]
+        if level == "approve_safe":
+            return ["--permission-mode", "default", "--allowedTools", _CLAUDE_SAFE_TOOLS]
+        return ["--dangerously-skip-permissions"]
+    if provider == "codex":
+        if level == "ask":
+            return ["--sandbox", "read-only"]
+        if level in ("accept_edits", "approve_safe"):
+            return ["--sandbox", "workspace-write"]
+        return ["--dangerously-bypass-approvals-and-sandbox"]
+    if provider == "agy":
+        if level == "ask":
+            return ["--sandbox", "--mode", "plan"]
+        if level in ("accept_edits", "approve_safe"):
+            return ["--mode", "accept-edits"]
+        return ["--dangerously-skip-permissions", "--mode", "auto"]
+    if level == "ask":
+        return ["--approval-mode", "plan"]
+    if level in ("accept_edits", "approve_safe"):
+        return ["--approval-mode", "auto_edit"]
+    return ["--approval-mode", "yolo"]
+
+
 def _commands(
-    provider: str, prompt: str, session_uid: str, model: str | None, mode: str, known: str
+    provider: str,
+    prompt: str,
+    session_uid: str,
+    model: str | None,
+    mode: str,
+    known: str,
+    *,
+    effort: str | None = None,
+    permission: str | None = None,
 ) -> list[list[str]]:
     """The command to try, and for a chat the one that starts its conversation."""
     pick = ["--model", model] if model and not model.startswith("-") else []
-    limits = _LIMITS[provider].get(mode, [])
+    limits = _permission_flags(provider, permission, mode)
+    eff = _effort_flags(provider, effort)
     if provider == "codex":
         if mode in ("text", "suggest"):
-            return [["codex", "exec", *limits, *pick, "--", prompt]]
-        fresh = ["codex", "exec", *limits, *pick, "--json", "--", prompt]
+            return [["codex", "exec", *limits, *pick, *eff, "--", prompt]]
+        fresh = ["codex", "exec", *limits, *pick, *eff, "--json", "--", prompt]
         if not known:
             return [fresh]
-        if mode == "ask":  # `exec resume` has no --sandbox
+        if mode == "ask" or permission == "ask":  # `exec resume` has no --sandbox
             limits = ["-c", 'sandbox_mode="read-only"']
-        return [["codex", "exec", "resume", *limits, *pick, "--json", known, "--", prompt], fresh]
+        return [
+            ["codex", "exec", "resume", *limits, *pick, *eff, "--json", known, "--", prompt],
+            fresh,
+        ]
     if provider == "agy":
         # agy takes the prompt only as the value of -p.
-        base = ["agy", "-p", prompt, "--output-format", "json", *limits, *pick]
+        base = ["agy", "-p", prompt, "--output-format", "json", *limits, *pick, *eff]
         return [[*base, "--conversation", known] if known else base]
+    if provider == "gemini":
+        fmt = [] if mode in ("text", "suggest") else ["-o", "stream-json"]
+        base = ["gemini", "-p", prompt, *fmt, *limits, *pick]
+        return [[*base, "--resume", known] if known else base]
     stream = [] if mode in ("text", "suggest") else ["--output-format", "stream-json", "--verbose"]
-    base = ["claude", "-p", *pick, *stream, *limits]
+    base = ["claude", "-p", *pick, *eff, *stream, *limits]
     tail = ["--", prompt]  # everything after "--" is read as prompt text
     if mode in ("text", "suggest"):
         return [[*base, *tail]]
@@ -170,41 +250,77 @@ def run_agent(
     session_uid: str = "",
     model: str | None = None,
     mode: str = "",
+    effort: str | None = None,
+    permission: str | None = None,
     conversations: dict[str, str] | None = None,
     timeout: int = TIMEOUT,
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
     on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
+    on_rate_limit: Callable[[str], object] | None = None,
 ) -> str:
     """One reply from the CLI. `conversations` keeps the CLI's own session id per chat.
 
-    Claude is told which id to use; codex and agy choose theirs and report it.
+    Claude is told which id to use; codex, agy and gemini choose theirs and report it.
     """
     name = _ALIASES.get(provider.strip().lower())
     if name is None:
         raise AgentError(f"Unknown agent: {provider!r}.")
     known = (conversations or {}).get(session_uid, "")
-    commands = _commands(name, prompt, session_uid, model, mode, known)
+    commands = _commands(
+        name, prompt, session_uid, model, mode, known, effort=effort, permission=permission
+    )
     for argv in commands:
         code, out, err = _run(argv, cwd, timeout, on_start)
         if code == 0 or not any(missing in out + err for missing in _NO_CONVERSATION):
             break
     if name == "codex" and mode not in ("text", "suggest"):
-        out, err = _codex_reply(out, err, session_uid, conversations)
+        out, err = _codex_reply(out, err, session_uid, conversations, on_tokens=on_tokens)
     if name == "claude" and mode not in ("text", "suggest"):
-        out = _claude_reply(out, on_usage=on_usage)
+        out = _claude_reply(out, on_usage=on_usage, on_tokens=on_tokens)
     if code != 0:
-        raise AgentError(f"{name} failed (exit {code}): {(err or out)[-1500:]}")
+        detail = (err or out)[-1500:]
+        if on_rate_limit is not None and _RATE_LIMIT_RE.search(detail):
+            on_rate_limit(detail[:300])
+        raise AgentError(f"{name} failed (exit {code}): {detail}")
     if name == "agy":
-        out = _agy_reply(out, session_uid, conversations)
+        out = _agy_reply(out, session_uid, conversations, on_tokens=on_tokens)
+    if name == "gemini" and mode not in ("text", "suggest"):
+        out = _gemini_reply(out, session_uid, conversations, on_tokens=on_tokens)
     if not out:
         raise AgentError(f"{name} returned an empty reply. {err[-1500:]}".strip())
     return out
 
 
+def _extract_tokens(usage: Any) -> dict[str, int] | None:
+    if not isinstance(usage, dict):
+        return None
+    inp = int(usage.get("input_tokens") or 0)
+    cache = int(
+        usage.get("cache_read_input_tokens")
+        or usage.get("cached_input_tokens")
+        or usage.get("cache_read_tokens")
+        or 0
+    )
+    out = int(usage.get("output_tokens") or 0)
+    total = inp + cache
+    if total <= 0 and out <= 0:
+        return None
+    return {
+        "input_tokens": inp,
+        "cache_read_tokens": cache,
+        "output_tokens": out,
+        "context_tokens": total,
+    }
+
+
 def _claude_reply(
-    stdout: str, *, on_usage: Callable[[list[dict[str, Any]]], object] | None = None
+    stdout: str,
+    *,
+    on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> str:
-    """Extract reply text and `rate_limit_event` windows from Claude's stream-json output."""
+    """Extract reply text, `rate_limit_event` windows, and token usage from Claude stream-json."""
     events: list[dict[str, Any]] = []
     for line in stdout.splitlines():
         with contextlib.suppress(ValueError):
@@ -215,32 +331,46 @@ def _claude_reply(
     rate_windows: list[dict[str, Any]] = []
     result_text: str | None = None
     assistant_chunks: list[str] = []
+    tokens: dict[str, int] | None = None
     for event in events:
         etype = event.get("type")
         if etype == "rate_limit_event":
             rate_windows.extend(parse_claude_rate_limit_event(event))
-        elif etype == "result" and isinstance(event.get("result"), str):
-            result_text = event["result"].strip()
+        elif etype == "result":
+            if isinstance(event.get("result"), str):
+                result_text = event["result"].strip()
+            if found := _extract_tokens(event.get("usage")):
+                tokens = found
         elif etype == "assistant":
             message = event.get("message")
-            content = message.get("content") if isinstance(message, dict) else None
-            if isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict) and block.get("type") == "text":
-                        text = str(block.get("text") or "").strip()
-                        if text:
-                            assistant_chunks.append(text)
+            if isinstance(message, dict):
+                if found := _extract_tokens(message.get("usage")):
+                    tokens = found
+                content = message.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            text = str(block.get("text") or "").strip()
+                            if text:
+                                assistant_chunks.append(text)
     if rate_windows and on_usage is not None:
         on_usage(rate_windows)
+    if tokens and on_tokens is not None:
+        on_tokens(tokens)
     if result_text is not None:
         return result_text
     return "\n".join(assistant_chunks).strip()
 
 
 def _codex_reply(
-    stdout: str, stderr: str, session_uid: str, conversations: dict[str, str] | None
+    stdout: str,
+    stderr: str,
+    session_uid: str,
+    conversations: dict[str, str] | None,
+    *,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> tuple[str, str]:
-    """(reply, errors) of `codex exec --json`, noting its thread id; other output as it is."""
+    """(reply, errors) of `codex exec --json`, noting its thread id and token usage."""
     events = []
     for line in stdout.splitlines():
         with contextlib.suppress(ValueError):
@@ -249,6 +379,7 @@ def _codex_reply(
     if not events:
         return stdout, stderr
     replies, errors = [], []
+    tokens: dict[str, int] | None = None
     for event in events:
         item = event.get("item") or {}
         if event["type"] == "thread.started":
@@ -257,13 +388,24 @@ def _codex_reply(
                 conversations[session_uid] = thread
         elif event["type"] == "item.completed" and item.get("type") == "agent_message":
             replies.append(str(item.get("text", "")).strip())
+        elif event["type"] == "turn.completed":
+            if found := _extract_tokens(event.get("usage")):
+                tokens = found
         elif event["type"] in ("error", "turn.failed"):
             failure = event.get("error") or event
             errors.append(str(failure.get("message", "")))
+    if tokens and on_tokens is not None:
+        on_tokens(tokens)
     return (replies[-1] if replies else ""), "\n".join([*errors, stderr]).strip()
 
 
-def _agy_reply(stdout: str, session_uid: str, conversations: dict[str, str] | None) -> str:
+def _agy_reply(
+    stdout: str,
+    session_uid: str,
+    conversations: dict[str, str] | None,
+    *,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
+) -> str:
     try:
         data = json.loads(stdout)
         reply = str(data["response"]).strip()
@@ -272,7 +414,43 @@ def _agy_reply(stdout: str, session_uid: str, conversations: dict[str, str] | No
     conversation = str(data.get("conversation_id") or "")
     if conversations is not None and session_uid and conversation[:1] not in ("", "-"):
         conversations[session_uid] = conversation
+    if (tokens := _extract_tokens(data.get("usage"))) and on_tokens is not None:
+        on_tokens(tokens)
     return reply
+
+
+def _gemini_reply(
+    stdout: str,
+    session_uid: str,
+    conversations: dict[str, str] | None,
+    *,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
+) -> str:
+    """Extract reply, session id, and token usage from `gemini -o stream-json` or plain text."""
+    events: list[dict[str, Any]] = []
+    for line in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            if isinstance(obj := json.loads(line), dict):
+                events.append(obj)
+    if not events:
+        return stdout
+    chunks: list[str] = []
+    tokens: dict[str, int] | None = None
+    for event in events:
+        sid = str(event.get("session_id") or "")
+        if conversations is not None and session_uid and sid[:1] not in ("", "-"):
+            conversations[session_uid] = sid
+        if isinstance(event.get("response"), str) and event["response"].strip():
+            chunks.append(event["response"].strip())
+        elif event.get("type") == "message" and event.get("role") == "assistant":
+            text = str(event.get("content") or "").strip()
+            if text:
+                chunks.append(text)
+        if found := _extract_tokens(event.get("stats") or event.get("usage")):
+            tokens = found
+    if tokens and on_tokens is not None:
+        on_tokens(tokens)
+    return "\n".join(chunks).strip() if chunks else stdout
 
 
 _EDIT_PROMPT = """You are editing one passage of a LaTeX paper.

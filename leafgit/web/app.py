@@ -195,6 +195,19 @@ class RemoteDispatchRequest(BaseModel):
     prompt: str
     run: bool = False  # run the CLI here and put its reply in the chat `session_id`
     session_id: int | None = None
+    effort: str | None = None
+    permission: str | None = None
+    worktree_id: str | None = None
+    popup: bool = False
+    pending_handoff: bool = False
+
+
+class ProtectMainRequest(BaseModel):
+    protect_main_branch: bool
+
+
+class UndoCheckpointRequest(BaseModel):
+    checkpoint_sha: str = ""
 
 
 class ResolveSelectionRequest(BaseModel):
@@ -1780,9 +1793,49 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.model_scanner import ModelScanner, context_window_for
     from leafgit.registry import get_default_config_dir
 
     usage_tracker = AgentUsageTracker(config_dir or get_default_config_dir())
+    model_scanner = ModelScanner()
+    session_context_tokens: dict[int, dict[str, Any]] = {}
+
+    @fastapi_app.get("/api/agent/scanner")
+    def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
+        """Scan claude/codex/agy/gemini CLI availability, auth state, and 429 cooldowns."""
+        return model_scanner.scan(refresh=refresh)
+
+    @fastapi_app.get("/api/agent/context/{session_id}")
+    def agent_context_usage(session_id: int) -> dict[str, Any]:
+        """Context window % and Direct Mode checkpoint for a session (never fakes 0%)."""
+        return session_context_tokens.get(
+            session_id,
+            {
+                "context_tokens": None,
+                "max_tokens": None,
+                "percent": None,
+                "checkpoint_sha": "",
+            },
+        )
+
+    @fastapi_app.post("/api/projects/{name}/protect-main")
+    def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
+        reg = _registry()
+        proj = reg.get_project(name)
+        proj.protect_main_branch = req.protect_main_branch
+        reg.save()
+        return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
+
+    @fastapi_app.post("/api/worktrees/undo-checkpoint")
+    def undo_direct_checkpoint(req: UndoCheckpointRequest) -> dict[str, Any]:
+        from leafgit import permissions
+
+        proj = _active_project()
+        try:
+            res = permissions.undo_checkpoint(proj.path, req.checkpoint_sha)
+        except permissions.PermissionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
 
     @fastapi_app.get("/api/agent/usage")
     async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -2136,46 +2189,122 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"project": proj.name, **result}
 
     async def _chat_turn(proj: ProjectConfig, req: RemoteDispatchRequest, sid: int) -> None:
-        from leafgit import chat_changes
+        import time
+
+        from leafgit import chat_changes, handoff_compiler, permissions
         from leafgit.agent_runner import AgentError, run_agent, split_command
         from leafgit.language import writing_rule
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
 
         changes: list[dict[str, Any]] = []
+        # Resolve workspace (main or active/requested worktree) and pin this run to it.
+        try:
+            workspace_path, is_main, wt_rec = resolve_workspace_path(proj.path, req.worktree_id)
+        except WorktreeError:
+            workspace_path, is_main, wt_rec = proj.path, True, None
+        wid = wt_rec.worktree_id if wt_rec else "main"
+        run_id = f"run-{sid}-{int(time.time() * 1000)}"
+        workspace_pins.pin(run_id, wid)
         # One turn at a time per chat (the CLI continues one conversation), and one editing turn
-        # per paper, so that each knows which changes are its own.
-        async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
-            try:
-                mode, prompt = split_command(req.prompt)
-                prompt = f"{prompt}\n\n[{writing_rule(proj.language)}]"
-                fixing = agent_locks.setdefault(f"fix:{proj.path}", asyncio.Lock())
-                async with fixing if mode == "agent" else contextlib.nullcontext():
-                    before = None  # what to show as changes; a folder without Git has none
-                    if mode == "agent":
-                        with contextlib.suppress(ValueError):
-                            before = chat_changes.snapshot(proj.path)
-                    provider = "agy" if req.provider == "antigravity" else req.provider
-                    # The native session this chat continues, kept per chat and CLI.
-                    known = session_store.native_session(sid, provider)
-                    conversations = {req.session_uid: known} if known else {}
-                    try:
-                        reply = await asyncio.to_thread(
-                            run_agent,
-                            req.provider,
-                            prompt,
-                            proj.path,
-                            session_uid=req.session_uid,
-                            model=req.model_name,
-                            mode=mode,
-                            conversations=conversations,
-                            on_usage=usage_tracker.record_claude,
+        # per workspace (Read-Parallel / Write-Queue), so each knows which changes are its own.
+        try:
+            async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
+                try:
+                    mode, prompt = split_command(req.prompt)
+                    if req.pending_handoff:
+                        hb = handoff_compiler.compile_handoff(
+                            proj.path, workspace_path, wid, popup=req.popup
                         )
-                    finally:  # a turn that failed half way has still changed files
-                        if (native := conversations.get(req.session_uid, "")) != known:
-                            session_store.set_native_session(sid, provider, native)
-                        if before is not None and (done := chat_changes.record(proj.path, before)):
-                            changes.append(done)
-            except (AgentError, ValueError, OSError) as exc:
-                reply = f"⚠️ {exc}"
+                        prompt = f"{hb}\n\n{prompt}"
+                    prompt = f"{prompt}\n\n[{writing_rule(proj.language)}]"
+                    eff_perm = (
+                        permissions.effective_permission(
+                            req.permission,
+                            is_main=is_main,
+                            protect_main_branch=proj.protect_main_branch,
+                        )
+                        if req.permission
+                        else None
+                    )
+                    fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
+                    async with fixing if mode == "agent" else contextlib.nullcontext():
+                        before = None  # what to show as changes; a folder without Git has none
+                        checkpoint_sha = ""
+                        if mode == "agent":
+                            with contextlib.suppress(ValueError):
+                                before = chat_changes.snapshot(workspace_path)
+                            if is_main and not proj.protect_main_branch:
+                                checkpoint_sha = permissions.create_checkpoint(workspace_path)
+                        provider = "agy" if req.provider == "antigravity" else req.provider
+                        # The native session this chat continues, kept per chat and CLI.
+                        known = session_store.native_session(sid, provider)
+                        conversations = {req.session_uid: known} if known else {}
+
+                        def _record_tokens(tok: dict[str, int]) -> None:
+                            max_tok = context_window_for(provider, req.model_name)
+                            ctx = tok.get("context_tokens", 0)
+                            pct = round(min(100.0, (ctx / max_tok) * 100.0), 1) if max_tok else None
+                            session_context_tokens[sid] = {
+                                "context_tokens": ctx,
+                                "max_tokens": max_tok,
+                                "percent": pct,
+                                "checkpoint_sha": checkpoint_sha,
+                            }
+
+                        try:
+                            reply = await asyncio.to_thread(
+                                run_agent,
+                                req.provider,
+                                prompt,
+                                workspace_path,
+                                session_uid=req.session_uid,
+                                model=req.model_name,
+                                mode=mode,
+                                effort=req.effort,
+                                permission=eff_perm,
+                                conversations=conversations,
+                                on_usage=usage_tracker.record_claude,
+                                on_tokens=_record_tokens,
+                                on_rate_limit=lambda msg: model_scanner.record_rate_limit(
+                                    provider, reason=msg
+                                ),
+                            )
+                        finally:  # a turn that failed half way has still changed files
+                            if (native := conversations.get(req.session_uid, "")) != known:
+                                session_store.set_native_session(sid, provider, native)
+                            if before is not None and (
+                                done := chat_changes.record(workspace_path, before)
+                            ):
+                                changes.append(done)
+                            if checkpoint_sha and sid not in session_context_tokens:
+                                session_context_tokens[sid] = {
+                                    "context_tokens": None,
+                                    "max_tokens": None,
+                                    "percent": None,
+                                    "checkpoint_sha": checkpoint_sha,
+                                }
+                except (AgentError, ValueError, OSError) as exc:
+                    reply = f"⚠️ {exc}"
+        finally:
+            workspace_pins.unpin(run_id)
+        with contextlib.suppress(OSError):
+            handoff_compiler.append_turn(
+                proj.path,
+                wid,
+                role="user",
+                content=req.prompt,
+                provider=req.provider,
+                popup=req.popup,
+            )
+            handoff_compiler.append_turn(
+                proj.path,
+                wid,
+                role="assistant",
+                content=reply,
+                provider=req.provider,
+                model=req.model_name or "",
+                popup=req.popup,
+            )
         session_store.add_message(sid, "assistant", reply, attachments=changes, repo_path=proj.path)
         await bus.publish(
             SyncEvent(
@@ -2185,6 +2314,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 payload={
                     "session_id": sid,
                     "session_uid": req.session_uid,
+                    "worktree_id": wid,
                     "changed": [f["path"] for c in changes for f in c["files"]],
                 },
             )
