@@ -27,6 +27,14 @@ def _isolate_git_credentials_env(monkeypatch: pytest.MonkeyPatch, _fake_gh_bin: 
 
 
 @pytest.fixture(autouse=True)
+def _git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A runner or container may have no Git identity; commits in tests must not need one."""
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "LeafGit Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@leafgit.invalid")
+
+
+@pytest.fixture(autouse=True)
 def _no_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
     """Web terminals are plain PTYs unless a test sets up its own private tmux server."""
     monkeypatch.setattr("leafgit.web.pty_manager.find_tmux", lambda: None)

@@ -563,6 +563,7 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.click(ui.on("closeAuthModal()"))
     with ui.case("Compile", "highlight citations is remembered and recompiles"):
         for wanted in (True, False):
+            ui.mark = len(ui.responses)
             ui.click("#btnCompileMenu")
             ui.api("GET", "/api/compile/options")
             ui.click("#chkHighlight")

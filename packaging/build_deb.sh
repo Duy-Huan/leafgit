@@ -29,7 +29,7 @@ for arch in ${LEAFGIT_DEB_ARCHS:-amd64 arm64}; do
             --target "build/deb/py$python" -r packaging/python-requirements.txt
         cp -R "build/deb/py$python/." "$root/"
     done
-    rm -rf "$root/bin" # console scripts of the libraries; LeafGit's own commands are added by nfpm
+    rm -rf "${root:?}/bin" # console scripts of the libraries; LeafGit's own commands are added by nfpm
     cp -R build/leafgit "$root/leafgit"
     cp -R build/plugins "$root/plugins"
     echo deb > "$root/install-kind"

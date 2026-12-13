@@ -42,7 +42,7 @@ tar -xzf "build/pkg/$archive" -C "$root" # makes $root/python
 
 "$root/python/bin/python3" -m pip install --quiet --no-deps --no-compile --only-binary=:all: \
     --target "$root" -r packaging/python-requirements.txt
-rm -rf "$root/bin"
+rm -rf "${root:?}/bin"
 cp -R build/leafgit "$root/leafgit"
 cp -R build/plugins "$root/plugins"
 cp -R vscode-extension "$root/vscode-extension"
