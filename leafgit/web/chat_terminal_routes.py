@@ -28,6 +28,7 @@ NAMES = {
     "agy": "Antigravity (agy)",
     "codex": "Codex",
     "gemini": "Google Gemini",
+    "ollama": "Ollama (Local)",
 }
 
 

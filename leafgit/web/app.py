@@ -501,7 +501,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         task.add_done_callback(agent_tasks.discard)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.17.1", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.18.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -2256,8 +2256,17 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         try:
             async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
                 try:
+                    provider = "agy" if req.provider == "antigravity" else req.provider
+                    prev_prov, prev_model = session_store.last_assistant_model(sid)
+                    switched = bool(
+                        prev_prov
+                        and (
+                            prev_prov != provider
+                            or (req.model_name and prev_model and prev_model != req.model_name)
+                        )
+                    )
                     mode, prompt = split_command(req.prompt)
-                    if req.pending_handoff:
+                    if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
                         )
@@ -2281,10 +2290,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 before = chat_changes.snapshot(workspace_path)
                             if is_main and not proj.protect_main_branch:
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
-                        provider = "agy" if req.provider == "antigravity" else req.provider
                         # The native session this chat continues, kept per chat and CLI.
                         known = session_store.native_session(sid, provider)
                         conversations = {req.session_uid: known} if known else {}
+                        history = [
+                            {"role": str(t["role"]), "content": str(t["content"])}
+                            for t in handoff_compiler.read_transcript(
+                                proj.path, wid, popup=req.popup, limit=12
+                            )
+                        ]
 
                         def _record_tokens(tok: dict[str, int]) -> None:
                             max_tok = context_window_for(provider, req.model_name)
@@ -2309,6 +2323,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 effort=req.effort,
                                 permission=eff_perm,
                                 conversations=conversations,
+                                history=history,
                                 on_usage=usage_tracker.record_claude,
                                 on_tokens=_record_tokens,
                                 on_rate_limit=lambda msg: model_scanner.record_rate_limit(
@@ -2351,7 +2366,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 model=req.model_name or "",
                 popup=req.popup,
             )
-        session_store.add_message(sid, "assistant", reply, attachments=changes, repo_path=proj.path)
+        session_store.add_message(
+            sid,
+            "assistant",
+            reply,
+            attachments=changes,
+            repo_path=proj.path,
+            provider=req.provider,
+            model_name=req.model_name or "",
+        )
         await bus.publish(
             SyncEvent(
                 event_type="remote_sync_turn",
@@ -2361,6 +2384,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     "session_id": sid,
                     "session_uid": req.session_uid,
                     "worktree_id": wid,
+                    "provider": req.provider,
+                    "model_name": req.model_name or "",
                     "changed": [f["path"] for c in changes for f in c["files"]],
                 },
             )

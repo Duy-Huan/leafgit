@@ -3226,15 +3226,21 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#btnWtTabDelete")
         ui.js("window.confirm = window.__origConfirm;")
         ui.api("DELETE", "/api/worktrees/wt-diff-tab")
-    with ui.case("Gemini & MCP port", "Gemini provider tab, MCP SSE copy, PTY, and dynamic port"):
+    with ui.case(
+        "Gemini, Ollama & MCP port",
+        "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",
+    ):
         tab(ui, "Agents")
         ui.click("#btnProviderTabGemini")
         ui.has("#activeModelLabel", "Gemini")
+        ui.click("#btnProviderTabOllama")
+        ui.has("#activeModelLabel", "Ollama")
         ui.click("#btnProviderTabClaude")
         ui.has("#mcpSsePortLabel", "/mcp/sse")
         ui.click('button[title="Copy Gemini MCP SSE URL"]')
         ui.click("#btnInspectorTerminal")
         ui.click("#btnPtyGemini")
+        ui.click("#btnPtyOllama")
         ui.click("#btnInspectorProcesses")
     with ui.case(
         "Popup Chat", "open floating IDE Popup Chat, pick model/effort, and send a message"

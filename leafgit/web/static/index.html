@@ -1753,11 +1753,12 @@
     <aside id="agentSidebarPanel" class="w-72 shrink-0 bg-[#17171a] border-r border-zinc-800/80 flex flex-col transition-all">
       <!-- Top Action: Separate Native Provider Switcher + New Mapped Session -->
       <div class="p-3.5 space-y-2.5 border-b border-zinc-800/70">
-        <div class="grid grid-cols-4 gap-1 bg-[#111113] p-1 rounded-xl border border-zinc-800/90 text-[10px] font-medium">
+        <div class="grid grid-cols-5 gap-1 bg-[#111113] p-1 rounded-xl border border-zinc-800/90 text-[10px] font-medium">
           <button id="btnProviderTabClaude" type="button" onclick="selectProviderWorkspace('claude')" class="py-1 rounded-lg bg-[#2a1f1a] text-[#f2a68d] transition">✦ Claude</button>
           <button id="btnProviderTabAgy" type="button" onclick="selectProviderWorkspace('agy')" class="py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition">◈ Agy</button>
           <button id="btnProviderTabCodex" type="button" onclick="selectProviderWorkspace('codex')" class="py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition">⬡ Codex</button>
           <button id="btnProviderTabGemini" type="button" onclick="selectProviderWorkspace('gemini')" class="py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition">✧ Gemini</button>
+          <button id="btnProviderTabOllama" type="button" onclick="selectProviderWorkspace('ollama')" class="py-1 rounded-lg text-zinc-400 hover:text-amber-300 transition">🦙 Local</button>
         </div>
         <button id="btnNewAgentChat" onclick="startNewAgentChat()" class="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition shadow-sm">
           <span>＋</span>
@@ -1770,6 +1771,7 @@
             <option value="agy">Antigravity (agy)</option>
             <option value="codex">OpenAI Codex</option>
             <option value="gemini">Google Gemini</option>
+            <option value="ollama">Ollama (Local)</option>
           </select>
           <label class="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#111113] border border-zinc-800 text-[11px] text-zinc-400 cursor-pointer" title="Filter sessions with Git commit">
             <input id="agentHasCommitCheck" type="checkbox" onchange="loadAgentSessions()" class="accent-amber-500" />
@@ -2039,6 +2041,7 @@
           <button id="btnPtyAgy" onclick="connectPty('agy')" class="px-2 py-1 rounded-lg bg-[#132430] hover:bg-[#193040] border border-sky-500/40 text-[11px] font-semibold text-sky-300">agy</button>
           <button id="btnPtyCodex" onclick="connectPty('codex')" class="px-2 py-1 rounded-lg bg-[#122620] hover:bg-[#18352c] border border-emerald-500/40 text-[11px] font-semibold text-emerald-300">codex</button>
           <button id="btnPtyGemini" onclick="connectPty('gemini')" class="px-2 py-1 rounded-lg bg-violet-950/70 hover:bg-violet-900/70 border border-violet-500/40 text-[11px] font-semibold text-violet-300">gemini</button>
+          <button id="btnPtyOllama" onclick="connectPty('ollama')" class="px-2 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/70 border border-amber-500/40 text-[11px] font-semibold text-amber-300">ollama</button>
           <button id="btnPtyBash" onclick="connectPty('sh')" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-semibold text-zinc-200">shell</button>
           <button onclick="sendRemoteControlCommand()" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-amber-300" title="Remote Control for this chat">/remote</button>
           <button onclick="detachPty()" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300" title="Detach while keeping /remote-control alive">Detach</button>
@@ -5756,6 +5759,9 @@
       if (provider === 'gemini') {
         return { icon: '✧', name: 'Gemini', text: 'text-violet-300', dot: 'bg-violet-400', pill: 'bg-violet-950/70 border-violet-500/50 text-violet-300' };
       }
+      if (provider === 'ollama') {
+        return { icon: '🦙', name: 'Ollama', text: 'text-amber-300', dot: 'bg-amber-400', pill: 'bg-amber-950/70 border-amber-500/50 text-amber-300' };
+      }
       return { icon: '✦', name: 'Claude', text: 'text-[#f2a68d]', dot: 'bg-[#d97757]', pill: 'bg-[#2a1f1a] border-[#d97757]/50 text-[#f2a68d]' };
     }
 
@@ -5981,7 +5987,7 @@
       document.getElementById('agentCommitDiffBox').classList.add('hidden');
       document.getElementById('agentChatTimeline').innerHTML = `
         <div class="py-12 text-center space-y-6">
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1b1b20] border border-zinc-800 text-[11px] text-zinc-400">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1b1b20] border border-zinc-800 text-[11px] text-zinc-400 flex-wrap justify-center">
             <span class="text-[#f2a68d]">✦ Claude</span>
             <span>·</span>
             <span class="text-sky-300">◈ Antigravity</span>
@@ -5989,10 +5995,12 @@
             <span class="text-emerald-300">⬡ Codex</span>
             <span>·</span>
             <span class="text-violet-300">✧ Gemini</span>
+            <span>·</span>
+            <span class="text-amber-300">🦙 Ollama (Local)</span>
           </div>
           <h3 class="text-2xl font-semibold tracking-tight text-zinc-100">What are we writing today?</h3>
           <p class="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-            Pick any model from the <strong>Claude · Antigravity · Codex · Gemini</strong> pool, paste screenshots (<kbd class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-mono">Ctrl+V</kbd>), drop PDFs or CSV logs, and connect to Remote Web Sessions.
+            Pick or switch any model mid-chat across <strong>Claude · Antigravity · Codex · Gemini · Ollama</strong> with 0-token context handoff, paste screenshots (<kbd class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-mono">Ctrl+V</kbd>), or drop PDFs &amp; CSV logs.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto text-left">
             <button onclick="fillQuickPrompt('Read our BibTeX papers with read_cited_paper and draft Section 2 Related Work following skills/ieee_conference.md.')" class="p-3.5 rounded-2xl bg-[#18181c] hover:bg-[#202026] border border-zinc-800/90 transition space-y-1">
@@ -6419,6 +6427,7 @@
           </div>`;
       }
 
+      let lastAsstKey = '';
       for (const m of messages) {
         const attHtml = renderAttachmentChips(m.attachments);
         if (m.role === 'compaction') {
@@ -6440,11 +6449,29 @@
               </div>
             </div>`;
         } else {
+          const mProv = m.provider || s.agent_name || 'claude';
+          const mModel = m.model_name || '';
+          const mpm = providerMeta(mProv);
+          const mSpeaker = mModel ? `${mpm.name} · ${mModel}` : (m.provider ? mpm.name : speakerLabel);
+          const curKey = `${mProv}|${mModel}`;
+          if (lastAsstKey && curKey !== lastAsstKey) {
+            turnsHtml += `
+              <div class="flex items-center gap-2 py-1 text-[10px] text-zinc-500">
+                <div class="flex-1 h-px bg-zinc-800/80"></div>
+                <span class="px-2.5 py-0.5 rounded-full bg-[#18181c] border border-zinc-800 ${mpm.text}">⇄ Switched to ${mpm.icon} ${escHtml(mSpeaker)} · context handed off</span>
+                <div class="flex-1 h-px bg-zinc-800/80"></div>
+              </div>`;
+          }
+          lastAsstKey = curKey;
+          const mAvatar = `<div class="w-7 h-7 rounded-xl border ${mpm.pill} flex items-center justify-center text-xs shrink-0">${mpm.icon}</div>`;
           turnsHtml += `
             <div class="flex items-start gap-3.5">
-              ${avatarBadge}
+              ${mAvatar}
               <div class="flex-1 min-w-0 space-y-2 pt-0.5">
-                <div class="text-xs font-semibold ${pm.text}">${escHtml(speakerLabel)}</div>
+                <div class="flex items-center gap-2 text-xs font-semibold ${mpm.text}">
+                  <span>${escHtml(mSpeaker)}</span>
+                  ${m.provider ? `<span class="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400">${escHtml(mProv)}</span>` : ''}
+                </div>
                 ${attHtml}
                 <div class="text-sm text-zinc-200 leading-relaxed">${renderChatMarkdown(m.content)}</div>
               </div>
@@ -6487,6 +6514,7 @@
         agy: { id: 'btnProviderTabAgy', active: 'py-1 rounded-lg bg-[#132430] text-sky-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition' },
         codex: { id: 'btnProviderTabCodex', active: 'py-1 rounded-lg bg-[#122620] text-emerald-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition' },
         gemini: { id: 'btnProviderTabGemini', active: 'py-1 rounded-lg bg-violet-950/70 text-violet-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition' },
+        ollama: { id: 'btnProviderTabOllama', active: 'py-1 rounded-lg bg-amber-950/70 text-amber-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-amber-300 transition' },
       };
       for (const [k, cfg] of Object.entries(styles)) {
         const el = document.getElementById(cfg.id);
@@ -6565,7 +6593,7 @@
       const events = evRes && evRes.ok ? (await evRes.json()).events || [] : [];
 
       // 1. Render real mapped process card per native provider (Claude / Agy / Codex)
-      const providers = ['claude', 'agy', 'codex', 'gemini'];
+      const providers = ['claude', 'agy', 'codex', 'gemini', 'ollama'];
       procBox.innerHTML = providers.map(p => {
         const pm = providerMeta(p);
         const latest = sessions.find(s => (s.agent_name || '').toLowerCase().includes(p));
@@ -8736,9 +8764,16 @@
       const models = (current.models || []).filter(m => !q || (m.label + ' ' + m.id).toLowerCase().includes(q));
       const slider = document.getElementById('effortSlider');
       if (slider) slider.disabled = !current.supports_effort;
+      const ollamaHint = current.provider === 'ollama'
+        ? (current.status === 'offline'
+          ? 'Ollama daemon offline. Run: ollama serve'
+          : (current.status === 'no_models'
+            ? 'No local models. Run: ollama pull qwen2.5-coder:7b'
+            : 'Install Ollama from ollama.com'))
+        : `No models (${current.status})`;
       modBox.innerHTML = models.length
         ? models.map(m => `<button type="button" onclick="selectScannerModel(${jsArg(current.provider)}, ${jsArg(m.id)}, ${jsArg(m.label)})" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-zinc-800"><div class="text-zinc-200 font-medium">${escHtml(m.label)}</div><div class="text-[10px] text-zinc-500">${escHtml(m.tier || '')} · ${escHtml(current.status)}</div></button>`).join('')
-        : `<div class="text-zinc-500 p-2">No models (${escHtml(current.status)})</div>`;
+        : `<div class="text-zinc-500 p-2 text-[11px]">${escHtml(ollamaHint)}</div>`;
     }
 
     function pickScannerProvider(provider) {
@@ -8748,15 +8783,35 @@
 
     function selectScannerModel(provider, modelId, label) {
       const sel = document.getElementById('activeChatAgentSelect');
-      const prev = sel ? sel.value : '';
-      if (sel) sel.value = provider;
       const mid = document.getElementById('activeChatModelId');
+      const prevProv = sel ? sel.value : '';
+      const prevModel = mid ? mid.value : '';
+      if (sel) sel.value = provider;
       if (mid) mid.value = modelId;
+      const pm = providerMeta(provider);
       const lbl = document.getElementById('modelPickerLabel');
-      if (lbl) lbl.textContent = `${provider} · ${label}`;
-      if (prev && prev !== provider && selectedAgentSessionId) {
+      if (lbl) lbl.textContent = `${pm.icon} ${pm.name} · ${label}`;
+      const iconEl = document.getElementById('activeModelIcon');
+      const nameEl = document.getElementById('activeModelLabel');
+      if (iconEl) { iconEl.textContent = pm.icon; iconEl.className = pm.text; }
+      if (nameEl) nameEl.textContent = `${pm.name} · ${label}`;
+      const changed = (prevProv && prevProv !== provider) || (prevModel && prevModel !== modelId);
+      if (changed && selectedAgentSessionId) {
         window.v17PendingHandoff = true;
-        document.getElementById('handoffPendingBadge')?.classList.remove('hidden');
+        const hb = document.getElementById('handoffPendingBadge');
+        if (hb) {
+          hb.textContent = `⇄ Handoff → ${pm.name}`;
+          hb.classList.remove('hidden');
+        }
+        const tl = document.getElementById('agentChatTimeline');
+        if (tl) {
+          const pill = document.createElement('div');
+          pill.className = 'flex items-center gap-2 py-1 text-[10px] text-zinc-500';
+          pill.innerHTML = `<div class="flex-1 h-px bg-zinc-800/80"></div><span class="px-2.5 py-0.5 rounded-full bg-[#18181c] border border-zinc-800 ${pm.text}">⇄ Switched to ${pm.icon} ${escHtml(pm.name)} · ${escHtml(label)} — 0-token handoff armed</span><div class="flex-1 h-px bg-zinc-800/80"></div>`;
+          tl.appendChild(pill);
+          const sa = document.getElementById('agentChatScrollArea');
+          if (sa) sa.scrollTop = sa.scrollHeight;
+        }
       }
       document.getElementById('modelPickerPopover')?.classList.add('hidden');
       renderPopupModelSelect();

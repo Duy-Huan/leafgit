@@ -24,6 +24,7 @@ _ALIASES = {
     "antigravity": "agy",
     "codex": "codex",
     "gemini": "gemini",
+    "ollama": "ollama",
 }
 _NO_CONVERSATION = ("No conversation found", "no rollout found")  # claude, codex
 _RATE_LIMIT_RE = re.compile(
@@ -253,19 +254,29 @@ def run_agent(
     effort: str | None = None,
     permission: str | None = None,
     conversations: dict[str, str] | None = None,
+    history: list[dict[str, str]] | None = None,
     timeout: int = TIMEOUT,
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
     on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
     on_rate_limit: Callable[[str], object] | None = None,
 ) -> str:
-    """One reply from the CLI. `conversations` keeps the CLI's own session id per chat.
-
-    Claude is told which id to use; codex, agy and gemini choose theirs and report it.
-    """
+    """One reply from the CLI or local Ollama daemon. `conversations` keeps CLI session ids."""
     name = _ALIASES.get(provider.strip().lower())
     if name is None:
         raise AgentError(f"Unknown agent: {provider!r}.")
+    if name == "ollama":
+        from leafgit.ollama_client import run_ollama_turn
+
+        return run_ollama_turn(
+            prompt,
+            cwd,
+            model=model,
+            mode=mode or "agent",
+            history=history,
+            timeout=timeout,
+            on_tokens=on_tokens,
+        )
     known = (conversations or {}).get(session_uid, "")
     commands = _commands(
         name, prompt, session_uid, model, mode, known, effort=effort, permission=permission
