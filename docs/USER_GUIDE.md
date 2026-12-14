@@ -30,7 +30,7 @@ Every GitHub release has one package for each system. Take yours:
 Needs Node.js 18+ and Python 3.11+ on `PATH`. On first run, `lgit` sets up its own Python virtual environment in `~/.local/share/leafgit/npm-venv/`:
 
 ```bash
-npm install -g leafgit
+npm install -g @winxkin/leafgit
 lgit up
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the npm package tarball (dist/leafgit-<version>.tgz). Needs python3 + pip, node + npm, git.
+# Build the npm package tarball (dist/winxkin-leafgit-<version>.tgz). Needs python3 + pip, node + npm, git.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."

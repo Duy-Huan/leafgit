@@ -245,7 +245,7 @@ def _update_leafgit(say: Callable[[str], None]) -> None:
         say(f"{__version__} is the newest version.")
         return
     if platforms.package_kind() == "npm":
-        say(f"Installed via npm. Update with: npm install -g leafgit@{version}")
+        say(f"Installed via npm. Update with: npm install -g @winxkin/leafgit@{version}")
         return
     _need_terminal()
     with tempfile.TemporaryDirectory() as tmp:
