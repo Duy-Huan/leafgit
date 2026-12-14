@@ -3319,3 +3319,117 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#qaCloneAccountBtn")
         ui.api("POST", "/api/account/clone", 400)
         ui.click('#authModal button[onclick="closeAuthModal()"]')
+
+
+@flow
+def submission_lifecycle_and_revise_mode(ui: UI, paths: Paths) -> None:
+    with ui.case(
+        "Submissions",
+        "lock R1 and R2, toggle Revise Mode, switch baseline/color/deletions, dual PDFs, decisions, and version badges",
+    ):
+        tab(ui, "Ide")
+        ui.mark = len(ui.responses)
+        ui.click("#btnHeaderSubmission")
+        ui.shown("#headerSubmissionPopover")
+        ui.api("GET", "/api/submissions")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSubRefresh")
+        ui.api("GET", "/api/submissions")
+        ui.fill("#subVenueInput", "IEEE TITS")
+        ui.fill("#subNoteInput", "Initial submission")
+        ui.page.locator("#subAutoCommitChk").check()
+        ui.mark = len(ui.responses)
+        ui.click("#btnSubmitLock")
+        ui.api("POST", "/api/submissions/submit", 201)
+        ui.has("#headerSubmissionLabel", "Submitted")
+        # Edit main.tex after R1 lock so latexdiff has a real diff
+        tex = paths["paper"] / "main.tex"
+        tex.write_text(
+            tex.read_text(encoding="utf-8").replace(
+                "We study it here.", "We study it here with revised experimental evidence."
+            ),
+            encoding="utf-8",
+        )
+        # Lock R2 too so baseline selector has 2 locked rounds to switch between
+        ui.fill("#subVenueInput", "IEEE TITS")
+        ui.fill("#subNoteInput", "Round 2")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSubmitLock")
+        ui.api("POST", "/api/submissions/submit", 201)
+        ui.has("#headerSubmissionLabel", "Submitted · R2")
+        # Enable Revise Mode and select R1 baseline, color swatch, custom color picker, and deletions
+        ui.mark = len(ui.responses)
+        ui.page.locator("#chkReviseMode").check()
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.has("#headerSubmissionLabel", "Revising")
+        ui.shown("#pdfReviseControls")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#subReviseBaseline").select_option("sub-001")
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#subColorSwatches button").nth(1).click()
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#subReviseColor").fill("#059669")
+        ui.page.locator("#subReviseColor").dispatch_event("change")
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#chkReviseDeletions").check()
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        # Close popover and compile both Revise Colored PDF and Clean PDF
+        ui.click("#btnHeaderSubmission")
+        ui.gone("#headerSubmissionPopover")
+        ui.mark = len(ui.responses)
+        ui.click("#btnCompile")
+        ui.api("POST", "/api/compile", 200, 90)
+        ui.click("#btnCompileMenu")
+        ui.shown("#compileDropdownMenu")
+        ui.mark = len(ui.responses)
+        ui.click("#btnCompileCleanPdf")
+        ui.api("POST", "/api/compile", 200, 90)
+        # Toggle between Revise Colored and Clean PDF preview in the PDF bar
+        ui.mark = len(ui.responses)
+        ui.click("#btnPdfModeRevise")
+        ui.api("GET", "/api/pdf")
+        ui.mark = len(ui.responses)
+        ui.click("#btnPdfModeClean")
+        ui.api("GET", "/api/pdf")
+        ui.shown("#pdfDownloadReviseBtn")
+        ui.shown("#pdfDownloadCleanBtn")
+        # Settings > Project Settings: Revise Mode Appearance
+        settings(ui, "paper")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#settingsReviseSwatches button").first.click()
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#settingsReviseColor").fill("#dc2626")
+        ui.page.locator("#settingsReviseColor").dispatch_event("change")
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.mark = len(ui.responses)
+        ui.page.locator("#chkSettingsReviseDeletions").uncheck()
+        ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+        # Decision log buttons: major, minor, reject, accept
+        ui.click("#btnHeaderSubmission")
+        ui.shown("#headerSubmissionPopover")
+        ui.fill("#subDecisionNote", "Reviewer feedback")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDecisionMajor")
+        ui.api("POST", "/api/submissions/decision")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDecisionMinor")
+        ui.api("POST", "/api/submissions/decision")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDecisionReject")
+        ui.api("POST", "/api/submissions/decision")
+        ui.has("#headerSubmissionLabel", "Rejected")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDecisionAccept")
+        ui.api("POST", "/api/submissions/decision")
+        ui.has("#headerSubmissionLabel", "Accepted")
+        ui.click("#btnHeaderSubmission")
+        ui.gone("#headerSubmissionPopover")
+        # Sync tab Versions list displays ACCEPTED badge on submit-* tag
+        tab(ui, "Sync")
+        ui.has("#versionList", "ACCEPTED")
+        tab(ui, "Ide")

@@ -548,6 +548,33 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/issues/REV-001/approve")
     g("GET", "/api/memory")
 
+    # Paper Submission Lifecycle & Revise Mode
+    g("GET", "/api/submissions")
+    g("POST", "/api/submissions/submit", NO, json={"venue": "IEEE", "tag_name": "no-prefix"})
+    g(
+        "POST",
+        "/api/submissions/submit",
+        json={"venue": "IEEE TITS", "note": "R1", "auto_commit": True},
+    )
+    g("POST", "/api/submissions/decision", NO, json={"decision": "bogus"})
+    g(
+        "POST",
+        "/api/submissions/decision",
+        json={"decision": "major_revision", "note": "Revise intro"},
+    )
+    g("PATCH", "/api/submissions/revise-mode", NO, json={"color_hex": "invalid"})
+    g(
+        "PATCH",
+        "/api/submissions/revise-mode",
+        json={"enabled": True, "color_hex": "#dc2626", "show_deletions": True},
+    )
+    g("POST", "/api/compile", json={"mode": "revise"})
+    g("GET", "/api/pdf?mode=revise")
+    g("POST", "/api/compile", json={"mode": "clean"})
+    g("GET", "/api/pdf?mode=clean")
+    g("PATCH", "/api/submissions/revise-mode", json={"enabled": False, "show_deletions": False})
+    g("POST", "/api/submissions/decision", json={"decision": "accepted", "note": "Accepted"})
+
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
     g("GET", "/api/agent/scanner")

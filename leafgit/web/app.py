@@ -69,6 +69,7 @@ class MoveEntryRequest(BaseModel):
 class CompileRequest(BaseModel):
     engine: str | None = None
     clean: bool = False  # delete the files of earlier builds first ("Recompile from scratch")
+    mode: Literal["auto", "revise", "clean"] = "auto"
 
 
 class CompileOptions(BaseModel):
@@ -478,6 +479,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.web.new_routes import new_router
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.scm_routes import scm_router
+    from leafgit.web.submission_routes import submission_router
     from leafgit.web.version_routes import version_router
     from leafgit.web.vscode_routes import vscode_router
     from leafgit.web.worktree_routes import worktree_router
@@ -616,6 +618,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     fastapi_app.include_router(hosts_router(config_dir))
     fastapi_app.include_router(new_router(config_dir))
     fastapi_app.include_router(issues_router(_active_project))
+    fastapi_app.include_router(submission_router(_active_project, bus, _workspace_root))
     fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
@@ -911,19 +914,34 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/compile")
     def compile_project(req: CompileRequest) -> dict[str, Any]:
         proj = _active_project()
+        from leafgit import submissions
+
+        revise_diff = None
+        if req.mode != "clean":
+            try:
+                revise_diff = submissions.revise_diff_options(
+                    proj.path, force=(req.mode == "revise")
+                )
+            except submissions.SubmissionError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         res = LatexCompiler().compile(
             project_dir=_workspace_root(proj),
             main_tex=proj.main_tex,
             engine=req.engine or proj.engine,
             clean=req.clean,
             highlight=proj.highlight_links,
+            revise_diff=revise_diff,
         )
         bus.publish_sync(
             SyncEvent(
                 event_type="compile_finished",
                 project=proj.name,
                 message="Compiled successfully" if res.success else "Compilation failed",
-                payload={"success": res.success, "duration_ms": res.duration_ms},
+                payload={
+                    "success": res.success,
+                    "duration_ms": res.duration_ms,
+                    "mode": res.mode,
+                },
             )
         )
         return res.model_dump()
@@ -1057,16 +1075,46 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
 
     @fastapi_app.get("/api/pdf")
-    def get_pdf() -> Response:
+    def get_pdf(mode: Literal["auto", "revise", "clean"] = Query("auto")) -> Response:
         proj = _active_project()
-        from leafgit.compiler import pdf_path_for
+        from leafgit import submissions
+        from leafgit.compiler import pdf_path_for, revise_pdf_path_for
 
-        pdf_path = pdf_path_for(_workspace_root(proj), proj.main_tex)
+        ws = _workspace_root(proj)
+        clean_pdf = pdf_path_for(ws, proj.main_tex)
+        revise_pdf = revise_pdf_path_for(ws, proj.main_tex)
+        state = submissions.load_state(proj.path)
+        active = next(
+            (
+                r
+                for r in state.history
+                if r.id == (state.revise.baseline_id or state.active_submission_id)
+            ),
+            None,
+        )
+        round_suffix = f"_r{active.round}" if active else ""
+        if mode == "revise":
+            pdf_path = revise_pdf
+            download_name = f"{proj.name}_revised{round_suffix}.pdf"
+        elif mode == "clean":
+            pdf_path = clean_pdf
+            download_name = f"{proj.name}_clean{round_suffix}.pdf" if active else clean_pdf.name
+        else:
+            use_revise = state.revise.enabled and revise_pdf.exists()
+            pdf_path = revise_pdf if use_revise else clean_pdf
+            download_name = (
+                f"{proj.name}_revised{round_suffix}.pdf" if use_revise else clean_pdf.name
+            )
         if not pdf_path.exists():
-            raise HTTPException(status_code=404, detail="Compiled PDF not found. Compile first.")
+            detail = (
+                "Compiled Revise PDF not found. Compile in Revise Mode first."
+                if mode == "revise"
+                else "Compiled PDF not found. Compile first."
+            )
+            raise HTTPException(status_code=404, detail=detail)
         # Read in one go: a compile may be rewriting the file, and a length announced before
         # reading would no longer fit what is sent.
-        disposition = f"attachment; filename*=utf-8''{quote(pdf_path.name)}"
+        disposition = f"attachment; filename*=utf-8''{quote(download_name)}"
         return Response(
             pdf_path.read_bytes(),
             media_type="application/pdf",

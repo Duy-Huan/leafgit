@@ -275,7 +275,7 @@ def main() -> int:
             page.wait_for_timeout(1500)
             qa.shot(page, "01_ide_dark_1440.png")
 
-            # U01: Layout overflow check on Desktop (1440x900) and Laptop (1280x800)
+            # U01: Layout overflow check on Desktop (1440x900), Laptop (1280x800) & iPhone (393x852)
             overflow_1440 = page.evaluate(
                 "document.documentElement.scrollWidth > window.innerWidth"
             )
@@ -289,11 +289,27 @@ def main() -> int:
                 and page.locator("#btnHeaderBranchSwitcher").is_visible()
                 and page.locator("#btnHeaderWorktreeSwitcher").is_visible()
             )
+            page.set_viewport_size({"width": 393, "height": 852})
+            page.wait_for_timeout(400)
+            overflow_iphone = page.evaluate(
+                "document.documentElement.scrollWidth > window.innerWidth"
+            )
+            iphone_no_overlap = page.evaluate("""() => {
+                const a = document.getElementById('btnProjectPicker')?.getBoundingClientRect();
+                const b = document.getElementById('btnCompile')?.getBoundingClientRect();
+                return !!(a && b && a.right <= b.left + 1);
+            }""")
+            qa.shot(page, "01b_ide_iphone_393.png")
+            ov_msg = f"ov1440={overflow_1440}, ov1280={overflow_1280}, ov393={overflow_iphone}"
             qa.record(
                 "U01",
-                "Responsive layout: zero horizontal overflow (1440x900 & 1280x800)",
-                (not overflow_1440) and (not overflow_1280) and header_ok,
-                f"ov1440={overflow_1440}, ov1280={overflow_1280}, header={header_ok}",
+                "Responsive layout: zero overflow & overlap (1440, 1280 & iPhone 393)",
+                (not overflow_1440)
+                and (not overflow_1280)
+                and (not overflow_iphone)
+                and iphone_no_overlap
+                and header_ok,
+                f"{ov_msg}, no_ov={iphone_no_overlap}",
             )
             page.set_viewport_size({"width": 1440, "height": 900})
             page.wait_for_timeout(300)
