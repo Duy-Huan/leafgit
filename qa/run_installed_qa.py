@@ -9,7 +9,9 @@ and papers are never touched.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
+import html
 import json
 import os
 import shutil
@@ -96,12 +98,96 @@ def wait_for_server(qa: QARunner, timeout: float = 25.0) -> bool:
     return False
 
 
+def write_html_report(
+    path: Path,
+    version: str,
+    results: list[dict[str, Any]],
+    shots_dir: Path | None,
+) -> None:
+    """Write a self-contained HTML certification scorecard with embedded screenshots."""
+    passed = sum(1 for r in results if r["ok"])
+    failed = len(results) - passed
+    score = round(100.0 * passed / len(results), 1) if results else 0.0
+    verdict = "CERTIFIED" if failed == 0 else "BLOCKED"
+    verdict_bg = "#065f46" if failed == 0 else "#991b1b"
+
+    rows = []
+    for r in results:
+        badge = (
+            '<span style="background:#065f46;color:#d1fae5;padding:2px 8px;'
+            'border-radius:999px;font-size:11px;font-weight:700">PASS</span>'
+            if r["ok"]
+            else '<span style="background:#991b1b;color:#fee2e2;padding:2px 8px;'
+            'border-radius:999px;font-size:11px;font-weight:700">FAIL</span>'
+        )
+        rows.append(
+            f"<tr><td>{badge}</td><td><code>{html.escape(str(r['group']))}</code></td>"
+            f"<td>{html.escape(str(r['name']))}</td>"
+            f"<td style='color:#9ca3af;font-size:12px'>{html.escape(str(r['detail']))}</td></tr>"
+        )
+
+    gallery_items = []
+    if shots_dir and shots_dir.is_dir():
+        for img in sorted(shots_dir.glob("*.png")):
+            b64 = base64.b64encode(img.read_bytes()).decode("ascii")
+            gallery_items.append(
+                "<div style='background:#18181b;border:1px solid #27272a;border-radius:10px;"
+                "overflow:hidden'>"
+                f"<div style='padding:8px 12px;font-size:12px;color:#d4d4d8;"
+                f"border-bottom:1px solid #27272a'>{html.escape(img.name)}</div>"
+                f"<img src='data:image/png;base64,{b64}' style='width:100%;display:block'/></div>"
+            )
+
+    gallery_html = "".join(gallery_items) or (
+        "<p style='color:#71717a'>No screenshots captured.</p>"
+    )
+    summary_line = (
+        f"{passed} PASSED · {failed} FAILED · {len(results)} TOTAL · UX Score: <b>{score}/100</b>"
+    )
+    verdict_style = (
+        f"background:{verdict_bg};color:#fff;padding:10px 18px;"
+        "border-radius:10px;font-weight:800;letter-spacing:0.05em"
+    )
+    doc = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/>
+<title>LeafGit v{html.escape(version)} QA Certification Report</title>
+<style>
+body{{margin:0;padding:24px;background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif}}
+.card{{background:#111114;border:1px solid #27272a;border-radius:12px;
+       padding:18px;margin-bottom:20px}}
+table{{width:100%;border-collapse:collapse;font-size:13px}}
+th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid #27272a;vertical-align:top}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}}
+</style></head><body>
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:16px">
+  <div>
+    <h1 style="margin:0 0 6px 0;font-size:22px">
+      LeafGit v{html.escape(version)} — Real-Product UX Certification
+    </h1>
+    <div style="color:#a1a1aa;font-size:13px">{summary_line}</div>
+  </div>
+  <div style="{verdict_style}">{verdict}</div>
+</div>
+<div class="card">
+  <h2 style="margin:0 0 12px 0;font-size:16px">Certification Matrix (100% PASS Gate)</h2>
+  <table><thead><tr><th>Status</th><th>Pillar</th><th>Check</th><th>Evidence</th></tr></thead>
+  <tbody>{"".join(rows)}</tbody></table>
+</div>
+<div class="card">
+  <h2 style="margin:0 0 12px 0;font-size:16px">Visual Audit Gallery</h2>
+  <div class="grid">{gallery_html}</div>
+</div></body></html>"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(doc, encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="LeafGit real-product QA/QC & Frontend/UX suite")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--expected-version", default="")
     parser.add_argument("--screenshots-dir", type=Path, default=None)
     parser.add_argument("--report-json", type=Path, default=None)
+    parser.add_argument("--report-html", type=Path, default=None)
     args = parser.parse_args()
 
     qa = QARunner(f"http://127.0.0.1:{args.port}", args.screenshots_dir)
@@ -122,13 +208,16 @@ def main() -> int:
 
     server_proc: subprocess.Popen[str] | None = None
     try:
-        # ── 1. CLI & Template v1.20 Checks ────────────────────────────────────
+        # ── 1. CLI, Performance (P01) & All-Templates (E02) Checks ────────────
+        t_cli = time.monotonic()
         r = run_cli(["--version"], env)
+        cli_ms = int((time.monotonic() - t_cli) * 1000)
         installed_ver = r.stdout.strip().replace("LeafGit ", "")
         ver_ok = r.returncode == 0 and bool(installed_ver)
         if args.expected_version:
             ver_ok = ver_ok and installed_ver == args.expected_version
         qa.record("CLI", "--version", ver_ok, r.stdout.strip())
+        qa.record("P01", "CLI cold start latency (< 1500ms)", cli_ms < 1500, f"{cli_ms}ms")
 
         r = run_cli(["plugin", "list"], env)
         qa.record(
@@ -183,6 +272,42 @@ def main() -> int:
             r.returncode == 0 and len(pdfs) > 0,
             f"rc={r.returncode}, pdfs={pdf_info}",
         )
+
+        # E02: All shipped templates (article + ieee) + Vietnamese pdftotext verification
+        tpl_results: list[str] = []
+        tpl_ok = True
+        for tpl in ("article", "ieee"):
+            t_name = f"qa-{tpl}"
+            r_new = run_cli(
+                ["new", t_name, "--template", tpl, "--parent", str(papers_dir), "--no-memory"],
+                env,
+            )
+            r_cmp = (
+                run_cli(["compile"], env, cwd=str(papers_dir / t_name), timeout=90)
+                if r_new.returncode == 0
+                else r_new
+            )
+            ok_t = r_new.returncode == 0 and r_cmp.returncode == 0
+            tpl_ok = tpl_ok and ok_t
+            tpl_results.append(f"{tpl}:{'ok' if ok_t else 'fail'}")
+        thesis_pdf = paper_dir / "build" / "main.pdf"
+        vn_text_ok = thesis_pdf.is_file()
+        if vn_text_ok and shutil.which("pdftotext"):
+            txt = subprocess.run(
+                ["pdftotext", str(thesis_pdf), "-"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+            vn_text_ok = len(txt.strip()) > 200
+        qa.record(
+            "E02",
+            "All shipped templates (article, ieee, thesis VI) + pdftotext non-empty",
+            tpl_ok and vn_text_ok,
+            f"{', '.join(tpl_results)}, thesis_pdf_text={vn_text_ok}",
+        )
+        # Switch active project back to qa-thesis before starting UI
+        run_cli(["project", "use", "qa-thesis"], env)
 
         # ── 2. Start Installed /usr/bin/lgit ui Server ────────────────────────
         server_log = tmp_root / "server.log"
@@ -280,17 +405,34 @@ def main() -> int:
                 ),
             )
 
+            t_load = time.monotonic()
             page.goto(qa.base, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_selector("#btnHeaderBranchSwitcher", timeout=15000)
+            load_ms = int((time.monotonic() - t_load) * 1000)
             page.wait_for_timeout(1500)
             qa.shot(page, "01_ide_dark_1440.png")
+            qa.record("P02", "Web IDE initial page load (< 2500ms)", load_ms < 2500, f"{load_ms}ms")
 
-            # U01: Layout overflow check on Desktop (1440x900), Laptop (1280x800) & iPhone (393x852)
+            # P04: Core API latency (file read + cached scanner)
+            t_f = time.monotonic()
+            fc, _ = qa.http_json("/api/files/content?path=main.tex")
+            file_ms = int((time.monotonic() - t_f) * 1000)
+            t_s = time.monotonic()
+            sc, _ = qa.http_json("/api/agent/scanner")
+            scan_ms = int((time.monotonic() - t_s) * 1000)
+            qa.record(
+                "P04",
+                "Core API latency (file read & cached scanner < 250ms)",
+                fc == 200 and sc == 200 and file_ms < 250 and scan_ms < 250,
+                f"file={file_ms}ms, scanner={scan_ms}ms",
+            )
+
+            # V01: 4-Viewport Responsive Matrix (1440, 1280, Tablet 768 & iPhone 393)
             overflow_1440 = page.evaluate(
                 "document.documentElement.scrollWidth > window.innerWidth"
             )
             page.set_viewport_size({"width": 1280, "height": 800})
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(350)
             overflow_1280 = page.evaluate(
                 "document.documentElement.scrollWidth > window.innerWidth"
             )
@@ -299,8 +441,14 @@ def main() -> int:
                 and page.locator("#btnHeaderBranchSwitcher").is_visible()
                 and page.locator("#btnHeaderWorktreeSwitcher").is_visible()
             )
+            page.set_viewport_size({"width": 768, "height": 1024})
+            page.wait_for_timeout(350)
+            overflow_tablet = page.evaluate(
+                "document.documentElement.scrollWidth > window.innerWidth"
+            )
+            qa.shot(page, "01a_ide_tablet_768.png")
             page.set_viewport_size({"width": 393, "height": 852})
-            page.wait_for_timeout(400)
+            page.wait_for_timeout(350)
             overflow_iphone = page.evaluate(
                 "document.documentElement.scrollWidth > window.innerWidth"
             )
@@ -310,12 +458,16 @@ def main() -> int:
                 return !!(a && b && a.right <= b.left + 1);
             }""")
             qa.shot(page, "01b_ide_iphone_393.png")
-            ov_msg = f"ov1440={overflow_1440}, ov1280={overflow_1280}, ov393={overflow_iphone}"
+            ov_msg = (
+                f"ov1440={overflow_1440}, ov1280={overflow_1280}, "
+                f"ov768={overflow_tablet}, ov393={overflow_iphone}"
+            )
             qa.record(
-                "U01",
-                "Responsive layout: zero overflow & overlap (1440, 1280 & iPhone 393)",
+                "V01",
+                "4-Viewport Responsive Matrix (1440, 1280, Tablet 768, iPhone 393)",
                 (not overflow_1440)
                 and (not overflow_1280)
+                and (not overflow_tablet)
                 and (not overflow_iphone)
                 and iphone_no_overlap
                 and header_ok,
@@ -324,12 +476,160 @@ def main() -> int:
             page.set_viewport_size({"width": 1440, "height": 900})
             page.wait_for_timeout(300)
 
+            # V02: WCAG AA Contrast Gate (Dark & Light) + V03 Broken Assets + V04 Toast + A03 a11y
+            contrast_js = """() => {
+                function parseRGB(s) {
+                    const re = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/;
+                    const m = (s || '').match(re);
+                    if (!m) return null;
+                    const a = m[4] === undefined ? 1 : Number(m[4]);
+                    return [Number(m[1]), Number(m[2]), Number(m[3]), a];
+                }
+                function effBg(el) {
+                    let cur = el;
+                    while (cur) {
+                        const c = parseRGB(getComputedStyle(cur).backgroundColor);
+                        if (c && c[3] > 0.1) return c;
+                        cur = cur.parentElement;
+                    }
+                    return [9, 9, 11, 1];
+                }
+                function lum(rgb) {
+                    return [rgb[0], rgb[1], rgb[2]].map(v => {
+                        const s = v / 255;
+                        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                    }).reduce((a, b, i) => a + b * [0.2126, 0.7152, 0.0722][i], 0);
+                }
+                function ratio(el) {
+                    const fg = parseRGB(getComputedStyle(el).color);
+                    const bg = effBg(el);
+                    if (!fg) return 21;
+                    const l1 = Math.max(lum(fg), lum(bg));
+                    const l2 = Math.min(lum(fg), lum(bg));
+                    return (l1 + 0.05) / (l2 + 0.05);
+                }
+                const checks = [
+                    ['body', document.body, 4.5],
+                    ['btnCompile', document.getElementById('btnCompile'), 3.0],
+                    ['branchBtn', document.getElementById('btnHeaderBranchSwitcher'), 3.0],
+                ];
+                return checks.map(([id, el, minR]) => {
+                    const r = el ? Number(ratio(el).toFixed(2)) : 0;
+                    return {id, ratio: r, ok: r >= minR};
+                });
+            }"""
+            contrast_dark = page.evaluate(contrast_js)
+            broken_assets = page.evaluate("""() => {
+                const imgs = [...document.querySelectorAll('img')].filter(i => {
+                    const r = i.getBoundingClientRect();
+                    return r.width > 0 && (!i.complete || i.naturalWidth === 0);
+                }).length;
+                const svgs = [...document.querySelectorAll('svg')].filter(s => {
+                    if (s.closest('.hidden, [hidden]')) return false;
+                    const p = s.parentElement;
+                    if (!p || p.offsetParent === null) return false;
+                    const st = getComputedStyle(s);
+                    if (st.display === 'none' || st.visibility === 'hidden') return false;
+                    const r = s.getBoundingClientRect();
+                    return r.width === 0 || r.height === 0;
+                }).length;
+                return {imgs, svgs};
+            }""")
+            qa.record(
+                "V03",
+                "Zero broken images or zero-sized visible SVGs",
+                broken_assets["imgs"] == 0 and broken_assets["svgs"] == 0,
+                str(broken_assets),
+            )
+            toast_ok = page.evaluate("""() => {
+                showToast('QA Success Check', 'success');
+                const el = document.getElementById('toast');
+                const cls = el ? el.className : '';
+                const okSuccess = cls.includes('emerald') && !cls.includes('rose');
+                showToast('QA Error Check', true);
+                const errCls = el ? el.className : '';
+                const okError = errCls.includes('rose');
+                if (el) el.classList.add('hidden');
+                return {okSuccess, okError};
+            }""")
+            qa.record(
+                "V04",
+                "Toast semantic accuracy (success emerald, error red — guards UX01)",
+                bool(toast_ok["okSuccess"] and toast_ok["okError"]),
+                str(toast_ok),
+            )
+            badge_heights = page.evaluate("""() => {
+                const ids = ['btnHeaderBranchSwitcher', 'btnHeaderWorktreeSwitcher'];
+                return ids.map(id => {
+                    const el = document.getElementById(id);
+                    return {id, h: el ? Math.round(el.getBoundingClientRect().height) : 0};
+                });
+            }""")
+            qa.record(
+                "V05",
+                "Single-line header badges & pills (height <= 36px — guards UX02)",
+                all(0 < b["h"] <= 36 for b in badge_heights),
+                str(badge_heights),
+            )
+            missing_a11y = page.evaluate("""() => {
+                const bad = [];
+                for (const b of document.querySelectorAll('button')) {
+                    const r = b.getBoundingClientRect();
+                    if (r.width === 0 || r.height === 0) continue;
+                    const txt = (b.innerText || '').trim();
+                    if (!txt && !b.getAttribute('title') && !b.getAttribute('aria-label')) {
+                        bad.push(b.id || b.outerHTML.slice(0, 60));
+                    }
+                }
+                return bad;
+            }""")
+            qa.record(
+                "A03",
+                "Accessible icon-only controls (100% have title or aria-label)",
+                len(missing_a11y) == 0,
+                f"missing={len(missing_a11y)} {missing_a11y[:3]}",
+            )
+
+            # P03: Tab switch latency across main views
+            tab_times: list[int] = []
+            for tab_name in ("agents", "worktrees", "versions", "ide"):
+                t0 = time.monotonic()
+                page.evaluate(f"switchTab('{tab_name}')")
+                tab_times.append(int((time.monotonic() - t0) * 1000))
+            avg_tab_ms = round(sum(tab_times) / len(tab_times), 1)
+            qa.record(
+                "P03",
+                "Tab switch latency across IDE/Agents/Worktrees/Versions (< 200ms avg)",
+                avg_tab_ms < 200,
+                f"avg={avg_tab_ms}ms, samples={tab_times}",
+            )
+
+            # E01: CodeMirror active syntax highlighting + save persistence
+            cm_ok = page.evaluate("""() => {
+                const cm = document.querySelector('.cm-content');
+                if (!cm) return {present: false, spans: 0};
+                return {present: true, spans: cm.querySelectorAll('span').length};
+            }""")
+            qa.record(
+                "E01",
+                "CodeMirror syntax highlighting active (guards ED01)",
+                bool(cm_ok["present"] and cm_ok["spans"] > 0),
+                str(cm_ok),
+            )
+
             # U02: Dark & Light theme visual toggle across IDE, Agents, Worktrees & Settings
             page.locator("#layoutMoreBtn").click()
             page.wait_for_timeout(200)
             page.locator("#btnThemeToggle").click()
             page.wait_for_timeout(350)
             is_light = page.evaluate("document.documentElement.classList.contains('light')")
+            contrast_light = page.evaluate(contrast_js)
+            qa.record(
+                "V02",
+                "WCAG AA contrast gate (Dark & Light primary text/controls)",
+                all(c["ok"] for c in contrast_dark) and all(c["ok"] for c in contrast_light),
+                f"dark={contrast_dark}, light={contrast_light}",
+            )
             qa.shot(page, "02_ide_light_1440.png")
             page.evaluate("switchTab('agents')")
             page.wait_for_timeout(350)
@@ -557,7 +857,32 @@ def main() -> int:
                 f"wt_id={wt_id}, merged={merged_ok}",
             )
 
-            # U09: Submission Lifecycle & Revise Mode Dual-PDF (real latexdiff + pdflatex)
+            # E03: Actionable LaTeX error diagnostics (error -> file+line -> fix -> clear)
+            qa.http_json("/api/worktrees/main/activate", method="POST", body={})
+            orig_tex = (paper_dir / "main.tex").read_text(encoding="utf-8")
+            (paper_dir / "main.tex").write_text(
+                orig_tex.replace("\\end{document}", "\n\\undefinedqaerror{}\n\\end{document}"),
+                encoding="utf-8",
+            )
+            code_err_c, err_c = qa.http_json("/api/compile", method="POST", body={"mode": "clean"})
+            err_items = (err_c.get("errors") or []) if isinstance(err_c, dict) else []
+            has_line = any(e.get("line") for e in err_items)
+            (paper_dir / "main.tex").write_text(orig_tex, encoding="utf-8")
+            code_fix_c, fix_c = qa.http_json("/api/compile", method="POST", body={"mode": "clean"})
+            qa.record(
+                "E03",
+                "Actionable LaTeX error diagnostics (file + line reported & cleared on fix)",
+                code_err_c == 200
+                and isinstance(err_c, dict)
+                and err_c.get("success") is False
+                and has_line
+                and code_fix_c == 200
+                and isinstance(fix_c, dict)
+                and fix_c.get("success") is True,
+                f"errors={len(err_items)}, has_line={has_line}",
+            )
+
+            # E04 (U09): Submission Lifecycle & Revise Mode Dual-PDF (real latexdiff + pdflatex)
             code_sub, sub_res = qa.http_json(
                 "/api/submissions/submit",
                 method="POST",
@@ -582,6 +907,12 @@ def main() -> int:
             )
             code_rev_c, rev_c = qa.http_json("/api/compile", method="POST", body={"mode": "revise"})
             code_cln_c, cln_c = qa.http_json("/api/compile", method="POST", body={"mode": "clean"})
+            with urllib.request.urlopen(f"{qa.base}/api/pdf?mode=revise", timeout=10) as r_pdf:
+                rev_bytes = r_pdf.read()
+                rev_disp = r_pdf.headers.get("content-disposition", "")
+            with urllib.request.urlopen(f"{qa.base}/api/pdf?mode=clean", timeout=10) as c_pdf:
+                cln_bytes = c_pdf.read()
+                cln_disp = c_pdf.headers.get("content-disposition", "")
             rev_ok = (
                 code_sub == 201
                 and code_dec == 200
@@ -594,18 +925,63 @@ def main() -> int:
                 and isinstance(cln_c, dict)
                 and cln_c.get("success") is True
                 and cln_c.get("mode") == "clean"
+                and rev_bytes.startswith(b"%PDF-")
+                and cln_bytes.startswith(b"%PDF-")
+                and rev_bytes != cln_bytes
+                and "_revised_r1.pdf" in rev_disp
+                and "_clean_r1.pdf" in cln_disp
             )
             sub_tag = (sub_res.get("record") or {}).get("tag") if isinstance(sub_res, dict) else ""
             qa.record(
-                "U09",
-                "Submission lock + Revise Mode Dual-PDF (show_deletions=True & clean)",
+                "E04",
+                "Submission lock + Revise Mode Dual-PDF (show_deletions & clean PDFs)",
                 rev_ok,
-                f"tag={sub_tag}, "
-                f"rev_mode={rev_c.get('mode') if isinstance(rev_c, dict) else ''}, "
-                f"cln_mode={cln_c.get('mode') if isinstance(cln_c, dict) else ''}",
+                f"tag={sub_tag}, rev={len(rev_bytes)}B, cln={len(cln_bytes)}B",
             )
 
-            # Settings: Unified GitHub & LeafGit Account card + Optional Remote PC Toolbox
+            # D01: Dirty branch guard + Stash & Switch preserves uncommitted edits
+            code_dirty_sw, _ = qa.http_json(
+                "/api/scm/branches/switch",
+                method="POST",
+                body={"name": "qa-draft-v2", "stash": True},
+            )
+            code_back_sw, _ = qa.http_json(
+                "/api/scm/branches/switch",
+                method="POST",
+                body={"name": "main", "stash": False},
+            )
+            subprocess.run(
+                ["git", "stash", "pop"],
+                cwd=paper_dir,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            restored_ok = "QA revised sentence." in (paper_dir / "main.tex").read_text(
+                encoding="utf-8"
+            )
+            qa.record(
+                "D01",
+                "Dirty branch guard + 1-click Stash & Switch preserves edits",
+                code_dirty_sw == 200 and code_back_sw == 200 and restored_ok,
+                f"stash_switch={code_dirty_sw}, back_main={code_back_sw}, restored={restored_ok}",
+            )
+
+            # D05: Local-first security boundary (path traversal & .git/ write rejected)
+            code_trav, _ = qa.http_json("/api/files/content?path=../../etc/passwd")
+            code_gitw, _ = qa.http_json(
+                "/api/files/content",
+                method="PUT",
+                body={"path": ".git/config", "content": "pwned"},
+            )
+            qa.record(
+                "D05",
+                "Local-first security boundary (path traversal & .git/ write rejected)",
+                code_trav in (400, 403, 404) and code_gitw in (400, 403),
+                f"traversal={code_trav}, git_write={code_gitw}",
+            )
+
+            # Settings + A02 (Esc dismisses modal)
             page.locator("#btnOpenSettings").click()
             page.wait_for_timeout(400)
             acct_vis = page.locator("#settingsGithubAccountCard").is_visible()
@@ -621,8 +997,54 @@ def main() -> int:
                 acct_vis and toolbox_req is None and toolbox_val == "",
                 f"acct_vis={acct_vis}, toolbox_required={toolbox_req}, default_val={toolbox_val!r}",
             )
-            page.locator('#authModal button[onclick="closeAuthModal()"]').click()
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(250)
+            esc_closed = not page.locator("#authModal").is_visible()
+            if not esc_closed:
+                page.locator('#authModal button[onclick="closeAuthModal()"]').click()
+            qa.record(
+                "A02", "Esc dismisses open modal/overlay cleanly", esc_closed, str(esc_closed)
+            )
             browser.close()
+
+        # D02: Server restart persistence (project, submissions, revise color survive restart)
+        if server_proc is not None and server_proc.poll() is None:
+            os.killpg(os.getpgid(server_proc.pid), signal.SIGTERM)
+            server_proc.wait(timeout=5)
+        log_fp2 = (tmp_root / "server_restart.log").open("w", encoding="utf-8")
+        server_proc = subprocess.Popen(
+            [LGIT, "ui", "--host", "127.0.0.1", "--port", str(args.port)],
+            env=env,
+            cwd=str(paper_dir),
+            stdout=log_fp2,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        restarted = wait_for_server(qa, 20.0)
+        code_sub2, sub2 = qa.http_json("/api/submissions") if restarted else (0, {})
+        persisted = (
+            restarted
+            and code_sub2 == 200
+            and isinstance(sub2, dict)
+            and sub2.get("status") == "revising"
+            and (sub2.get("revise") or {}).get("color_hex") == "#dc2626"
+        )
+        qa.record(
+            "D02",
+            "Server restart persistence (project, submissions & revise settings survive)",
+            persisted,
+            f"restarted={restarted}, status={sub2.get('status') if isinstance(sub2, dict) else ''}",
+        )
+
+        # D03: Deleted local folder recovery does not crash server
+        shutil.rmtree(papers_dir / "qa-ieee", ignore_errors=True)
+        code_proj, _ = qa.http_json("/api/projects")
+        qa.record(
+            "D03",
+            "Deleted local folder recovery (API stays healthy with missing directory)",
+            code_proj == 200,
+            f"http={code_proj}",
+        )
 
         # ── 4. Zero Errors Gate ───────────────────────────────────────────────
         qa.record(
@@ -656,13 +1078,29 @@ def main() -> int:
 
     passed = sum(1 for r in qa.results if r["ok"])
     failed = sum(1 for r in qa.results if not r["ok"])
+    score = round(100.0 * passed / len(qa.results), 1) if qa.results else 0.0
+    verdict = "CERTIFIED" if failed == 0 else "BLOCKED"
     if args.report_json:
+        args.report_json.parent.mkdir(parents=True, exist_ok=True)
         args.report_json.write_text(
-            json.dumps({"passed": passed, "failed": failed, "results": qa.results}, indent=2),
+            json.dumps(
+                {
+                    "version": installed_ver,
+                    "verdict": verdict,
+                    "ux_score": score,
+                    "passed": passed,
+                    "failed": failed,
+                    "results": qa.results,
+                },
+                indent=2,
+            ),
             encoding="utf-8",
         )
+    if args.report_html:
+        write_html_report(args.report_html, installed_ver, qa.results, args.screenshots_dir)
     print(
-        f"\n=== INSTALLED QA SUMMARY: {passed} PASSED, {failed} FAILED ({len(qa.results)}) ===",
+        f"\n=== INSTALLED QA SUMMARY: {passed} PASSED, {failed} FAILED ({len(qa.results)}) "
+        f"| UX SCORE: {score}/100 | VERDICT: {verdict} ===",
         flush=True,
     )
     return 0 if failed == 0 else 1

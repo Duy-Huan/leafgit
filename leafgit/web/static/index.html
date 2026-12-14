@@ -3135,7 +3135,10 @@
         openCommandPalette();
       } else if (e.key === 'Escape') {
         closeCommandPalette();
-        for (const id of ['syncDropdownMenu', 'compileDropdownMenu', 'headerSubmissionPopover']) document.getElementById(id)?.classList.add('hidden');
+        if (!document.getElementById('authModal')?.classList.contains('hidden')) closeAuthModal();
+        for (const id of ['syncDropdownMenu', 'compileDropdownMenu', 'headerSubmissionPopover', 'headerBranchPopover', 'headerWorktreePopover', 'modelPickerPopover']) {
+          document.getElementById(id)?.classList.add('hidden');
+        }
         toggleProjectPicker(false);
       }
     });
