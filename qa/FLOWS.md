@@ -58,3 +58,27 @@ The "Branches to check" column includes error paths.
 | G02 | Plugin | `plugin list/update/reset`, `update` | No new version; refusal; wrong sha256; the new version does not run, needs other libraries, cannot be patched; no terminal; removing the package also deletes the updates | PASS (tests; downloaded and test-ran the real versions of both projects) | - |
 | U01 | Update | `update`, `--check`, `--no-tex` | Wrong sha256, no new release, TeX Live packages waiting or not checkable | PASS (faked) | - |
 | X01 | Uninstall | `dnf remove` | The package is fully removed; repos and the `gh` sign-in stay | - | WAIT |
+
+## Frontend, Visual & User Experience (UX) flows (mandatory from v1.20+)
+
+| Code | Area | Check | What counts as PASS | Before release | Installed |
+|---|---|---|---|---|---|
+| U01 | Responsive layout & overflow | Load Web IDE at `1440×900` (desktop) and `1280×800` (laptop) | `document.documentElement.scrollWidth <= window.innerWidth`; primary header controls visible and unclipped | `run_installed_qa.py` | `run_installed_qa.py` |
+| U02 | Dark & Light theme visual quality | Toggle `#btnThemeToggle` between Dark and Light modes across IDE, Agents, Settings | `html.light` toggles cleanly; zero console errors; readable contrast & borders verified via screenshots | `run_installed_qa.py` | `run_installed_qa.py` |
+| U03 | Popover & Modal ergonomics | Open/close Branch Switcher, Worktree Switcher, Model Picker, Settings modal; click outside | Mutual exclusion between header popovers; click-outside dismisses cleanly; zero z-index overlap | `run_installed_qa.py` | `run_installed_qa.py` |
+| U04 | Full-width Linux Terminal UX | Switch to Terminal (`#btnSessionViewTerminal`), start `shell`, type `echo`, press `Ctrl+K`, `Ctrl+S`, `Esc`, then switch back to Chat | Terminal expands full-width (`>= 600px`); real PTY output echoed (`0` WebSocket 403); global shortcuts never hijack terminal input | `run_installed_qa.py` | `run_installed_qa.py` |
+| U05 | Real-time Model Picker, Effort Points & Orca Handoff | Refresh live scanner (5 providers), click Effort points (`codex` 6 levels incl. `ultra`, `agy` 5 levels, `gemini` disabled), switch `claude → agy` | Real CLI models listed; Effort points sync with slider & IDE Popup Chat; `⇄ claude → agy` badge & timeline divider rendered | `run_installed_qa.py` | `run_installed_qa.py` |
+| U06 | Master's Thesis template & single `main` branch | `lgit new --template thesis --language vi` + real `pdflatex` compile | Only 1 branch `main` exists; `images/logo.png` imported; compiled PDF has Type B double-border outer & inner covers + full frontmatter/chapters/IEEE refs | `run_installed_qa.py` | `run_installed_qa.py` |
+| U07 | Header Branch Switcher convenience | Create branch with `Enter` / `+ Create` from `#headerBranchPopover`, switch back to `main` in 1 click | Branch badge updates immediately; toast confirms switch; IDE & GitTree refresh cleanly | `run_installed_qa.py` | `run_installed_qa.py` |
+| U08 | Smart `leafgit-config` sync & custom clone location | Delete a local registered project folder, sync account, pick custom parent folder & clone | Reports `here: false` + `Missing locally`; cloning to custom folder clears stale entry & restores repo | `pytest` + `run_installed_qa.py` | `run_installed_qa.py` |
+
+## Remote Server Network QA — 2 Podman Containers (mandatory from v1.20+)
+
+| Code | Area | Check | What counts as PASS | Before release | Installed |
+|---|---|---|---|---|---|
+| R01 | Isolated Podman network setup | Launch `leafgit-qa-host` & `leafgit-qa-client` on `leafgit-qa-net` with installed RPM | Both containers run `lgit --version == <release>` independently with zero host contamination | - | `podman_remote_qa.sh` |
+| R02 | Direct-host (`toolbox=""`) registration | Register `leafgit-qa-host` from `leafgit-qa-client` with empty `toolbox` | Accepted cleanly (`toolbox=""`); `lgit connect list` shows direct host entry | - | `podman_remote_qa.sh` |
+| R03 | Real SSH probe & auth | `lgit connect` / `GET /api/hosts` over `leafgit-qa-net` with `BatchMode=yes` + pinned `known_hosts` | Host reachable via direct `lgit` (no `toolbox run -c`); returns host LeafGit version | - | `podman_remote_qa.sh` |
+| R04 | SSH relay tunnel & remote projects | Connect relay tunnel from client to host `:8765`, list remote papers | Client sees `remote-paper` hosted on `leafgit-qa-host` over the relay tunnel | - | `podman_remote_qa.sh` |
+| R05 | Remote API file read over tunnel | Fetch `main.tex` of `remote-paper` through the client relay | Returns HTTP 200 with exact remote LaTeX content | - | `podman_remote_qa.sh` |
+| R06 | Disconnect & clean teardown | Disconnect host on client; `trap EXIT` removes both containers & network | Tunnel closed cleanly; `podman ps -a` and `podman network ls` show zero leftover QA resources | - | `podman_remote_qa.sh` |

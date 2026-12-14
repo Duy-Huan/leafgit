@@ -17,6 +17,8 @@ Statuses used in the tables: `PASS`, `FAIL` (with the Q code), `WAIT` (needs the
 | Unit and integration tests | `pytest` (use `--no-cov` when running only a part) | Lines and branches of `leafgit/` (`branch = true`) | 100% of lines and 100% of branches |
 | Web IDE E2E | `python tests/e2e_playwright.py --screenshots-dir <dir>` (needs `pdflatex`, `playwright install chromium`) | The main flows in a real browser | Every step PASS |
 | Matrix | `python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md` | Every `lgit` command, HTTP/WS route, MCP tool and page `on*` handler/listener is reached by at least one case (measured by running) | 0 failing cases, 0 missing items. A missing item fails the job |
+| Installed Product + Frontend/UX QA (v1.20+) | `python qa/run_installed_qa.py --screenshots-dir <dir>` | Real `/usr/bin/lgit` binary (RPM), isolated `LEAFGIT_CONFIG_DIR`: functional logic, real PDF/thesis compile, 5-provider live scanner, PTY terminal + keyboard isolation, layout overflow (`1440×900` & `1280×800`), Dark/Light theme, UX ergonomics, 0 console/page/5xx errors | Every check PASS, 0 console/page/5xx errors |
+| Remote Server Network QA (v1.20+) | `bash qa/podman_remote_qa.sh` | Real SSH + relay tunnel between two independent Podman containers (`leafgit-qa-host` & `leafgit-qa-client`) over an isolated Podman network (`leafgit-qa-net`), testing direct-host (`toolbox=""`) install, remote project listing, API proxy, and clean teardown | Every check PASS, containers & network cleaned up |
 | Agent eval | `coder-eval plan tests/evals/tasks/*.yaml` (costs no tokens); `coder-eval run ...` needs a signed-in `claude` or `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` | A real agent uses `/ask`, the chat agent, MCP and skills within their limits | CI only runs `plan`. Running for real is a manual check on the installed package |
 | Manual checks on the installed package | Follow [FLOWS.md](FLOWS.md), record in [RUNS.md](RUNS.md) | Real accounts, host Firefox, `sudo dnf`, laptop over SSH | Every case `PASS` on the same version |
 
@@ -38,7 +40,7 @@ A release may be proposed only when all six items hold:
 3. CI on `dev` green in every job (including installing the RPM in a toolbox).
 4. The version matches in `pyproject.toml`, `leafgit/__init__.py` and `FastAPI(...)` in `leafgit/web/app.py`.
 5. `qa/TEST_MATRIX.md` regenerated and committed; related documentation (`docs/`, `CLAUDE.md`) matches the change.
-6. After the release: `lgit update`, then run the "Installed" column ([FLOWS.md](FLOWS.md)) again and the evals on the installed package (`LEAFGIT_LIB=/usr/lib/leafgit LEAFGIT_PYTHON=/usr/bin/python3 LEAFGIT_REPO=<repo>`), and record it in [RUNS.md](RUNS.md).
+6. After the release: `lgit update`, then run the installed-product + Frontend/UX QA (`python qa/run_installed_qa.py`), the 2-container Podman Remote Server QA (`bash qa/podman_remote_qa.sh`), the "Installed" column ([FLOWS.md](FLOWS.md)), and the evals on the installed package (`LEAFGIT_LIB=/usr/lib/leafgit LEAFGIT_PYTHON=/usr/bin/python3 LEAFGIT_REPO=<repo>`), and record all results in [RUNS.md](RUNS.md).
 
 Branch process: worktrees are never pushed to GitHub; merge into `dev`, then push `dev`; `main` only takes a `dev` → `main` PR when CI is green and the user asks for a release. The agent on the `main` branch reviews and releases; do not merge into `main` yourself.
 
@@ -50,7 +52,8 @@ Branch process: worktrees are never pushed to GitHub; merge into `dev`, then pus
 | Commands, routes, MCP tools, page handlers | `run_matrix.py` | Every item has at least one case, including a success case and a refused case |
 | External services (host Firefox, `zenity`, `sudo dnf`, `ssh`, `gh`, `overleaf`, `notebooklm`) | Fakes in the tests and sandbox | Runs against the fakes, not for real |
 | Real accounts | Manual checks on request (see RUNS.md) | Only on test projects/notebooks |
-| Connecting two machines over SSH | Not checked | Needs a real laptop |
+| Connecting two machines over SSH | `bash qa/podman_remote_qa.sh` (v1.20+) | Real SSH + relay tunnel between `leafgit-qa-host` and `leafgit-qa-client` Podman containers on an isolated bridge network |
+| Frontend visual & UX ergonomics | `python qa/run_installed_qa.py` (v1.20+) | Viewport overflow (`1440×900`, `1280×800`), Dark/Light theme switching, popover/modal behavior, terminal keyboard isolation, screenshots for visual audit |
 
 No measurement proves that "no combination of actions was missed" or that "no bug remains". A report must say clearly what was checked, which bugs were found and what was not checked; do not promise "100% bug-free".
 
@@ -58,7 +61,7 @@ No measurement proves that "no combination of actions was missed" or that "no bu
 
 - Write only to the Overleaf project `test`, a test notebook the user picked, and `leafgit-test*` repos. The accounts hold real work right next to them.
 - A "must be refused" case uses a made-up ID and must come after a precondition that has been verified. A refusal case that is not refused does the real thing (a test paper was once linked to a real project by mistake; it was undone in time).
-- Check the installed package on the real one in the `ai-agents` toolbox; do not build side containers or temporary containers. For testing in a clean environment, use CI. Clean up after a local build.
+- Check the installed package on the real one in the `ai-agents` toolbox. Temporary Podman containers are allowed **only** for the isolated 2-container Remote Server network QA (`qa/podman_remote_qa.sh`), which must clean up its containers and network on exit. Clean up after any local build.
 - Never write a token, cookie or password into a log or document.
 - No force push (`--force`), and never delete or overwrite something you have not looked at.
 

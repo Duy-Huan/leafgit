@@ -1,0 +1,585 @@
+#!/usr/bin/env python3
+"""Real-product QA/QC & Frontend/UX Audit runner against installed /usr/bin/lgit (v1.20+).
+
+Runs exclusively against the installed RPM binary (/usr/bin/lgit) using an isolated
+LEAFGIT_CONFIG_DIR and a dedicated local port so the user's real ~/.config/leafgit
+and papers are never touched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from playwright.sync_api import Page, sync_playwright
+
+LGIT = "/usr/bin/lgit"
+DEFAULT_PORT = 18765
+
+
+class QARunner:
+    def __init__(self, base_url: str, shots_dir: Path | None) -> None:
+        self.base = base_url
+        self.shots = shots_dir
+        if self.shots:
+            self.shots.mkdir(parents=True, exist_ok=True)
+        self.results: list[dict[str, Any]] = []
+
+    def record(self, group: str, name: str, ok: bool, detail: str = "") -> None:
+        self.results.append({"group": group, "name": name, "ok": ok, "detail": detail})
+        tag = "PASS" if ok else "FAIL"
+        suffix = f" — {detail}" if detail else ""
+        print(f"[{tag}] [{group}] {name}{suffix}", flush=True)
+
+    def shot(self, page: Page, filename: str) -> None:
+        if self.shots:
+            page.screenshot(path=str(self.shots / filename), full_page=False)
+
+    def http_json(
+        self, path: str, method: str = "GET", body: dict[str, Any] | None = None, timeout: int = 15
+    ) -> tuple[int, Any]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        req = urllib.request.Request(
+            f"{self.base}{path}", data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                try:
+                    return resp.status, json.loads(raw)
+                except json.JSONDecodeError:
+                    return resp.status, raw
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                return exc.code, json.loads(raw)
+            except json.JSONDecodeError:
+                return exc.code, raw
+
+
+def run_cli(
+    args: list[str], env: dict[str, str], cwd: str | None = None, timeout: int = 60
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [LGIT, *args],
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def wait_for_server(qa: QARunner, timeout: float = 25.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            code, data = qa.http_json("/api/system/info", timeout=2)
+            if code == 200 and isinstance(data, dict):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.3)
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="LeafGit real-product QA/QC & Frontend/UX suite")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--expected-version", default="")
+    parser.add_argument("--screenshots-dir", type=Path, default=None)
+    parser.add_argument("--report-json", type=Path, default=None)
+    args = parser.parse_args()
+
+    qa = QARunner(f"http://127.0.0.1:{args.port}", args.screenshots_dir)
+    tmp_root = Path(tempfile.mkdtemp(prefix="lgit-qa-installed-"))
+    cfg_dir = tmp_root / "config"
+    papers_dir = tmp_root / "papers"
+    cfg_dir.mkdir()
+    papers_dir.mkdir()
+
+    env = os.environ.copy()
+    env["LEAFGIT_CONFIG_DIR"] = str(cfg_dir)
+    env["BROWSER"] = "true"
+    env["LEAFGIT_NO_BROWSER"] = "1"
+    env["GIT_AUTHOR_NAME"] = "LeafGit QA"
+    env["GIT_AUTHOR_EMAIL"] = "qa@leafgit.local"
+    env["GIT_COMMITTER_NAME"] = "LeafGit QA"
+    env["GIT_COMMITTER_EMAIL"] = "qa@leafgit.local"
+
+    server_proc: subprocess.Popen[str] | None = None
+    try:
+        # ── 1. CLI & Template v1.20 Checks ────────────────────────────────────
+        r = run_cli(["--version"], env)
+        installed_ver = r.stdout.strip().replace("LeafGit ", "")
+        ver_ok = r.returncode == 0 and bool(installed_ver)
+        if args.expected_version:
+            ver_ok = ver_ok and installed_ver == args.expected_version
+        qa.record("CLI", "--version", ver_ok, r.stdout.strip())
+
+        r = run_cli(["plugin", "list"], env)
+        qa.record(
+            "CLI",
+            "plugin list",
+            r.returncode == 0 and "overleaf" in r.stdout and "notebooklm" in r.stdout,
+            r.stdout.strip().replace("\n", " | "),
+        )
+
+        # U06: Create Vietnamese Master's Thesis project -> single main branch + logo + compile PDF
+        r = run_cli(
+            [
+                "new",
+                "qa-thesis",
+                "--template",
+                "thesis",
+                "--language",
+                "vi",
+                "--parent",
+                str(papers_dir),
+                "--no-memory",
+            ],
+            env,
+        )
+        paper_dir = papers_dir / "qa-thesis"
+        branches = (
+            subprocess.run(
+                ["git", "branch", "--format=%(refname:short)"],
+                cwd=paper_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.splitlines()
+            if paper_dir.is_dir()
+            else []
+        )
+        logo_ok = (paper_dir / "images" / "logo.png").is_file()
+        sty_ok = (paper_dir / "hmcutethesis.sty").is_file() and (paper_dir / "cs.sty").is_file()
+        qa.record(
+            "U06",
+            "new thesis (vi): single main branch + importable logo.png + hmcutethesis.sty",
+            r.returncode == 0 and branches == ["main"] and logo_ok and sty_ok,
+            f"rc={r.returncode}, branches={branches}, logo={logo_ok}, sty={sty_ok}",
+        )
+
+        r = run_cli(["compile"], env, cwd=str(paper_dir), timeout=90)
+        pdfs = [p for p in paper_dir.rglob("*.pdf") if p.stat().st_size > 10_000]
+        pdf_info = [f"{p.relative_to(paper_dir)}:{p.stat().st_size}B" for p in pdfs]
+        qa.record(
+            "U06",
+            "compile thesis (real pdflatex + IEEEtran)",
+            r.returncode == 0 and len(pdfs) > 0,
+            f"rc={r.returncode}, pdfs={pdf_info}",
+        )
+
+        # ── 2. Start Installed /usr/bin/lgit ui Server ────────────────────────
+        server_log = tmp_root / "server.log"
+        log_fp = server_log.open("w", encoding="utf-8")
+        server_proc = subprocess.Popen(
+            [LGIT, "ui", "--host", "127.0.0.1", "--port", str(args.port)],
+            env=env,
+            cwd=str(paper_dir),
+            stdout=log_fp,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        ready = wait_for_server(qa, 25.0)
+        qa.record("Server", "/usr/bin/lgit ui startup", ready, f"port={args.port}")
+        if not ready:
+            print(server_log.read_text(encoding="utf-8", errors="replace"))
+            return 1
+
+        code, info = qa.http_json("/api/system/info")
+        lg_ver = info.get("leafgit") if isinstance(info, dict) else None
+        qa.record(
+            "API", "/api/system/info", code == 200 and lg_ver == installed_ver, f"leafgit={lg_ver}"
+        )
+
+        code, scan = qa.http_json("/api/agent/scanner?refresh=true", timeout=25)
+        providers = scan.get("providers", {}) if isinstance(scan, dict) else {}
+        agy_p = providers.get("agy", {})
+        codex_p = providers.get("codex", {})
+        claude_p = providers.get("claude", {})
+        gemini_p = providers.get("gemini", {})
+        scan_ok = (
+            code == 200
+            and set(providers.keys()) >= {"claude", "codex", "agy", "gemini", "ollama"}
+            and agy_p.get("model_source") == "agy_cli"
+            and len(agy_p.get("models", [])) >= 10
+            and codex_p.get("model_source") == "codex_cli"
+            and "ultra" in (codex_p.get("effort_levels") or [])
+            and claude_p.get("model_source") == "claude_catalog"
+            and gemini_p.get("effort_levels") == []
+        )
+        qa.record(
+            "U05",
+            "API /api/agent/scanner?refresh=true (real-time 5-provider discovery)",
+            scan_ok,
+            ", ".join(
+                f"{k}:{v.get('model_source')}({len(v.get('models', []))})"
+                for k, v in providers.items()
+            ),
+        )
+
+        with urllib.request.urlopen(f"{qa.base}/api/pdf", timeout=10) as resp:
+            magic = resp.read(8)
+            qa.record(
+                "API",
+                "/api/pdf serves compiled thesis PDF",
+                resp.status == 200 and magic.startswith(b"%PDF-"),
+                repr(magic),
+            )
+
+        req = urllib.request.Request(f"{qa.base}/mcp", method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                mcp_code = resp.status
+        except urllib.error.HTTPError as exc:
+            mcp_code = exc.code
+        qa.record(
+            "API", "MCP /mcp endpoint mounted", mcp_code in (200, 400, 405, 406), f"http={mcp_code}"
+        )
+
+        # ── 3. Real Chromium Browser QA/QC + Frontend/UX Audit ────────────────
+        console_errors: list[str] = []
+        page_errors: list[str] = []
+        http_5xx: list[str] = []
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = context.new_page()
+            page.on(
+                "console", lambda m: console_errors.append(m.text) if m.type == "error" else None
+            )
+            page.on("pageerror", lambda e: page_errors.append(str(e)))
+            page.on(
+                "response",
+                lambda r: http_5xx.append(f"{r.status} {r.url}") if r.status >= 500 else None,
+            )
+
+            page.goto(qa.base, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_selector("#btnHeaderBranchSwitcher", timeout=15000)
+            page.wait_for_timeout(1500)
+            qa.shot(page, "01_ide_dark_1440.png")
+
+            # U01: Layout overflow check on Desktop (1440x900) and Laptop (1280x800)
+            overflow_1440 = page.evaluate(
+                "document.documentElement.scrollWidth > window.innerWidth"
+            )
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_timeout(400)
+            overflow_1280 = page.evaluate(
+                "document.documentElement.scrollWidth > window.innerWidth"
+            )
+            header_ok = (
+                page.locator("#btnCompile").is_visible()
+                and page.locator("#btnHeaderBranchSwitcher").is_visible()
+                and page.locator("#btnHeaderWorktreeSwitcher").is_visible()
+            )
+            qa.record(
+                "U01",
+                "Responsive layout: zero horizontal overflow (1440x900 & 1280x800)",
+                (not overflow_1440) and (not overflow_1280) and header_ok,
+                f"ov1440={overflow_1440}, ov1280={overflow_1280}, header={header_ok}",
+            )
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.wait_for_timeout(300)
+
+            # U02: Dark & Light theme visual toggle (via header More menu)
+            page.locator("#layoutMoreBtn").click()
+            page.wait_for_timeout(200)
+            page.locator("#btnThemeToggle").click()
+            page.wait_for_timeout(350)
+            is_light = page.evaluate("document.documentElement.classList.contains('light')")
+            qa.shot(page, "02_ide_light_1440.png")
+            if not page.locator("#btnThemeToggle").is_visible():
+                page.locator("#layoutMoreBtn").click()
+                page.wait_for_timeout(200)
+            page.locator("#btnThemeToggle").click()
+            page.wait_for_timeout(300)
+            back_dark = not page.evaluate("document.documentElement.classList.contains('light')")
+            qa.record(
+                "U02",
+                "Dark <-> Light theme toggle",
+                is_light and back_dark,
+                f"light={is_light}, dark={back_dark}",
+            )
+
+            # U03 & U07: Header Branch Switcher ergonomics + mutual exclusion + click-outside
+            page.locator("#btnHeaderWorktreeSwitcher").click()
+            page.wait_for_timeout(250)
+            page.locator("#btnHeaderBranchSwitcher").click()
+            page.wait_for_timeout(400)
+            wt_closed = not page.locator("#headerWorktreePopover").is_visible()
+            br_open = page.locator("#headerBranchPopover").is_visible()
+            qa.shot(page, "03_header_branch_switcher.png")
+            page.locator("#headerNewBranchInput").fill("qa-draft-v2")
+            page.locator("#headerNewBranchInput").press("Enter")
+            page.wait_for_timeout(600)
+            on_new_branch = "qa-draft-v2" in page.locator("#branchBadge").inner_text()
+            page.locator("#btnHeaderBranchSwitcher").click()
+            page.wait_for_timeout(400)
+            page.locator('#headerBranchList button:has-text("main")').first.click()
+            page.wait_for_timeout(600)
+            back_main = "main" in page.locator("#branchBadge").inner_text()
+            qa.record(
+                "U03/U07",
+                "Header Branch Switcher: mutual exclusion, create Enter, 1-click main",
+                wt_closed and br_open and on_new_branch and back_main,
+                f"mutual_excl={wt_closed}, created={on_new_branch}, back_main={back_main}",
+            )
+
+            # U05: Agents Tab — Real-time Model Picker + Effort points + Orca claude->agy Handoff
+            page.evaluate("switchTab('agents')")
+            page.wait_for_timeout(700)
+            page.locator("#btnModelPicker").click()
+            page.wait_for_timeout(500)
+            page.locator("#modelPickerProviders button:has-text('agy')").first.click()
+            page.wait_for_timeout(300)
+            agy_models = page.locator("#modelPickerModels button").count()
+            agy_pts = page.locator("#effortPoints button").count()
+            qa.shot(page, "04_model_picker_effort_points.png")
+            page.locator("#modelPickerProviders button:has-text('codex')").first.click()
+            page.wait_for_timeout(300)
+            codex_pts = page.locator("#effortPoints button").count()
+            if codex_pts:
+                page.locator("#effortPoints button").last.click()
+                page.wait_for_timeout(200)
+            codex_lbl = page.locator("#effortValueLabel").inner_text().strip().lower()
+            page.locator("#modelPickerProviders button:has-text('gemini')").first.click()
+            page.wait_for_timeout(250)
+            gemini_dis = page.locator("#effortSlider").is_disabled()
+            qa.record(
+                "U05",
+                "Model Picker live models + Effort points (agy=5, codex=6/ultra, gemini=off)",
+                agy_models >= 10
+                and agy_pts == 5
+                and codex_pts == 6
+                and codex_lbl == "ultra"
+                and gemini_dis,
+                f"agy={agy_models}/{agy_pts}p, codex={codex_pts}p({codex_lbl}), gem={gemini_dis}",
+            )
+
+            # Orca claude -> agy handoff on an active session
+            if page.locator("#modelPickerPopover").is_visible():
+                page.locator("#btnModelPicker").click()
+                page.wait_for_timeout(200)
+            _, s_res = qa.http_json(
+                "/api/agent/sessions",
+                method="POST",
+                body={
+                    "agent_name": "claude",
+                    "session_title": "QA Handoff Session",
+                    "user_intent": "Draft introduction",
+                    "agent_response_summary": "Drafted introduction on claude",
+                },
+            )
+            sid = None
+            if isinstance(s_res, dict):
+                sid = (s_res.get("session") or {}).get("id") or s_res.get("id")
+            if sid:
+                page.evaluate(f"selectAgentSession({int(sid)})")
+                page.wait_for_timeout(600)
+            page.locator("#btnModelPicker").click()
+            page.wait_for_timeout(250)
+            page.locator("#modelPickerProviders button:has-text('claude')").first.click()
+            page.wait_for_timeout(200)
+            page.locator("#modelPickerModels button").first.click()
+            page.wait_for_timeout(250)
+            page.locator("#btnModelPicker").click()
+            page.wait_for_timeout(250)
+            page.locator("#modelPickerProviders button:has-text('agy')").first.click()
+            page.wait_for_timeout(200)
+            page.locator("#modelPickerModels button").first.click()
+            page.wait_for_timeout(400)
+            hb_vis = page.locator("#handoffPendingBadge").is_visible()
+            hb_txt = page.locator("#handoffPendingBadge").inner_text().strip() if hb_vis else ""
+            tl_html = page.locator("#agentChatTimeline").inner_html()
+            qa.shot(page, "05_orca_handoff_status.png")
+            qa.record(
+                "U05",
+                "Orca Handoff claude → agy badge & timeline divider",
+                hb_vis and "claude" in hb_txt and "agy" in hb_txt and "handoff" in tl_html.lower(),
+                f"badge={hb_txt!r}",
+            )
+
+            # U04: Full-width Linux Terminal + PTY real echo (0 WebSocket 403!) + keyboard isolation
+            page.locator("#btnSessionViewTerminal").click()
+            page.wait_for_timeout(400)
+            term_box = page.locator("#sessionTerminalPanel").bounding_box() or {}
+            term_w = int(term_box.get("width", 0))
+            page.locator("#btnPtyBash").click()
+            page.wait_for_timeout(1500)
+            xterm_el = page.locator(
+                "#ptyTerminalHost .xterm-helper-textarea, #ptyTerminalHost .xterm"
+            ).first
+            if xterm_el.is_visible():
+                xterm_el.click()
+            page.keyboard.type("echo LEAFGIT_V120_PTY_OK\n", delay=20)
+            page.wait_for_timeout(1200)
+            term_text = page.evaluate("""() => {
+                if (typeof ptyTerm !== 'undefined' && ptyTerm?.buffer?.active) {
+                    const b = ptyTerm.buffer.active;
+                    const out = [];
+                    for (let i = 0; i < b.length; i++) {
+                        const l = b.getLine(i);
+                        if (l) out.push(l.translateToString(true));
+                    }
+                    return out.join('\\n');
+                }
+                const el = document.querySelector('#ptyTerminalHost');
+                return el ? el.innerText : '';
+            }""")
+            pty_ok = "LEAFGIT_V120_PTY_OK" in term_text
+            page.keyboard.press("Control+k")
+            page.wait_for_timeout(200)
+            cmd_hijacked = page.locator("#cmdPaletteOverlay:visible").count() > 0
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            still_term = page.locator("#sessionTerminalPanel").is_visible()
+            qa.shot(page, "06_fullwidth_linux_terminal.png")
+            qa.record(
+                "U04",
+                "Full-width Linux Terminal + real PTY echo + keyboard isolation",
+                term_w >= 600 and pty_ok and (not cmd_hijacked) and still_term,
+                f"width={term_w}px, pty_ok={pty_ok}, cmd_hijacked={cmd_hijacked}",
+            )
+            page.locator("#btnSessionViewChat").click()
+            page.wait_for_timeout(300)
+
+            # IDE Popup Chat sync check
+            page.locator("#tabBtnIde").click()
+            page.wait_for_timeout(400)
+            page.locator("#btnTogglePopupChat").click()
+            page.wait_for_timeout(400)
+            pm_cnt = page.locator("#popupModelSelect option").count()
+            pe_val = page.locator("#popupEffortSelect").input_value()
+            qa.record(
+                "U05",
+                "IDE Popup Chat live models & effort sync",
+                pm_cnt >= 10,
+                f"models={pm_cnt}, effort={pe_val!r}",
+            )
+            page.locator("#btnClosePopupChat").click()
+            page.wait_for_timeout(200)
+
+            # Multi-Worktree IDE routing + Merge (commit any agent session metadata first)
+            subprocess.run(["git", "add", "-A"], cwd=paper_dir, env=env, check=False)
+            subprocess.run(
+                ["git", "commit", "-m", "qa checkpoint"],
+                cwd=paper_dir,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            code_wt, wt_res = qa.http_json("/api/worktrees", method="POST", body={"name": "qa-wt"})
+            wt_obj = wt_res.get("worktree", {}) if isinstance(wt_res, dict) else {}
+            wt_id = wt_obj.get("worktree_id", "")
+            rel_path = wt_obj.get("rel_path", "")
+            wt_path = paper_dir / rel_path if rel_path else Path("")
+            if code_wt == 201 and rel_path and wt_path.exists():
+                wt_tex = wt_path / "main.tex"
+                wt_tex.write_text(
+                    wt_tex.read_text(encoding="utf-8") + "\n% qa-wt-edit\n", encoding="utf-8"
+                )
+                subprocess.run(["git", "add", "main.tex"], cwd=wt_path, env=env, check=True)
+                subprocess.run(
+                    ["git", "commit", "-m", "qa-wt edit"],
+                    cwd=wt_path,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+            qa.http_json(f"/api/worktrees/{wt_id}/activate", method="POST", body={})
+            code_c, wt_content = qa.http_json("/api/files/content?path=main.tex")
+            code_m, _ = qa.http_json(f"/api/worktrees/{wt_id}/merge", method="POST", body={})
+            merged_ok = "% qa-wt-edit" in (paper_dir / "main.tex").read_text(encoding="utf-8")
+            qa.record(
+                "Core",
+                "Multi-worktree IDE routing + merge to main",
+                code_wt == 201
+                and code_c == 200
+                and "qa-wt-edit" in str(wt_content)
+                and code_m == 200
+                and merged_ok,
+                f"wt_id={wt_id}, merged={merged_ok}",
+            )
+
+            # Settings: Unified GitHub & LeafGit Account card + Optional Remote PC Toolbox
+            page.locator("#btnOpenSettings").click()
+            page.wait_for_timeout(400)
+            acct_vis = page.locator("#settingsGithubAccountCard").is_visible()
+            qa.shot(page, "07_settings_accounts.png")
+            page.locator("#settingsNav-remote").click()
+            page.wait_for_timeout(300)
+            toolbox_req = page.locator("#hostToolbox").get_attribute("required")
+            toolbox_val = page.locator("#hostToolbox").input_value()
+            qa.shot(page, "08_settings_remote_optional_toolbox.png")
+            qa.record(
+                "U08/R02",
+                "Settings: Unified Account card + Remote PC Toolbox is optional (blank default)",
+                acct_vis and toolbox_req is None and toolbox_val == "",
+                f"acct_vis={acct_vis}, toolbox_required={toolbox_req}, default_val={toolbox_val!r}",
+            )
+            page.locator('#authModal button[onclick="closeAuthModal()"]').click()
+            browser.close()
+
+        # ── 4. Zero Errors Gate ───────────────────────────────────────────────
+        qa.record(
+            "Gate",
+            "Zero browser console.error",
+            len(console_errors) == 0,
+            f"count={len(console_errors)} {console_errors[:2]}",
+        )
+        qa.record(
+            "Gate",
+            "Zero uncaught pageerror",
+            len(page_errors) == 0,
+            f"count={len(page_errors)} {page_errors[:2]}",
+        )
+        qa.record(
+            "Gate",
+            "Zero HTTP 5xx responses",
+            len(http_5xx) == 0,
+            f"count={len(http_5xx)} {http_5xx[:2]}",
+        )
+
+    finally:
+        if server_proc is not None and server_proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(server_proc.pid), signal.SIGTERM)
+                server_proc.wait(timeout=5)
+            except Exception:
+                with contextlib.suppress(Exception):
+                    os.killpg(os.getpgid(server_proc.pid), signal.SIGKILL)
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+    passed = sum(1 for r in qa.results if r["ok"])
+    failed = sum(1 for r in qa.results if not r["ok"])
+    if args.report_json:
+        args.report_json.write_text(
+            json.dumps({"passed": passed, "failed": failed, "results": qa.results}, indent=2),
+            encoding="utf-8",
+        )
+    print(
+        f"\n=== INSTALLED QA SUMMARY: {passed} PASSED, {failed} FAILED ({len(qa.results)}) ===",
+        flush=True,
+    )
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
