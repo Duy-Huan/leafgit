@@ -311,6 +311,24 @@ def run_matrix(base: Path) -> list[Result]:
     c("issue export-rebuttal", ["--with-latexdiff", "HEAD"], says="manuscript_diff")
     c("issue export-rebuttal", ["--with-latexdiff", "nope"], NO)
 
+    # Paper Submission Lifecycle & Revise Mode
+    c("submit status", [], says="Status: draft")
+    c("submit status", ["-p", "ghost"], NO)
+    c("submit lock", ["IEEE TITS"], NO, "uncommitted")
+    c("submit lock", ["IEEE TITS", "--auto-commit", "--tag", "bad-prefix"], NO, "submit-")
+    c(
+        "submit lock",
+        ["IEEE TITS", "--auto-commit", "--note", "R1"],
+        says="submit-r1-ieee-tits-v1.0",
+    )
+    c("submit status", [], says="submit-r1-ieee-tits-v1.0")
+    c("submit decision", ["bogus"], NO)
+    c("submit decision", ["major", "--note", "Revise method"], says="revising")
+    c("submit revise", ["--color", "bad"], NO)
+    c("submit revise", ["--on", "--color", "#dc2626", "--deletions"], says="#dc2626")
+    c("submit revise", ["--off", "--no-deletions"], says="Revise Mode: OFF")
+    c("submit decision", ["accept", "--note", "Camera ready"], says="accepted")
+
     # New papers
     made = base / "made"
     made.mkdir()

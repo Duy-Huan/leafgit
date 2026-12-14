@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LeafGit — Local-First LaTeX IDE &amp; AI Paper Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -383,17 +383,38 @@
     }
     @media (max-width: 639px) {
       :root { --layout-rail-w: 40px; }
+      body { padding-bottom: env(safe-area-inset-bottom, 0px); }
       .layout-rail-btn { width: 32px; height: 32px; }
-      header { padding-left: 8px !important; padding-right: 8px !important; gap: 6px !important; }
-      #branchBadge, #wsBadge, #serverBadge, #layoutIdeBar span { display: none !important; }
-      #btnCompile { padding-left: 10px; padding-right: 10px; }
-      header .brand-name, header span.text-zinc-700 { display: none; }
-      #btnProjectPicker { max-width: 4.5rem; }
-      header > div:first-child > div.relative { min-width: 0 !important; max-width: 4.5rem !important; flex-shrink: 1; }
-      header > div:first-child { min-width: 0; flex: 1 1 0; }
+      header { padding-left: 6px !important; padding-right: 6px !important; gap: 4px !important; }
+      #branchBadge, #headerBranchWrap, #headerWorktreeWrap, #headerSubmissionWrap, #wsBadge, #serverBadge, #worktreeAlertPill { display: none !important; }
+      header .brand-name, header .brand-icon, header span.text-zinc-700 { display: none !important; }
+      header > div:first-child { min-width: 0; flex: 1 1 0; gap: 4px !important; overflow: hidden; }
+      header > div:first-child > div.relative { min-width: 0 !important; max-width: 5.0rem !important; flex-shrink: 1; }
       header > div:last-child { gap: 4px !important; }
-      #editorTools { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; margin: 0 6px; }
-      #editorTools span#currentFileLabel, #editorTools span#compileStatusLabel { display: inline !important; }
+      #btnProjectPicker { max-width: 5.0rem !important; padding: 4px 6px !important; font-size: 11px !important; }
+      #btnCompile { padding: 5px 8px !important; font-size: 11px !important; }
+      #btnCompileMenu { padding: 5px 5px !important; }
+      #btnSyncMenu { padding: 5px 7px !important; font-size: 11px !important; }
+      #btnOpenSettings, #layoutMoreBtn { padding: 5px 7px !important; }
+      /* IDE toolbar: keep Files, filename, Undo/Redo, and LaTeX|PDF toggle clean without clipping */
+      #layoutIdeBar { padding-left: 6px !important; padding-right: 6px !important; gap: 6px !important; }
+      #editorTools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; margin: 0 4px; min-width: 0; }
+      #editorTools::-webkit-scrollbar { display: none; }
+      #editorTools span#currentFileLabel { display: inline !important; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
+      #btnSpell, #btnToggleFind, #btnTikz, #btnOpenInlineAi, #btnTicketFromSelection,
+      #btnToggleLiveDiff, #lwOutlineBtn, #lwSyncBtn, #lwWordBtn, #btnAiSuggest,
+      #layoutIdeBar label, #compileStatusLabel, #layoutModeBoth { display: none !important; }
+      /* Agents tab: Chat fills iPhone viewport; sidebar & processes drawer open on demand */
+      #tabAgents { flex-direction: column; overflow: hidden; }
+      #agentSidebarPanel:not(.mobile-open) { display: none !important; }
+      #agentSidebarPanel.mobile-open { position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; max-height: none !important; }
+      #ptyDrawerPanel { display: none !important; }
+      #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; }
+      #agentChatDropZone { flex: 1 1 auto; min-height: 0; width: 100%; }
+      #activeChatTitle, #activeModelLabel { display: none !important; }
+      #btnSessionViewChat, #btnSessionViewTerminal, #btnToggleInspector { padding: 4px 7px !important; font-size: 11px !important; }
+      #modelPickerPopover { width: calc(100vw - 56px) !important; left: 0 !important; right: auto !important; }
+      #idePopupChatPanel { width: calc(100vw - 24px) !important; right: 12px !important; height: 70vh !important; }
     }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -432,10 +453,10 @@
     <div class="flex items-center gap-2.5 min-w-0 whitespace-nowrap">
       <button id="layoutRailToggle" type="button" onclick="layoutToggleRail()" class="shrink-0 p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition" title="Show / hide the navigation rail (Ctrl+\)" aria-label="Toggle navigation rail"><svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="flex items-center gap-1.5 font-semibold text-zinc-100 tracking-tight text-sm shrink-0">
-        <span class="text-emerald-400">🍃</span><span class="brand-name">LeafGit</span>
+        <span class="brand-icon text-emerald-400">🍃</span><span class="brand-name">LeafGit</span>
       </div>
       <span class="text-zinc-700">/</span>
-      <div class="relative min-w-[6rem] min-[1400px]:min-w-[9rem] max-w-[14rem]">
+      <div class="relative min-w-0 sm:min-w-[6rem] min-[1400px]:min-w-[9rem] max-w-[14rem]">
         <button id="btnProjectPicker" type="button" onclick="toggleProjectPicker()" class="max-w-full flex items-center gap-1 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-100 transition" title="Open project">
           <span id="projectPickerName" class="truncate">No project</span><span class="text-zinc-500">▾</span>
         </button>
@@ -497,6 +518,93 @@
           </div>
         </div>
       </div>
+      <div id="headerSubmissionWrap" class="relative shrink-0">
+        <button id="btnHeaderSubmission" type="button" onclick="toggleHeaderSubmissionPopover()" class="flex items-center gap-1.5 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition" title="Submission lifecycle &amp; Revise Mode">
+          <span id="headerSubmissionDot" class="w-2 h-2 rounded-full bg-zinc-400 shrink-0"></span>
+          <span id="headerSubmissionLabel" class="max-w-[10rem] truncate">Draft</span>
+          <span class="text-zinc-500">▾</span>
+        </button>
+        <div id="headerSubmissionPopover" class="hidden whitespace-normal absolute left-0 top-9 w-[23rem] max-w-[94vw] max-h-[82vh] overflow-y-auto bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl text-xs text-zinc-200 z-50">
+          <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+            <div>
+              <div class="font-semibold text-zinc-100">Submission Lifecycle &amp; Revise Mode</div>
+              <div class="text-[10px] text-zinc-500">Lock immutable <code class="font-mono">submit-*</code> tags &amp; build colored diff PDFs</div>
+            </div>
+            <button id="btnSubRefresh" type="button" onclick="loadSubmissionState()" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300" title="Refresh submission status">↻</button>
+          </div>
+
+          <!-- Submit & Lock -->
+          <div class="p-3 border-b border-zinc-800 space-y-2">
+            <div class="text-[11px] font-semibold text-zinc-200">Submit &amp; Lock Round</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <input id="subVenueInput" type="text" placeholder="Venue (e.g. IEEE TITS)" class="col-span-2 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
+              <input id="subRoundInput" type="number" min="1" value="1" placeholder="R#" title="Submission round" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <input id="subVersionInput" type="text" placeholder="v1.0" title="Version label" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
+              <input id="subNoteInput" type="text" placeholder="Submission note (optional)" class="col-span-2 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
+            </div>
+            <div id="subDirtyNotice" class="hidden text-[10px] text-amber-300 bg-amber-950/60 border border-amber-700/60 rounded-lg px-2 py-1"></div>
+            <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-300">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input id="subAutoCommitChk" type="checkbox" class="accent-blue-500" />
+                <span>Commit &amp; Lock</span>
+              </label>
+              <label id="subPublishReleaseWrap" class="flex items-center gap-1.5 cursor-pointer">
+                <input id="subPublishReleaseChk" type="checkbox" class="accent-blue-500" />
+                <span>GitHub Release</span>
+              </label>
+            </div>
+            <button id="btnSubmitLock" type="button" onclick="submitPaperLock()" class="w-full px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition">🔒 Submit &amp; Lock</button>
+          </div>
+
+          <!-- Revise Mode -->
+          <div class="p-3 border-b border-zinc-800 space-y-2 bg-[#141418]">
+            <label class="flex items-center justify-between gap-2 cursor-pointer">
+              <div>
+                <div class="text-[11px] font-semibold text-zinc-100">Revise Mode (Colored PDF Diff)</div>
+                <div class="text-[10px] text-zinc-500">Highlights edits vs locked tag; never modifies <code class="font-mono">.tex</code> files</div>
+              </div>
+              <input id="chkReviseMode" type="checkbox" onchange="toggleReviseMode(this.checked)" class="accent-blue-500 w-4 h-4 shrink-0" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-[10px] text-zinc-400">Compare against locked submission</span>
+              <select id="subReviseBaseline" onchange="updateReviseConfig({ baseline_id: this.value })" class="w-full bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100"></select>
+            </label>
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                <span>Highlight color</span>
+                <span id="subReviseColorHex" class="font-mono text-zinc-300">#1d4ed8</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <div id="subColorSwatches" class="flex items-center gap-1.5"></div>
+                <input id="subReviseColor" type="color" value="#1d4ed8" onchange="setReviseColor(this.value)" title="Pick custom revise color" class="w-6 h-6 rounded border border-zinc-700 bg-transparent cursor-pointer ml-auto" />
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+              <input id="chkReviseDeletions" type="checkbox" onchange="updateReviseConfig({ show_deletions: this.checked })" class="accent-rose-500" />
+              <span>Show deleted text (red strikethrough)</span>
+            </label>
+          </div>
+
+          <!-- Decision Log & Timeline -->
+          <div class="p-3 space-y-2">
+            <div class="text-[11px] font-semibold text-zinc-200">Decision Log &amp; Timeline</div>
+            <div id="subDecisionControls" class="space-y-1.5 hidden">
+              <input id="subDecisionNote" type="text" placeholder="Reviewer/editor note (optional)" class="w-full bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btnDecisionMajor" type="button" onclick="logSubmissionDecision('major_revision')" class="px-2 py-1 rounded-lg bg-amber-900/60 hover:bg-amber-800/80 border border-amber-700/60 text-amber-200 text-[11px] font-medium">Major Revision</button>
+                <button id="btnDecisionMinor" type="button" onclick="logSubmissionDecision('minor_revision')" class="px-2 py-1 rounded-lg bg-sky-900/60 hover:bg-sky-800/80 border border-sky-700/60 text-sky-200 text-[11px] font-medium">Minor Revision</button>
+                <button id="btnDecisionAccept" type="button" onclick="logSubmissionDecision('accepted')" class="px-2 py-1 rounded-lg bg-emerald-900/60 hover:bg-emerald-800/80 border border-emerald-700/60 text-emerald-200 text-[11px] font-medium">Accept ✓</button>
+                <button id="btnDecisionReject" type="button" onclick="logSubmissionDecision('rejected')" class="px-2 py-1 rounded-lg bg-rose-900/60 hover:bg-rose-800/80 border border-rose-700/60 text-rose-200 text-[11px] font-medium">Reject ✕</button>
+              </div>
+            </div>
+            <ul id="subHistoryList" class="space-y-1.5 max-h-48 overflow-y-auto text-[11px]">
+              <li class="text-zinc-500">No locked submissions yet.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
       <button id="worktreeAlertPill" type="button" onclick="switchTab('sync')" class="hidden min-w-0 truncate text-[10px] px-2 py-0.5 rounded-full bg-amber-950/80 hover:bg-amber-900/80 text-amber-300 border border-amber-600/60 font-medium transition" title="Other Git worktrees have newer or live edits — click to inspect">⚠ 0 worktrees</button>
       <span id="wsBadge" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-800/60">WS: connecting</span>
     </div>
@@ -512,6 +620,10 @@
           <button id="btnCompileScratch" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); saveAndCompile(true)" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
             Recompile from scratch
             <span class="block text-[10px] text-zinc-500">Delete .aux, .bbl, .log... then compile</span>
+          </button>
+          <button id="btnCompileCleanPdf" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); saveAndCompile(false, 'clean')" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
+            ▶ Compile Clean PDF
+            <span class="block text-[10px] text-zinc-500">Build uncolored PDF for submission without turning off Revise Mode</span>
           </button>
           <button id="btnClearCache" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); clearBuildCache()" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
             Clear cached files
@@ -782,6 +894,25 @@
             <div class="text-[11px] text-zinc-400">When enabled, AI agents cannot edit <code class="font-mono">main</code> directly (except controlled Inline AI Edit). Use a Worktree instead.</div>
           </div>
           <input id="chkProtectMainBranch" type="checkbox" checked onchange="saveProtectMain(this.checked)" class="accent-emerald-500 w-4 h-4 shrink-0" />
+        </label>
+      </div>
+
+      <!-- Revise Mode Appearance -->
+      <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="font-semibold text-zinc-200">Revise Mode Appearance</div>
+            <div class="text-[11px] text-zinc-400">Color used for added/edited text in Revise Mode PDFs. Your <code class="font-mono">.tex</code> files stay clean.</div>
+          </div>
+          <span id="settingsReviseColorHex" class="font-mono text-[11px] text-zinc-300">#1d4ed8</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <div id="settingsReviseSwatches" class="flex items-center gap-1.5"></div>
+          <input id="settingsReviseColor" type="color" value="#1d4ed8" onchange="setReviseColor(this.value)" title="Pick custom revise highlight color" class="w-7 h-7 rounded border border-zinc-700 bg-transparent cursor-pointer ml-auto" />
+        </div>
+        <label class="flex items-center justify-between gap-3 cursor-pointer pt-1">
+          <span class="text-[11px] text-zinc-300">Show deleted text as red strikethrough (<code class="font-mono">\sout</code>)</span>
+          <input id="chkSettingsReviseDeletions" type="checkbox" onchange="updateReviseConfig({ show_deletions: this.checked })" class="accent-rose-500 w-4 h-4 shrink-0" />
         </label>
       </div>
 
@@ -1186,6 +1317,14 @@
           </select>
           <span id="pdfZoomLabel" class="text-slate-300 w-10 text-center">100%</span>
           <button id="btnPdfZoomIn" type="button" title="Zoom in (Ctrl +)" onclick="changeZoom(0.15)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">+</button>
+          <div id="pdfReviseControls" class="hidden items-center gap-1.5 ml-1">
+            <div class="inline-flex rounded border border-slate-700 overflow-hidden text-[10px]">
+              <button id="btnPdfModeRevise" type="button" onclick="setPdfPreviewMode('revise')" class="px-2 py-0.5 bg-blue-600 text-white font-semibold transition">Revise Colored</button>
+              <button id="btnPdfModeClean" type="button" onclick="setPdfPreviewMode('clean')" class="px-2 py-0.5 bg-slate-800 text-slate-300 hover:bg-slate-700 transition">Clean</button>
+            </div>
+            <a id="pdfDownloadReviseBtn" href="/api/pdf?mode=revise" download title="Download Colored Revision PDF" class="text-blue-400 hover:underline whitespace-nowrap">Download Colored PDF</a>
+            <a id="pdfDownloadCleanBtn" href="/api/pdf?mode=clean" download title="Download Clean Resubmit PDF" class="text-emerald-400 hover:underline whitespace-nowrap">Download Clean PDF</a>
+          </div>
           <a id="pdfDownloadBtn" href="/api/pdf" download="paper.pdf" title="Download the PDF" class="ml-1 text-emerald-400 hover:underline">Download</a>
           <a id="pdfDownloadLink" href="/api/pdf" target="_blank" class="text-emerald-400 hover:underline">Open ↗</a>
         </div>
@@ -2996,7 +3135,7 @@
         openCommandPalette();
       } else if (e.key === 'Escape') {
         closeCommandPalette();
-        for (const id of ['syncDropdownMenu', 'compileDropdownMenu']) document.getElementById(id)?.classList.add('hidden');
+        for (const id of ['syncDropdownMenu', 'compileDropdownMenu', 'headerSubmissionPopover']) document.getElementById(id)?.classList.add('hidden');
         toggleProjectPicker(false);
       }
     });
@@ -3039,6 +3178,7 @@
       label.textContent = data.active_project || 'No project';
       await loadFiles();
       await loadGitStatus();
+      await loadSubmissionState();
       await refreshPdf();
     }
 
@@ -3068,6 +3208,7 @@
       document.getElementById('projectPickerName').textContent = name;
       await loadFiles();
       await loadGitStatus();
+      await loadSubmissionState();
       await refreshPdf();
       vscodeProjectChanged();
       closeConflicts();
@@ -3947,7 +4088,9 @@
       checkFileFreshness(path);
     }
 
-    async function saveAndCompile(fromScratch = false) {
+    let pdfPreviewMode = 'auto';  // 'auto' | 'revise' | 'clean'
+
+    async function saveAndCompile(fromScratch = false, explicitMode = null) {
       if (currentFile) {
         const saveRes = await fetch('/api/files/content', {
           method: 'PUT',
@@ -3958,22 +4101,34 @@
         window.ideBaseline = window.getEditorValue();
         loadIdeLiveDiff();
       }
-      document.getElementById('compileStatusLabel').textContent = fromScratch ? 'Compiling from scratch...' : 'Compiling...';
+      const mode = explicitMode || (submissionState?.revise?.enabled ? (pdfPreviewMode === 'clean' ? 'clean' : 'revise') : 'auto');
+      document.getElementById('compileStatusLabel').textContent = fromScratch
+        ? 'Compiling from scratch...'
+        : (mode === 'revise' ? 'Compiling Revise PDF...' : (mode === 'clean' ? 'Compiling Clean PDF...' : 'Compiling...'));
       const res = await fetch('/api/compile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clean: fromScratch === true }),
+        body: JSON.stringify({ clean: fromScratch === true, mode }),
       });
       const data = await res.json();
       const diag = document.getElementById('diagnosticsPanel');
       if (data.success) {
-        document.getElementById('compileStatusLabel').textContent = `Compiled in ${data.duration_ms}ms`;
+        const modeTag = data.mode === 'revise' ? ' [Revise Diff]' : '';
+        document.getElementById('compileStatusLabel').textContent = `Compiled in ${data.duration_ms}ms${modeTag}`;
         document.getElementById('compileStatusLabel').className = 'text-emerald-400 font-semibold';
-        diag.innerHTML = `<div class="text-emerald-400">✓ Compiled successfully with ${data.engine} in ${data.duration_ms}ms (${data.warnings.length} warnings)</div>` +
+        diag.innerHTML = `<div class="text-emerald-400">✓ Compiled successfully with ${data.engine} in ${data.duration_ms}ms${modeTag} (${data.warnings.length} warnings)</div>` +
           (data.warnings || []).map(w => `<div class="text-amber-300">⚠ line ${w.line || '?'}: ${escHtml(w.message)}</div>`).join('');
+        if (explicitMode === 'clean' && submissionState?.revise?.enabled) {
+          pdfPreviewMode = 'clean';
+          renderPdfReviseBar();
+        } else if (data.mode === 'revise') {
+          pdfPreviewMode = 'revise';
+          renderPdfReviseBar();
+        }
         await refreshPdf();
-        lwAfterCompile(`<div class="text-emerald-400">✓ Compiled successfully with ${escHtml(data.engine)} in ${data.duration_ms}ms</div>`);
-        showToast('Compiled successfully');
+        lwAfterCompile(`<div class="text-emerald-400">✓ Compiled successfully with ${escHtml(data.engine)} in ${data.duration_ms}ms${modeTag}</div>`);
+        showToast(data.mode === 'revise' ? 'Compiled Revise Colored PDF' : 'Compiled successfully');
+        loadSubmissionState();
       } else {
         document.getElementById('compileStatusLabel').textContent = 'Compile failed';
         document.getElementById('compileStatusLabel').className = 'text-rose-400 font-semibold';
@@ -4073,8 +4228,16 @@
       if (current !== pdfPage) { pdfPage = current; showPdfPage(); }
     }
 
+    function _pdfUrl(cacheBust = false) {
+      const qs = new URLSearchParams();
+      if (pdfPreviewMode && pdfPreviewMode !== 'auto') qs.set('mode', pdfPreviewMode);
+      if (cacheBust) qs.set('t', String(Date.now()));
+      const query = qs.toString();
+      return query ? `/api/pdf?${query}` : '/api/pdf';
+    }
+
     async function refreshPdf() {
-      const head = await fetch(`/api/pdf?t=${Date.now()}`);
+      const head = await fetch(_pdfUrl(true));
       const container = document.getElementById('pdfCanvasContainer');
       const placeholder = document.getElementById('pdfPlaceholder');
       const frame = document.getElementById('pdfFrame');
@@ -4104,7 +4267,7 @@
       pdfDoc = null;
       container.innerHTML = '';
       frame.classList.remove('hidden');
-      frame.src = `/api/pdf?t=${Date.now()}`;
+      frame.src = _pdfUrl(true);
     }
 
     // Draw every page at the current zoom; the scroll position follows the same spot of the document.
@@ -5006,10 +5169,29 @@
       loadGitStatus();
     }
 
+    function _submissionBadgeForTag(tagName) {
+      if (!tagName || !tagName.startsWith('submit-')) return '';
+      const rec = (submissionState?.history || []).find(r => r.tag === tagName);
+      const dec = rec?.decision?.status || 'pending';
+      if (dec === 'accepted') {
+        return '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-700/70">ACCEPTED ✓</span>';
+      }
+      if (dec === 'rejected') {
+        return '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-950 text-rose-300 border border-rose-700/70">REJECTED ✕</span>';
+      }
+      if (dec === 'major_revision' || dec === 'minor_revision') {
+        return '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-950 text-amber-300 border border-amber-700/70">REVISING</span>';
+      }
+      const roundLabel = rec ? ` R${rec.round}` : '';
+      return `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-950 text-blue-300 border border-blue-700/70">SUBMITTED${roundLabel}</span>`;
+    }
+
     function renderVersions(found) {
+      window._lastVersionsList = found;
       document.getElementById('versionList').innerHTML = found.length ? found.map(v => `
         <li class="flex items-center gap-2">
           <span class="font-semibold">${escHtml(v.name)}</span>
+          ${_submissionBadgeForTag(v.name)}
           <span class="text-slate-500">${escHtml(v.date.slice(0, 10))}</span>
           <span class="px-1.5 rounded border border-slate-700">${escHtml(v.state)}</span>
           <span class="truncate mr-auto text-slate-400">${escHtml(v.message)}</span>
@@ -6017,7 +6199,14 @@
     }
 
     function togglePtyDrawer() {
-      document.getElementById('ptyDrawerPanel').classList.toggle('hidden');
+      const panel = document.getElementById('ptyDrawerPanel');
+      if (!panel) return;
+      if (window.innerWidth < 640) {
+        panel.classList.toggle('mobile-open');
+        document.getElementById('agentSidebarPanel')?.classList.remove('mobile-open');
+      } else {
+        panel.classList.toggle('hidden');
+      }
     }
 
     function copyMcpSseUrl(agent) {
@@ -6235,7 +6424,13 @@
 
     function toggleChatSidebar() {
       const panel = document.getElementById('agentSidebarPanel');
-      if (panel) panel.classList.toggle('hidden');
+      if (!panel) return;
+      if (window.innerWidth < 640) {
+        panel.classList.toggle('mobile-open');
+        document.getElementById('ptyDrawerPanel')?.classList.remove('mobile-open');
+      } else {
+        panel.classList.toggle('hidden');
+      }
     }
 
     function openNativeSessionPopup(url, provider) {
@@ -7868,6 +8063,7 @@
       select.replaceChildren(...(list?.projects || []).map(p => new Option(p.name, p.name)));
       select.value = settingsProject;
       loadLanguage();
+      loadSubmissionState();
       for (const service of Object.keys(LINK_LABELS)) changeLink(service, `/api/links/${service}`);
     }
 
@@ -9160,6 +9356,7 @@
       const pop = document.getElementById('headerBranchPopover');
       if (!pop) return;
       document.getElementById('headerWorktreePopover')?.classList.add('hidden');
+      document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
       const opening = pop.classList.contains('hidden');
       pop.classList.toggle('hidden');
       if (opening) loadHeaderBranches();
@@ -9272,9 +9469,287 @@
       const pop = document.getElementById('headerWorktreePopover');
       if (!pop) return;
       document.getElementById('headerBranchPopover')?.classList.add('hidden');
+      document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
       const opening = pop.classList.contains('hidden');
       pop.classList.toggle('hidden');
       if (opening) loadNativeWorktrees();
+    }
+
+    let submissionState = {
+      status: 'draft',
+      active_submission_id: null,
+      revise: { enabled: false, baseline_id: null, color_hex: '#1d4ed8', show_deletions: false },
+      history: [],
+      preset_colors: [
+        { hex: '#1d4ed8', label: 'IEEE Blue' },
+        { hex: '#dc2626', label: 'Journal Red' },
+        { hex: '#059669', label: 'Emerald' },
+        { hex: '#7c3aed', label: 'Violet' },
+        { hex: '#d97706', label: 'Amber' },
+        { hex: '#0891b2', label: 'Cyan' },
+      ],
+      has_origin: false,
+      dirty_files: [],
+      clean_pdf_exists: false,
+      revise_pdf_exists: false,
+    };
+
+    function toggleHeaderSubmissionPopover() {
+      const pop = document.getElementById('headerSubmissionPopover');
+      if (!pop) return;
+      document.getElementById('headerBranchPopover')?.classList.add('hidden');
+      document.getElementById('headerWorktreePopover')?.classList.add('hidden');
+      const opening = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden');
+      if (opening) loadSubmissionState();
+    }
+
+    function _renderColorSwatches(containerId, currentColor, presets) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      const cur = (currentColor || '#1d4ed8').toLowerCase();
+      el.innerHTML = presets.map(c => {
+        const active = c.hex.toLowerCase() === cur;
+        return `<button type="button" onclick="setReviseColor('${escHtml(c.hex)}')" title="${escHtml(c.label)} (${escHtml(c.hex)})" class="w-5 h-5 rounded-full border-2 transition ${active ? 'border-white scale-110' : 'border-zinc-700 hover:scale-105'}" style="background-color:${escHtml(c.hex)}"></button>`;
+      }).join('');
+    }
+
+    function renderPdfReviseBar() {
+      const reviseOn = Boolean(submissionState?.revise?.enabled);
+      const bar = document.getElementById('pdfReviseControls');
+      if (bar) {
+        bar.classList.toggle('hidden', !reviseOn);
+        bar.classList.toggle('flex', reviseOn);
+      }
+      const btnRev = document.getElementById('btnPdfModeRevise');
+      const btnCln = document.getElementById('btnPdfModeClean');
+      const activeMode = pdfPreviewMode === 'clean' ? 'clean' : 'revise';
+      if (btnRev && btnCln) {
+        btnRev.className = activeMode === 'revise'
+          ? 'px-2 py-0.5 bg-blue-600 text-white font-semibold transition'
+          : 'px-2 py-0.5 bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
+        btnCln.className = activeMode === 'clean'
+          ? 'px-2 py-0.5 bg-emerald-600 text-white font-semibold transition'
+          : 'px-2 py-0.5 bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
+      }
+      const openLink = document.getElementById('pdfDownloadLink');
+      if (openLink) openLink.href = reviseOn ? `/api/pdf?mode=${activeMode}` : '/api/pdf';
+    }
+
+    function renderSubmissionState(data) {
+      if (data) submissionState = data;
+      const st = submissionState;
+      const history = st.history || [];
+      const active = history.find(r => r.id === st.active_submission_id) || history[history.length - 1] || null;
+      const revise = st.revise || { enabled: false, baseline_id: null, color_hex: '#1d4ed8', show_deletions: false };
+      const presets = st.preset_colors || [];
+
+      // Header status pill
+      const btn = document.getElementById('btnHeaderSubmission');
+      const dot = document.getElementById('headerSubmissionDot');
+      const lbl = document.getElementById('headerSubmissionLabel');
+      if (btn && dot && lbl) {
+        dot.style.backgroundColor = '';
+        if (st.status === 'revising' || revise.enabled) {
+          lbl.textContent = `Revising · ${revise.color_hex}`;
+          dot.className = 'w-2 h-2 rounded-full shrink-0';
+          dot.style.backgroundColor = revise.color_hex || '#1d4ed8';
+          btn.className = 'flex items-center gap-1.5 bg-blue-950/60 hover:bg-blue-950 border border-blue-600/60 rounded-lg px-2.5 py-1 text-[11px] font-medium text-blue-200 transition';
+        } else if (st.status === 'accepted') {
+          lbl.textContent = 'Accepted ✓';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+          btn.className = 'flex items-center gap-1.5 bg-emerald-950/60 hover:bg-emerald-950 border border-emerald-600/60 rounded-lg px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition';
+        } else if (st.status === 'rejected') {
+          lbl.textContent = 'Rejected';
+          dot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+          btn.className = 'flex items-center gap-1.5 bg-rose-950/60 hover:bg-rose-950 border border-rose-600/60 rounded-lg px-2.5 py-1 text-[11px] font-medium text-rose-200 transition';
+        } else if (st.status === 'submitted') {
+          lbl.textContent = active ? `Submitted · R${active.round}` : 'Submitted';
+          dot.className = 'w-2 h-2 rounded-full bg-blue-400 shrink-0';
+          btn.className = 'flex items-center gap-1.5 bg-blue-950/50 hover:bg-blue-950 border border-blue-700/60 rounded-lg px-2.5 py-1 text-[11px] font-medium text-blue-200 transition';
+        } else {
+          lbl.textContent = 'Draft';
+          dot.className = 'w-2 h-2 rounded-full bg-zinc-400 shrink-0';
+          btn.className = 'flex items-center gap-1.5 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition';
+        }
+      }
+
+      // Next round default & dirty notice
+      const nextRound = history.length ? Math.max(...history.map(r => r.round || 1)) + 1 : 1;
+      const roundInp = document.getElementById('subRoundInput');
+      if (roundInp && document.activeElement !== roundInp) roundInp.value = String(nextRound);
+      const verInp = document.getElementById('subVersionInput');
+      if (verInp && document.activeElement !== verInp && !verInp.value) verInp.placeholder = `v${nextRound}.0`;
+      const relChk = document.getElementById('subPublishReleaseChk');
+      const relWrap = document.getElementById('subPublishReleaseWrap');
+      if (relWrap) relWrap.classList.toggle('opacity-50', !st.has_origin);
+      if (relChk && !st.has_origin) relChk.checked = false;
+
+      const dirty = st.dirty_files || [];
+      const dirtyBox = document.getElementById('subDirtyNotice');
+      if (dirtyBox) {
+        dirtyBox.classList.toggle('hidden', dirty.length === 0);
+        if (dirty.length) {
+          dirtyBox.textContent = `Uncommitted changes (${dirty.slice(0, 3).join(', ')}${dirty.length > 3 ? ` +${dirty.length - 3}` : ''}). Commit first or tick "Commit & Lock".`;
+        }
+      }
+
+      // Revise mode controls
+      const chkRev = document.getElementById('chkReviseMode');
+      if (chkRev) {
+        chkRev.checked = Boolean(revise.enabled);
+        chkRev.disabled = history.length === 0;
+      }
+      const baseSel = document.getElementById('subReviseBaseline');
+      if (baseSel) {
+        if (history.length) {
+          baseSel.disabled = false;
+          baseSel.innerHTML = history.map(r => {
+            const label = `R${r.round} · ${r.venue || 'Submission'} (${r.tag})`;
+            return `<option value="${escHtml(r.id)}">${escHtml(label)}</option>`;
+          }).join('');
+          baseSel.value = revise.baseline_id || active?.id || history[history.length - 1].id;
+        } else {
+          baseSel.disabled = true;
+          baseSel.innerHTML = '<option value="">Lock a submission first</option>';
+        }
+      }
+
+      const colorHex = (revise.color_hex || '#1d4ed8').toLowerCase();
+      for (const id of ['subReviseColor', 'settingsReviseColor']) {
+        const el = document.getElementById(id);
+        if (el) el.value = colorHex;
+      }
+      for (const id of ['subReviseColorHex', 'settingsReviseColorHex']) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = colorHex;
+      }
+      _renderColorSwatches('subColorSwatches', colorHex, presets);
+      _renderColorSwatches('settingsReviseSwatches', colorHex, presets);
+
+      for (const id of ['chkReviseDeletions', 'chkSettingsReviseDeletions']) {
+        const el = document.getElementById(id);
+        if (el) el.checked = Boolean(revise.show_deletions);
+      }
+
+      // Decision controls & timeline
+      const decControls = document.getElementById('subDecisionControls');
+      if (decControls) decControls.classList.toggle('hidden', history.length === 0);
+      const histEl = document.getElementById('subHistoryList');
+      if (histEl) {
+        const decLabels = {
+          pending: ['Pending', 'bg-zinc-800 text-zinc-300 border-zinc-700'],
+          major_revision: ['Major Rev', 'bg-amber-950 text-amber-300 border-amber-700/70'],
+          minor_revision: ['Minor Rev', 'bg-sky-950 text-sky-300 border-sky-700/70'],
+          accepted: ['Accepted ✓', 'bg-emerald-950 text-emerald-300 border-emerald-700/70'],
+          rejected: ['Rejected ✕', 'bg-rose-950 text-rose-300 border-rose-700/70'],
+        };
+        histEl.innerHTML = history.length ? [...history].reverse().map(r => {
+          const dStatus = r.decision?.status || 'pending';
+          const [dText, dCls] = decLabels[dStatus] || decLabels.pending;
+          const isBase = revise.enabled && revise.baseline_id === r.id;
+          return `<li class="p-2 rounded-lg bg-[#141418] border border-zinc-800 space-y-1">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="font-semibold text-zinc-100 truncate">R${r.round}${r.venue ? ` · ${escHtml(r.venue)}` : ''}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] border ${dCls} shrink-0">${dText}</span>
+            </div>
+            <div class="flex items-center justify-between gap-1 text-[10px] text-zinc-400 font-mono">
+              <span class="truncate">${escHtml(r.tag)}</span>
+              <span>${escHtml((r.submitted_at || '').slice(0, 10))}</span>
+            </div>
+            ${isBase ? '<div class="text-[10px] text-blue-300">● Active Revise Mode baseline</div>' : ''}
+            ${r.note ? `<div class="text-[10px] text-zinc-400">${escHtml(r.note)}</div>` : ''}
+            ${r.decision?.note ? `<div class="text-[10px] text-zinc-300 italic">Decision: ${escHtml(r.decision.note)}</div>` : ''}
+          </li>`;
+        }).join('') : '<li class="text-zinc-500">No locked submissions yet.</li>';
+      }
+
+      if (!revise.enabled) pdfPreviewMode = 'auto';
+      else if (pdfPreviewMode === 'auto') pdfPreviewMode = 'revise';
+      renderPdfReviseBar();
+      if (window._lastVersionsList) renderVersions(window._lastVersionsList);
+    }
+
+    async function loadSubmissionState() {
+      const res = await fetch('/api/submissions').catch(() => null);
+      if (!res || !res.ok) return;
+      renderSubmissionState(await res.json());
+    }
+
+    async function submitPaperLock() {
+      const venue = (document.getElementById('subVenueInput')?.value || '').trim();
+      const roundVal = Number(document.getElementById('subRoundInput')?.value || 1);
+      const version_label = (document.getElementById('subVersionInput')?.value || '').trim();
+      const note = (document.getElementById('subNoteInput')?.value || '').trim();
+      const auto_commit = Boolean(document.getElementById('subAutoCommitChk')?.checked);
+      const publish_release = Boolean(document.getElementById('subPublishReleaseChk')?.checked);
+      const res = await fetch('/api/submissions/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue, round: roundVal, version_label, note, auto_commit, publish_release }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(data.detail || 'Could not lock submission', true);
+      if (document.getElementById('subNoteInput')) document.getElementById('subNoteInput').value = '';
+      if (document.getElementById('subVersionInput')) document.getElementById('subVersionInput').value = '';
+      renderSubmissionState(data.state);
+      loadVersions();
+      const warn = data.release_error ? ` (Release skipped: ${data.release_error})` : '';
+      showToast(`Locked ${data.record.tag}${warn}`);
+    }
+
+    async function updateReviseConfig(patch) {
+      const res = await fetch('/api/submissions/revise-mode', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.detail || 'Could not update Revise Mode', true);
+        await loadSubmissionState();
+        return null;
+      }
+      renderSubmissionState(data.state);
+      return data.state;
+    }
+
+    async function toggleReviseMode(enabled) {
+      const state = await updateReviseConfig({ enabled });
+      if (!state) return;
+      pdfPreviewMode = enabled ? 'revise' : 'auto';
+      renderPdfReviseBar();
+      showToast(enabled ? 'Revise Mode enabled — compile to view colored diff PDF' : 'Revise Mode disabled');
+    }
+
+    async function setReviseColor(hex) {
+      const state = await updateReviseConfig({ color_hex: hex });
+      if (state) showToast(`Revise color set to ${state.revise.color_hex}`);
+    }
+
+    async function logSubmissionDecision(decision) {
+      const note = (document.getElementById('subDecisionNote')?.value || '').trim();
+      const res = await fetch('/api/submissions/decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submission_id: submissionState?.active_submission_id || null,
+          decision,
+          note,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(data.detail || 'Could not log decision', true);
+      if (document.getElementById('subDecisionNote')) document.getElementById('subDecisionNote').value = '';
+      renderSubmissionState(data.state);
+      loadVersions();
+      showToast(`Logged ${decision.replace('_', ' ')} for ${data.record.tag}`);
+    }
+
+    async function setPdfPreviewMode(mode) {
+      pdfPreviewMode = mode;
+      renderPdfReviseBar();
+      await refreshPdf();
     }
 
     document.addEventListener('click', (e) => {
@@ -9287,6 +9762,11 @@
       const bPop = document.getElementById('headerBranchPopover');
       if (bWrap && bPop && !bPop.classList.contains('hidden') && !bWrap.contains(e.target)) {
         bPop.classList.add('hidden');
+      }
+      const sWrap = document.getElementById('headerSubmissionWrap');
+      const sPop = document.getElementById('headerSubmissionPopover');
+      if (sWrap && sPop && !sPop.classList.contains('hidden') && !sWrap.contains(e.target)) {
+        sPop.classList.add('hidden');
       }
     });
 
@@ -9381,6 +9861,7 @@
 
     async function openMergeCenterForWorktree(wid) {
       document.getElementById('headerWorktreePopover')?.classList.add('hidden');
+      document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
       if (window.v17ActiveWorktree !== wid) {
         await switchActiveWorktree(wid);
       }
@@ -9874,6 +10355,7 @@
     }
 
     loadNativeWorktrees();
+    loadSubmissionState();
     (function initMcpPortLabel() {
       const el = document.getElementById('mcpSsePortLabel');
       if (el) {
@@ -9893,7 +10375,8 @@
       ws.onmessage = (msg) => {
         const ev = JSON.parse(msg.data);
         appendEvent(ev);
-        if (ev.event_type === 'project_switched') vscodeProjectChanged();
+        if (ev.event_type === 'project_switched') { vscodeProjectChanged(); loadSubmissionState(); }
+        if (ev.event_type === 'submission') loadSubmissionState();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
         if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
           renderInlineAiDiff(ev.payload);
