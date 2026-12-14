@@ -72,6 +72,37 @@ The "Branches to check" column includes error paths.
 | U07 | Header Branch Switcher convenience | Create branch with `Enter` / `+ Create` from `#headerBranchPopover`, switch back to `main` in 1 click | Branch badge updates immediately; toast confirms switch; IDE & GitTree refresh cleanly | `run_installed_qa.py` | `run_installed_qa.py` |
 | U08 | Smart `leafgit-config` sync & custom clone location | Delete a local registered project folder, sync account, pick custom parent folder & clone | Reports `here: false` + `Missing locally`; cloning to custom folder clears stale entry & restores repo | `pytest` + `run_installed_qa.py` | `run_installed_qa.py` |
 
+## 7-Pillar Real-Product UX Certification Flows (mandatory 100% PASS from v1.24+)
+
+| Code | Pillar | Check | What counts as PASS | Installed |
+|---|---|---|---|---|
+| P01 | Performance | CLI cold start (`lgit --version`) | Completes in `< 1,500ms` | `run_installed_qa.py` |
+| P02 | Performance | Web IDE initial page load | `DOMContentLoaded` → editor ready in `< 2,500ms` | `run_installed_qa.py` |
+| P03 | Performance | Tab switch latency (IDE, Agents, Worktrees, Versions, Settings) | Average switch `< 200ms` | `run_installed_qa.py` |
+| P04 | Performance | Core API latency (`GET/PUT /api/files/content`, cached `/api/agent/scanner`) | Each call `< 250ms` | `run_installed_qa.py` |
+| V01 | Visual | 4-Viewport Responsive Matrix (`1440×900`, `1280×800`, `768×1024`, `393×852`) | Zero horizontal overflow & zero header overlap; iPhone drawers toggle cleanly | `run_installed_qa.py` |
+| V02 | Visual | WCAG AA Contrast Gate (Dark & Light) | Primary controls `>= 3.0:1`, body/labels `>= 4.5:1` in both themes | `run_installed_qa.py` |
+| V03 | Visual | Zero Broken Assets & Missing Glyphs | Every visible `<img>` loaded (`naturalWidth > 0`) & `<svg>` non-zero bbox | `run_installed_qa.py` |
+| V04 | Visual | Toast Semantic Accuracy | Success toast styled emerald/green (never red `UX01`); error toast red | `run_installed_qa.py` |
+| V05 | Visual | Single-Line Badge & Pill Hygiene | `#authGithubBadge`, `#headerSubmissionPill`, `#branchBadge` height `<= 36px` | `run_installed_qa.py` |
+| E01 | Authoring | CodeMirror Syntax Highlighting & `Ctrl+S` Persistence | `.cm-content` has syntax tokens; edit + save survives full page reload | `run_installed_qa.py` |
+| E02 | Authoring | All Shipped Templates + Vietnamese Unicode | `article`, `ieee`, `thesis` (VI) compile cleanly with real `pdflatex`; `pdftotext` confirms text | `run_installed_qa.py` |
+| E03 | Authoring | Actionable LaTeX Error Diagnostics | Deliberate `\undefinedqaerror` reports exact file + line; fixing clears error | `run_installed_qa.py` |
+| E04 | Authoring | Submission Lock & Revise Mode Dual-PDF Fidelity | Lock `submit-r1-*`, `major_revision`, compile Revise (`show_deletions=True`) & Clean PDF; distinct valid PDFs + `Content-Disposition` | `run_installed_qa.py` |
+| E05 | Authoring | Model Picker Live Scanner, Effort Points & Orca Handoff | 5-provider live discovery; Effort points sync; `⇄ claude → agy` badge & divider | `run_installed_qa.py` |
+| A01 | Keyboard/a11y | Full-width Linux Terminal & Keyboard Isolation | Terminal width `>= 600px`, real PTY `echo`, `Ctrl+K`/`Ctrl+S`/`Esc` stay inside PTY | `run_installed_qa.py` |
+| A02 | Keyboard/a11y | `Esc` Dismisses Overlays & Modals | `Esc` closes Branch Switcher, Model Picker, Submission Popover, Settings Modal | `run_installed_qa.py` |
+| A03 | Keyboard/a11y | Accessible Icon-Only Controls | 100% of visible icon-only `<button>` elements have `title` or `aria-label` | `run_installed_qa.py` |
+| A04 | Keyboard/a11y | Header Popover Mutual Exclusion & Click-Outside | Opening one header popover closes the others; clicking outside dismisses cleanly | `run_installed_qa.py` |
+| D01 | Resilience | Dirty Branch Guard + 1-Click Stash & Switch | Uncommitted edit triggers dirty guard; Stash & Switch preserves edits cleanly | `run_installed_qa.py` |
+| D02 | Resilience | Server Restart Persistence | Restarting `/usr/bin/lgit ui` preserves active project, `.agents/submissions.yaml`, and revise config | `run_installed_qa.py` |
+| D03 | Resilience | Deleted Local Folder Recovery (`leafgit-config`) | Missing local project directory detected cleanly without crash | `run_installed_qa.py` |
+| D04 | Resilience | Zero Errors Gate (Offline/Unauth Graceful UX) | `0` browser `console.error`, `0` uncaught `pageerror`, `0` HTTP `5xx` | `run_installed_qa.py` |
+| D05 | Security | Local-First Security Boundary | Server binds `127.0.0.1` only; rejects `../` path traversal and `.git/` writes | `run_installed_qa.py` |
+| K01 | Packaging | RPM Upgrade (`lgit update`) | Upgrades cleanly, preserves config & auth, `--version` matches release | Manual / `lgit update` |
+| K02 | Packaging | npm Package Parity (`@winxkin/leafgit`) | Fresh `npm install -g` into temp prefix matches release version | CLI verify |
+| K03 | Remote | 2-Container Podman Remote Server QA (`R01`–`R06`) | Real SSH + relay tunnel, direct-host `toolbox=""`, remote file read & compile, clean teardown | `podman_remote_qa.sh` |
+
 ## Remote Server Network QA — 2 Podman Containers (mandatory from v1.20+)
 
 | Code | Area | Check | What counts as PASS | Before release | Installed |

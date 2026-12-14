@@ -22,8 +22,8 @@ pip install -e ".[dev,e2e]" && playwright install chromium
 ruff check . && ruff format --check . && mypy leafgit
 pytest                                              # must reach 100% of lines and branches
 python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md
-# Real-product QA/QC (v1.20+, runs against installed /usr/bin/lgit):
-python qa/run_installed_qa.py --screenshots-dir /tmp/qa-shots
+# Real-product 7-Pillar UX Certification QA (100% PASS gate, runs against installed /usr/bin/lgit):
+python qa/run_installed_qa.py --expected-version <ver> --screenshots-dir /tmp/qa-shots --report-html /tmp/qa-shots/report.html
 # Real-network Remote Server QA (v1.20+, 2 isolated Podman containers):
 bash qa/podman_remote_qa.sh
 ```
