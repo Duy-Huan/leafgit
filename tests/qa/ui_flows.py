@@ -3312,11 +3312,8 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#authModal")
         ui.click("#btnAccountCloneBrowse")
         ui.api("GET", "/api/host/folders")
-        sel_btn = ui.page.locator('#accountCloneBrowser button:has-text("Select")').first
-        if sel_btn.count() > 0:
-            sel_btn.click()
-        else:
-            ui.click("#btnAccountCloneBrowse")
+        ui.shown('#accountCloneBrowser button:has-text("Select")')
+        ui.page.locator('#accountCloneBrowser button:has-text("Select")').first.click()
         ui.fill("#accountCloneParent", "/nonexistent-qa")
         ui.click("#qaCloneAccountBtn")
         ui.api("POST", "/api/account/clone", 400)
