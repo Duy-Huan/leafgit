@@ -280,7 +280,8 @@ def run_e2e(screenshots_dir: Path) -> None:
                 )
                 page.fill("#inlineAiPromptInput", "Polish this line for ICML clarity.")
                 page.click("#btnSendInlineAi")
-                page.wait_for_selector("#inlineAiDiffBox ins", timeout=20000)
+                page.wait_for_selector("#inlineAiDiffBox ins", state="attached", timeout=20000)
+                page.evaluate("document.getElementById('inlineAiDiffBox')?.scrollIntoView()")
                 # A follow-up in the same mini chat replaces the first proposal.
                 page.fill("#inlineAiPromptInput", "Name the mode too.")
                 page.click("#btnSendInlineAi")
