@@ -1,0 +1,101 @@
+% mẫu latex dùng cho đồ án 1, đồ án 2, và luận văn tốt nghiệp
+% trường đại học sư phạm kỹ thuật tp hcm
+% khoa điện điện tử
+% bộ môn máy tính - viễn thông
+% template được xây dựng lại dựa trên https://github.com/thanhhungqb/thesis-template
+% mọi thắc mắc liên hệ: TS. Huỳnh Thế Thiện
+\documentclass[a4paper, oneside]{book}
+\usepackage[fontsize=13pt]{scrextend}
+\usepackage{setspace}
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[english,vietnamese]{babel}
+
+\usepackage[
+singlelinecheck=false % <-- important
+]{caption}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{epsfig}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subfigure}
+\usepackage[hidelinks]{hyperref}
+\usepackage{mathptmx}
+\usepackage{fancyhdr}
+\usepackage{algorithm2e}
+\usepackage{cs}
+\usepackage{hmcutethesis}
+\graphicspath{{images/}}
+
+\cschool{@SCHOOL@}
+% Logo trường: thay file images/logo.png bằng file ảnh logo của trường khác
+\clogo{\includegraphics[height=2.8cm]{logo.png}}
+\ctname{\textbf{\MakeUppercase{@TITLE@}}}
+\cmjname{\textbf{@MAJOR@}}
+\cstuname{\textbf{@AUTHORS@}}
+\csSupervise{@SUPERVISOR@}
+\ccity{@CITY@}
+\cttime{@DATE@}
+
+\thesislayout
+\setstretch{1.5}
+
+\begin{document}
+%- Bìa cứng - màu xanh dương, chữ mạ vàng (xem mẫu đính kèm)
+%- Trang tên (tờ lót): chất liệu giấy, nội dung giống như bìa LV
+%- Ở gáy LV: in nhan đề LV (có thể in tóm tắt nếu nhan đề quá dài), size 15 – 17
+%- Phiếu Nhiệm vụ LV, chấm điểm Hướng dẫn & Phản biện (đã ký): nhận từ GVHD & GVPB sau khi bảo vệ (theo lịch hẹn).
+%- Lời cam đoan
+%- Lời cảm ơn/ Lời ngỏ
+%- Tóm tắt LV
+%- Mục lục
+%- Danh mục, bảng biểu, hình ảnh, ... (nếu có)
+%- Nội dung LV
+%- Danh mục TL tham khảo
+%- Phụ lục (nếu có)
+\coverpage
+@COVERS@\innercoverpage
+\frontmatter
+
+% lời cảm ơn ================================================
+\input{frontmatter/acknowledgments}
+
+% lời cam đoan ================================================
+\input{frontmatter/declaration}
+
+% Tóm tắt LV ================================================
+\input{frontmatter/abstract}
+
+% mục lục, danh sách bảng, danh sách hình tự động
+\tableofcontents
+\listoftables
+\listoffigures
+
+% danh sách các từ viết tắt =================================
+\input{frontmatter/abbreviations}
+
+\mainmatter
+
+% đánh số trang cho thesis ==================================
+\fancypagestyle{plain}{
+  \fancyhf{} % Clear header and footer
+  \renewcommand{\headrulewidth}{0pt} % Remove header rule
+  \fancyfoot[c]{\thepage} % Centered page number
+}
+\pagestyle{plain} % Apply the page style to all pages
+
+% nội dung thesis được viết riêng cho từng chương (chapter)
+\input{chapters/chapter1}
+\input{chapters/chapter2}
+
+% tài liệu tham khảo theo chuẩn IEEE
+% tài liệu tham khảo được khai báo trong file refs.bib
+\bibliographystyle{IEEEtran} % ieeetr
+\bibliography{refs}
+
+\end{document}

@@ -211,7 +211,6 @@ def _fill(
         git.commit("chore: LeafGit layout")
     else:
         git.commit("chore: new paper project")
-        git.create_branch("dev")
     register_repo(registry, target, name)
     try:
         registry.update_project(name, main_tex=main_tex, language=language, engine=engine)
@@ -221,7 +220,7 @@ def _fill(
     except BaseException:
         registry.remove_project(name)
         raise
-    return {"name": name, "path": str(target), "branch": "dev"}
+    return {"name": name, "path": str(target), "branch": git.current_branch() or "main"}
 
 
 def _clone(git: GitManager, slug: str) -> None:
@@ -229,10 +228,6 @@ def _clone(git: GitManager, slug: str) -> None:
     run_gh(["repo", "clone", slug, str(git.repo_path)])
     if git.run_raw(["rev-parse", "--verify", "--quiet", "HEAD"]).returncode != 0:
         raise ScaffoldError(f"{slug} has no files yet: start from a template instead.")
-    # Their default branch stays as it is: LeafGit's files go on the work branch. Switch now,
-    # before anything is written that their `dev` might also hold.
-    if git.run_raw(["checkout", "dev"]).returncode != 0:
-        git.create_branch("dev")
 
 
 def _new_template(config_dir: Path, name: str) -> Path:

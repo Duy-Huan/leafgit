@@ -73,7 +73,7 @@ OVERLEAF = {
 def test_zip_project(papers: Path, config_dir: Path, tmp_path: Path) -> None:
     done = create_project("p", papers, config_dir, zip_file=_file(tmp_path, OVERLEAF))
     repo = papers / "p"
-    assert done["branch"] == "dev"
+    assert done["branch"] == "main"
     assert set(done["skipped"]) == {
         "conf/AGENTS.md",
         "conf/sub/Claude.md",
