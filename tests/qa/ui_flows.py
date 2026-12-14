@@ -3308,4 +3308,4 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#authModal")
         ui.click("#qaCloneAccountBtn")
         ui.api("POST", "/api/account/clone", 400)
-        ui.click('#authModal button[onclick*="authModal"]')
+        ui.click('#authModal button[onclick="closeAuthModal()"]')

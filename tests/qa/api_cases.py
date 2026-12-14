@@ -344,6 +344,7 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/account/setup", NO, json={})
     g("POST", "/api/account/setup", json={"confirm": True})
     g("POST", "/api/account/sync")
+    g("POST", "/api/account/clone", NO, json={"name": "../bad", "github": "me/x"})
     g("POST", "/api/account/off")
     g("GET", "/api/project/config")
     g("POST", "/api/project/config", json={"action": "keep"})
