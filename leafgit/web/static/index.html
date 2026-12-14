@@ -693,7 +693,7 @@
             <div class="font-semibold text-zinc-200">GitHub &amp; LeafGit Account</div>
             <div class="text-[11px] text-zinc-400">Git Push / Pull auto-sync and cross-device LeafGit config sync via your GitHub account.</div>
           </div>
-          <span id="authGithubBadge" class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">Not connected</span>
+          <span id="authGithubBadge" class="shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">Not connected</span>
         </div>
         <div class="flex items-center justify-between gap-2">
           <button id="btnLoginGithub" type="button" onclick="startBrowserLogin('github')" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed transition">Sign in with Firefox</button>
@@ -2712,8 +2712,9 @@
     function showToast(msg, isError = false) {
       const el = document.getElementById('toast');
       el.textContent = msg;
+      const err = isError === true || isError === 'error' || isError === 'warning';
       el.className = `fixed bottom-4 right-4 z-50 px-4 py-2 rounded-lg shadow-lg text-sm font-medium border ${
-        isError ? 'bg-rose-950 border-rose-700 text-rose-200' : 'bg-emerald-950 border-emerald-700 text-emerald-200'
+        err ? 'bg-rose-950 border-rose-700 text-rose-200' : 'bg-emerald-950 border-emerald-700 text-emerald-200'
       }`;
       clearTimeout(window._toastTimer);
       window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3500);
