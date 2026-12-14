@@ -280,7 +280,8 @@ def run_e2e(screenshots_dir: Path) -> None:
                 )
                 page.fill("#inlineAiPromptInput", "Polish this line for ICML clarity.")
                 page.click("#btnSendInlineAi")
-                page.wait_for_selector("#inlineAiDiffBox ins", timeout=20000)
+                page.wait_for_selector("#inlineAiDiffBox ins", state="attached", timeout=20000)
+                page.evaluate("document.getElementById('inlineAiDiffBox')?.scrollIntoView()")
                 # A follow-up in the same mini chat replaces the first proposal.
                 page.fill("#inlineAiPromptInput", "Name the mode too.")
                 page.click("#btnSendInlineAi")
@@ -473,8 +474,8 @@ def run_e2e(screenshots_dir: Path) -> None:
                     ".textContent.includes('Reply from the fake agent')",
                     timeout=20000,
                 )
-                # Switch right inspector to Terminal tab and verify live PTY
-                page.click("#btnInspectorTerminal")
+                # Switch session view to full-width Terminal and verify live PTY
+                page.click("#btnSessionViewTerminal")
                 page.click("#btnPtyBash")
                 page.wait_for_function(
                     "document.getElementById('ptyStatusBadge').textContent.includes('live')",

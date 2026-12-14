@@ -622,3 +622,61 @@ def test_agent_runner_and_handoff_edge_branches(fake_cli: Fake, sample_git_repo:
     with pytest.raises(AgentError, match="other error"):
         run_agent("claude", "hi", sample_git_repo, mode="text", on_rate_limit=rl.append)
     assert rl == []
+
+
+def test_model_scanner_retains_live_models_on_transient_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from leafgit import model_scanner
+
+    scanner = model_scanner.ModelScanner(ttl=300.0)
+    calls = {"n": 0}
+
+    def fake_scan_provider(provider: str) -> dict[str, object]:
+        if provider == "agy":
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {
+                    "provider": "agy",
+                    "installed": True,
+                    "auth_ok": True,
+                    "status": "available",
+                    "cooldown_until": None,
+                    "cooldown_reason": "",
+                    "supports_effort": True,
+                    "effort_levels": ["low", "medium", "high"],
+                    "models": [{"id": "live-1", "label": "Live 1"}],
+                    "model_source": "agy_cli",
+                }
+            return {
+                "provider": "agy",
+                "installed": True,
+                "auth_ok": True,
+                "status": "available",
+                "cooldown_until": None,
+                "cooldown_reason": "",
+                "supports_effort": False,
+                "effort_levels": [],
+                "models": [{"id": "fb-1", "label": "Fallback 1"}],
+                "model_source": "fallback",
+            }
+        return {
+            "provider": provider,
+            "installed": False,
+            "auth_ok": False,
+            "status": "missing_cli",
+            "cooldown_until": None,
+            "cooldown_reason": "",
+            "supports_effort": False,
+            "effort_levels": [],
+            "models": [],
+            "model_source": "fallback",
+        }
+
+    monkeypatch.setattr(scanner, "scan_provider", fake_scan_provider)
+    first = scanner.scan(refresh=True)
+    assert first["providers"]["agy"]["model_source"] == "agy_cli"
+    second = scanner.scan(refresh=True)
+    assert second["providers"]["agy"]["model_source"] == "agy_cli"
+    assert second["providers"]["agy"]["models"] == [{"id": "live-1", "label": "Live 1"}]
+    assert second["providers"]["agy"]["effort_levels"] == ["low", "medium", "high"]

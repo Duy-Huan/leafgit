@@ -3249,9 +3249,10 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#btnProviderTabClaude")
         ui.has("#mcpSsePortLabel", "/mcp/sse")
         ui.click('button[title="Copy Gemini MCP SSE URL"]')
-        ui.click("#btnInspectorTerminal")
+        ui.click("#btnSessionViewTerminal")
         ui.click("#btnPtyGemini")
         ui.click("#btnPtyOllama")
+        ui.click("#btnSessionViewChat")
         ui.click("#btnInspectorProcesses")
     with ui.case(
         "Popup Chat", "open floating IDE Popup Chat, pick model/effort, and send a message"
@@ -3293,19 +3294,28 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.page.locator('#headerBranchList button:has-text("main")').first.click()
         ui.api("POST", "/api/scm/branches/switch")
         ui.has("#branchBadge", "main")
-        # Exercise cloneAccountProject handler cleanly in Settings > Accounts
+        # Exercise cloneAccountProject & Browse folder picker cleanly in Settings > Accounts
         ui.js(
-            """() => {
+            """(baseDir) => {
             const box = document.getElementById('accountRemoteProjects');
             if (!box) return;
-            box.innerHTML = '<input id="accountCloneParent" value="/nonexistent-qa" />'
-              + '<button id="qaCloneAccountBtn" type="button" '
-              + 'onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>';
+            box.innerHTML = [
+              `<input id="accountCloneParent" value="${baseDir}" />`,
+              '<button id="btnAccountCloneBrowse" type="button" onclick="togglePathBrowser(\\'accountCloneBrowser\\', document.getElementById(\\'accountCloneParent\\').value)">Browse…</button>',
+              '<div id="accountCloneBrowser" class="hidden"></div>',
+              '<button id="qaCloneAccountBtn" type="button" onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>',
+            ].join('');
             box.classList.remove('hidden');
-        }"""
+        }""",
+            str(paths["base"]),
         )
         ui.click("#btnOpenSettings")
         ui.shown("#authModal")
+        ui.click("#btnAccountCloneBrowse")
+        ui.api("GET", "/api/host/folders", 200)
+        ui.shown('#accountCloneBrowser button:has-text("Select")')
+        ui.page.locator('#accountCloneBrowser button:has-text("Select")').first.click()
+        ui.fill("#accountCloneParent", "/nonexistent-qa")
         ui.click("#qaCloneAccountBtn")
         ui.api("POST", "/api/account/clone", 400)
         ui.click('#authModal button[onclick="closeAuthModal()"]')

@@ -52,7 +52,7 @@ EFFORT_CONFIG: dict[str, tuple[str, ...]] = {
 }
 
 _GEMINI_MODEL_RE = re.compile(r"^([a-zA-Z0-9._-]+)\s+\(([^)]+)\)\s*$")
-LIVE_DISCOVERY_TIMEOUT = 7.0
+LIVE_DISCOVERY_TIMEOUT = 10.0
 
 # Approximate context window sizes (tokens) for Context Window % ring.
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
@@ -360,9 +360,23 @@ class ModelScanner:
                     "cached": True,
                     "scanned_at": int(time.time()),
                 }
+            prev_cache = {k: dict(v) for k, v in self._cache.items()}
         with ThreadPoolExecutor(max_workers=len(SCAN_PROVIDERS)) as pool:
             futs = {p: pool.submit(self.scan_provider, p) for p in SCAN_PROVIDERS}
             fresh = {p: futs[p].result() for p in SCAN_PROVIDERS}
+        for p, entry in fresh.items():
+            prev = prev_cache.get(p)
+            if (
+                entry.get("model_source") == "fallback"
+                and entry.get("installed")
+                and prev is not None
+                and prev.get("model_source") not in (None, "fallback", "offline")
+                and prev.get("models")
+            ):
+                entry["models"] = list(prev["models"])
+                entry["model_source"] = prev["model_source"]
+                entry["effort_levels"] = list(prev.get("effort_levels") or [])
+                entry["supports_effort"] = bool(prev.get("supports_effort"))
         with self._lock:
             self._cache = fresh
             self._cached_at = time.monotonic()

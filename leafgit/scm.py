@@ -84,15 +84,18 @@ def branches(gm: GitManager) -> dict[str, object]:
         return [r.removeprefix(prefix) for r in raw if not r.endswith("/HEAD")]
 
     local, remote = names("refs/heads/"), names("refs/remotes/")
-    return {"current": gm.current_branch(), "local": local, "remote": remote}
+    dirty = bool(gm.run_raw(["status", "--porcelain"]).stdout.strip())
+    return {"current": gm.current_branch(), "local": local, "remote": remote, "dirty": dirty}
 
 
-def switch_branch(gm: GitManager, name: str) -> str:
-    """Check out an existing local branch. Git itself refuses when edits would be lost."""
+def switch_branch(gm: GitManager, name: str, *, stash: bool = False) -> str:
+    """Check out an existing local branch; optionally stash dirty changes first."""
     if not name or name.startswith("-"):
         raise ScmError(f"Unknown branch: {name!r}")
     if gm.run_raw(["show-ref", "--verify", "--quiet", f"refs/heads/{name}"]).returncode != 0:
         raise ScmError(f"Unknown branch: {name}")
+    if stash and gm.run_raw(["status", "--porcelain"]).stdout.strip():
+        gm._run(["stash", "push", "-u", "-m", f"leafgit: auto-stash before switching to {name}"])
     gm._run(["checkout", name, "--"])
     return name
 

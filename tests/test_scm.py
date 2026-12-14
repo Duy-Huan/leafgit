@@ -105,6 +105,17 @@ def test_branches_switch_and_create(client: TestClient, sample_git_repo: Path) -
         assert client.post("/api/scm/branches/switch", json={"name": name}).status_code == 400
     for name in ("-x", "", "a b", "idea"):
         assert client.post("/api/scm/branches", json={"name": name}).status_code == 400
+    # Dirty working tree + stash=True stashes uncommitted edits before switching cleanly
+    (sample_git_repo / "dirty.txt").write_text("wip\n", encoding="utf-8")
+    assert client.get("/api/scm/branches").json()["dirty"] is True
+    assert client.post("/api/scm/branches/switch", json={"name": "main", "stash": True}).json() == {
+        "current": "main"
+    }
+    assert client.get("/api/scm/branches").json()["dirty"] is False
+    # stash=True on a clean tree is a clean no-op
+    assert client.post("/api/scm/branches/switch", json={"name": "side", "stash": True}).json() == {
+        "current": "side"
+    }
 
 
 def test_history_and_commit_files(client: TestClient, sample_git_repo: Path) -> None:
