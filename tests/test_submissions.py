@@ -337,6 +337,34 @@ class TestSubmissionLifecycle:
         assert captured[0][captured[0].index("--title") + 1] == "[Submit R1] IEEE"
 
 
+def _install_fake_tex_toolchain(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Mock latexdiff and TeX engines so unit tests pass on CI runners without TeX Live."""
+    real_run = subprocess.run
+
+    def fake_run(cmd: list[str], *args: Any, **kwargs: Any) -> Any:
+        if cmd and cmd[0] == "latexdiff":
+            new_tex = Path(cmd[-1]).read_text(encoding="utf-8")
+            diff_tex = new_tex.replace("\\end{document}", "\\DIFadd{revised}\n\\end{document}")
+            return subprocess.CompletedProcess(cmd, 0, stdout=diff_tex, stderr="")
+        if cmd and cmd[0] in {"pdflatex", "xelatex", "lualatex", "latexmk"}:
+            cwd = Path(kwargs.get("cwd", "."))
+            target_tex = cmd[-1]
+            build_out = cwd / "build"
+            build_out.mkdir(parents=True, exist_ok=True)
+            stem = Path(target_tex).stem
+            (build_out / f"{stem}.pdf").write_bytes(b"%PDF-1.4\n%fake-leafgit-test\n")
+            (build_out / f"{stem}.log").write_text(
+                f"Output written on {stem}.pdf (1 page).\n", encoding="utf-8"
+            )
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=f"Output written on {stem}.pdf (1 page).\n", stderr=""
+            )
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return fake_run
+
+
 class TestCompilerReviseMode:
     def test_inject_revise_preamble(self) -> None:
         sample = "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n"
@@ -353,7 +381,10 @@ class TestCompilerReviseMode:
         no_marker = inject_revise_preamble("plain fragment", "#059669", False)
         assert no_marker.startswith("% LEAFGIT REVISE MODE OVERRIDE")
 
-    def test_real_latexdiff_compile_and_dual_pdfs(self, tmp_path: Path) -> None:
+    def test_real_latexdiff_compile_and_dual_pdfs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _install_fake_tex_toolchain(monkeypatch)
         proj = _make_tex_repo(tmp_path / "paper", "Original introduction sentence.")
         r1 = submissions.submit_paper(proj, venue="IEEE")
         baseline_sha = r1["record"]["commit_sha"]
@@ -408,6 +439,7 @@ class TestCompilerReviseMode:
         assert "\\sout{#1}" in rev_tex_del
 
     def test_revise_fallback_paths(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        base_run = _install_fake_tex_toolchain(monkeypatch)
         proj = _make_tex_repo(tmp_path / "paper", "Hello baseline.")
         r1 = submissions.submit_paper(proj, venue="Venue")
         sha = r1["record"]["commit_sha"]
@@ -423,12 +455,10 @@ class TestCompilerReviseMode:
         assert any("Revise diff unavailable" in w.message for w in res.warnings)
 
         # 2. git archive raises OSError
-        real_run = subprocess.run
-
         def fail_archive_os(cmd: list[str], *a: Any, **kw: Any) -> Any:
             if cmd[0] == "git" and "archive" in cmd:
                 raise OSError("git boom")
-            return real_run(cmd, *a, **kw)
+            return base_run(cmd, *a, **kw)
 
         monkeypatch.setattr(subprocess, "run", fail_archive_os)
         res = compiler.compile(proj.path, "main.tex", revise_diff=opts)
@@ -439,7 +469,7 @@ class TestCompilerReviseMode:
         def bad_tar(cmd: list[str], *a: Any, **kw: Any) -> Any:
             if cmd[0] == "git" and "archive" in cmd:
                 return subprocess.CompletedProcess(cmd, 0, stdout=b"not-a-tar", stderr=b"")
-            return real_run(cmd, *a, **kw)
+            return base_run(cmd, *a, **kw)
 
         monkeypatch.setattr(subprocess, "run", bad_tar)
         res = compiler.compile(proj.path, "main.tex", revise_diff=opts)
@@ -451,7 +481,7 @@ class TestCompilerReviseMode:
             "\\documentclass{article}\\begin{document}New\\end{document}\n",
             encoding="utf-8",
         )
-        monkeypatch.setattr(subprocess, "run", real_run)
+        monkeypatch.setattr(subprocess, "run", base_run)
         res = compiler.compile(proj.path, "other.tex", revise_diff=opts)
         assert res.mode == "clean"
         assert any("not found in baseline" in w.message for w in res.warnings)
@@ -460,7 +490,7 @@ class TestCompilerReviseMode:
         def no_latexdiff(cmd: list[str], *a: Any, **kw: Any) -> Any:
             if cmd[0] == "latexdiff":
                 raise FileNotFoundError("latexdiff")
-            return real_run(cmd, *a, **kw)
+            return base_run(cmd, *a, **kw)
 
         monkeypatch.setattr(subprocess, "run", no_latexdiff)
         res = compiler.compile(proj.path, "main.tex", revise_diff=opts)
@@ -471,7 +501,7 @@ class TestCompilerReviseMode:
         def timeout_latexdiff(cmd: list[str], *a: Any, **kw: Any) -> Any:
             if cmd[0] == "latexdiff":
                 raise subprocess.TimeoutExpired(cmd, 1)
-            return real_run(cmd, *a, **kw)
+            return base_run(cmd, *a, **kw)
 
         monkeypatch.setattr(subprocess, "run", timeout_latexdiff)
         res = compiler.compile(proj.path, "main.tex", revise_diff=opts)
@@ -482,7 +512,7 @@ class TestCompilerReviseMode:
         def bad_latexdiff(cmd: list[str], *a: Any, **kw: Any) -> Any:
             if cmd[0] == "latexdiff":
                 return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="parse failure")
-            return real_run(cmd, *a, **kw)
+            return base_run(cmd, *a, **kw)
 
         monkeypatch.setattr(subprocess, "run", bad_latexdiff)
         res = compiler.compile(proj.path, "main.tex", revise_diff=opts)
@@ -490,7 +520,7 @@ class TestCompilerReviseMode:
         assert any("parse failure" in w.message for w in res.warnings)
 
         # 8. latexdiff succeeds, but revise compile itself fails -> fallback to clean compile
-        monkeypatch.setattr(subprocess, "run", real_run)
+        monkeypatch.setattr(subprocess, "run", base_run)
         calls: list[str] = []
         orig_run_compile = LatexCompiler._run_compile
 
@@ -524,7 +554,10 @@ class TestCompilerReviseMode:
 
 
 class TestSubmissionWebApiAndCli:
-    def test_web_api_and_dual_pdf_endpoints(self, tmp_path: Path, config_dir: Path) -> None:
+    def test_web_api_and_dual_pdf_endpoints(
+        self, tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _install_fake_tex_toolchain(monkeypatch)
         proj = _make_tex_repo(tmp_path / "paper", "Initial draft.")
         _register(config_dir, proj)
 

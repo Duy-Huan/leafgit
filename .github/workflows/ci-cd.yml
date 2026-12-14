@@ -115,7 +115,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures latexmk latexdiff chktex tmux poppler-utils
+            texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-plain-generic texlive-pictures latexmk latexdiff chktex tmux poppler-utils
       - name: Install LeafGit & Playwright
         run: |
           python -m pip install --upgrade pip
