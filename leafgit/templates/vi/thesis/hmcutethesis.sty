@@ -1,0 +1,162 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{hmcutethesis}
+\RequirePackage{graphicx}
+\RequirePackage{vietnam}
+\RequirePackage{geometry}
+\RequirePackage{tikz}
+\usetikzlibrary{calc}
+\RequirePackage{indentfirst}
+\RequirePackage{setspace}
+
+\def\thesislayout{% A4: 210 x 297 mm
+  \geometry{
+    a4paper,
+    left=30mm,
+    right=20mm,
+    top=25mm,
+    bottom=25mm,
+  }%
+}
+
+\newcommand{\@school}{TRƯỜNG ĐẠI HỌC SƯ PHẠM KỸ THUẬT\\THÀNH PHỐ HỒ CHÍ MINH}
+\newcommand{\cschool}[1]{\renewcommand{\@school}{#1}}
+
+\newcommand{\@sdeptname}{BỘ MÔN KỸ THUẬT MÁY TÍNH - VIỄN THÔNG}
+\newcommand{\csdeptname}[1]{\renewcommand{\@sdeptname}{#1}}
+
+\newcommand{\@tname}{TÊN LUẬN VĂN}
+\newcommand{\ctname}[1]{\renewcommand{\@tname}{#1}}
+
+\newcommand{\@stuname}{SVTH: Nguyễn Văn An}
+\newcommand{\cstuname}[1]{\renewcommand{\@stuname}{#1}}
+
+\newcommand{\@sCouncil}{Khoa học máy tính 1}
+\newcommand{\csCouncil}[1]{\renewcommand{\@sCouncil}{#1}}
+
+\newcommand{\@sReviewer}{TS. A}
+\newcommand{\csReviewer}[1]{\renewcommand{\@sReviewer}{#1}}
+
+\newcommand{\@sSupervise}{}
+\newcommand{\csSupervise}[1]{\renewcommand{\@sSupervise}{#1}}
+
+\newcommand{\@city}{TP. HỒ CHÍ MINH}
+\newcommand{\ccity}[1]{\renewcommand{\@city}{#1}}
+
+\newcommand{\@ttime}{\today}
+\newcommand{\cttime}[1]{\renewcommand{\@ttime}{#1}}
+
+\newcommand{\@rname}{LUẬN VĂN THẠC SĨ}
+\newcommand{\crname}[1]{\renewcommand{\@rname}{#1}}
+
+\newcommand{\@mjname}{\textbf{NGÀNH HỆ THỐNG NHÚNG VÀ IOT}}
+\newcommand{\cmjname}[1]{\renewcommand{\@mjname}{#1}}
+
+\newcommand{\@logo}{}
+\newcommand{\clogo}[1]{\renewcommand{\@logo}{#1}}
+
+% Khung viền đôi đơn giản (nét ngoài 1pt, nét trong 3pt — chuẩn Luan_van_Thac_si.zip).
+\newcommand{\coverframe}{%
+  \AddToHookNext{shipout/background}{%
+    \put(0,\dimexpr-\paperheight\relax){%
+      \begin{tikzpicture}
+        \useasboundingbox (0,0) rectangle (\paperwidth,\paperheight);
+        \draw [line width=1pt]
+          (3.0cm, 1.5cm) rectangle (\dimexpr\paperwidth-1.5cm\relax, \dimexpr\paperheight-2.0cm\relax);
+        \draw [line width=3pt]
+          (3.15cm, 1.65cm) rectangle (\dimexpr\paperwidth-1.65cm\relax, \dimexpr\paperheight-2.15cm\relax);
+      \end{tikzpicture}}}%
+}
+
+% Trang bìa chính (không ghi GVHD).
+\def\coverpage{%
+\pagestyle{empty}%
+\begin{titlepage}
+\coverframe
+\begin{center}
+\vspace*{2mm}
+{\large\bfseries BỘ GIÁO DỤC VÀ ĐÀO TẠO\\
+\MakeUppercase{\@school}\par}
+\vspace{1.0cm}
+\@logo\par
+\vspace{1.0cm}
+{\large\bfseries \@rname\par}
+\vspace{0.5cm}
+{\large\bfseries \MakeUppercase{\@stuname}\par}
+\vspace{1.8cm}
+{\fontsize{18}{24}\selectfont \@tname\par}
+\vspace{2.5cm}
+{\fontsize{14}{18}\selectfont \@mjname\par}
+\vfill
+{\fontsize{14}{18}\selectfont \MakeUppercase{\@city}, \@ttime\par}
+\vspace*{2mm}
+\end{center}
+\end{titlepage}
+}
+
+% Trang bìa lót (có dòng Hướng dẫn khoa học).
+\def\innercoverpage{%
+\pagestyle{empty}%
+\begin{titlepage}
+\coverframe
+\begin{center}
+\vspace*{2mm}
+{\large\bfseries BỘ GIÁO DỤC VÀ ĐÀO TẠO\\
+\MakeUppercase{\@school}\par}
+\vspace{1.0cm}
+\@logo\par
+\vspace{1.0cm}
+{\large\bfseries \@rname\par}
+\vspace{0.5cm}
+{\large\bfseries \MakeUppercase{\@stuname}\par}
+\vspace{1.8cm}
+{\fontsize{18}{24}\selectfont \@tname\par}
+\vspace{2.2cm}
+{\fontsize{14}{18}\selectfont \@mjname\par}
+\vspace{0.6cm}
+{\fontsize{14}{18}\selectfont Hướng dẫn khoa học: \@sSupervise\par}
+\vfill
+{\fontsize{14}{18}\selectfont \MakeUppercase{\@city}, \@ttime\par}
+\vspace*{2mm}
+\end{center}
+\end{titlepage}
+}
+
+\def\makeprintversion{}
+
+\newenvironment{abstract}{%
+  \titlepage
+  \null
+  \@beginparpenalty\@lowpenalty
+  \begin{center}
+    \bfseries TÓM TẮT NỘI DUNG
+    \@endparpenalty\@M
+  \end{center}}
+  {\par\vfil\null\endtitlepage}
+
+\newenvironment{acknowledgments}{%
+  \titlepage\null
+  \normalsize
+  \begin{center}
+    {\bfseries LỜI CẢM ƠN\vspace{-.5em}\vspace{\z@}}
+  \end{center}
+  \quotation}
+  {\endquotation\endtitlepage}
+
+\newenvironment{declaration}{%
+  \titlepage\null
+  \normalsize
+  \begin{center}
+    {\bfseries LỜI CAM ĐOAN \vspace{-.5em}\vspace{\z@}}
+  \end{center}
+  \quotation}
+  {\endquotation\endtitlepage}
+
+\newenvironment{abbreviation}{%
+  \titlepage
+  \null
+  \@beginparpenalty\@lowpenalty
+  \begin{center}
+    \fontsize{18}{22}\selectfont \bfseries Danh mục các từ viết tắt
+    \@endparpenalty\@M
+  \end{center}}
+  {\par\vfil\null\endtitlepage}

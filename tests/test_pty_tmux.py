@@ -161,6 +161,24 @@ def test_web_app_keeps_terminals_across_restarts(tmux: str, config_dir: Path) ->
         assert client.get("/api/pty/sessions").json()["sessions"] == []
 
 
+def test_stale_tmux_session_with_deleted_cwd_is_replaced(tmux: str, tmp_path: Path) -> None:
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+
+    first = PtyManager()
+    first.get_or_create("stale_sh", "sh", gone)
+    first.detach_all()
+    gone.rmdir()
+
+    second = PtyManager()
+    assert second.list_sessions() == []
+    reborn = second.get_or_create("stale_sh", "sh", fresh)
+    assert reborn.alive and reborn.cwd == fresh
+    assert second.kill("stale_sh")
+
+
 def test_tmux_failures(tmux: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     manager = PtyManager()
     monkeypatch.setattr(pty_manager.shutil, "which", lambda _name: None)

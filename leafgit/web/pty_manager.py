@@ -353,6 +353,9 @@ class PtyManager:
                 self._sessions[session_id] = session
                 return session
             meta = _tmux_sessions(tmux).get(session_id)
+            if meta is not None and not Path(meta["cwd"]).is_dir():
+                _tmux(tmux, "kill-session", "-t", f"={_target(session_id)}")
+                meta = None
             if meta is None:
                 meta = _new_tmux_session(tmux, session_id, command, cwd, tuple(args))
             return self._join(tmux, meta)
@@ -390,7 +393,7 @@ class PtyManager:
         """Attach to tmux sessions this server does not follow yet."""
         if tmux := find_tmux():
             for session_id, meta in _tmux_sessions(tmux).items():
-                if session_id not in self._sessions:
+                if session_id not in self._sessions and Path(meta["cwd"]).is_dir():
                     self._join(tmux, meta)
 
     def _forget(self, session_id: str) -> bool:

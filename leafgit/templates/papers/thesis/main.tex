@@ -1,24 +1,85 @@
-\documentclass[12pt,a4paper]{report}
+% Master's Thesis LaTeX Template (based on HCMUTE Thesis Template)
+% Rebuilt from https://github.com/thanhhungqb/thesis-template (Contact: Dr. Huynh The Thien)
+\documentclass[a4paper, oneside]{book}
+\usepackage[fontsize=13pt]{scrextend}
+\usepackage{setspace}
 \usepackage[utf8]{inputenc}
-\usepackage{graphicx}
-\usepackage{booktabs}
-\usepackage{hyperref}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
 
-\title{@TITLE@}
-\author{@AUTHORS@}
-\date{@SCHOOL@ \\ @SUPERVISOR@ \\ @DATE@}
+\usepackage[
+singlelinecheck=false % <-- important
+]{caption}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{epsfig}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subfigure}
+\usepackage[hidelinks]{hyperref}
+\usepackage{mathptmx}
+\usepackage{fancyhdr}
+\usepackage{algorithm2e}
+\usepackage{cs}
+\usepackage{hmcutethesis}
+\graphicspath{{images/}}
+
+\cschool{@SCHOOL@}
+% University logo: replace images/logo.png with another university's logo image file
+\clogo{\includegraphics[height=2.8cm]{logo.png}}
+\ctname{\textbf{\MakeUppercase{@TITLE@}}}
+\cmjname{\textbf{@MAJOR@}}
+\cstuname{\textbf{@AUTHORS@}}
+\csSupervise{@SUPERVISOR@}
+\ccity{@CITY@}
+\cttime{@DATE@}
+
+\thesislayout
+\setstretch{1.5}
 
 \begin{document}
-\maketitle
+% Outer cover page & inner cover page (comment out a line to print only one)
+\coverpage
+@COVERS@\innercoverpage
+\frontmatter
+
+% Acknowledgments ============================================
+\input{frontmatter/acknowledgments}
+
+% Declaration ================================================
+\input{frontmatter/declaration}
+
+% Abstract ===================================================
 \input{frontmatter/abstract}
+
+% Table of contents, list of tables, list of figures
 \tableofcontents
+\listoftables
+\listoffigures
 
-\include{chapters/introduction}
-\include{chapters/related_work}
-\include{chapters/methodology}
-\include{chapters/results}
-\include{chapters/conclusion}
+% List of abbreviations ======================================
+\input{frontmatter/abbreviations}
 
-\bibliographystyle{plain}
+\mainmatter
+
+% Page numbering for thesis ==================================
+\fancypagestyle{plain}{
+  \fancyhf{} % Clear header and footer
+  \renewcommand{\headrulewidth}{0pt} % Remove header rule
+  \fancyfoot[c]{\thepage} % Centered page number
+}
+\pagestyle{plain} % Apply the page style to all pages
+
+% Thesis chapters ============================================
+\input{chapters/chapter1}
+\input{chapters/chapter2}
+
+% References in IEEE style (declared in refs.bib)
+\bibliographystyle{IEEEtran}
 \bibliography{refs}
+
 \end{document}

@@ -1,0 +1,71 @@
+\chapter{THEORETICAL BACKGROUND}
+\section{Tables and Figures}
+\subsection{Tables}
+How to present Table~\ref{tab01} ...
+
+\begin{table}[!h]
+\footnotesize
+\caption{Performance comparison summary.}
+\begin{tabular}{l r r r}
+\hline
+\multirow{1}{*}{Networks} & Size (params.) & Speed (ms) & Acc. ($\%$) \\ \hline
+Method 1 & $1.4\mathrm{M}$ & $0.0390$ & $87.66$ \\
+Method 2 & $6.1\mathrm{M}$ & $0.0384$ & $87.62$ \\
+Method 3 & $315\mathrm{K}$ & $0.0586$ & $89.91$ \\
+MobileNetv2 & $2.2\mathrm{M}$ & $0.0621$ & $87.92$ \\
+ResNet50 & $23.5\mathrm{M}$ & $0.0683$ & $87.34$ \\
+Inception-V3 & $21.8\mathrm{M}$ & $0.1059$ & $89.94$ \\
+EfficientNetb0 & $4.0\mathrm{M}$ & $0.0823$ & $89.47$ \\
+Sim-RadComNet & $180\mathrm{K}$ & $0.1055$ & $87.46$ \\
+Reg-RadComNet & $6.1\mathrm{M}$ & $0.1270$ & $89.47$ \\ \hline
+RadComNet ($2$ RSA modules) & $102\mathrm{K}$ & $0.0602$ & $82.85$ \\
+RadComNet ($3$ RSA modules) & $140\mathrm{K}$ & $0.0644$ & $86.85$ \\
+RadComNet ($4$ RSA modules) & $178\mathrm{K}$ & $0.0679$ & $89.87$ \\
+RadComNet ($5$ RSA modules) & $216\mathrm{K}$ & $0.0712$ & $90.56$ \\
+RadComNet ($6$ RSA modules) & $254\mathrm{K}$ & $0.0744$ & $90.89$ \\
+\hline
+\end{tabular}
+\label{tab01}
+\end{table}
+
+\begin{table}[!h]
+\caption{Student grade table.}
+\begin{tabular}{llll}
+\hline
+\multicolumn{1}{c}{ID} & \multicolumn{1}{c}{Last Name} & \multicolumn{1}{c}{First Name} & \multicolumn{1}{c}{Score} \\ \hline
+ & & A & \multirow{2}{*}{8} \\
+ & & B & \\
+ & & &
+\end{tabular}
+\label{tab02}
+\end{table}
+
+\subsection{Figures}
+Figures are presented and cross-referenced as Figure~\ref{fig01}...
+
+\begin{figure}[!t]
+	\centering
+	\includegraphics[width=14cm]{fig01.png}
+	\caption{Example figure caption ...}
+	\label{fig01}
+\end{figure}
+
+\subsubsection{Mathematical Equations}
+Mathematical equations are numbered automatically as in Equation~(\ref{eqn01})...
+\begin{equation}
+h\left ( z \right )=\begin{cases}
+z & \text{ if } z\geq 0 \\
+0 & \text{ if } z < 0
+\end{cases}.
+\label{eqn01}
+\end{equation}
+
+\section{Databases}
+\subsection{Firebase Realtime Database}
+Firebase Realtime Database ...
+\subsubsection{Firebase A}
+What is Firebase A ...
+\subsubsection{Firebase B}
+What is Firebase B ...
+\subsection{Google Sheet}
+What is Google Sheet ...

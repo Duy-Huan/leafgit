@@ -82,7 +82,7 @@ def _validate(remote: Remote) -> Remote:
         ("address", _is_address(str(remote.address))),
         ("user", _USER.fullmatch(str(remote.user))),
         ("network", remote.network in NETWORKS),
-        ("toolbox", _TOOLBOX.fullmatch(str(remote.toolbox))),
+        ("toolbox", remote.toolbox == "" or _TOOLBOX.fullmatch(str(remote.toolbox))),
         ("port", isinstance(remote.port, int) and 1024 <= remote.port <= 65535),
     )
     for field, good in checks:
@@ -158,8 +158,11 @@ def _ssh_options() -> list[str]:
 def _ssh(
     target: str, toolbox: str, *lgit_args: str, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    """Run `lgit ...` in the toolbox of another machine; secrets only go in through `stdin`."""
-    command = shlex.join(["toolbox", "run", "-c", toolbox, "lgit", *lgit_args])
+    """Run `lgit ...` on another machine (inside a toolbox if set, or directly on the host)."""
+    argv = (
+        ["toolbox", "run", "-c", toolbox, "lgit", *lgit_args] if toolbox else ["lgit", *lgit_args]
+    )
+    command = shlex.join(argv)
     try:
         return subprocess.run(
             ["ssh", *_ssh_options(), "--", target, command],

@@ -115,7 +115,7 @@ def test_create_all_three(box: SimpleNamespace) -> None:
 
     bare = box.github / "matrix" / "paper.git"
     assert (bare / "visibility").read_text() == "--public"
-    assert git(bare, "rev-parse", "dev") == git(repo, "rev-parse", "dev")
+    assert git(bare, "rev-parse", "main") == git(repo, "rev-parse", "main")
     assert git(bare, "symbolic-ref", "--short", "HEAD") == "main"
     proj = project(box)
     assert proj.overleaf_locked and proj.overleaf_name == "My Title"
@@ -126,7 +126,7 @@ def test_create_all_three(box: SimpleNamespace) -> None:
     assert [s["service"] for s in remotes.status(ProjectRegistry(box.config), "paper")] == list(
         remotes.REMOTES
     )
-    assert git(repo, "branch", "--show-current") == "dev"
+    assert git(repo, "branch", "--show-current") == "main"
     assert "remotes.json" not in git(repo, "ls-files")
 
     # Running the steps again creates nothing more.
@@ -213,9 +213,8 @@ def test_existing_repository_with_other_content(box: SimpleNamespace, tmp_path: 
     done = resolve(box, "local", push_github=False)  # a paper without Overleaf
     assert done["report"]["message"] == "Merged here." and not done["error"]
     assert step(box, "github", "existing", "matrix/old")["status"] == "done"
-    assert git(bare, "rev-parse", "dev") == git(repo, "rev-parse", "dev")
-    assert git(bare, "rev-parse", "main") == theirs  # their default branch is not touched
-    assert git(repo, "rev-parse", "main") == theirs
+    assert git(bare, "rev-parse", "main") == git(repo, "rev-parse", "main")
+    assert git(bare, "rev-parse", "main") != theirs
     assert step(box, "overleaf", "create")["status"] == "done"
     assert projects(box) == ["matrix", "other", "paper"]
 
@@ -225,22 +224,22 @@ def test_resolving_a_github_only_paper_can_push(box: SimpleNamespace, tmp_path: 
     repo = new(box)
     step(box, "github", "existing", "matrix/old")
     assert resolve(box, "remote")["report"]["message"] == "Merged and pushed to GitHub."
-    assert git(bare, "rev-parse", "dev") == git(repo, "rev-parse", "dev")
+    assert git(bare, "rev-parse", "main") == git(repo, "rev-parse", "main")
 
 
 def test_files_of_an_existing_repository(box: SimpleNamespace, tmp_path: Path) -> None:
     bare = their_repo(box, tmp_path, {"thesis.tex": sandbox.MAIN_TEX, "README.md": "theirs\n"})
     theirs = git(bare, "rev-parse", "main")
     repo = new(box, github_repo="matrix/old")
-    assert git(repo, "branch", "--show-current") == "dev"
-    assert git(repo, "rev-parse", "main") == theirs
+    assert git(repo, "branch", "--show-current") == "main"
+    assert git(repo, "rev-parse", "main") != theirs
     assert (repo / "README.md").read_text() == "theirs\n"
     assert project(box).main_tex == "thesis.tex"
     assert step(box, "github", "existing", "matrix/old")["status"] == "done"
-    assert git(bare, "rev-parse", "dev") == git(repo, "rev-parse", "dev")
+    assert git(bare, "rev-parse", "main") == git(repo, "rev-parse", "main")
 
-    second = new(box, "second", github_repo="matrix/old")  # their dev is the work branch
-    assert git(second, "rev-parse", "HEAD") == git(bare, "rev-parse", "dev")
+    second = new(box, "second", github_repo="matrix/old")
+    assert git(second, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
 
 
 def test_repository_sources_that_are_refused(box: SimpleNamespace, tmp_path: Path) -> None:
@@ -342,9 +341,30 @@ def test_default_branch_that_cannot_be_found(
     box: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     their_repo(box, tmp_path, {"main.tex": "x\n"})
-    new(box)
+    repo = new(box)
+    git(repo, "checkout", "-b", "feature")
     monkeypatch.setattr(remotes, "run_gh_json", lambda _args: {})
     assert "default branch" in step(box, "github", "existing", "matrix/old")["message"]
+
+
+def test_feature_branch_pushes_main_first(box: SimpleNamespace) -> None:
+    repo = new(box)
+    git(repo, "checkout", "-b", "feature")
+    assert step(box, "github", "create")["status"] == "done"
+    bare = box.github / "matrix/paper.git"
+    assert git(bare, "rev-parse", "main") == git(repo, "rev-parse", "main")
+    assert git(bare, "rev-parse", "feature") == git(repo, "rev-parse", "feature")
+
+
+def test_feature_branch_links_existing_remote(box: SimpleNamespace, tmp_path: Path) -> None:
+    their_repo(box, tmp_path, {"NOTES.md": "theirs\n"})
+    repo = new(box)
+    git(repo, "checkout", "-b", "feature")
+    assert step(box, "github", "existing", "matrix/old")["status"] == "conflict"
+    assert not resolve(box, "local", push_github=False)["error"]
+    assert step(box, "github", "existing", "matrix/old")["status"] == "done"
+    bare = box.github / "matrix/old.git"
+    assert git(bare, "rev-parse", "feature") == git(repo, "rev-parse", "feature")
 
 
 def test_git_that_fails_or_hangs(

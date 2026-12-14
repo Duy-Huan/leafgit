@@ -201,7 +201,7 @@ def new_cmd(
     private: bool = typer.Option(False, "--private", help="Short for --visibility private."),
     interactive: bool = typer.Option(False, "--interactive", "-i", help="Guided setup."),
 ) -> None:
-    """Create a new paper project on branch dev and make it the active one."""
+    """Create a new paper project on branch main and make it the active one."""
     config_dir = get_default_config_dir()
     wishes = _wishes(github, overleaf, notebooklm)
     kind = _visibility(visibility, private)

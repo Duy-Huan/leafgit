@@ -20,7 +20,7 @@ from leafgit.event_bus import FileLock
 from leafgit.fsutil import atomic_write_bytes, atomic_write_text
 from leafgit.git_ops import GitError, GitManager
 from leafgit.github_repo import GitHubError, repo_slug, run_gh, run_gh_json
-from leafgit.registry import PROJECT_NAME, ProjectRegistry
+from leafgit.registry import PROJECT_NAME, ProjectRegistry, default_projects_dir
 
 REPOSITORY = "leafgit-config"
 SIGN_IN = "GitHub is not signed in. Sign in under Settings > Accounts, or `lgit auth github`."
@@ -106,6 +106,11 @@ def _github_of(path: Path) -> str:
         return ""
 
 
+def _local_exists(path: Path) -> bool:
+    """True only when a registered local project folder and its Git repo still exist on disk."""
+    return path.is_dir() and (path / ".git").exists()
+
+
 def _papers(registry: ProjectRegistry, shared: Path) -> tuple[list[dict[str, Any]], str]:
     """The union of both lists, and the text to keep in the repository."""
     known: dict[str, str] = {}
@@ -121,12 +126,24 @@ def _papers(registry: ProjectRegistry, shared: Path) -> tuple[list[dict[str, Any
         pass
     except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
         raise AccountError(f"The project list in the account cannot be read: {exc}") from exc
-    here = set()
+    here: set[str] = set()
+    missing_local: set[str] = set()
     for proj in registry.list_projects():
-        here.add(proj.name)
-        if slug := _github_of(proj.path):
-            known[proj.name] = slug
-    listed = [{"name": n, "github": s, "here": n in here} for n, s in sorted(known.items())]
+        if _local_exists(proj.path):
+            here.add(proj.name)
+            if slug := _github_of(proj.path):
+                known[proj.name] = slug
+        else:
+            missing_local.add(proj.name)
+    listed = [
+        {
+            "name": n,
+            "github": s,
+            "here": n in here,
+            **({"missing_local": True} if n in missing_local else {}),
+        }
+        for n, s in sorted(known.items())
+    ]
     text = yaml.safe_dump({"projects": {n: {"github": s} for n, s in sorted(known.items())}})
     return listed, text
 
@@ -199,4 +216,27 @@ def sync(config_dir: Path) -> dict[str, Any]:
         pushed = git.run_raw(["push", "origin", "main"])
         if pushed.returncode != 0:
             raise AccountError(f"Cannot write to {repo}: {pushed.stderr.strip()}")
-    return {"repo": repo, "projects": listed, "templates": templates}
+    return {
+        "repo": repo,
+        "projects": listed,
+        "templates": templates,
+        "default_parent": str(default_projects_dir()),
+    }
+
+
+def clone_project(
+    config_dir: Path, name: str, github: str, parent: Path | None = None
+) -> dict[str, Any]:
+    """Clone a paper from `leafgit-config` into a chosen folder, clearing stale missing entries."""
+    if not PROJECT_NAME.fullmatch(name):
+        raise AccountError(f"Invalid project name: {name!r}")
+    if github.count("/") != 1 or github.startswith("-"):
+        raise AccountError(f"Invalid GitHub repository: {github!r}")
+    registry = ProjectRegistry(config_dir)
+    existing = next((p for p in registry.list_projects() if p.name == name), None)
+    if existing is not None and not _local_exists(existing.path):
+        registry.remove_project(name)
+    from leafgit.scaffold import create_project
+
+    target_parent = (parent or default_projects_dir()).expanduser()
+    return create_project(name, target_parent, config_dir, github_repo=github)
