@@ -199,6 +199,9 @@ def test_ssh_runs_without_a_prompt_and_survives_a_missing_client(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     assert remote._ssh("pc", "box", "up").stdout.strip() == "toolbox run -c box lgit up"
+    assert remote._ssh("pc", "", "up").stdout.strip() == "lgit up"
+    host = remote.add_remote(tmp_path, "direct", "100.64.0.9", "me", toolbox="")
+    assert host.toolbox == ""
     monkeypatch.setenv("PATH", str(tmp_path))
     assert remote._ssh("pc", "box", "up").returncode == 255
 

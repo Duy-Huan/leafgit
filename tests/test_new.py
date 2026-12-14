@@ -90,9 +90,9 @@ def own_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monke
 def test_built_in_template(template: str, papers: Path, config_dir: Path) -> None:
     done = create_project("my_paper-1", papers, config_dir, template=template)
     repo = papers / "my_paper-1"
-    assert done == {"name": "my_paper-1", "path": str(repo), "branch": "dev"}
-    assert _git(repo, "branch", "--show-current").strip() == "dev"
-    assert _git(repo, "rev-parse", "main") == _git(repo, "rev-parse", "dev")
+    assert done == {"name": "my_paper-1", "path": str(repo), "branch": "main"}
+    assert _git(repo, "branch", "--show-current").strip() == "main"
+    assert _git(repo, "branch", "--format=%(refname:short)").splitlines() == ["main"]
     assert _git(repo, "status", "--porcelain") == ""
     assert "my paper 1" in (repo / "main.tex").read_text()
     for folder in ("sections", "images/exp", "others/raw_outputs", ".paper_materials"):
@@ -305,7 +305,7 @@ def test_cli(papers: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.chdir(papers)
     done = runner.invoke(cli.app, ["new", "p", "--template", "article", "--no-memory"])
     assert done.exit_code == 0, done.output
-    assert "branch dev" in done.output and "lgit link" not in done.output
+    assert "branch main" in done.output and "lgit link" not in done.output
     assert not (papers / "p" / "AGENTS.md").exists()
     again = runner.invoke(cli.app, ["new", "p", "-t", "article"])
     assert again.exit_code == 1 and "already exists" in again.output
@@ -325,7 +325,7 @@ def test_web_api(papers: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
     assert listed["parent"] == str(Path.home() / "leafgit")
     body = {"name": "p", "parent": str(papers), "template": "ieee"}
     made = client.post("/api/projects/new", json=body)
-    assert made.status_code == 201 and made.json()["branch"] == "dev"
+    assert made.status_code == 201 and made.json()["branch"] == "main"
     again = client.post("/api/projects/new", json=body)
     assert again.status_code == 400 and "already exists" in again.json()["detail"]
     other = {"origin": "http://evil.example"}

@@ -289,3 +289,66 @@ def test_settings_accounts_merges_github_and_leafgit_account(tmp_path: Path) -> 
     assert 'id="btnAccountSetup"' in card
     assert "LeafGit account (on your GitHub)" not in html
     assert "GitHub (Git Push / Pull Auto-Sync)" not in html
+
+
+def test_deleted_local_project_is_detected_and_recloned_to_chosen_folder(
+    tmp_path: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from leafgit import scaffold
+
+    monkeypatch.setattr(scaffold, "run_gh", github.run)
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Researcher")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "researcher@example.com")
+
+    # Seed a bare GitHub repo for the paper
+    github.run(["repo", "create", "me/thesis", "--private"])
+    seed = tmp_path / "seed-thesis"
+    subprocess.run(["git", "clone", "-q", str(github.root / "me/thesis"), str(seed)], check=True)
+    (seed / "main.tex").write_text("\\documentclass{article}\\begin{document}Hi\\end{document}\n")
+    git(seed, "add", "main.tex")
+    git(seed, "commit", "-m", "init")
+    git(seed, "push", "-q", "origin", "main")
+
+    pc = computer(tmp_path, "pc", "thesis", "me/thesis")
+    account.setup(pc)
+    assert account.sync(pc)["projects"] == [{"name": "thesis", "github": "me/thesis", "here": True}]
+
+    # Delete the local folder on disk -> sync must detect missing_local & report here=False
+    shutil.rmtree(tmp_path / "pc-thesis")
+    synced = account.sync(pc)
+    assert synced["projects"] == [
+        {"name": "thesis", "github": "me/thesis", "here": False, "missing_local": True}
+    ]
+
+    # Validation checks
+    with pytest.raises(account.AccountError, match="Invalid project name"):
+        account.clone_project(pc, "../bad", "me/thesis")
+    with pytest.raises(account.AccountError, match="Invalid GitHub"):
+        account.clone_project(pc, "thesis", "-bad/repo")
+
+    # Re-clone via API into a user-chosen location (auto-clearing the stale missing registry entry)
+    custom_dir = tmp_path / "custom-papers"
+    client = TestClient(create_app(config_dir=pc))
+    missing_parent = client.post(
+        "/api/account/clone",
+        json={"name": "thesis", "github": "me/thesis", "parent": str(custom_dir)},
+    )
+    assert missing_parent.status_code == 400
+    custom_dir.mkdir()
+    res = client.post(
+        "/api/account/clone",
+        json={"name": "thesis", "github": "me/thesis", "parent": str(custom_dir)},
+    )
+    assert res.status_code == 201
+    assert Path(res.json()["path"]) == custom_dir / "thesis"
+    assert (custom_dir / "thesis" / "main.tex").exists()
+    assert account.sync(pc)["projects"] == [{"name": "thesis", "github": "me/thesis", "here": True}]
+    # Attempting to clone an already-present local project must refuse cleanly
+    dup = client.post(
+        "/api/account/clone",
+        json={"name": "thesis", "github": "me/thesis", "parent": str(custom_dir)},
+    )
+    assert dup.status_code == 400

@@ -1,18 +1,27 @@
 fields:
 - school
+- major
 - supervisor
+- city
 - date
-authors: plain
+- covers
+authors: thesis
 defaults:
   en:
-    school: University
-    supervisor: 'Supervisor: Name'
-    date: '2027'
+    school: Ho Chi Minh City University of Technology and Education
+    major: 'MAJOR: ELECTRONICS AND TELECOMMUNICATIONS - 8520208'
+    supervisor: Dr. NGUYEN VAN A
+    city: Ho Chi Minh City
+    date: 06/2027
+    covers: '2'
     authors:
-    - name: Student Name
+    - name: STUDENT NAME
   vi:
-    school: Trường Đại học
-    supervisor: 'GVHD: Họ và tên'
-    date: '2027'
+    school: Trường Đại học Sư phạm Kỹ thuật Thành phố Hồ Chí Minh
+    major: 'NGÀNH: ĐIỆN TỬ VIỄN THÔNG - 8520208'
+    supervisor: TS. NGUYỄN VĂN A
+    city: TP. Hồ Chí Minh
+    date: 06/2027
+    covers: '2'
     authors:
-    - name: Họ tên học viên
+    - name: HỌ TÊN HỌC VIÊN

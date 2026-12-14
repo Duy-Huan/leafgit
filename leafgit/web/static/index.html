@@ -454,7 +454,26 @@
         </div>
       </div>
       <span id="serverBadge" class="hidden shrink-0 max-w-[12rem] truncate text-[11px] font-bold px-2 py-0.5 rounded-md border border-violet-700 text-violet-300"></span>
-      <span id="branchBadge" class="hidden md:inline min-w-0 truncate text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-400">branch: -</span>
+      <div id="headerBranchWrap" class="relative hidden md:block shrink-0">
+        <button id="btnHeaderBranchSwitcher" type="button" onclick="toggleHeaderBranchPopover()" class="flex items-center gap-1.5 bg-zinc-900 hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2 py-1 text-[11px] font-mono text-zinc-300 transition" title="Switch or create Git branch">
+          <span id="branchBadge" class="min-w-0 max-w-[11rem] truncate">branch: -</span>
+          <span class="text-zinc-500">▾</span>
+        </button>
+        <div id="headerBranchPopover" class="hidden whitespace-normal absolute left-0 top-9 w-80 max-w-[92vw] bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl text-xs text-zinc-200 z-50 overflow-hidden">
+          <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+            <div>
+              <div class="font-semibold text-zinc-100">Git Branches</div>
+              <div class="text-[10px] text-zinc-500">Switch local branch or create a new one</div>
+            </div>
+            <button type="button" onclick="loadHeaderBranches()" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300" title="Refresh branches">↻</button>
+          </div>
+          <div id="headerBranchList" class="max-h-64 overflow-y-auto p-2 space-y-1"></div>
+          <div class="p-2 border-t border-zinc-800 bg-[#141418] flex items-center gap-1.5">
+            <input id="headerNewBranchInput" type="text" placeholder="New branch name (e.g. draft-v2)..." onkeydown="if(event.key==='Enter'){event.preventDefault();createBranchFromHeader();}" class="flex-1 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-emerald-500" />
+            <button id="btnHeaderCreateBranch" type="button" onclick="createBranchFromHeader()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold shrink-0">+ Create</button>
+          </div>
+        </div>
+      </div>
       <div id="headerWorktreeWrap" class="relative shrink-0">
         <button id="btnHeaderWorktreeSwitcher" type="button" onclick="toggleHeaderWorktreePopover()" class="flex items-center gap-1.5 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition" title="Switch or manage Git worktrees">
           <span id="headerWorktreeDot" class="w-1.5 h-1.5 rounded-full bg-zinc-400 shrink-0"></span>
@@ -693,6 +712,7 @@
             <button id="btnAccountOff" type="button" onclick="leaveAccount()" class="hidden px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300">Stop using</button>
           </div>
           <div id="accountResult" class="hidden text-[11px] text-zinc-300 space-y-1"></div>
+          <div id="accountRemoteProjects" class="hidden space-y-2 pt-2 border-t border-zinc-800/80"></div>
         </div>
       </div>
 
@@ -831,7 +851,7 @@
             <input id="hostName" required placeholder="Name (e.g. home-pc)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
             <input id="hostAddress" required placeholder="Address (name or IP)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
             <input id="hostUser" required placeholder="SSH user" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
-            <input id="hostToolbox" value="ai-agents" required placeholder="Toolbox on the server" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
+            <input id="hostToolbox" placeholder="Toolbox on the server (optional — blank = direct host)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
             <select id="hostNetwork" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs">
               <option value="manual">Typed by hand</option>
               <option value="tailscale">Tailscale</option>
@@ -3535,7 +3555,7 @@
             ${host.connected ? hostButton('openHost', host.name, 'Open') + hostButton('disconnectHost', host.name, 'Disconnect') : hostButton('openHost', host.name, 'Connect')}
             ${hostButton('removeHost', host.name, 'Remove')}
           </div>
-          <div class="font-mono text-[11px] text-zinc-500 break-all">${escHtml(host.user)}@${escHtml(host.address)} · ${escHtml(host.network)} · toolbox ${escHtml(host.toolbox)}</div>
+          <div class="font-mono text-[11px] text-zinc-500 break-all">${escHtml(host.user)}@${escHtml(host.address)} · ${escHtml(host.network)}${host.toolbox ? ` · toolbox ${escHtml(host.toolbox)}` : ' · host'}</div>
           ${host.error ? `<div class="text-[11px] text-rose-400 break-words">${escHtml(host.error)}</div>` : ''}
           ${versionWarning(host)}
         </div>`).join('');
@@ -8004,16 +8024,56 @@
 
     async function syncAccount() {
       accountSays(['Syncing…']);
+      const remoteBox = document.getElementById('accountRemoteProjects');
+      if (remoteBox) { remoteBox.innerHTML = ''; remoteBox.classList.add('hidden'); }
       const data = await accountPost('/api/account/sync');
       if (!data) return;
       const lines = [`Synced with ${data.repo}.`];
-      const away = data.projects.filter(p => !p.here);
-      if (away.length) lines.push('Papers not on this computer (add each with New Project, picking its GitHub repository):', ...away.map(p => `${p.name}: ${p.github}`));
+      const away = (data.projects || []).filter(p => !p.here);
       const labels = { received: 'Templates received', sent: 'Templates shared', differ: 'Templates that differ (each computer keeps its own)', left_out: 'Templates left out (links or too large)' };
       for (const [key, label] of Object.entries(labels)) {
         if (data.templates[key].length) lines.push(`${label}: ${data.templates[key].join(', ')}`);
       }
       accountSays(lines);
+      if (remoteBox && away.length) {
+        const defaultParent = data.default_parent || '';
+        remoteBox.innerHTML = `
+          <div class="space-y-1">
+            <div class="text-[11px] font-medium text-zinc-200">Papers not on this computer (${away.length})</div>
+            <label class="block text-[10px] text-zinc-400">Save location (parent folder):
+              <input id="accountCloneParent" type="text" value="${escHtml(defaultParent)}" placeholder="~/leafgit" class="mt-1 w-full bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] font-mono text-zinc-100 focus:outline-none focus:border-emerald-500" />
+            </label>
+          </div>
+          <div class="space-y-1.5">
+            ${away.map(p => `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-zinc-800">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-semibold text-zinc-100 truncate">${escHtml(p.name)}</span>
+                    ${p.missing_local
+                      ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/60 text-amber-300">Missing locally</span>'
+                      : '<span class="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Not downloaded</span>'}
+                  </div>
+                  <div class="text-[10px] font-mono text-zinc-500 truncate">${escHtml(p.github)}</div>
+                </div>
+                <button type="button" onclick="cloneAccountProject(${jsArg(p.name)}, ${jsArg(p.github)}, this)" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold transition">Clone</button>
+              </div>`).join('')}
+          </div>`;
+        remoteBox.classList.remove('hidden');
+      }
+    }
+
+    async function cloneAccountProject(name, github, btn) {
+      const parent = (document.getElementById('accountCloneParent')?.value || '').trim();
+      if (btn) { btn.disabled = true; btn.textContent = 'Cloning…'; }
+      const data = await accountPost('/api/account/clone', { name, github, parent });
+      if (!data) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Clone'; }
+        return;
+      }
+      if (btn) { btn.textContent = 'Cloned ✓'; btn.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-zinc-800 text-emerald-400 text-[11px] font-semibold'; }
+      showToast(`Cloned ${name} to ${data.path}`, 'success');
+      if (typeof refreshAll === 'function') await refreshAll();
     }
 
     async function leaveAccount() {
@@ -9074,9 +9134,115 @@
       syncPermissionUi();
     }
 
+    function toggleHeaderBranchPopover() {
+      const pop = document.getElementById('headerBranchPopover');
+      if (!pop) return;
+      document.getElementById('headerWorktreePopover')?.classList.add('hidden');
+      const opening = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden');
+      if (opening) loadHeaderBranches();
+    }
+
+    async function loadHeaderBranches() {
+      const list = document.getElementById('headerBranchList');
+      if (!list) return;
+      list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">Loading branches...</div>';
+      try {
+        const res = await fetch('/api/scm/branches');
+        if (!res.ok) {
+          list.innerHTML = '<div class="px-2 py-2 text-[11px] text-rose-400">Could not load branches.</div>';
+          return;
+        }
+        const d = await res.json();
+        const cur = d.current || '';
+        const locals = d.local || [];
+        const badge = document.getElementById('branchBadge');
+        if (badge && cur) badge.textContent = `branch: ${cur}`;
+        if (!locals.length) {
+          list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">No local branches yet.</div>';
+          return;
+        }
+        list.innerHTML = locals.map(b => {
+          const active = b === cur;
+          return `<button type="button" onclick="switchHeaderBranch(${jsArg(b)})" class="w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 transition ${active ? 'bg-emerald-950/50 border-emerald-600/60 text-emerald-200 font-semibold' : 'bg-[#141418] hover:bg-[#24242c] border-zinc-800/80 text-zinc-200'}">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-emerald-400' : 'bg-zinc-600'}"></span>
+              <span class="font-mono text-[11px] truncate">${escHtml(b)}</span>
+            </span>
+            ${active ? '<span class="text-[10px] text-emerald-400 shrink-0">current</span>' : '<span class="text-[10px] text-zinc-500 shrink-0">switch</span>'}
+          </button>`;
+        }).join('');
+      } catch (_err) {
+        list.innerHTML = '<div class="px-2 py-2 text-[11px] text-rose-400">Failed to fetch branches.</div>';
+      }
+    }
+
+    async function switchHeaderBranch(name) {
+      if (!name) return;
+      try {
+        const res = await fetch('/api/scm/branches/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(d.detail || `Could not switch to branch ${name}`, 'error');
+          return;
+        }
+        const badge = document.getElementById('branchBadge');
+        if (badge) badge.textContent = `branch: ${d.current || name}`;
+        document.getElementById('headerBranchPopover')?.classList.add('hidden');
+        showToast(`Switched to branch ${d.current || name}`, 'success');
+        if (typeof refreshAll === 'function') await refreshAll();
+        else {
+          if (typeof loadFiles === 'function') loadFiles();
+          if (typeof loadStatus === 'function') loadStatus();
+          if (typeof loadGitTree === 'function') loadGitTree();
+        }
+      } catch (err) {
+        showToast(`Switch branch failed: ${err.message}`, 'error');
+      }
+    }
+
+    async function createBranchFromHeader() {
+      const inp = document.getElementById('headerNewBranchInput');
+      const name = (inp?.value || '').trim();
+      if (!name) {
+        showToast('Enter a branch name first', 'warning');
+        return;
+      }
+      try {
+        const res = await fetch('/api/scm/branches', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(d.detail || `Could not create branch ${name}`, 'error');
+          return;
+        }
+        if (inp) inp.value = '';
+        const badge = document.getElementById('branchBadge');
+        if (badge) badge.textContent = `branch: ${d.current || name}`;
+        document.getElementById('headerBranchPopover')?.classList.add('hidden');
+        showToast(`Created & switched to branch ${d.current || name}`, 'success');
+        if (typeof refreshAll === 'function') await refreshAll();
+        else {
+          if (typeof loadFiles === 'function') loadFiles();
+          if (typeof loadStatus === 'function') loadStatus();
+          if (typeof loadGitTree === 'function') loadGitTree();
+        }
+      } catch (err) {
+        showToast(`Create branch failed: ${err.message}`, 'error');
+      }
+    }
+
     function toggleHeaderWorktreePopover() {
       const pop = document.getElementById('headerWorktreePopover');
       if (!pop) return;
+      document.getElementById('headerBranchPopover')?.classList.add('hidden');
       const opening = pop.classList.contains('hidden');
       pop.classList.toggle('hidden');
       if (opening) loadNativeWorktrees();
@@ -9087,6 +9253,11 @@
       const pop = document.getElementById('headerWorktreePopover');
       if (wrap && pop && !pop.classList.contains('hidden') && !wrap.contains(e.target)) {
         pop.classList.add('hidden');
+      }
+      const bWrap = document.getElementById('headerBranchWrap');
+      const bPop = document.getElementById('headerBranchPopover');
+      if (bWrap && bPop && !bPop.classList.contains('hidden') && !bWrap.contains(e.target)) {
+        bPop.classList.add('hidden');
       }
     });
 

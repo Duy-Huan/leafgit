@@ -3269,3 +3269,43 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/remote-sync/dispatch")
         ui.click("#btnClosePopupChat")
         ui.gone("#idePopupChatPanel")
+    with ui.case(
+        "Header Branch Switcher & Account Clone",
+        "create/switch branches from header dropdown and clone from leafgit-config",
+    ):
+        ui.click("#btnHeaderBranchSwitcher")
+        ui.shown("#headerBranchPopover")
+        ui.api("GET", "/api/scm/branches")
+        ui.click('#headerBranchPopover button[title="Refresh branches"]')
+        ui.api("GET", "/api/scm/branches")
+        ui.fill("#headerNewBranchInput", "qa-branch-enter")
+        ui.page.locator("#headerNewBranchInput").press("Enter")
+        ui.api("POST", "/api/scm/branches", 201)
+        ui.has("#branchBadge", "qa-branch-enter")
+        ui.click("#btnHeaderBranchSwitcher")
+        ui.shown("#headerBranchPopover")
+        ui.fill("#headerNewBranchInput", "qa-branch-btn")
+        ui.click("#btnHeaderCreateBranch")
+        ui.api("POST", "/api/scm/branches", 201)
+        ui.has("#branchBadge", "qa-branch-btn")
+        ui.click("#btnHeaderBranchSwitcher")
+        ui.shown("#headerBranchPopover")
+        ui.page.locator('#headerBranchList button:has-text("main")').first.click()
+        ui.api("POST", "/api/scm/branches/switch")
+        ui.has("#branchBadge", "main")
+        # Exercise cloneAccountProject handler cleanly in Settings > Accounts
+        ui.js(
+            """() => {
+            const box = document.getElementById('accountRemoteProjects');
+            if (!box) return;
+            box.innerHTML = '<input id="accountCloneParent" value="/nonexistent-qa" />'
+              + '<button id="qaCloneAccountBtn" type="button" '
+              + 'onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>';
+            box.classList.remove('hidden');
+        }"""
+        )
+        ui.click("#btnOpenSettings")
+        ui.shown("#authModal")
+        ui.click("#qaCloneAccountBtn")
+        ui.api("POST", "/api/account/clone", 400)
+        ui.click('#authModal button[onclick*="authModal"]')
