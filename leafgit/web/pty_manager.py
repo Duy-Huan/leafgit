@@ -26,7 +26,7 @@ from typing import Any
 
 from leafgit.chat_terminal import TERMINAL_PREFIX
 
-ALLOWED_PTY_COMMANDS = {"claude", "agy", "codex", "bash", "sh", "lgit"}
+ALLOWED_PTY_COMMANDS = {"claude", "agy", "codex", "gemini", "ollama", "bash", "sh", "lgit"}
 
 _BACKLOG = 1024 * 1024  # output kept while no browser is attached
 _RECENT = 16 * 1024  # output kept for reading what a program said

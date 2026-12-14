@@ -23,7 +23,13 @@ from leafgit.web.pty_manager import PtyManager, PtySession
 
 TYPE_PAUSE = 0.4  # a CLI reads text and Enter arriving together as a paste
 
-NAMES = {"claude": "Claude Code", "agy": "Antigravity (agy)", "codex": "Codex"}
+NAMES = {
+    "claude": "Claude Code",
+    "agy": "Antigravity (agy)",
+    "codex": "Codex",
+    "gemini": "Google Gemini",
+    "ollama": "Ollama (Local)",
+}
 
 
 class TerminalRunRequest(BaseModel):

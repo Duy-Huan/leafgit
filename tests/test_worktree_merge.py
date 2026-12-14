@@ -192,3 +192,37 @@ def test_worktree_merge_error_guards_and_web_routes(
         assert client.post("/api/worktrees/main/validate", json={}).status_code == 400
         assert client.post(f"/api/worktrees/{wid}/merge", json={}).status_code == 200
         assert client.post("/api/worktrees/wt-missing/merge", json={}).status_code == 400
+
+
+def test_ide_workspace_routes_follow_active_worktree_and_per_file_diff(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    repo = sample_git_repo
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="ide_wt_paper", local_path=repo, overleaf_id="local_only")
+    reg.set_active("ide_wt_paper")
+    rec = create_worktree(repo, "ide-view")
+    wt_path = repo / rec.rel_path
+
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        # Activate worktree -> IDE file content reads & writes inside the worktree
+        assert client.post(f"/api/worktrees/{rec.worktree_id}/activate").status_code == 200
+        updated = (wt_path / "main.tex").read_text(encoding="utf-8") + "% wt-only line\n"
+        put = client.put("/api/files/content", json={"path": "main.tex", "content": updated})
+        assert put.status_code == 200
+        assert "% wt-only line" in (wt_path / "main.tex").read_text(encoding="utf-8")
+        assert "% wt-only line" not in (repo / "main.tex").read_text(encoding="utf-8")
+
+        # Per-file diff includes uncommitted worktree edits with status and patch
+        diff_res = client.get(f"/api/worktrees/{rec.worktree_id}/diff")
+        assert diff_res.status_code == 200
+        diff_data = diff_res.json()
+        assert diff_data["added"] >= 1
+        assert diff_data["files"][0]["path"] == "main.tex"
+        assert diff_data["files"][0]["status"] == "M"
+        assert "+% wt-only line" in diff_data["files"][0]["patch"]
+
+        # Switch back to main -> IDE file content reads main.tex from primary repo
+        assert client.post("/api/worktrees/main/activate").status_code == 200
+        main_content = client.get("/api/files/content", params={"path": "main.tex"}).json()
+        assert "% wt-only line" not in main_content["content"]

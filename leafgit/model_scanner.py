@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.model_pool import OFFLINE_FALLBACK_MODELS
+from leafgit.ollama_client import list_local_models
 
-SCAN_PROVIDERS: tuple[str, ...] = ("claude", "codex", "agy", "gemini")
+SCAN_PROVIDERS: tuple[str, ...] = ("claude", "codex", "agy", "gemini", "ollama")
 DEFAULT_SCAN_TTL = 300.0
 DEFAULT_COOLDOWN_SECONDS = 300.0
 
@@ -43,6 +44,7 @@ EFFORT_CONFIG: dict[str, tuple[str, ...]] = {
     "codex": ("low", "medium", "high", "max"),
     "agy": ("low", "medium", "high", "max"),
     "gemini": (),  # Gemini CLI has no native --effort flag
+    "ollama": (),  # Local Ollama models use default inference settings
 }
 
 # Approximate context window sizes (tokens) for Context Window % ring.
@@ -51,6 +53,7 @@ MODEL_CONTEXT_WINDOWS: dict[str, int] = {
     "codex": 200_000,
     "agy": 1_000_000,
     "gemini": 1_000_000,
+    "ollama": 32_768,
 }
 
 
@@ -59,6 +62,8 @@ def context_window_for(provider: str, model: str | None = None) -> int:
     low = (model or "").lower()
     if "1m" in low or "gemini" in low or "antigravity" in low:
         return 1_000_000
+    if provider == "ollama" and any(k in low for k in ("llama3", "qwen", "gemma", "deepseek")):
+        return 131_072
     return MODEL_CONTEXT_WINDOWS.get(provider, 200_000)
 
 
@@ -121,6 +126,28 @@ class ModelScanner:
             return entry[0], entry[1]
 
     def scan_provider(self, provider: str) -> dict[str, Any]:
+        if provider == "ollama":
+            cli_found = shutil.which("ollama") is not None
+            reachable, local_models = list_local_models()
+            if reachable and local_models:
+                status = "available"
+            elif reachable:
+                status = "no_models"
+            elif cli_found:
+                status = "offline"
+            else:
+                status = "missing_cli"
+            return {
+                "provider": "ollama",
+                "installed": cli_found or reachable,
+                "auth_ok": reachable,
+                "status": status,
+                "cooldown_until": None,
+                "cooldown_reason": "",
+                "supports_effort": False,
+                "effort_levels": [],
+                "models": local_models,
+            }
         installed = shutil.which(provider) is not None
         auth_ok = _auth_present(provider) if installed else False
         until, reason = self.cooldown_info(provider)

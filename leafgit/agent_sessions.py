@@ -96,6 +96,8 @@ class AgentMessage(BaseModel):
     content: str
     attachments: list[dict[str, Any]] = []
     created_at: str
+    provider: str = ""
+    model_name: str = ""
 
 
 class AgentSessionStore:
@@ -163,10 +165,21 @@ class AgentSessionStore:
                     content TEXT NOT NULL,
                     attachments_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
+                    provider TEXT NOT NULL DEFAULT '',
+                    model_name TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY(session_id) REFERENCES agent_sessions(id)
                 );
                 """
             )
+            msg_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(agent_messages)").fetchall()
+            }
+            for col_name, col_def in (
+                ("provider", "TEXT NOT NULL DEFAULT ''"),
+                ("model_name", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in msg_cols:
+                    conn.execute(f"ALTER TABLE agent_messages ADD COLUMN {col_name} {col_def}")
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(agent_sessions)").fetchall()}
             for col_name, col_def in (
                 ("model_name", "TEXT"),
@@ -483,6 +496,9 @@ class AgentSessionStore:
         content: str,
         attachments: list[dict[str, Any]] | None = None,
         repo_path: Path | None = None,
+        *,
+        provider: str = "",
+        model_name: str = "",
     ) -> AgentMessage:
         """Append a multimodal message (text + file/image attachments) to a session."""
         now = datetime.now(UTC).isoformat()
@@ -491,10 +507,11 @@ class AgentSessionStore:
         with self._connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO agent_messages (session_id, role, content, attachments_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO agent_messages
+                    (session_id, role, content, attachments_json, created_at, provider, model_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (session_id, role, content, att_json, now),
+                (session_id, role, content, att_json, now, provider, model_name),
             )
             msg_id = int(cur.lastrowid or 0)
         msg = AgentMessage(
@@ -504,10 +521,25 @@ class AgentSessionStore:
             content=content,
             attachments=att_list,
             created_at=now,
+            provider=provider,
+            model_name=model_name,
         )
         if repo_path is not None:
             self.export_session_record(session_id, repo_path)
         return msg
+
+    def last_assistant_model(self, session_id: int) -> tuple[str, str]:
+        """Return `(provider, model_name)` of the most recent assistant message in a session."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT provider, model_name FROM agent_messages
+                WHERE session_id = ? AND role = 'assistant'
+                ORDER BY id DESC LIMIT 1
+                """,
+                (session_id,),
+            ).fetchone()
+        return (str(row["provider"] or ""), str(row["model_name"] or "")) if row else ("", "")
 
     def native_session(self, session_id: int, provider: str) -> str:
         """The session id of one CLI (claude, codex, agy) that this chat continues, or ''."""
@@ -752,6 +784,8 @@ class AgentSessionStore:
                 content=str(m["content"]),
                 attachments=json.loads(m["attachments_json"] or "[]"),
                 created_at=str(m["created_at"]),
+                provider=str(m["provider"] or ""),
+                model_name=str(m["model_name"] or ""),
             ).model_dump()
             for m in msg_rows
         ]

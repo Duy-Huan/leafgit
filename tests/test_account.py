@@ -273,3 +273,19 @@ def test_web(tmp_path: Path, github: FakeGitHub) -> None:
     assert ready == {"repo": "me/leafgit-config", "linked": True}
     assert client.post("/api/account/sync").json()["projects"] == []
     assert client.post("/api/account/off").json()["linked"] is False
+
+
+def test_settings_accounts_merges_github_and_leafgit_account(tmp_path: Path) -> None:
+    client = TestClient(create_app(config_dir=computer(tmp_path, "pc")))
+    html = client.get("/").text
+    start = html.index('id="settingsGithubAccountCard"')
+    end = html.index("<!-- Overleaf Section -->", start)
+    card = html[start:end]
+    assert "GitHub &amp; LeafGit Account" in card
+    assert 'id="authGithubBadge"' in card
+    assert 'id="btnLoginGithub"' in card
+    assert "disconnectGithubAuth()" in card
+    assert 'id="accountBadge"' in card
+    assert 'id="btnAccountSetup"' in card
+    assert "LeafGit account (on your GitHub)" not in html
+    assert "GitHub (Git Push / Pull Auto-Sync)" not in html
