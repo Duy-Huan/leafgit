@@ -3296,22 +3296,23 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.has("#branchBadge", "main")
         # Exercise cloneAccountProject & Browse folder picker cleanly in Settings > Accounts
         ui.js(
-            """() => {
+            """(baseDir) => {
             const box = document.getElementById('accountRemoteProjects');
             if (!box) return;
             box.innerHTML = [
-              '<input id="accountCloneParent" value="/nonexistent-qa" />',
+              `<input id="accountCloneParent" value="${baseDir}" />`,
               '<button id="btnAccountCloneBrowse" type="button" onclick="togglePathBrowser(\\'accountCloneBrowser\\', document.getElementById(\\'accountCloneParent\\').value)">Browse…</button>',
               '<div id="accountCloneBrowser" class="hidden"></div>',
               '<button id="qaCloneAccountBtn" type="button" onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>',
             ].join('');
             box.classList.remove('hidden');
-        }"""
+        }""",
+            str(paths["base"]),
         )
         ui.click("#btnOpenSettings")
         ui.shown("#authModal")
         ui.click("#btnAccountCloneBrowse")
-        ui.api("GET", "/api/host/folders")
+        ui.api("GET", "/api/host/folders", 200)
         ui.shown('#accountCloneBrowser button:has-text("Select")')
         ui.page.locator('#accountCloneBrowser button:has-text("Select")').first.click()
         ui.fill("#accountCloneParent", "/nonexistent-qa")
