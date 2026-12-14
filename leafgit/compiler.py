@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -46,6 +49,14 @@ class CompileErrorItem(BaseModel):
     severity: Literal["error", "warning"] = "error"
 
 
+class ReviseDiffOptions(BaseModel):
+    """Options for compiling a colored latexdiff PDF against a locked submission baseline."""
+
+    baseline_sha: str
+    color_hex: str = "#1d4ed8"
+    show_deletions: bool = False
+
+
 class CompileResult(BaseModel):
     """Structured result of a local LaTeX compilation."""
 
@@ -53,6 +64,7 @@ class CompileResult(BaseModel):
     pdf_path: str | None = None
     engine: str
     duration_ms: int
+    mode: Literal["clean", "revise"] = "clean"
     errors: list[CompileErrorItem] = Field(default_factory=list)
     warnings: list[CompileErrorItem] = Field(default_factory=list)
     raw_log_excerpt: str = ""
@@ -181,9 +193,103 @@ def pdf_path_for(project_dir: Path, main_tex: str) -> Path:
     return _build_file(project_dir, main_tex, ".pdf")
 
 
+def revise_pdf_path_for(project_dir: Path, main_tex: str) -> Path:
+    """Where the colored Revise Mode PDF of `main_tex` is (or will be)."""
+    return project_dir.resolve() / BUILD_DIR / f"{Path(main_tex).stem}_revise.pdf"
+
+
 def log_path_for(project_dir: Path, main_tex: str) -> Path:
     """Where the LaTeX log of `main_tex` is (or will be)."""
     return _build_file(project_dir, main_tex, ".log")
+
+
+_HEX_COLOR_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def inject_revise_preamble(diff_tex: str, color_hex: str, show_deletions: bool) -> str:
+    """Inject LeafGit Revise Mode color/deletion macros into latexdiff output."""
+    match = _HEX_COLOR_RE.fullmatch(color_hex.strip())
+    hex_code = match.group(1).upper() if match else "1D4ED8"
+    deletion_block = (
+        "\\RequirePackage[normalem]{ulem}\n\\renewcommand{\\DIFdel}[1]{{\\color{red}\\sout{#1}}}\n"
+        if show_deletions
+        else "\\renewcommand{\\DIFdel}[1]{}\n"
+    )
+    override = (
+        "% LEAFGIT REVISE MODE OVERRIDE\n"
+        "\\RequirePackage{xcolor}\n"
+        f"\\definecolor{{leafgitrevise}}{{HTML}}{{{hex_code}}}\n"
+        "\\renewcommand{\\DIFadd}[1]{{\\color{leafgitrevise}#1}}\n"
+        f"{deletion_block}"
+    )
+    marker = "\\begin{document}"
+    if marker in diff_tex:
+        return diff_tex.replace(marker, override + marker, 1)
+    return override + diff_tex
+
+
+def _prepare_revise_diff_tex(
+    root: Path, main_tex: str, options: ReviseDiffOptions, timeout: int
+) -> str:
+    """Generate `build/<stem>_revise.tex` via `git archive` + `latexdiff --flatten`."""
+    try:
+        archive = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(root),
+                "archive",
+                "--format=tar",
+                options.baseline_sha,
+            ],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"git archive failed: {exc}") from exc
+    if archive.returncode != 0:
+        msg = archive.stderr.decode("utf-8", errors="replace").strip() or "git archive failed"
+        raise RuntimeError(msg)
+
+    with tempfile.TemporaryDirectory(prefix="leafgit_revise_") as tmp:
+        tmp_root = Path(tmp).resolve()
+        try:
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                tar.extractall(tmp_root, filter="data")
+        except tarfile.TarError as exc:
+            raise RuntimeError(f"cannot unpack baseline archive: {exc}") from exc
+        old_tex = (tmp_root / main_tex).resolve()
+        if not old_tex.is_file() or not old_tex.is_relative_to(tmp_root):
+            raise RuntimeError(f"{main_tex} not found in baseline {options.baseline_sha[:8]}")
+        try:
+            diff_proc = subprocess.run(
+                ["latexdiff", "--flatten", str(old_tex), str((root / main_tex).resolve())],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError("latexdiff is not installed") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"latexdiff timed out after {timeout}s") from exc
+        if diff_proc.returncode != 0 or not diff_proc.stdout.strip():
+            err = diff_proc.stderr.strip() or f"latexdiff exited with {diff_proc.returncode}"
+            raise RuntimeError(err)
+
+    prepare_build_dir(root)
+    rel_out = f"{BUILD_DIR}/{Path(main_tex).stem}_revise.tex"
+    out_path = root / rel_out
+    out_path.write_text(
+        inject_revise_preamble(diff_proc.stdout, options.color_hex, options.show_deletions),
+        encoding="utf-8",
+    )
+    return rel_out
 
 
 def prepare_build_dir(root: Path) -> None:
@@ -290,38 +396,26 @@ class LatexCompiler:
             ]
         return [engine, "-synctex=1", "-interaction=nonstopmode", "-file-line-error", main_tex]
 
-    def compile(
+    def _run_compile(
         self,
-        project_dir: Path,
-        main_tex: str = "main.tex",
-        engine: str = "pdflatex",
-        timeout: int = 120,
-        clean: bool = False,
-        highlight: bool = False,
+        root: Path,
+        target_tex: str,
+        engine: str,
+        timeout: int,
+        highlight: bool,
+        mode: Literal["clean", "revise"],
+        start: float,
     ) -> CompileResult:
-        """Compile main_tex inside project_dir and return structured diagnostics.
-
-        `clean` first deletes the files an earlier build left (see `clean_build_files`).
-        `highlight` colours citations and references and adds bookmarks (needs latexmk).
-        """
-        start = time.monotonic()
-
         def _failure(message: str, file: str | None = None) -> CompileResult:
             return CompileResult(
                 success=False,
                 engine=engine,
+                mode=mode,
                 duration_ms=int((time.monotonic() - start) * 1000),
                 errors=[CompileErrorItem(file=file, message=message)],
             )
 
-        root = project_dir.resolve()
-        tex_path = root / main_tex
-        if not tex_path.is_file():
-            return _failure(f"File not found: {main_tex}", file=main_tex)
-
-        if clean:
-            clean_build_files(root)
-        cmd = self._build_command(engine, main_tex)
+        cmd = self._build_command(engine, target_tex)
         use_latexmk = engine == "latexmk"
         if not use_latexmk and shutil.which("latexmk"):
             # One engine pass leaves citations and references as [?]: bibtex/biber, a manual
@@ -331,7 +425,7 @@ class LatexCompiler:
                 "latexmk",
                 "-norc",
                 _LATEXMK_ENGINE_FLAG[engine],
-                *self._build_command("latexmk", main_tex)[2:],
+                *self._build_command("latexmk", target_tex)[2:],
             ]
             use_latexmk = True
         if use_latexmk:
@@ -358,7 +452,7 @@ class LatexCompiler:
         except subprocess.TimeoutExpired:
             return _failure(f"Compilation timed out after {timeout}s.")
 
-        log_path = log_path_for(root, main_tex)
+        log_path = log_path_for(root, target_tex)
         log_content = (
             log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
         )
@@ -369,7 +463,7 @@ class LatexCompiler:
         if proc.returncode != 0 and not errors:
             errors, _ = parse_latex_log(combined)
 
-        pdf_candidate = pdf_path_for(root, main_tex)
+        pdf_candidate = pdf_path_for(root, target_tex)
         success = proc.returncode == 0 and pdf_candidate.exists()
         duration_ms = int((time.monotonic() - start) * 1000)
 
@@ -377,8 +471,76 @@ class LatexCompiler:
             success=success,
             pdf_path=str(pdf_candidate) if success else None,
             engine=engine,
+            mode=mode,
             duration_ms=duration_ms,
             errors=errors,
             warnings=warnings,
             raw_log_excerpt=combined[-2000:],
         )
+
+    def compile(
+        self,
+        project_dir: Path,
+        main_tex: str = "main.tex",
+        engine: str = "pdflatex",
+        timeout: int = 120,
+        clean: bool = False,
+        highlight: bool = False,
+        revise_diff: ReviseDiffOptions | None = None,
+    ) -> CompileResult:
+        """Compile main_tex inside project_dir and return structured diagnostics.
+
+        `clean` first deletes the files an earlier build left (see `clean_build_files`).
+        `highlight` colours citations and references and adds bookmarks (needs latexmk).
+        `revise_diff` runs `latexdiff --flatten` against a locked submission and writes
+        `build/<stem>_revise.pdf` without touching author `.tex` files; falls back cleanly
+        to a normal compile with a warning if diff generation or compilation fails.
+        """
+        start = time.monotonic()
+        root = project_dir.resolve()
+        tex_path = root / main_tex
+        if not tex_path.is_file():
+            return CompileResult(
+                success=False,
+                engine=engine,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                errors=[CompileErrorItem(file=main_tex, message=f"File not found: {main_tex}")],
+            )
+
+        if clean:
+            clean_build_files(root)
+
+        if revise_diff is not None:
+            try:
+                revise_tex = _prepare_revise_diff_tex(root, main_tex, revise_diff, timeout)
+            except RuntimeError as exc:
+                fallback = self._run_compile(
+                    root, main_tex, engine, timeout, highlight, "clean", start
+                )
+                fallback.warnings.insert(
+                    0,
+                    CompileErrorItem(
+                        file=main_tex,
+                        message=f"Revise diff unavailable ({exc}); compiled clean PDF instead.",
+                        severity="warning",
+                    ),
+                )
+                return fallback
+
+            revise_res = self._run_compile(
+                root, revise_tex, engine, timeout, highlight, "revise", start
+            )
+            if revise_res.success:
+                return revise_res
+            fallback = self._run_compile(root, main_tex, engine, timeout, highlight, "clean", start)
+            fallback.warnings.insert(
+                0,
+                CompileErrorItem(
+                    file=main_tex,
+                    message="Revise diff compile failed; fell back to clean compile.",
+                    severity="warning",
+                ),
+            )
+            return fallback
+
+        return self._run_compile(root, main_tex, engine, timeout, highlight, "clean", start)
