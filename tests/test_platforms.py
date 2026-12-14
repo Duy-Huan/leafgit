@@ -377,7 +377,7 @@ def test_npm_install_kind(install: Callable[..., None], monkeypatch: pytest.Monk
     assert "tlmgr" in said[0]
     monkeypatch.setattr(updates, "latest_release", lambda: ("99.0.0", "https://example", ""))
     updates._update_leafgit(said.append)
-    assert "npm install -g leafgit@99.0.0" in said[-1]
+    assert "npm install -g @winxkin/leafgit@99.0.0" in said[-1]
 
 
 @pytest.mark.parametrize(

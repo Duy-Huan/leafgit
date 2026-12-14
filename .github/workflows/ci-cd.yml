@@ -442,7 +442,7 @@ jobs:
       - name: Verify tarball contents and global install
         run: |
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          TGZ="dist/leafgit-${VERSION}.tgz"
+          TGZ="dist/winxkin-leafgit-${VERSION}.tgz"
           test -s "$TGZ"
           FILES=$(tar -tzf "$TGZ")
           for expected in \
@@ -474,7 +474,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: leafgit-package-npm
-          path: dist/leafgit-*.tgz
+          path: dist/winxkin-leafgit-*.tgz
           retention-days: 14
 
   release:
@@ -540,3 +540,27 @@ jobs:
             git push origin "$TAG"
             gh release create "$TAG" "${assets[@]}" --notes-file "docs/releases/$TAG.md" --title "LeafGit $TAG"
           fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Publish @winxkin/leafgit to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION="${TAG#v}"
+          TGZ="dist/winxkin-leafgit-${VERSION}.tgz"
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret is not set; skipping automatic npm publish."
+            exit 0
+          fi
+          if [ ! -s "$TGZ" ]; then
+            echo "Missing npm tarball: $TGZ" >&2
+            exit 1
+          fi
+          if npm view "@winxkin/leafgit@${VERSION}" version >/dev/null 2>&1; then
+            echo "@winxkin/leafgit@${VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish "$TGZ" --access public
