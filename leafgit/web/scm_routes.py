@@ -19,6 +19,7 @@ WORKTREE = "WORKTREE"
 
 class BranchRequest(BaseModel):
     name: str
+    stash: bool = False
 
 
 class IssueRequest(BaseModel):
@@ -84,7 +85,7 @@ def scm_router(active_project: Callable[[], Any]) -> APIRouter:
 
     @router.post("/api/scm/branches/switch")
     def scm_switch(req: BranchRequest) -> Any:
-        return _guard(lambda: {"current": _scm().switch_branch(_gm(), req.name)})
+        return _guard(lambda: {"current": _scm().switch_branch(_gm(), req.name, stash=req.stash)})
 
     @router.post("/api/scm/branches", status_code=201)
     def scm_new_branch(req: BranchRequest) -> Any:

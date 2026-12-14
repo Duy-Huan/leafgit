@@ -298,13 +298,26 @@ def main() -> int:
             page.set_viewport_size({"width": 1440, "height": 900})
             page.wait_for_timeout(300)
 
-            # U02: Dark & Light theme visual toggle (via header More menu)
+            # U02: Dark & Light theme visual toggle across IDE, Agents, Worktrees & Settings
             page.locator("#layoutMoreBtn").click()
             page.wait_for_timeout(200)
             page.locator("#btnThemeToggle").click()
             page.wait_for_timeout(350)
             is_light = page.evaluate("document.documentElement.classList.contains('light')")
             qa.shot(page, "02_ide_light_1440.png")
+            page.evaluate("switchTab('agents')")
+            page.wait_for_timeout(350)
+            qa.shot(page, "02b_agents_light_1440.png")
+            page.locator("#tabBtnWorktrees").click()
+            page.wait_for_timeout(350)
+            qa.shot(page, "02c_worktrees_light_1440.png")
+            page.locator("#btnOpenSettings").click()
+            page.wait_for_timeout(300)
+            qa.shot(page, "02d_settings_light_1440.png")
+            page.locator('#authModal button[onclick="closeAuthModal()"]').click()
+            page.wait_for_timeout(200)
+            page.locator("#tabBtnIde").click()
+            page.wait_for_timeout(250)
             if not page.locator("#btnThemeToggle").is_visible():
                 page.locator("#layoutMoreBtn").click()
                 page.wait_for_timeout(200)
@@ -313,7 +326,7 @@ def main() -> int:
             back_dark = not page.evaluate("document.documentElement.classList.contains('light')")
             qa.record(
                 "U02",
-                "Dark <-> Light theme toggle",
+                "Dark <-> Light theme toggle (IDE, Agents, Worktrees & Settings)",
                 is_light and back_dark,
                 f"light={is_light}, dark={back_dark}",
             )

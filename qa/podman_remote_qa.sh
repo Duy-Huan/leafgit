@@ -120,17 +120,33 @@ names = [p["name"] for p in projs]
 assert "remote-paper" in names, f"Expected remote-paper in {projs}"
 print(f"[PASS] [R04] Remote projects listed over tunnel: {names}")
 
-# R05: Read main.tex from remote host through the live relay tunnel
+# R05: Read main.tex & compile real PDF on remote host through the live relay tunnel
 token = (cfg / "remotes" / "qa-host.token").read_text(encoding="utf-8").strip()
+headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 req = urllib.request.Request(
     f"http://127.0.0.1:{port}/api/files/content?path=main.tex",
-    headers={"Authorization": f"Bearer {token}"},
+    headers=headers,
 )
 with urllib.request.urlopen(req, timeout=10) as resp:
     assert resp.status == 200
     body = json.loads(resp.read().decode("utf-8"))
     assert "\\documentclass" in str(body), f"Unexpected content: {body}"
 print("[PASS] [R05] Fetched remote main.tex through SSH relay tunnel (HTTP 200)")
+
+comp_req = urllib.request.Request(
+    f"http://127.0.0.1:{port}/api/compile",
+    data=b"{}",
+    headers=headers,
+    method="POST",
+)
+with urllib.request.urlopen(comp_req, timeout=90) as resp:
+    assert resp.status == 200
+    comp = json.loads(resp.read().decode("utf-8"))
+    assert comp.get("success"), f"Remote compile failed: {comp}"
+pdf_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/pdf", headers=headers)
+with urllib.request.urlopen(pdf_req, timeout=15) as resp:
+    assert resp.status == 200 and resp.read(8).startswith(b"%PDF-")
+print("[PASS] [R05] Remote pdflatex compile + PDF fetch over SSH relay tunnel (HTTP 200)")
 
 # R06: Clean disconnect
 remote.disconnect(cfg, "qa-host")
