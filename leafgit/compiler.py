@@ -211,7 +211,9 @@ def inject_revise_preamble(diff_tex: str, color_hex: str, show_deletions: bool) 
     match = _HEX_COLOR_RE.fullmatch(color_hex.strip())
     hex_code = match.group(1).upper() if match else "1D4ED8"
     deletion_block = (
-        "\\RequirePackage[normalem]{ulem}\n\\renewcommand{\\DIFdel}[1]{{\\color{red}\\sout{#1}}}\n"
+        "\\IfFileExists{ulem.sty}"
+        "{\\RequirePackage[normalem]{ulem}\\renewcommand{\\DIFdel}[1]{{\\color{red}\\sout{#1}}}}"
+        "{\\renewcommand{\\DIFdel}[1]{{\\color{red}[#1]}}}\n"
         if show_deletions
         else "\\renewcommand{\\DIFdel}[1]{}\n"
     )
