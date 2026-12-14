@@ -279,3 +279,14 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - Visual screenshot audit caught **UX01** (success toast styled red) and **UX02** (`#authGithubBadge` 2-line wrap) — fixed for **v1.21.0**.
 - **2-Container Podman Remote Server Network QA (`qa/podman_remote_qa.sh`)**: **ALL PASSED (`R01`–`R06`)** — `leafgit-qa-host` & `leafgit-qa-client` on isolated `leafgit-qa-net` running real `leafgit-1.20.0-1.noarch.rpm`, direct-host `toolbox=""` registration, real `BatchMode=yes` SSH + relay tunnel, remote project list (`remote-paper`), HTTP 200 remote `main.tex` fetch over tunnel, clean disconnect & full teardown.
 - **npm package (`@winxkin/leafgit@1.20.0`)**: **PASS** — fresh global install into temp prefix in 6s, auto-bootstrap venv, `lgit --version` → `LeafGit 1.20.0`, `Package: npm`.
+
+## 1.23.1 Installed Real-Product 7-Pillar UX Certification QA (2026-12-14)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.23.1-1.noarch` via `lgit update --no-plugins`)**:
+  - Baseline installed QA (`22` checks): **22/22 PASS (0 FAILED)** — including `[U01]` iPhone `393×852` responsive layout (`ov393=False, no_ov=True`) and `[U09]` real `latexdiff` + `pdflatex` Submission Lock (`submit-r1-ieee-qa-v1.0`) & Revise Mode Dual-PDF (`show_deletions=True` & Clean PDF).
+  - Upgraded **7-Pillar UX Certification Suite** (`qa/run_installed_qa.py`, `39` checks, strict **100% PASS** gate):
+    - **Performance (`P01`–`P04`)**: CLI cold start `1,359ms`, Web IDE load `1,294ms`, tab switch avg `6.0ms`, file API `5ms`, cached scanner `2ms` — **ALL PASS**.
+    - **Visual & WCAG (`V01`–`V05`)**: 4 viewports (`1440×900`, `1280×800`, Tablet `768×1024`, iPhone `393×852`) 0 overflow/overlap; WCAG AA contrast PASS in Dark (`body 17.58:1`, `btnCompile 3.33:1`, `branchBtn 11.99:1`) & Light (`body 15.46:1`, `btnCompile 4.28:1`, `branchBtn 9.50:1`); 0 broken images/SVGs; semantic toast PASS; single-line header badges (`27px`) — **ALL PASS**.
+    - **Academic Authoring (`E01`–`E05`)**: CodeMirror active (`171` highlight spans), all 3 templates (`article`, `ieee`, `thesis` VI + `pdftotext`), actionable LaTeX error diagnostics (file+line reported & cleared), Submission Lock + Revise Mode Dual-PDF (`259,439B` vs `259,423B`) — **ALL PASS**.
+    - **Keyboard & a11y (`A01`–`A04`)**: Terminal keyboard isolation & 100% icon-only button `title`/`aria-label` PASS; **`A02` caught real UX gap `UX03`** (`Escape` does not dismiss `#authModal` Settings modal, logged in [BUGS.md](BUGS.md) for `v1.24.0`).
+    - **Resilience & Security (`D01`–`D05`)**: Dirty branch Stash & Switch, server restart persistence, deleted local folder recovery, `0` console/page/5xx errors, path traversal & `.git/` write rejected (`400`) — **ALL PASS**.
