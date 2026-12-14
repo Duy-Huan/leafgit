@@ -187,7 +187,7 @@ def restore(repo: Path, name: str) -> list[dict[str, str]]:
     return found
 
 
-def release(proj: ProjectConfig, name: str) -> str:
+def release(proj: ProjectConfig, name: str, *, title: str | None = None) -> str:
     """A GitHub Release of a shared version with its two source ZIPs; return gh's answer."""
     git = GitManager(proj.path)
     state = {v["name"]: v for v in listing(proj.path)}.get(name, {})
@@ -205,5 +205,12 @@ def release(proj: ProjectConfig, name: str) -> str:
         export_zip(copy, upload)
         args = ["release", "create", name, str(whole), str(upload), "--repo", slug]
         return run_gh(
-            [*args, "--verify-tag", "--title", name, "--notes", state["message"] or name]
+            [
+                *args,
+                "--verify-tag",
+                "--title",
+                (title or "").strip() or name,
+                "--notes",
+                state["message"] or name,
+            ]
         ).strip()
