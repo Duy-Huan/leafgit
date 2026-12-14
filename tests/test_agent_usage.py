@@ -562,3 +562,31 @@ def test_usage_endpoint_and_chat_turn_record_claude(
             time.sleep(0.02)
         assert claude["windows"][0]["used_percent"] == 60.0
         assert set(client.get("/api/agent/usage").json()["agents"]) == {"claude", "codex", "agy"}
+
+
+def test_rpc_read_handles_split_chunk_without_newline() -> None:
+    """Covering agent_usage._rpc_read branch 305->294 when a chunk arrives without '\\n'."""
+    import os
+    import threading
+    from types import SimpleNamespace
+
+    from leafgit import agent_usage
+
+    r_fd, w_fd = os.pipe()
+    r_file = os.fdopen(r_fd, "rb", buffering=0)
+
+    def writer() -> None:
+        os.write(w_fd, b'{"id": 7, ')
+        time.sleep(0.05)
+        os.write(w_fd, b'"result": {"ok": true}}\n')
+        os.close(w_fd)
+
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        proc = SimpleNamespace(stdout=r_file)
+        msg = agent_usage._rpc_read(proc, 7, time.monotonic() + 5.0, [])  # type: ignore[arg-type]
+        assert msg == {"id": 7, "result": {"ok": True}}
+    finally:
+        t.join(timeout=2.0)
+        r_file.close()
