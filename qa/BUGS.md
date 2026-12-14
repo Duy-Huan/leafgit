@@ -94,3 +94,10 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | ID | Level | Description | Status |
 |---|---|---|---|
 | VS01 | B | "open in VS Code" opened no folder: the link only set the server address, so VS Code kept whatever window was in front | Fixed in 1.15.0 (now `vscode://file/<paper>`; clicking it in a desktop VS Code not tried) |
+
+## Frontend & UX Audit (found in 1.20.0 installed-package QA)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| UX01 | C | Success toasts for branch switch/create and account clone (`showToast(msg, 'success')`) rendered with red error styling because `showToast(msg, isError)` treated any truthy second argument as an error | Fixed in 1.21.0 |
+| UX02 | C | `#authGithubBadge` (`Connected (<user>)`) wrapped onto two lines inside the Settings > Accounts card pill | Fixed in 1.21.0 |
