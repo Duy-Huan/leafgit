@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LeafGit — Local-First LaTeX IDE &amp; AI Paper Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -383,17 +383,38 @@
     }
     @media (max-width: 639px) {
       :root { --layout-rail-w: 40px; }
+      body { padding-bottom: env(safe-area-inset-bottom, 0px); }
       .layout-rail-btn { width: 32px; height: 32px; }
-      header { padding-left: 8px !important; padding-right: 8px !important; gap: 6px !important; }
-      #branchBadge, #wsBadge, #serverBadge, #layoutIdeBar span { display: none !important; }
-      #btnCompile { padding-left: 10px; padding-right: 10px; }
-      header .brand-name, header span.text-zinc-700 { display: none; }
-      #btnProjectPicker { max-width: 4.5rem; }
-      header > div:first-child > div.relative { min-width: 0 !important; max-width: 4.5rem !important; flex-shrink: 1; }
-      header > div:first-child { min-width: 0; flex: 1 1 0; }
+      header { padding-left: 6px !important; padding-right: 6px !important; gap: 4px !important; }
+      #branchBadge, #headerBranchWrap, #headerWorktreeWrap, #wsBadge, #serverBadge, #worktreeAlertPill { display: none !important; }
+      header .brand-name, header .brand-icon, header span.text-zinc-700 { display: none !important; }
+      header > div:first-child { min-width: 0; flex: 1 1 0; gap: 4px !important; overflow: hidden; }
+      header > div:first-child > div.relative { min-width: 0 !important; max-width: 5.0rem !important; flex-shrink: 1; }
       header > div:last-child { gap: 4px !important; }
-      #editorTools { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; margin: 0 6px; }
-      #editorTools span#currentFileLabel, #editorTools span#compileStatusLabel { display: inline !important; }
+      #btnProjectPicker { max-width: 5.0rem !important; padding: 4px 6px !important; font-size: 11px !important; }
+      #btnCompile { padding: 5px 8px !important; font-size: 11px !important; }
+      #btnCompileMenu { padding: 5px 5px !important; }
+      #btnSyncMenu { padding: 5px 7px !important; font-size: 11px !important; }
+      #btnOpenSettings, #layoutMoreBtn { padding: 5px 7px !important; }
+      /* IDE toolbar: keep Files, filename, Undo/Redo, and LaTeX|PDF toggle clean without clipping */
+      #layoutIdeBar { padding-left: 6px !important; padding-right: 6px !important; gap: 6px !important; }
+      #editorTools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; margin: 0 4px; min-width: 0; }
+      #editorTools::-webkit-scrollbar { display: none; }
+      #editorTools span#currentFileLabel { display: inline !important; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
+      #btnSpell, #btnToggleFind, #btnTikz, #btnOpenInlineAi, #btnTicketFromSelection,
+      #btnToggleLiveDiff, #lwOutlineBtn, #lwSyncBtn, #lwWordBtn, #btnAiSuggest,
+      #layoutIdeBar label, #compileStatusLabel, #layoutModeBoth { display: none !important; }
+      /* Agents tab: Chat fills iPhone viewport; sidebar & processes drawer open on demand */
+      #tabAgents { flex-direction: column; overflow: hidden; }
+      #agentSidebarPanel:not(.mobile-open) { display: none !important; }
+      #agentSidebarPanel.mobile-open { position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; max-height: none !important; }
+      #ptyDrawerPanel { display: none !important; }
+      #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; }
+      #agentChatDropZone { flex: 1 1 auto; min-height: 0; width: 100%; }
+      #activeChatTitle, #activeModelLabel { display: none !important; }
+      #btnSessionViewChat, #btnSessionViewTerminal, #btnToggleInspector { padding: 4px 7px !important; font-size: 11px !important; }
+      #modelPickerPopover { width: calc(100vw - 56px) !important; left: 0 !important; right: auto !important; }
+      #idePopupChatPanel { width: calc(100vw - 24px) !important; right: 12px !important; height: 70vh !important; }
     }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -432,10 +453,10 @@
     <div class="flex items-center gap-2.5 min-w-0 whitespace-nowrap">
       <button id="layoutRailToggle" type="button" onclick="layoutToggleRail()" class="shrink-0 p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition" title="Show / hide the navigation rail (Ctrl+\)" aria-label="Toggle navigation rail"><svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="flex items-center gap-1.5 font-semibold text-zinc-100 tracking-tight text-sm shrink-0">
-        <span class="text-emerald-400">🍃</span><span class="brand-name">LeafGit</span>
+        <span class="brand-icon text-emerald-400">🍃</span><span class="brand-name">LeafGit</span>
       </div>
       <span class="text-zinc-700">/</span>
-      <div class="relative min-w-[6rem] min-[1400px]:min-w-[9rem] max-w-[14rem]">
+      <div class="relative min-w-0 sm:min-w-[6rem] min-[1400px]:min-w-[9rem] max-w-[14rem]">
         <button id="btnProjectPicker" type="button" onclick="toggleProjectPicker()" class="max-w-full flex items-center gap-1 bg-[#1b1b21] hover:bg-[#24242c] border border-zinc-800 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-100 transition" title="Open project">
           <span id="projectPickerName" class="truncate">No project</span><span class="text-zinc-500">▾</span>
         </button>
@@ -6017,7 +6038,14 @@
     }
 
     function togglePtyDrawer() {
-      document.getElementById('ptyDrawerPanel').classList.toggle('hidden');
+      const panel = document.getElementById('ptyDrawerPanel');
+      if (!panel) return;
+      if (window.innerWidth < 640) {
+        panel.classList.toggle('mobile-open');
+        document.getElementById('agentSidebarPanel')?.classList.remove('mobile-open');
+      } else {
+        panel.classList.toggle('hidden');
+      }
     }
 
     function copyMcpSseUrl(agent) {
@@ -6235,7 +6263,13 @@
 
     function toggleChatSidebar() {
       const panel = document.getElementById('agentSidebarPanel');
-      if (panel) panel.classList.toggle('hidden');
+      if (!panel) return;
+      if (window.innerWidth < 640) {
+        panel.classList.toggle('mobile-open');
+        document.getElementById('ptyDrawerPanel')?.classList.remove('mobile-open');
+      } else {
+        panel.classList.toggle('hidden');
+      }
     }
 
     function openNativeSessionPopup(url, provider) {
