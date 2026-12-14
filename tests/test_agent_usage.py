@@ -585,7 +585,7 @@ def test_rpc_read_handles_split_chunk_without_newline() -> None:
     t.start()
     try:
         proc = SimpleNamespace(stdout=r_file)
-        msg = agent_usage._rpc_read(proc, 7, time.monotonic() + 5.0, [])  # type: ignore[arg-type]
+        msg = agent_usage._read_jsonrpc_until(proc, 7, time.monotonic() + 5.0, [])  # type: ignore[arg-type]
         assert msg == {"id": 7, "result": {"ok": True}}
     finally:
         t.join(timeout=2.0)
