@@ -2268,13 +2268,16 @@ def chat(ui: UI, paths: Paths) -> None:
         send("/remote-control")
         ui.has("#terminalStatus", "Open on claude.ai", 40)
         ui.has("#agentDetailLinks", "Open on claude.ai", 20)
+        ui.click("#btnSessionViewChat")
     with ui.case("Chat", "the chat waits while the terminal holds the session", NO):
         ui.js(
             "() => { window.__confirm = window.confirm; window.confirm = text =>"
             " text.includes('Close that terminal') ? false : window.__confirm(text); }"
         )
         send("hello")
+        ui.click("#btnSessionViewTerminal")
         ui.has("#terminalStatus", "open in the CLI Terminal", 20)
+        ui.click("#btnSessionViewChat")
     with ui.case("Chat", "closing that terminal sends the message in the chat"):
         ui.js("() => { window.confirm = window.__confirm; }")
         send("hello again")
@@ -2288,6 +2291,7 @@ def chat(ui: UI, paths: Paths) -> None:
             lambda: ui.page.locator("#chatComposerInput").input_value() == "", "composer empty"
         )
         ui.click(ui.on("killPty()"))
+        ui.click("#btnSessionViewChat")
     with ui.case("Chat", "an agent failure appears in the chat", NO):
         send("boom")
         ui.has("#agentChatTimeline", "fake agent failure", 40)
@@ -2494,6 +2498,10 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
         ui.click("#btnTogglePtyDrawer")
     ui.true("!!window.XtermTerminal", 40)  # xterm arrives last, from a CDN
     with ui.case("Terminal", "switch between processes and terminal"):
+        ui.click("#btnSessionViewTerminal")
+        ui.shown("#sessionTerminalPanel")
+        ui.click("#btnSessionViewChat")
+        ui.shown("#agentChatView")
         ui.click("#btnInspectorTerminal")
         ui.shown("#sessionTerminalPanel")
         ui.click("#btnInspectorProcesses")
@@ -2540,6 +2548,7 @@ def processes_and_terminal(ui: UI, paths: Paths) -> None:
     with ui.case("Inspector", "✕ closes the drawer"):
         ui.click('#ptyDrawerPanel [onclick^="togglePtyDrawer()"]')
         ui.gone("#ptyDrawerPanel")
+        ui.click("#btnSessionViewChat")
 
 
 @flow
@@ -3076,9 +3085,9 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
     with ui.case("Control bar", "2-col Model Picker, search, refresh, effort and usage ring"):
         ui.click("#btnModelPicker")
         ui.shown("#modelPickerPopover")
-        ui.api("GET", "/api/agent/scanner")
+        ui.api("GET", "/api/agent/scanner", 200, 20)
         ui.click("#btnRefreshScanner")
-        ui.api("GET", "/api/agent/scanner")
+        ui.api("GET", "/api/agent/scanner", 200, 20)
         ui.fill("#modelPickerSearch", "opus")
         ui.fill("#modelPickerSearch", "")
         ui.page.locator("#modelPickerProviders button").first.click()
@@ -3088,6 +3097,8 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.page.locator("#effortSlider").fill("2")
         ui.page.locator("#effortSlider").dispatch_event("input")
         ui.has("#effortValueLabel", "high")
+        ui.click('#effortPoints [data-effort-point="medium"]')
+        ui.has("#effortValueLabel", "medium")
         ui.click("#usageRingBtn")
         ui.shown("#usageRingPopover")
         ui.click("#btnTriggerHandoff")

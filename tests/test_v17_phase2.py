@@ -223,6 +223,152 @@ def test_model_scanner_status_cache_and_cooldown(
     assert scanner.scan_provider("agy")["status"] == "available"
 
 
+def test_model_scanner_live_cli_discovery_all_providers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit import model_scanner
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    claude_cfg = home / ".claude"
+    cat_dir = claude_cfg / "cache" / "model-catalog"
+    cat_dir.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+    (cat_dir / "acct-cc.badges.json").write_text("{}")
+    # Empty / malformed catalog branches first
+    assert model_scanner._discover_claude_models() == []
+    bad = cat_dir / "acct-cc.json"
+    bad.write_text("{not-json")
+    assert model_scanner._discover_claude_models() == []
+    bad.write_text(json.dumps({"catalog": {"config": {"models": "not-a-list"}}}))
+    assert model_scanner._discover_claude_models() == []
+    bad.write_text(
+        json.dumps(
+            {
+                "catalog": {
+                    "config": {
+                        "models": [
+                            {"id": "claude-older", "name": "Older", "section": "overflow"},
+                            {
+                                "id": "claude-opus-5-5",
+                                "name": "Opus 5.5",
+                                "description": "Deep work",
+                                "section": "main",
+                                "runtime": {
+                                    "effort_levels": ["low", "medium", "high", "xhigh", "max"]
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        )
+    )
+    claude_models = model_scanner._discover_claude_models()
+    assert [m["id"] for m in claude_models] == ["claude-opus-5-5", "claude-older"]
+    assert claude_models[0]["effort_levels"] == ["low", "medium", "high", "xhigh", "max"]
+
+    # _run_cli error branch
+    def boom(*_a: object, **_kw: object) -> object:
+        raise OSError("missing")
+
+    monkeypatch.setattr(model_scanner.subprocess, "run", boom)
+    assert model_scanner._run_cli(["nope"]) == ""
+
+    # Live agy, gemini, codex CLI parsing
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "models":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Fetching available models...\n\tEmpty\ngemini-4-neon-high\tGemini 4 Neon (High)\n",
+                "",
+            )
+        if cmd[1] == "--list-models":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Available Gemini Models:\n\n"
+                "auto (Auto)\n  Description: Auto pick\n\n"
+                "gemini-3.5-flash (gemini-3.5-flash)\n",
+                "",
+            )
+        if cmd[1] == "debug":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                json.dumps(
+                    {
+                        "models": [
+                            {"slug": "", "visibility": "list", "priority": 0},
+                            {
+                                "slug": "gpt-6.2-sol",
+                                "display_name": "GPT-6.2-Sol",
+                                "description": "Fast coding",
+                                "visibility": "list",
+                                "priority": 1,
+                                "supported_reasoning_levels": [
+                                    {"effort": "low"},
+                                    {"effort": "high"},
+                                    {"effort": "ultra"},
+                                ],
+                            },
+                            {"slug": "hidden-model", "visibility": "hide", "priority": 0},
+                        ]
+                    }
+                ),
+                "",
+            )
+        return subprocess.CompletedProcess(cmd, 1, "", "err")
+
+    monkeypatch.setattr(model_scanner.subprocess, "run", fake_run)
+    agy = model_scanner._discover_agy_models("/bin/agy")
+    assert [m["id"] for m in agy] == ["gemini-4-neon-high"]
+    gem = model_scanner._discover_gemini_models("/bin/gemini")
+    assert [m["id"] for m in gem] == ["auto", "gemini-3.5-flash"]
+    assert gem[0]["best_for"] == "Auto pick"
+    codex = model_scanner._discover_codex_models("/bin/codex")
+    assert [m["id"] for m in codex] == ["gpt-6.2-sol"]
+    assert codex[0]["effort_levels"] == ["low", "high", "ultra"]
+
+    # Non-zero exit and malformed codex JSON branches
+    monkeypatch.setattr(
+        model_scanner.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "{bad", ""),
+    )
+    assert model_scanner._discover_codex_models("/bin/codex") == []
+    monkeypatch.setattr(
+        model_scanner.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, json.dumps({"models": "bad"}), ""),
+    )
+    assert model_scanner._discover_codex_models("/bin/codex") == []
+    monkeypatch.setattr(
+        model_scanner.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, "", "fail"),
+    )
+    assert model_scanner._run_cli(["x"]) == ""
+
+    # End-to-end scan_provider with live codex & claude
+    monkeypatch.setattr(model_scanner.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        model_scanner.shutil, "which", lambda p: f"/bin/{p}" if p != "ollama" else None
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "present")
+    monkeypatch.setenv("GEMINI_API_KEY", "present")
+    (home / ".gemini").mkdir(exist_ok=True)
+    scanner = ModelScanner(ttl=0)
+    res = scanner.scan(refresh=True)["providers"]
+    assert res["agy"]["model_source"] == "agy_cli"
+    assert res["codex"]["model_source"] == "codex_cli"
+    assert res["codex"]["effort_levels"] == ["low", "high", "ultra"]
+    assert res["claude"]["model_source"] == "claude_catalog"
+    assert res["gemini"]["model_source"] == "gemini_cli"
+
+
 # ---- agent_runner.py Phase 2 extensions ------------------------------------
 
 

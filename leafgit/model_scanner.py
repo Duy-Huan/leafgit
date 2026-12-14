@@ -6,14 +6,18 @@ and local 429 rate-limit cooldown state, with a configurable TTL cache.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
+import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from leafgit.model_pool import OFFLINE_FALLBACK_MODELS
+from leafgit.model_pool import OFFLINE_FALLBACK_MODELS, _classify_tier
 from leafgit.ollama_client import list_local_models
 
 SCAN_PROVIDERS: tuple[str, ...] = ("claude", "codex", "agy", "gemini", "ollama")
@@ -40,12 +44,15 @@ GEMINI_FALLBACK_MODELS: list[dict[str, str]] = [
 ]
 
 EFFORT_CONFIG: dict[str, tuple[str, ...]] = {
-    "claude": ("low", "medium", "high", "max"),
-    "codex": ("low", "medium", "high", "max"),
-    "agy": ("low", "medium", "high", "max"),
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "codex": ("low", "medium", "high", "xhigh", "max"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
     "gemini": (),  # Gemini CLI has no native --effort flag
     "ollama": (),  # Local Ollama models use default inference settings
 }
+
+_GEMINI_MODEL_RE = re.compile(r"^([a-zA-Z0-9._-]+)\s+\(([^)]+)\)\s*$")
+LIVE_DISCOVERY_TIMEOUT = 7.0
 
 # Approximate context window sizes (tokens) for Context Window % ring.
 MODEL_CONTEXT_WINDOWS: dict[str, int] = {
@@ -81,10 +88,175 @@ def _auth_present(provider: str) -> bool:
     return bool(os.environ.get("GEMINI_API_KEY")) or (home / ".gemini").exists()
 
 
-def _models_for(provider: str) -> list[dict[str, str]]:
+def _run_cli(cmd: list[str], *, timeout: float = LIVE_DISCOVERY_TIMEOUT) -> str:
+    """Run a CLI subcommand and return stdout on exit 0, or empty string on error."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def _discover_agy_models(bin_path: str) -> list[dict[str, Any]]:
+    """Query `agy models` (TSV `<id>\\t<label>`) for live Antigravity models."""
+    out = _run_cli([bin_path, "models"])
+    models: list[dict[str, Any]] = []
+    for raw in out.splitlines():
+        if "\t" not in raw:
+            continue
+        mid, label = raw.split("\t", 1)
+        mid, label = mid.strip(), label.strip()
+        if not mid:
+            continue
+        tier, best_for = _classify_tier(mid, "agy")
+        models.append(
+            {
+                "id": mid,
+                "label": label or mid,
+                "provider": "agy",
+                "cli": "agy",
+                "tier": tier,
+                "best_for": best_for,
+                "source": "agy_cli",
+            }
+        )
+    return models
+
+
+def _discover_gemini_models(bin_path: str) -> list[dict[str, Any]]:
+    """Query `gemini --list-models` for live Gemini CLI models."""
+    out = _run_cli([bin_path, "--list-models"])
+    models: list[dict[str, Any]] = []
+    for raw in out.splitlines():
+        m = _GEMINI_MODEL_RE.match(raw)
+        if m:
+            mid, label = m.group(1).strip(), m.group(2).strip()
+            tier, best_for = _classify_tier(mid, "gemini")
+            models.append(
+                {
+                    "id": mid,
+                    "label": label or mid,
+                    "provider": "gemini",
+                    "cli": "gemini",
+                    "tier": "Auto" if mid == "auto" else tier,
+                    "best_for": best_for,
+                    "source": "gemini_cli",
+                }
+            )
+        elif models and raw.strip().startswith("Description:"):
+            models[-1]["best_for"] = raw.split(":", 1)[1].strip()
+    return models
+
+
+def _discover_codex_models(bin_path: str) -> list[dict[str, Any]]:
+    """Query `codex debug models` JSON catalog for live Codex models and effort levels."""
+    out = _run_cli([bin_path, "debug", "models"])
+    if not out.strip():
+        return []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    raw_items = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(raw_items, list):
+        return []
+    listed = [m for m in raw_items if isinstance(m, dict) and m.get("visibility") == "list"]
+    items = listed or [m for m in raw_items if isinstance(m, dict)]
+    items.sort(key=lambda m: int(m.get("priority", 999)))
+    models: list[dict[str, Any]] = []
+    for item in items:
+        mid = str(item.get("slug") or item.get("id") or "").strip()
+        if not mid:
+            continue
+        label = str(item.get("display_name") or mid).strip()
+        desc = str(item.get("description") or "").strip()
+        tier, auto_best = _classify_tier(mid, "codex")
+        efforts = [
+            str(r["effort"])
+            for r in (item.get("supported_reasoning_levels") or [])
+            if isinstance(r, dict) and r.get("effort")
+        ]
+        models.append(
+            {
+                "id": mid,
+                "label": label,
+                "provider": "codex",
+                "cli": "codex",
+                "tier": tier,
+                "best_for": desc or auto_best,
+                "effort_levels": efforts,
+                "source": "codex_cli",
+            }
+        )
+    return models
+
+
+def _discover_claude_models() -> list[dict[str, Any]]:
+    """Read Claude Code's live local model catalog cache (`cache/model-catalog/*-cc.json`)."""
+    cfg_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    cat_dir = cfg_dir / "cache" / "model-catalog"
+    if not cat_dir.is_dir():
+        return []
+    candidates = [p for p in cat_dir.glob("*-cc.json") if not p.name.endswith(".badges.json")]
+    if not candidates:
+        return []
+    newest = max(candidates, key=lambda p: p.stat().st_mtime)
+    try:
+        data = json.loads(newest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    raw_models = (
+        data.get("catalog", {}).get("config", {}).get("models", [])
+        if isinstance(data, dict)
+        else []
+    )
+    if not isinstance(raw_models, list):
+        return []
+    ordered = sorted(
+        (m for m in raw_models if isinstance(m, dict) and m.get("id")),
+        key=lambda m: 0 if m.get("section") == "main" else 1,
+    )
+    models: list[dict[str, Any]] = []
+    for item in ordered:
+        mid = str(item["id"]).strip()
+        label = str(item.get("name") or mid).strip()
+        desc = str(item.get("description") or "").strip()
+        tier, auto_best = _classify_tier(mid, "claude")
+        raw_rt = item.get("runtime")
+        runtime: dict[str, Any] = raw_rt if isinstance(raw_rt, dict) else {}
+        efforts = [str(e) for e in (runtime.get("effort_levels") or []) if e]
+        models.append(
+            {
+                "id": mid,
+                "label": label,
+                "provider": "claude",
+                "cli": "claude",
+                "tier": tier,
+                "best_for": desc or auto_best,
+                "effort_levels": efforts,
+                "source": "claude_catalog",
+            }
+        )
+    return models
+
+
+def _models_for(provider: str, bin_path: str | None = None) -> tuple[list[dict[str, Any]], str]:
+    """Return live-discovered models for `provider`, falling back only when unavailable."""
+    live: list[dict[str, Any]] = []
+    if provider == "claude":
+        live = _discover_claude_models()
+    elif bin_path:
+        discoverer = {
+            "agy": _discover_agy_models,
+            "codex": _discover_codex_models,
+            "gemini": _discover_gemini_models,
+        }.get(provider)
+        live = discoverer(bin_path) if discoverer is not None else []
+    if live:
+        return live, str(live[0].get("source", "live"))
     if provider == "gemini":
-        return [dict(m) for m in GEMINI_FALLBACK_MODELS]
-    return [dict(m) for m in OFFLINE_FALLBACK_MODELS.get(provider, [])]
+        return [dict(m) for m in GEMINI_FALLBACK_MODELS], "fallback"
+    return [dict(m) for m in OFFLINE_FALLBACK_MODELS.get(provider, [])], "fallback"
 
 
 class ModelScanner:
@@ -147,8 +319,10 @@ class ModelScanner:
                 "supports_effort": False,
                 "effort_levels": [],
                 "models": local_models,
+                "model_source": "ollama_local" if reachable else "offline",
             }
-        installed = shutil.which(provider) is not None
+        bin_path = shutil.which(provider)
+        installed = bin_path is not None
         auth_ok = _auth_present(provider) if installed else False
         until, reason = self.cooldown_info(provider)
         if not installed:
@@ -159,7 +333,11 @@ class ModelScanner:
             status = "not_logged_in"
         else:
             status = "available"
-        efforts = list(EFFORT_CONFIG.get(provider, ()))
+        models, model_source = _models_for(provider, bin_path if installed else None)
+        live_efforts = next(
+            (m.get("effort_levels") for m in models if m.get("effort_levels")), None
+        )
+        efforts = list(live_efforts) if live_efforts else list(EFFORT_CONFIG.get(provider, ()))
         return {
             "provider": provider,
             "installed": installed,
@@ -169,7 +347,8 @@ class ModelScanner:
             "cooldown_reason": reason,
             "supports_effort": bool(efforts),
             "effort_levels": efforts,
-            "models": _models_for(provider),
+            "models": models,
+            "model_source": model_source,
         }
 
     def scan(self, *, refresh: bool = False) -> dict[str, Any]:
@@ -181,7 +360,9 @@ class ModelScanner:
                     "cached": True,
                     "scanned_at": int(time.time()),
                 }
-        fresh = {p: self.scan_provider(p) for p in SCAN_PROVIDERS}
+        with ThreadPoolExecutor(max_workers=len(SCAN_PROVIDERS)) as pool:
+            futs = {p: pool.submit(self.scan_provider, p) for p in SCAN_PROVIDERS}
+            fresh = {p: futs[p].result() for p in SCAN_PROVIDERS}
         with self._lock:
             self._cache = fresh
             self._cached_at = time.monotonic()
