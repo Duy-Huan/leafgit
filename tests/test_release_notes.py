@@ -18,5 +18,5 @@ def test_npm_package_version_matches_pyproject() -> None:
     pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     npm_pkg = json.loads((REPO / "packaging" / "npm" / "package.json").read_text(encoding="utf-8"))
     assert pyproject["project"]["version"] == __version__
-    assert npm_pkg["name"] == "leafgit"
+    assert npm_pkg["name"] == "@winxkin/leafgit"
     assert npm_pkg["version"] == __version__
