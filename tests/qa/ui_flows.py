@@ -3299,12 +3299,12 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
             """() => {
             const box = document.getElementById('accountRemoteProjects');
             if (!box) return;
-            box.innerHTML = '<input id="accountCloneParent" value="/nonexistent-qa" />'
-              + '<button id="btnAccountCloneBrowse" type="button" '
-              + "onclick=\"togglePathBrowser('accountCloneBrowser', document.getElementById('accountCloneParent').value)\">Browse…</button>"
-              + '<div id="accountCloneBrowser" class="hidden"></div>'
-              + '<button id="qaCloneAccountBtn" type="button" '
-              + 'onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>';
+            box.innerHTML = [
+              '<input id="accountCloneParent" value="/nonexistent-qa" />',
+              '<button id="btnAccountCloneBrowse" type="button" onclick="togglePathBrowser(\\'accountCloneBrowser\\', document.getElementById(\\'accountCloneParent\\').value)">Browse…</button>',
+              '<div id="accountCloneBrowser" class="hidden"></div>',
+              '<button id="qaCloneAccountBtn" type="button" onclick="cloneAccountProject(\\'qa-remote\\', \\'me/qa-remote\\', this)">Clone</button>',
+            ].join('');
             box.classList.remove('hidden');
         }"""
         )
@@ -3312,7 +3312,12 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#authModal")
         ui.click("#btnAccountCloneBrowse")
         ui.api("GET", "/api/host/folders")
-        ui.click("#btnAccountCloneBrowse")
+        sel_btn = ui.page.locator('#accountCloneBrowser button:has-text("Select")').first
+        if sel_btn.count() > 0:
+            sel_btn.click()
+        else:
+            ui.click("#btnAccountCloneBrowse")
+        ui.fill("#accountCloneParent", "/nonexistent-qa")
         ui.click("#qaCloneAccountBtn")
         ui.api("POST", "/api/account/clone", 400)
         ui.click('#authModal button[onclick="closeAuthModal()"]')
