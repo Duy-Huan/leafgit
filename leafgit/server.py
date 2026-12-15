@@ -153,13 +153,18 @@ def up(port: int | None = None) -> int:
             "Or start on another port: lgit up --port <number>."
         )
     app_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+    from leafgit.mesh_share import is_mesh_share_enabled
+
+    token = auth_token()
+    bind_host = "0.0.0.0" if (token and is_mesh_share_enabled()) else "127.0.0.1"
     # -P: files in the home folder must not shadow the libraries.
-    command = [sys.executable, "-P", "-m", "leafgit.cli", "ui", "--host", "127.0.0.1"]
+    command = [sys.executable, "-P", "-m", "leafgit.cli", "ui", "--host", bind_host]
     command += ["--port", str(port)]
     env = dict(os.environ)
+    env["LEAFGIT_BIND_HOST"] = bind_host
     if is_installed():
         env["PYTHONPATH"] = str(ROOT)
-    if token := auth_token():  # in the environment: command lines are visible to everyone
+    if token:  # in the environment: command lines are visible to everyone
         env["LEAFGIT_AUTH_TOKEN"] = token
     with log_file().open("ab") as log:
         proc = subprocess.Popen(
@@ -171,7 +176,7 @@ def up(port: int | None = None) -> int:
             start_new_session=True,  # outlives the terminal that ran `lgit up`
             cwd=Path.home(),
         )
-    started = {"pid": proc.pid, "port": port, "version": __version__}
+    started = {"pid": proc.pid, "port": port, "host": bind_host, "version": __version__}
     atomic_write_text(_state_file(), json.dumps(started), mode=0o600)
     deadline = time.monotonic() + READY_TIMEOUT
     while not answers(url(port)):
@@ -251,6 +256,8 @@ def serve_on() -> int:
 
 def serve_off() -> bool:
     """Drop the token; a running server is restarted without it (return whether one was)."""
+    from leafgit.mesh_share import set_mesh_share_enabled
+
     state = running()
     down()
     # A terminal of the Web UI carries the server's token: the new server must not inherit it.
@@ -258,6 +265,40 @@ def serve_off() -> bool:
         os.environ.pop("LEAFGIT_AUTH_TOKEN", None)
     token_file().unlink(missing_ok=True)
     _login_file().unlink(missing_ok=True)
+    set_mesh_share_enabled(False)
     if state:
         up(int(state["port"]))
     return state is not None
+
+
+def serve_share_on() -> int:
+    """Enable Tailscale/ZeroTier direct browser sharing (0.0.0.0 + token) and (re)start."""
+    from leafgit.mesh_share import ensure_share_token, set_mesh_share_enabled
+
+    state = running()
+    down()
+    ensure_share_token()
+    set_mesh_share_enabled(True)
+    return up(int(state["port"]) if state else None)
+
+
+def serve_share_off() -> bool:
+    """Disable direct network sharing and bind back to 127.0.0.1."""
+    from leafgit.mesh_share import set_mesh_share_enabled
+
+    state = running()
+    down()
+    set_mesh_share_enabled(False)
+    if state:
+        up(int(state["port"]))
+    return state is not None
+
+
+def serve_share_rotate() -> int:
+    """Rotate the auth token so old share links stop working, and (re)start."""
+    from leafgit.mesh_share import ensure_share_token
+
+    state = running()
+    down()
+    ensure_share_token(rotate=True)
+    return up(int(state["port"]) if state else None)

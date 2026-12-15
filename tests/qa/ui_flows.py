@@ -3380,8 +3380,8 @@ def submission_lifecycle_and_revise_mode(ui: UI, paths: Paths) -> None:
         ui.api("PATCH", "/api/submissions/revise-mode")
         ui.mark = len(ui.responses)
         ui.page.locator("#subReviseColor").fill("#059669")
-        ui.page.locator("#subReviseColor").dispatch_event("change")
         ui.api("PATCH", "/api/submissions/revise-mode")
+        ui.page.wait_for_timeout(150)
         ui.mark = len(ui.responses)
         ui.page.locator("#chkReviseDeletions").check()
         ui.api("PATCH", "/api/submissions/revise-mode")
@@ -3472,3 +3472,51 @@ def submission_lifecycle_and_revise_mode(ui: UI, paths: Paths) -> None:
         ui.shown("#latexOcrModal")
         ui.click("#btnCloseLatexOcr")
         ui.gone("#latexOcrModal")
+
+
+@flow
+def v126_features(ui: UI, _paths: Paths) -> None:
+    with ui.case(
+        "v1.26.0 Features",
+        "Simple/Pro mode, Direct Tailscale/ZeroTier share links, and Advisor PDF/Pack",
+    ):
+        settings(ui, "appearance")
+        ui.click("#btnUiModeSimple")
+        ui.true("document.documentElement.dataset.uiMode === 'simple'")
+        ui.click("#btnUiModePro")
+        ui.true("document.documentElement.dataset.uiMode === 'pro'")
+
+        settings(ui, "remote")
+        ui.mark = len(ui.responses)
+        ui.click("#btnRemoteShareRefresh")
+        ui.api("GET", "/api/remote/share")
+        ui.mark = len(ui.responses)
+        ui.click("#btnRemoteShareEnable")
+        ui.api("POST", "/api/remote/share/enable")
+        ui.mark = len(ui.responses)
+        ui.click("#btnRemoteShareRotate")
+        ui.api("POST", "/api/remote/share/rotate")
+        ui.js(
+            "() => renderRemoteShareState({ enabled: true, listening_all: true, port: 8765,"
+            " links: [{ label: 'Tailscale', interface: 'tailscale0', ip: '100.64.0.1',"
+            " url: 'http://100.64.0.1:8765/?token=demo' }] })"
+        )
+        ui.page.locator("#remoteShareLinks button").first.click()
+        ui.mark = len(ui.responses)
+        ui.click("#btnRemoteShareDisable")
+        ui.api("POST", "/api/remote/share/disable")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+
+        tab(ui, "Orchestra")
+        ui.mark = len(ui.responses)
+        with ui.page.expect_file_chooser() as pdf_chooser:
+            ui.click("#btnImportAdvisorPdf")
+        pdf_chooser.value.set_files(
+            files=[{"name": "bad.pdf", "mimeType": "application/pdf", "buffer": b"not-a-pdf"}]
+        )
+        ui.api("POST", "/api/reviews/import-pdf-comments", 400)
+        ui.mark = len(ui.responses)
+        ui.click("#btnAdvisorPack")
+        ui.api("POST", "/api/reviews/advisor-pack")
+        ui.shown("#btnDownloadAdvisorPack")
+        tab(ui, "Ide")

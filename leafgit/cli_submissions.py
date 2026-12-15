@@ -9,7 +9,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from leafgit import pre_submit, presentation, submissions
+from leafgit import advisor, pre_submit, presentation, submissions
 from leafgit.registry import ProjectConfig, ProjectNotFoundError, ProjectRegistry
 
 submit_app = typer.Typer(
@@ -207,6 +207,14 @@ def check_cmd(
         )
         for item in report.items:
             _say(f"  [{item.status.upper()}] {item.title}: {item.detail}")
+
+
+@submit_app.command("advisor-pack")
+def advisor_pack_cmd(project: str | None = _PROJECT) -> None:
+    """Build a single-file Advisor Review Pack ZIP (PDFs + summary)."""
+    with _project(project) as proj:
+        res = advisor.build_advisor_review_pack(proj.path, proj.main_tex, project_name=proj.name)
+        _say(f"Advisor Review Pack written to {res['zip_path']} ({len(res['files'])} files).")
 
 
 present_app = typer.Typer(

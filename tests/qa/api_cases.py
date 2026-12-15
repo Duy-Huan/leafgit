@@ -518,6 +518,21 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/reviews/r1.md/auto-fix", json={"item_id": item_id, "provider": "claude"})
     g("POST", "/api/reviews/ghost.md/auto-fix", NO, json={})
     g("POST", "/api/reviews/link-diff", json={"review_file": "r1.md", "item_id": item_id})
+    g("GET", "/vendor/tailwindcss.js")
+    g("GET", "/vendor/missing.js", NO)
+    g(
+        "POST",
+        "/api/reviews/import-pdf-comments",
+        NO,
+        files={"file": ("bad.pdf", b"not-a-pdf", "application/pdf")},
+    )
+    g("GET", "/api/reviews/advisor-pack-zip", NO)
+    g("POST", "/api/reviews/advisor-pack")
+    g("GET", "/api/reviews/advisor-pack-zip")
+    g("GET", "/api/remote/share")
+    g("POST", "/api/remote/share/enable")
+    g("POST", "/api/remote/share/rotate")
+    g("POST", "/api/remote/share/disable")
     g("POST", "/api/reviews/link-diff", NO, json={"review_file": "ghost.md", "item_id": "C1"})
     g("GET", "/api/reviews/rebuttal-pdf", NO)
     g(
@@ -1033,6 +1048,8 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("link_review_to_revise_diff", NO, review_file="ghost.md", item_id="C1")
     tool("generate_paper_presentation", kind="slides", compile_pdf=False)
     tool("generate_paper_presentation", NO, project="ghost")
+    tool("build_advisor_review_pack")
+    tool("build_advisor_review_pack", NO, project="ghost")
     tool("get_scoped_edit_task", edit_id=edit)
     tool("get_scoped_edit_task", NO, edit_id="ghost")
     tool("apply_scoped_edit", edit_id=edit, replacement_latex="\\documentclass{article}")

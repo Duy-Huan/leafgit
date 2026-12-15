@@ -985,6 +985,16 @@ def generate_paper_presentation(
 
 
 @mcp.tool()
+def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
+    """Bundle Clean/Revise/Response PDFs and summary into a ZIP for your advisor."""
+    from leafgit.advisor import build_advisor_review_pack as _build_pack
+
+    proj = _resolve_project(project)
+    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
+    return {"project": proj.name, **res}
+
+
+@mcp.tool()
 def get_scoped_edit_task(
     edit_id: str,
     context_lines: int = 5,
@@ -1367,6 +1377,7 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "pre_submit_check": pre_submit_check,
     "link_review_to_revise_diff": link_review_to_revise_diff,
     "generate_paper_presentation": generate_paper_presentation,
+    "build_advisor_review_pack": build_advisor_review_pack,
     "get_scoped_edit_task": get_scoped_edit_task,
     "apply_scoped_edit": apply_scoped_edit,
     "ingest_and_parse_review": ingest_and_parse_review,

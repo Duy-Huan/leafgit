@@ -729,3 +729,33 @@ That is for Fedora. The last command differs elsewhere:
 Disconnect servers first (`lgit connect stop NAME`); running tmux sessions are not stopped (`tmux -L leafgit kill-server`). Your papers and home folder are untouched. To also delete settings and sign-ins: `rm -rf ~/.config/leafgit ~/.local/share/leafgit ~/.config/overleaf-cli`.
 
 If you come from the old container version: move your papers into ordinary folders, remove the old container or host package (it holds port 8765), then register each paper again.
+
+
+## Workspace Mode: Simple Mode vs Pro Mode
+
+Open **Settings → Appearance → Workspace Mode** to switch between **Simple Mode** and **Pro Mode** at any time (saved locally in your browser; switching never loses unsaved edits or Git history).
+
+- **Simple Mode** is designed for focused academic writing without Git/Dev clutter:
+  - Keeps only the essentials: **IDE (LaTeX + PDF)**, **AI Chat**, **Reviews**, **Compile**, **Sync**, **Submission / Revise Mode**, **OCR**, **AI Edit Selection**, and **Settings**.
+  - Hides advanced controls (**Branch Switcher**, **Worktrees**, **Command Palette ⌘K**, **Live Diff**, **TikZ**, **Linux Terminal**, and **MCP**) while Git backups and Revise Mode continue working safely underneath.
+- **Pro Mode** (default) exposes the full engineering studio: multi-worktree isolation, branch switching with Stash & Switch, full-width Linux PTY Terminal, Live Processes, MCP server, and TikZ live editor.
+
+## Direct Browser Share Links (Tailscale / ZeroTier — No SSH)
+
+If you want to open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without setting up SSH**:
+
+1. Open **Settings → Remote → Direct Browser Share Link (Tailscale / ZeroTier)** and click **Enable Share Link** — or run `lgit serve share on` in a terminal.
+2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses, binds to `0.0.0.0` with a mandatory 256-bit secret token, and displays ready-to-copy links (`http://<ip>:8765/?token=...`).
+3. Paste the link into any browser on another device in the same mesh network. LeafGit exchanges `?token=...` for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/` with full UI access.
+4. Click **Rotate Token** (or run `lgit serve share rotate`) to immediately invalidate older links, or **Disable Share Link** (`lgit serve share off`) to return to `127.0.0.1` localhost-only mode.
+
+## Advisor Collaboration (PDF Comments & Review Pack)
+
+When collaborating with an advisor or co-author who prefers reading PDFs instead of using Git or LeafGit:
+
+1. **Share Advisor Review Pack**: in the **Reviews** tab click **Advisor Review Pack** (or run `lgit submit advisor-pack`). LeafGit bundles your Clean PDF, Revise Colored PDF (if compiled), `Response_to_Reviewers.pdf` (if compiled), and a Markdown summary of modified files into `others/review_packs/<project>_advisor_pack.zip`.
+2. **Import PDF Comments**: when your advisor sends back an annotated PDF (Adobe Acrobat, macOS Preview, Zotero, or Okular sticky notes / highlights), click **Import PDF Comments** in the **Reviews** tab. LeafGit extracts every annotation with its page number and author directly into your **Revision Matrix**, ready to resolve item by item.
+
+## 100% Offline-First Web IDE
+
+All Web IDE libraries (CodeMirror 6 + LaTeX syntax highlighting, PDF.js viewer, xterm.js Linux terminal, KaTeX math preview, and Tailwind CSS) are bundled directly inside LeafGit under `/vendor/`. You can open `lgit ui`, edit LaTeX, compile PDFs, and run local AI models on flights, at conferences, or on air-gapped lab machines with zero Internet access.
