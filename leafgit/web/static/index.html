@@ -4745,21 +4745,28 @@
       input.placeholder = 'Ask for another change…';
       addInlineAiBubble('user', instruction);
       document.getElementById('inlineAiPresets').classList.add('hidden');
-      document.getElementById('inlineAiDiffSection').classList.add('hidden');
-      document.getElementById('inlineAiStatusText').textContent = `${provider} is working…`;
+      const alreadyRendered = Boolean(
+        inlineAiShown && inlineAiShown.startsWith(`${activeScopedEditId}|`)
+      );
+      if (!alreadyRendered) {
+        document.getElementById('inlineAiDiffSection').classList.add('hidden');
+        document.getElementById('inlineAiStatusText').textContent = `${provider} is working…`;
+      }
       scrollInlineAi();
       // The WebSocket normally brings the answer first; this covers a dropped connection.
       if (inlineAiPoll) clearInterval(inlineAiPoll);
-      inlineAiPoll = setInterval(async () => {
-        const id = activeScopedEditId;
-        if (!id) return;
-        const poll = await fetch(`/api/ide/scoped-edit/${id}`).catch(() => null);
-        if (!poll || !poll.ok) return;
-        const { task } = await poll.json();
-        if (id === activeScopedEditId && (task.status !== 'pending' || task.error || task.explanation)) {
-          renderInlineAiDiff(task);
-        }
-      }, 2000);
+      if (!alreadyRendered) {
+        inlineAiPoll = setInterval(async () => {
+          const id = activeScopedEditId;
+          if (!id) return;
+          const poll = await fetch(`/api/ide/scoped-edit/${id}`).catch(() => null);
+          if (!poll || !poll.ok) return;
+          const { task } = await poll.json();
+          if (id === activeScopedEditId && (task.status !== 'pending' || task.error || task.explanation)) {
+            renderInlineAiDiff(task);
+          }
+        }, 2000);
+      }
     }
 
     // Word-level diff; very long selections fall back to the whole block.
