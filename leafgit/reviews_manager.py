@@ -464,6 +464,7 @@ class ReviewsManager:
         tex_fragment = "\n".join(tex_body).strip() + "\n"
         standalone_tex = (
             "\\documentclass[11pt]{article}\n"
+            "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}\n"
             "\\usepackage[utf8]{inputenc}\n"
             "\\usepackage[margin=2.2cm]{geometry}\n"
             "\\usepackage{xcolor}\n"
