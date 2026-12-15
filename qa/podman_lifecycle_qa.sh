@@ -22,11 +22,14 @@ fi
 [[ -f "$RPM_PATH" ]] || { echo "ERROR: RPM not found: $RPM_PATH" >&2; exit 1; }
 echo "Using RPM: $RPM_PATH"
 
-podman run -d --name "$CID" registry.fedoraproject.org/fedora-toolbox:45 sleep 900 >/dev/null
+BASE_IMG="$(podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/leafgit-qa-base:' | head -n 1 || true)"
+BASE_IMG="${BASE_IMG:-registry.fedoraproject.org/fedora-toolbox:45}"
+echo "Using base image: $BASE_IMG"
+podman run -d --name "$CID" "$BASE_IMG" sleep 3600 >/dev/null
 podman cp "$RPM_PATH" "$CID:/tmp/leafgit.rpm"
 
 podman exec "$CID" bash -euo pipefail -c '
-dnf install -y -q /tmp/leafgit.rpm
+dnf install -y -q --setopt=install_weak_deps=False /tmp/leafgit.rpm
 VER1="$(lgit --version)"
 echo "RPM_INSTALL_1: $VER1"
 
@@ -41,7 +44,7 @@ cd /tmp/papers/life-paper
 lgit submit lock "Lifecycle QA" | grep -q "submit-r1-lifecycle-qa-v1.0"
 
 # F13 / X01: dnf remove must leave zero package/bytecode files while keeping user papers & config
-dnf remove -y -q leafgit
+dnf remove -y -q --noautoremove leafgit
 [[ ! -e /usr/bin/lgit ]]
 [[ ! -d /usr/lib/leafgit ]]
 [[ -f /tmp/papers/life-paper/main.tex ]]
@@ -49,7 +52,7 @@ dnf remove -y -q leafgit
 echo "RPM_UNINSTALL_CLEAN_OK"
 
 # Reinstall cleanly and verify existing paper & config still work
-dnf install -y -q /tmp/leafgit.rpm
+dnf install -y -q --setopt=install_weak_deps=False /tmp/leafgit.rpm
 VER2="$(lgit --version)"
 echo "RPM_REINSTALL_2: $VER2"
 [[ "$VER1" == "$VER2" ]]
