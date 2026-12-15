@@ -1236,6 +1236,9 @@
     .cf-on { outline: 2px solid #d97757; outline-offset: 1px; }
   </style>
   <button id="conflictBanner" onclick="openConflicts(this.dataset.source)" class="hidden fixed top-1.5 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full shadow-xl text-xs font-semibold bg-amber-950 border border-amber-700 text-amber-200"></button>
+  <div id="authRequiredBanner" class="hidden fixed top-2 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl shadow-2xl text-xs bg-rose-950 border border-rose-700 text-rose-100 flex items-center gap-3">
+    <span>🔒 Server token is active — this browser tab is not signed in. On this PC run <code class="font-mono bg-rose-900/70 px-1.5 py-0.5 rounded">lgit serve open</code>, or open your Direct Share Link (<code class="font-mono">?token=...</code>).</span>
+  </div>
   <div id="conflictModal" role="dialog" aria-modal="true" aria-label="Resolve sync conflicts" tabindex="-1" class="hidden fixed inset-0 z-[45] bg-slate-950 flex flex-col text-zinc-100">
     <header class="flex items-center gap-3 flex-wrap px-4 py-2.5 border-b border-slate-800 bg-slate-900">
       <h2 id="cfTitle" class="text-sm font-semibold"></h2>
@@ -3314,9 +3317,18 @@
 
     async function loadProjects() {
       const res = await fetch('/api/projects');
+      if (res.status === 401) {
+        window.__leafgitAuthRequired = true;
+        document.getElementById('authRequiredBanner')?.classList.remove('hidden');
+        const label = document.getElementById('projectPickerName');
+        if (label) label.textContent = 'Sign-in required';
+        return;
+      }
+      window.__leafgitAuthRequired = false;
+      document.getElementById('authRequiredBanner')?.classList.add('hidden');
       const data = await res.json();
       const label = document.getElementById('projectPickerName');
-      if (!data.projects.length) {
+      if (!data.projects || !data.projects.length) {
         label.textContent = 'No projects registered';
         return;
       }
@@ -8470,6 +8482,20 @@
       } catch (_) {}
     }
 
+    async function waitForServerAfterShareChange() {
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        try {
+          const r = await fetch('/api/remote/share');
+          if (r.ok) {
+            renderRemoteShareState(await r.json());
+            await loadProjects();
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+
     async function enableRemoteShare() {
       try {
         const res = await fetch('/api/remote/share/enable?restart=true', { method: 'POST' });
@@ -8477,6 +8503,7 @@
         if (!res.ok) throw new Error(data.detail || 'Enable failed');
         renderRemoteShareState(data);
         showToast(data.restarting ? 'Share Link enabled — restarting server on 0.0.0.0…' : 'Share Link enabled (run `lgit serve share on` if started via `lgit ui`)', 'ok');
+        if (data.restarting) waitForServerAfterShareChange();
       } catch (err) {
         showToast(err.message || 'Could not enable Share Link', 'err');
       }
@@ -8489,6 +8516,7 @@
         if (!res.ok) throw new Error(data.detail || 'Disable failed');
         renderRemoteShareState(data);
         showToast('Direct Share Link disabled (localhost only)', 'ok');
+        if (data.restarting) waitForServerAfterShareChange();
       } catch (err) {
         showToast(err.message || 'Could not disable Share Link', 'err');
       }
@@ -8501,6 +8529,7 @@
         if (!res.ok) throw new Error(data.detail || 'Rotate failed');
         renderRemoteShareState(data);
         showToast('Share token rotated — old links are invalidated', 'ok');
+        if (data.restarting) waitForServerAfterShareChange();
       } catch (err) {
         showToast(err.message || 'Could not rotate token', 'err');
       }
@@ -10838,6 +10867,11 @@
         }
       };
       ws.onclose = () => {
+        if (window.__leafgitAuthRequired) {
+          badge.textContent = 'WS: auth required';
+          badge.className = 'text-xs px-2 py-0.5 rounded bg-rose-900/50 text-rose-300 border border-rose-700/50';
+          return;
+        }
         badge.textContent = 'WS: reconnecting';
         badge.className = 'text-xs px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50';
         setTimeout(connectWs, 3000);

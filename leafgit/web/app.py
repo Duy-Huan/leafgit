@@ -3287,7 +3287,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         request: Request,
         tasks: BackgroundTasks,
         restart: bool = Query(False),
-    ) -> dict[str, Any]:
+    ) -> JSONResponse:
         from leafgit import server
         from leafgit.mesh_share import (
             build_share_status,
@@ -3300,11 +3300,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         port = request.url.port or 8765
         restarting = False
         if restart and server.running():
-            tasks.add_task(server.serve_share_on)
+            tasks.add_task(server.schedule_share_restart, "serve_share_on")
             restarting = True
         payload = build_share_status(port, config_dir=config_dir, active_token=token)
         payload["restarting"] = restarting
-        return payload
+        response = JSONResponse(content=payload)
+        response.set_cookie(_cookie_name(request), token, httponly=True, samesite="strict")
+        return response
 
     @fastapi_app.post("/api/remote/share/disable")
     def disable_remote_share_api(
@@ -3319,7 +3321,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         port = request.url.port or 8765
         restarting = False
         if restart and server.running():
-            tasks.add_task(server.serve_share_off)
+            tasks.add_task(server.schedule_share_restart, "serve_share_off")
             restarting = True
         payload = build_share_status(
             port, config_dir=config_dir, active_token=resolved_token or None
@@ -3332,7 +3334,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         request: Request,
         tasks: BackgroundTasks,
         restart: bool = Query(False),
-    ) -> dict[str, Any]:
+    ) -> JSONResponse:
         from leafgit import server
         from leafgit.mesh_share import build_share_status, ensure_share_token
 
@@ -3340,11 +3342,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         port = request.url.port or 8765
         restarting = False
         if restart and server.running():
-            tasks.add_task(server.serve_share_rotate)
+            tasks.add_task(server.schedule_share_restart, "serve_share_rotate")
             restarting = True
         payload = build_share_status(port, config_dir=config_dir, active_token=token)
         payload["restarting"] = restarting
-        return payload
+        response = JSONResponse(content=payload)
+        response.set_cookie(_cookie_name(request), token, httponly=True, samesite="strict")
+        return response
 
     @fastapi_app.get("/api/events")
     def get_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:

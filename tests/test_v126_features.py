@@ -293,17 +293,19 @@ def test_web_v126_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert r_dis.status_code == 200
     assert r_dis.json()["enabled"] is False
 
-    # Restart=true branch when server.running() is active
+    # Restart=true branch when server.running() is active (uses detached schedule_share_restart)
     called: list[str] = []
-    monkeypatch.setattr(server, "running", lambda: {"pid": 123, "port": 8765, "version": "1.26.0"})
-    monkeypatch.setattr(server, "serve_share_on", lambda: called.append("on") or 8765)
-    monkeypatch.setattr(server, "serve_share_off", lambda: called.append("off") or True)
-    monkeypatch.setattr(server, "serve_share_rotate", lambda: called.append("rotate") or 8765)
+    monkeypatch.setattr(server, "running", lambda: {"pid": 123, "port": 8765, "version": "1.26.1"})
+    monkeypatch.setattr(server, "schedule_share_restart", lambda action: called.append(action))
 
-    assert client.post("/api/remote/share/enable?restart=true").json()["restarting"] is True
-    assert client.post("/api/remote/share/rotate?restart=true").json()["restarting"] is True
+    r_en2 = client.post("/api/remote/share/enable?restart=true")
+    assert r_en2.json()["restarting"] is True
+    assert "leafgit_token_" in r_en2.headers.get("set-cookie", "")
+    r_rot2 = client.post("/api/remote/share/rotate?restart=true")
+    assert r_rot2.json()["restarting"] is True
+    assert "leafgit_token_" in r_rot2.headers.get("set-cookie", "")
     assert client.post("/api/remote/share/disable?restart=true").json()["restarting"] is True
-    assert called == ["on", "rotate", "off"]
+    assert called == ["serve_share_on", "serve_share_rotate", "serve_share_off"]
 
 
 # --- 4. Server helpers, CLI commands, and MCP tool ---
@@ -327,6 +329,20 @@ def test_server_share_helpers_and_cli(tmp_path: Path, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(server, "running", lambda: None)
     assert server.serve_share_off() is False
+
+    # schedule_share_restart spawns detached subprocess (installed and dev modes)
+    spawned: list[dict[str, Any]] = []
+    with patch(
+        "subprocess.Popen",
+        side_effect=lambda cmd, **kw: spawned.append({"cmd": cmd, "kw": kw}),
+    ):
+        monkeypatch.setattr(server, "is_installed", lambda: False)
+        server.schedule_share_restart("serve_share_on")
+        monkeypatch.setattr(server, "is_installed", lambda: True)
+        server.schedule_share_restart("serve_share_off")
+    assert len(spawned) == 2
+    assert spawned[0]["kw"]["start_new_session"] is True
+    assert "PYTHONPATH" in spawned[1]["kw"]["env"]
 
     # CLI: lgit serve share [links|on|off|rotate|bad]
     runner = CliRunner()

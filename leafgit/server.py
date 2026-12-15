@@ -302,3 +302,27 @@ def serve_share_rotate() -> int:
     down()
     ensure_share_token(rotate=True)
     return up(int(state["port"]) if state else None)
+
+
+def schedule_share_restart(action: str) -> None:
+    """Run a server restart helper in a detached session so the server never kills itself."""
+    env = dict(os.environ)
+    if is_installed():
+        env["PYTHONPATH"] = str(ROOT)
+    cmd = [
+        sys.executable,
+        "-P",
+        "-c",
+        "import sys, time; time.sleep(0.35); "
+        "from leafgit import server; getattr(server, sys.argv[1])()",
+        action,
+    ]
+    subprocess.Popen(
+        cmd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        cwd=Path.home(),
+    )
