@@ -308,3 +308,16 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`, `F13`/`X01`)**: **ALL PASSED** on `leafgit-1.24.0-1.noarch.rpm` (`RPM_UNINSTALL_CLEAN_OK` — 0 leftover `/usr/bin/lgit` or `/usr/lib/leafgit` bytecode while user paper & config stay intact, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **Pre-release gates (`v1.24.0`)**: `ruff`, `mypy`, `pytest` (`1,258` passed, **100.00%** line & branch coverage), API QA matrix (`605` cases, `0` failed, `0` gaps), **0 open bugs** in [BUGS.md](BUGS.md).
 - **npm package (`@winxkin/leafgit@1.24.0`)**: published live on npmjs.org.
+
+## 1.25.1 Optional PhD Researcher Productivity Suite — 45/45 CERTIFIED (2026-12-15)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.25.1-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.25.1`)**: **45 PASSED, 0 FAILED (45) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
+  - Verified all 4 optional PhD features on real installed `1.25.1` (Vietnamese thesis template):
+    - `[E06]` Pre-Submission Journal Gate (`http=200, checks=7`, advisory only).
+    - `[E07]` Reviewer Comment ↔ Revise Diff ↔ `Response_to_Reviewers.pdf` (`link=200, export=200, pdf=True`).
+    - `[E08]` Inverse SyncTeX jump from PDF to author `.tex` line (`main.tex:61`).
+    - `[E09]` Paper-to-Beamer Slides & Academic Poster real `pdflatex` compile (`slides=True, poster=True`, Vietnamese `T5` fontenc + `images/` graphicspath).
+  - Performance SLAs (`P01` `1,350ms`, `P02` `1,196ms`, `P03` avg `21.5ms`, `P04` file `6ms` / scanner `3ms`), 4-Viewport Matrix (`1440`/`1280`/`768`/`393`), WCAG AA Dark & Light, Zero Errors Gate (`0`/`0`/`0`) — **ALL PASS**.
+- **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.25.1-1.noarch.rpm` (`RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_DATA_INTACT_OK`).
+- **npm package (`@winxkin/leafgit@1.25.1`)**: published live on npmjs.org.
