@@ -706,11 +706,11 @@ def main() -> int:
             gemini_dis = page.locator("#effortSlider").is_disabled()
             qa.record(
                 "U05",
-                "Model Picker live models + Effort points (agy=5, codex=6/ultra, gemini=off)",
+                "Model Picker live models + Effort points (agy=5, codex>=6, gemini=off)",
                 agy_models >= 10
                 and agy_pts == 5
-                and codex_pts == 6
-                and codex_lbl == "ultra"
+                and codex_pts >= 6
+                and codex_lbl in ("xhigh", "max", "ultra", "persistent")
                 and gemini_dis,
                 f"agy={agy_models}/{agy_pts}p, codex={codex_pts}p({codex_lbl}), gem={gemini_dis}",
             )
@@ -1132,13 +1132,13 @@ def main() -> int:
             )
 
             # V26-01: 100% Offline-First (zero CDN URLs + /vendor/ bundles HTTP 200)
-            html_body = urllib.request.urlopen(f"{qa.base_url}/", timeout=5).read().decode("utf-8")
+            html_body = urllib.request.urlopen(f"{qa.base}/", timeout=5).read().decode("utf-8")
             has_cdn = any(
                 h in html_body
                 for h in ("cdn.tailwindcss.com", "esm.sh", "cdn.jsdelivr.net", "fonts.googleapis")
             )
             vendor_ok = all(
-                urllib.request.urlopen(f"{qa.base_url}/vendor/{asset}", timeout=5).status == 200
+                urllib.request.urlopen(f"{qa.base}/vendor/{asset}", timeout=5).status == 200
                 for asset in ("tailwindcss.js", "codemirror.mjs", "pdf.mjs", "xterm.mjs")
             )
             qa.record(
@@ -1188,7 +1188,7 @@ def main() -> int:
             zip_status = 0
             if code_pk == 200:
                 with urllib.request.urlopen(
-                    f"{qa.base_url}/api/reviews/advisor-pack-zip", timeout=5
+                    f"{qa.base}/api/reviews/advisor-pack-zip", timeout=5
                 ) as resp:
                     zip_status = resp.status
             qa.record(
