@@ -517,7 +517,15 @@ def cases(api: Api, paper: Path) -> None:
     item_id = str((parsed.get("rows") or [{}])[0].get("item_id", "R1-C1"))
     g("POST", "/api/reviews/r1.md/auto-fix", json={"item_id": item_id, "provider": "claude"})
     g("POST", "/api/reviews/ghost.md/auto-fix", NO, json={})
-    g("POST", "/api/reviews/export-rebuttal", json={"review_files": ["r1.md"]})
+    g("POST", "/api/reviews/link-diff", json={"review_file": "r1.md", "item_id": item_id})
+    g("POST", "/api/reviews/link-diff", NO, json={"review_file": "ghost.md", "item_id": "C1"})
+    g("GET", "/api/reviews/rebuttal-pdf", NO)
+    g(
+        "POST",
+        "/api/reviews/export-rebuttal",
+        json={"review_files": ["r1.md"], "compile_pdf": True},
+    )
+    g("GET", "/api/reviews/rebuttal-pdf")
     g("POST", "/api/reviews/export-rebuttal", NO, json={"review_files": ["ghost.md"]})
 
     # Tickets and memory
@@ -574,6 +582,18 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/pdf?mode=clean")
     g("PATCH", "/api/submissions/revise-mode", json={"enabled": False, "show_deletions": False})
     g("POST", "/api/submissions/decision", json={"decision": "accepted", "note": "Accepted"})
+    g("POST", "/api/submissions/precheck", json={"venue_preset": "neurips", "double_blind": True})
+    g("POST", "/api/latex/synctex-inverse", json={"page": 1, "x_pt": 100.0, "y_pt": 100.0})
+    g("POST", "/api/latex/synctex-inverse", NO, json={"page": 0, "x_pt": 0.0, "y_pt": 0.0})
+    g("POST", "/api/latex/ocr", NO, files={"file": ("bad.bmp", b"123", "image/bmp")})
+    g("GET", "/api/presentation/pdf?kind=poster", NO)
+    g(
+        "POST",
+        "/api/presentation/generate",
+        json={"kind": "slides", "theme": "Madrid", "compile_pdf": False},
+    )
+    g("POST", "/api/presentation/generate", json={"kind": "poster", "compile_pdf": True})
+    g("GET", "/api/presentation/pdf?kind=poster")
 
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
@@ -1007,6 +1027,12 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("list_reviews", NO, project="ghost")
     tool("list_selection_edits")
     tool("list_selection_edits", NO, project="ghost")
+    tool("pre_submit_check", venue_preset="custom")
+    tool("pre_submit_check", NO, project="ghost")
+    tool("link_review_to_revise_diff", review_file="r1.md", item_id=item)
+    tool("link_review_to_revise_diff", NO, review_file="ghost.md", item_id="C1")
+    tool("generate_paper_presentation", kind="slides", compile_pdf=False)
+    tool("generate_paper_presentation", NO, project="ghost")
     tool("get_scoped_edit_task", edit_id=edit)
     tool("get_scoped_edit_task", NO, edit_id="ghost")
     tool("apply_scoped_edit", edit_id=edit, replacement_latex="\\documentclass{article}")

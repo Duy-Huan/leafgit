@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from leafgit import submissions
+from leafgit import pre_submit, submissions
 from leafgit.compiler import pdf_path_for, revise_pdf_path_for
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitManager
@@ -40,6 +40,13 @@ class ReviseModeRequest(BaseModel):
     baseline_id: str | None = None
     color_hex: str | None = None
     show_deletions: bool | None = None
+
+
+class PreCheckRequest(BaseModel):
+    double_blind: bool | None = None
+    max_pages: int | None = None
+    max_words: int | None = None
+    venue_preset: str = "custom"
 
 
 def submission_router(
@@ -78,6 +85,7 @@ def submission_router(
             "dirty_files": submissions._dirty_manuscript_files(git),
             "clean_pdf_exists": pdf_path_for(ws, proj.main_tex).exists(),
             "revise_pdf_exists": revise_pdf_path_for(ws, proj.main_tex).exists(),
+            "venue_presets": [{"key": k, **v} for k, v in pre_submit.VENUE_PRESETS.items()],
         }
 
     @router.get("")
@@ -142,5 +150,20 @@ def submission_router(
             {"revise": state.revise.model_dump(mode="json")},
         )
         return {"state": _payload(proj, state)}
+
+    @router.post("/precheck")
+    def precheck_submission(req: PreCheckRequest) -> dict[str, Any]:
+        """Optional advisory pre-submission quality & double-blind check (never blocks lock)."""
+        proj = active_project()
+        ws = workspace_root(proj) if workspace_root is not None else proj.path
+        report = pre_submit.run_pre_submit_check(
+            ws,
+            proj.main_tex,
+            double_blind=req.double_blind,
+            max_pages=req.max_pages,
+            max_words=req.max_words,
+            venue_preset=req.venue_preset,
+        )
+        return report.model_dump(mode="json")
 
     return router

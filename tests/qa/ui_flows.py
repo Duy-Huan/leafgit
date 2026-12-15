@@ -2646,7 +2646,10 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.api("GET", "/api/reviews/round1.md/matrix")
         ui.click("#btnParseActiveReview")
         ui.toast("Parsed")
-    with ui.case("Reviews", "export the rebuttal letter"):
+    with ui.case("Reviews", "link revise diff and export the rebuttal letter"):
+        ui.mark = len(ui.responses)
+        ui.click('#revisionMatrixBody [onclick^="linkReviewDiff"]')
+        ui.api("POST", "/api/reviews/link-diff")
         ui.click("#btnExportRebuttal")
         ui.toast("Exported")
         ui.shown("#rebuttalExportPreview")
@@ -3439,3 +3442,33 @@ def submission_lifecycle_and_revise_mode(ui: UI, paths: Paths) -> None:
         tab(ui, "Sync")
         ui.has("#versionList", "ACCEPTED")
         tab(ui, "Ide")
+
+        # Optional v1.25.0 PhD features: Pre-Submit Check, Slides/Poster, OCR modal, Link Diff
+        ui.click("#btnHeaderSubmission")
+        ui.shown("#headerSubmissionPopover")
+        ui.mark = len(ui.responses)
+        ui.click("#btnRunPreSubmitCheck")
+        ui.api("POST", "/api/submissions/precheck")
+        ui.shown("#precheckResults")
+        ui.click("#btnOpenPresentationModal")
+        ui.shown("#presentationModal")
+        ui.page.locator("#presKind").select_option("poster")
+        ui.mark = len(ui.responses)
+        ui.click("#btnGeneratePresentation")
+        ui.api("POST", "/api/presentation/generate", 200, 60)
+        ui.click("#btnClosePresentation")
+        ui.gone("#presentationModal")
+
+        ui.click("#btnLatexOcr")
+        ui.shown("#latexOcrModal")
+        ui.click("#btnRunLatexOcr")
+        ui.js(
+            "() => { document.getElementById('latexOcrOutput').value = 'E=mc^2';"
+            " document.getElementById('btnInsertLatexOcr').classList.remove('hidden'); }"
+        )
+        ui.click("#btnInsertLatexOcr")
+        ui.gone("#latexOcrModal")
+        ui.click("#btnLatexOcr")
+        ui.shown("#latexOcrModal")
+        ui.click("#btnCloseLatexOcr")
+        ui.gone("#latexOcrModal")
