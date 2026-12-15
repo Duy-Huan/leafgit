@@ -329,15 +329,97 @@ class ReviewsManager:
         atomic_write_text(mpath, json.dumps(payload, indent=2))
         return target_row
 
-    def export_rebuttal_letter(self, review_files: list[str] | None = None) -> dict[str, str]:
-        """Export publication-ready Point-by-Point Rebuttal Letter in Markdown and LaTeX."""
+    def auto_link_revise_diff(
+        self,
+        review_file: str,
+        item_id: str,
+        *,
+        baseline_sha: str | None = None,
+        file_path: str | None = None,
+    ) -> dict[str, str]:
+        """Optionally link a review item to the manuscript's Revise Mode diff excerpt."""
+        import subprocess
+
+        from leafgit import submissions
+
+        mpath = self._matrix_path(review_file)
+        if not mpath.is_file():
+            raise FileNotFoundError(f"No parsed review matrix found for '{review_file}'.")
+        payload = json.loads(mpath.read_text(encoding="utf-8"))
+        rows: list[dict[str, str]] = [r for r in payload.get("rows", []) if isinstance(r, dict)]
+        row = next((r for r in rows if r.get("item_id") == item_id), None)
+        if row is None:
+            raise KeyError(f"Review item '{item_id}' not found in '{review_file}'.")
+
+        sha = baseline_sha
+        if not sha:
+            st = submissions.load_state(self.repo_path)
+            active_id = st.revise.baseline_id or st.active_submission_id
+            rec = next((r for r in st.history if r.id == active_id), None)
+            if rec is not None:
+                sha = rec.commit_sha
+
+        diff_cmd = ["git", "--no-optional-locks", "-C", str(self.repo_path), "diff", "-U0"]
+        if sha:
+            diff_cmd.append(sha)
+        if file_path:
+            diff_cmd.extend(["--", file_path])
+        proc = subprocess.run(
+            diff_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
+        added_lines: list[str] = []
+        changed_file = file_path or ""
+        for line in proc.stdout.splitlines():
+            if line.startswith("+++ b/") and not changed_file:
+                changed_file = line[6:].strip()
+            elif line.startswith("+") and not line.startswith("+++"):
+                txt = line[1:].strip()
+                if txt and not txt.startswith("%"):
+                    added_lines.append(txt)
+        excerpt = " ".join(added_lines)[:600]
+        row["linked_file"] = changed_file or row.get("target_location", "")
+        row["linked_diff_excerpt"] = excerpt
+        row["linked_baseline_sha"] = (sha or "")[:12]
+        if changed_file and row.get("target_location") in ("", "TBD"):
+            row["target_location"] = changed_file
+        payload["rows"] = rows
+        payload["updated_at"] = datetime.now(UTC).isoformat()
+        payload["markdown_table"] = self._format_markdown_table(rows)
+        atomic_write_text(mpath, json.dumps(payload, indent=2))
+        return row
+
+    def rebuttal_pdf_path(self) -> Path:
+        return self.reviews_dir / "build" / "Response_to_Reviewers.pdf"
+
+    def export_rebuttal_letter(
+        self,
+        review_files: list[str] | None = None,
+        *,
+        compile_pdf: bool = False,
+        revise_color_hex: str | None = None,
+    ) -> dict[str, Any]:
+        """Export Point-by-Point Rebuttal Letter in Markdown, LaTeX, and optional PDF."""
+        from leafgit import submissions
+        from leafgit.compiler import LatexCompiler
+
         for name in review_files or []:
             if not self.review_exists(name) and not self.get_matrix(name):
                 raise FileNotFoundError(f"No such review: {name}")
         self.reviews_dir.mkdir(parents=True, exist_ok=True)
         files = review_files or [item["name"] for item in self.list_reviews() if item["has_matrix"]]
+
+        sub_state = submissions.load_state(self.repo_path)
+        raw_hex = (revise_color_hex or sub_state.revise.color_hex or "#1d4ed8").lstrip("#").upper()
+        hex_code = raw_hex if re.fullmatch(r"[0-9A-F]{6}", raw_hex) else "1D4ED8"
+
         md_sections = ["# Point-by-Point Response to Reviewers\n"]
-        tex_sections = [
+        tex_body = [
             "\\section*{Point-by-Point Response to Reviewers}\n"
             "We sincerely thank all reviewers for their constructive feedback.\n"
         ]
@@ -346,7 +428,7 @@ class ReviewsManager:
             if not rows:
                 continue
             md_sections.append(f"## {fname}\n")
-            tex_sections.append(f"\\subsection*{{{_escape_latex_meta(fname.replace('_', ' '))}}}\n")
+            tex_body.append(f"\\subsection*{{{_escape_latex_meta(fname.replace('_', ' '))}}}\n")
             for idx, r in enumerate(rows, start=1):
                 cid = r.get("item_id") or f"C{idx}"
                 comment = r.get("reviewer_comment", "")
@@ -357,27 +439,65 @@ class ReviewsManager:
                 )
                 ev = r.get("experiment_evidence", "")
                 sev = r.get("severity", "Minor")
+                diff_ex = r.get("linked_diff_excerpt", "")
                 md_sections.append(
                     f"### {cid} [{sev}]\n"
                     f"> **Reviewer:** {comment}\n\n"
                     f"**Response (`{loc}`):** {resp}\n"
+                    + (f"\n*Revised excerpt:* `{diff_ex}`\n" if diff_ex else "")
                     + (f"\n*Experimental evidence:* `{ev}`\n" if ev else "")
                 )
-                tex_sections.append(
+                excerpt_tex = (
+                    f"\\\\\n\\textbf{{Revised Excerpt:}} "
+                    f"{{\\color{{revisecolor}}{_text_to_latex(diff_ex)}}}\n"
+                    if diff_ex
+                    else "\n"
+                )
+                tex_body.append(
                     f"\\paragraph{{{_escape_latex_meta(cid)} ({_escape_latex_meta(sev)})}}\n"
                     f"\\textit{{Reviewer:}} {_text_to_latex(comment)}\\\\\n"
-                    f"\\textbf{{Response ({_escape_latex_meta(loc)}):}} {_text_to_latex(resp)}\n"
+                    f"\\textbf{{Response ({_escape_latex_meta(loc)}):}} {_text_to_latex(resp)}"
+                    f"{excerpt_tex}"
                 )
 
         md_text = "\n".join(md_sections).strip() + "\n"
-        tex_text = "\n".join(tex_sections).strip() + "\n"
+        tex_fragment = "\n".join(tex_body).strip() + "\n"
+        standalone_tex = (
+            "\\documentclass[11pt]{article}\n"
+            "\\usepackage[utf8]{inputenc}\n"
+            "\\usepackage[margin=2.2cm]{geometry}\n"
+            "\\usepackage{xcolor}\n"
+            f"\\definecolor{{revisecolor}}{{HTML}}{{{hex_code}}}\n"
+            "\\begin{document}\n"
+            f"{tex_fragment}"
+            "\\end{document}\n"
+        )
         md_path = self.reviews_dir / GENERATED_REBUTTAL_MD
         tex_path = self.reviews_dir / "rebuttal_response.tex"
+        standalone_path = self.reviews_dir / "Response_to_Reviewers.tex"
         atomic_write_text(md_path, md_text)
-        atomic_write_text(tex_path, tex_text)
+        atomic_write_text(tex_path, tex_fragment)
+        atomic_write_text(standalone_path, standalone_tex)
+
+        pdf_rel = ""
+        compile_ok = False
+        compile_errors: list[str] = []
+        if compile_pdf:
+            res = LatexCompiler().compile(
+                self.reviews_dir, "Response_to_Reviewers.tex", engine="pdflatex"
+            )
+            compile_ok = res.success
+            compile_errors = [e.message for e in res.errors]
+            if res.success and res.pdf_path:
+                pdf_rel = Path(res.pdf_path).resolve().relative_to(self.repo_path).as_posix()
+
         return {
             "markdown_path": md_path.relative_to(self.repo_path).as_posix(),
             "latex_path": tex_path.relative_to(self.repo_path).as_posix(),
+            "standalone_tex_path": standalone_path.relative_to(self.repo_path).as_posix(),
+            "pdf_path": pdf_rel,
+            "compile_success": compile_ok,
+            "compile_errors": compile_errors,
             "markdown": md_text,
-            "latex": tex_text,
+            "latex": tex_fragment,
         }

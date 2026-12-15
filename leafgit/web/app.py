@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -305,6 +305,22 @@ class ReviewAutoFixRequest(BaseModel):
 
 class ExportRebuttalRequest(BaseModel):
     review_files: list[str] | None = None
+    compile_pdf: bool = False
+    revise_color_hex: str | None = None
+
+
+class LinkReviewDiffRequest(BaseModel):
+    review_file: str
+    item_id: str
+    file_path: str | None = None
+
+
+class SynctexInverseRequest(BaseModel):
+    page: int = Field(ge=1)
+    x_pt: float
+    y_pt: float
+    mode: Literal["auto", "clean", "revise"] = "auto"
+    selected_text: str = ""
 
 
 class NotebookLMBindRequest(BaseModel):
@@ -477,6 +493,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.web.hosts import hosts_router
     from leafgit.web.issue_routes import issues_router
     from leafgit.web.new_routes import new_router
+    from leafgit.web.presentation_routes import presentation_router
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.scm_routes import scm_router
     from leafgit.web.submission_routes import submission_router
@@ -619,6 +636,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     fastapi_app.include_router(new_router(config_dir))
     fastapi_app.include_router(issues_router(_active_project))
     fastapi_app.include_router(submission_router(_active_project, bus, _workspace_root))
+    fastapi_app.include_router(presentation_router(_active_project, bus))
     fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
@@ -1054,6 +1072,45 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         proj = _active_project()
         return latex_tools.synctex_forward(proj.path, proj.main_tex, req.file, req.line, req.column)
+
+    @fastapi_app.post("/api/latex/synctex-inverse")
+    def latex_synctex_inverse(req: SynctexInverseRequest) -> dict[str, Any]:
+        from leafgit.synctex_mapper import synctex_inverse
+
+        proj = _active_project()
+        ws = _workspace_root(proj)
+        return synctex_inverse(
+            ws,
+            proj.main_tex,
+            req.page,
+            req.x_pt,
+            req.y_pt,
+            mode=req.mode,
+            selected_text=req.selected_text,
+        )
+
+    @fastapi_app.post("/api/latex/ocr")
+    async def latex_ocr_api(
+        file: UploadFile = File(...),  # noqa: B008
+        kind: Literal["auto", "equation", "table"] = Form("auto"),  # noqa: B008
+        provider: str = Form("claude"),  # noqa: B008
+    ) -> dict[str, Any]:
+        from leafgit.latex_ocr import ocr_image_to_latex
+
+        proj = _active_project()
+        data = await file.read()
+        try:
+            return ocr_image_to_latex(
+                _workspace_root(proj),
+                data,
+                file.filename or "snippet.png",
+                kind=kind,
+                provider=provider,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @fastapi_app.get("/api/export-zip")
     def export_zip_api() -> FileResponse:
@@ -1657,16 +1714,55 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "count": len(targets),
         }
 
+    @fastapi_app.post("/api/reviews/link-diff")
+    def link_review_diff_api(req: LinkReviewDiffRequest) -> dict[str, Any]:
+        from leafgit.reviews_manager import ReviewsManager
+
+        proj = _active_project()
+        try:
+            row = ReviewsManager(proj.path).auto_link_revise_diff(
+                req.review_file, req.item_id, file_path=req.file_path
+            )
+        except (ValueError, FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"project": proj.name, "item": row}
+
     @fastapi_app.post("/api/reviews/export-rebuttal")
     def export_rebuttal_api(req: ExportRebuttalRequest) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
 
         proj = _active_project()
         try:
-            res = ReviewsManager(proj.path).export_rebuttal_letter(review_files=req.review_files)
+            res = ReviewsManager(proj.path).export_rebuttal_letter(
+                review_files=req.review_files,
+                compile_pdf=req.compile_pdf,
+                revise_color_hex=req.revise_color_hex,
+            )
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"project": proj.name, **res}
+
+    @fastapi_app.get("/api/reviews/rebuttal-pdf")
+    def get_rebuttal_pdf_api() -> Response:
+        from leafgit.reviews_manager import ReviewsManager
+
+        proj = _active_project()
+        pdf_path = ReviewsManager(proj.path).rebuttal_pdf_path()
+        if not pdf_path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Compiled Response_to_Reviewers.pdf not found. Export with PDF compile first."
+                ),
+            )
+        return Response(
+            content=pdf_path.read_bytes(),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{proj.name}_Response_to_Reviewers.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:

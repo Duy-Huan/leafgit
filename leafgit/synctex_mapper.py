@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from leafgit.compiler import pdf_path_for
+from leafgit.compiler import BUILD_DIR, pdf_path_for, revise_pdf_path_for
 from leafgit.overleaf_wrapper import IGNORED_DIRS
 
 _MACRO_ARG_RE = re.compile(r"\\(?:textbf|textit|emph|texttt|underline|textrm|textsf)\{([^{}]*)\}")
@@ -206,3 +206,47 @@ def resolve_pdf_selection(
         exact_latex=first_line,
         method="anchor",
     )
+
+
+def synctex_inverse(
+    project_dir: Path,
+    main_tex: str,
+    page: int,
+    x_pt: float,
+    y_pt: float,
+    *,
+    mode: str = "auto",
+    selected_text: str = "",
+) -> dict[str, object]:
+    """Inverse SyncTeX jump from PDF click (Clean or Revise Colored) to author `.tex` line."""
+    root = project_dir.resolve()
+    rev_pdf = revise_pdf_path_for(root, main_tex)
+    use_revise = mode == "revise" and rev_pdf.is_file()
+    target_pdf = rev_pdf if use_revise else pdf_path_for(root, main_tex)
+    hit = _run_synctex_edit(root, target_pdf, page, x_pt, y_pt)
+
+    if hit is not None:
+        tex_path, anchor = hit
+        rel = tex_path.relative_to(root).as_posix()
+        # If Revise Mode PDF pointed into build/<stem>_revise.tex, map back to author source
+        if rel.startswith(f"{BUILD_DIR}/"):
+            lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            idx = min(max(0, anchor - 1), max(0, len(lines) - 1))
+            snippet = selected_text.strip() or (lines[idx] if lines else "")
+            snippet = re.sub(r"\\DIF(?:add|del|addFL|delFL)\{([^}]*)\}", r"\1", snippet)
+            if snippet.strip():
+                best: tuple[float, str, int] | None = None
+                for cand in sorted(root.rglob("*.tex")):
+                    parts = cand.relative_to(root).parts
+                    if parts[0] == BUILD_DIR or any(p in IGNORED_DIRS for p in parts):
+                        continue
+                    aligned = _align_snippet_in_file(cand, snippet, anchor_line=None)
+                    if aligned is not None and (best is None or aligned[3] > best[0]):
+                        best = (aligned[3], cand.relative_to(root).as_posix(), aligned[0])
+                if best is not None:
+                    return {"file": best[1], "line": best[2], "method": "revise_mapped"}
+        else:
+            return {"file": rel, "line": max(1, anchor), "method": "synctex"}
+
+    fallback = resolve_pdf_selection(root, main_tex, page, x_pt, y_pt, selected_text)
+    return {"file": fallback.file_path, "line": fallback.start_line, "method": fallback.method}

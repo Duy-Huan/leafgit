@@ -328,6 +328,12 @@ def run_matrix(base: Path) -> list[Result]:
     c("submit revise", ["--on", "--color", "#dc2626", "--deletions"], says="#dc2626")
     c("submit revise", ["--off", "--no-deletions"], says="Revise Mode: OFF")
     c("submit decision", ["accept", "--note", "Camera ready"], says="accepted")
+    c("submit check", ["--preset", "ieee_conf"], says="Pre-Submit Check")
+    c("submit check", ["-p", "ghost"], NO)
+    c("present slides", ["--no-compile"], says="presentation.tex")
+    c("present slides", ["-p", "ghost"], NO)
+    c("present poster", ["--no-compile"], says="poster.tex")
+    c("present poster", ["-p", "ghost"], NO)
 
     # New papers
     made = base / "made"
