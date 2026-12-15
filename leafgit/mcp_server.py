@@ -17,6 +17,7 @@ import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
+from leafgit import __version__
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.fsutil import atomic_write_text
@@ -106,6 +107,7 @@ class _AuditedFastMCP(FastMCP):
 
 
 mcp = _AuditedFastMCP("leafgit")
+mcp._mcp_server.version = __version__
 
 
 def _resolve_project(project: str | None = None) -> ProjectConfig:
@@ -418,7 +420,7 @@ def grep_project(
                         "path": rel.as_posix(),
                         "line": lineno,
                         "column": m.start() + 1,
-                        "text": line.strip(),
+                        "text": line.rstrip("\r\n"),
                     }
                 )
     return {"project": proj.name, "total_matches": len(matches), "matches": matches}
@@ -910,6 +912,26 @@ def scoped_edit_prompt(edit_id: str) -> str:
 
 
 @mcp.tool()
+def list_reviews(project: str | None = None) -> dict[str, Any]:
+    """List peer-review markdown files in the project's review directory."""
+    from leafgit.reviews_manager import ReviewsManager
+
+    proj = _resolve_project(project)
+    files = ReviewsManager(proj.path).list_reviews()
+    return {"project": proj.name, "count": len(files), "reviews": files}
+
+
+@mcp.tool()
+def list_selection_edits(project: str | None = None) -> dict[str, Any]:
+    """List pinpoint LaTeX selection-edit tasks recorded for the active project."""
+    from leafgit.scoped_edit import ScopedEditStore
+
+    proj = _resolve_project(project)
+    tasks = [t.model_dump() for t in ScopedEditStore(proj.path).list_tasks()]
+    return {"project": proj.name, "count": len(tasks), "tasks": tasks}
+
+
+@mcp.tool()
 def get_scoped_edit_task(
     edit_id: str,
     context_lines: int = 5,
@@ -1287,6 +1309,8 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "bind_remote_session": bind_remote_session,
     "push_remote_turn": push_remote_turn,
     "poll_pending_prompts": poll_pending_prompts,
+    "list_reviews": list_reviews,
+    "list_selection_edits": list_selection_edits,
     "get_scoped_edit_task": get_scoped_edit_task,
     "apply_scoped_edit": apply_scoped_edit,
     "ingest_and_parse_review": ingest_and_parse_review,

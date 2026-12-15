@@ -1003,6 +1003,10 @@ def mcp_cases(api: Api, paper: Path) -> None:
         instruction="x",
     )
     edit = made.get("task", {}).get("edit_id") or made.get("edit_id") or "ghost"
+    tool("list_reviews")
+    tool("list_reviews", NO, project="ghost")
+    tool("list_selection_edits")
+    tool("list_selection_edits", NO, project="ghost")
     tool("get_scoped_edit_task", edit_id=edit)
     tool("get_scoped_edit_task", NO, edit_id="ghost")
     tool("apply_scoped_edit", edit_id=edit, replacement_latex="\\documentclass{article}")

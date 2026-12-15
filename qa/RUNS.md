@@ -290,3 +290,11 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
     - **Academic Authoring (`E01`–`E05`)**: CodeMirror active (`171` highlight spans), all 3 templates (`article`, `ieee`, `thesis` VI + `pdftotext`), actionable LaTeX error diagnostics (file+line reported & cleared), Submission Lock + Revise Mode Dual-PDF (`259,439B` vs `259,423B`) — **ALL PASS**.
     - **Keyboard & a11y (`A01`–`A04`)**: Terminal keyboard isolation & 100% icon-only button `title`/`aria-label` PASS; **`A02` caught real UX gap `UX03`** (`Escape` does not dismiss `#authModal` Settings modal, logged in [BUGS.md](BUGS.md) for `v1.24.0`).
     - **Resilience & Security (`D01`–`D05`)**: Dirty branch Stash & Switch, server restart persistence, deleted local folder recovery, `0` console/page/5xx errors, path traversal & `.git/` write rejected (`400`) — **ALL PASS**.
+
+## 1.23.2 Installed Real-Product 7-Pillar UX Certification & Podman Remote QA — CERTIFIED (2026-12-14)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.23.2-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.23.2`)**: **39 PASSED, 0 FAILED (39) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
+  - Verified `UX03` fix (`[A02] Esc dismisses open modal/overlay cleanly — True`), Performance SLAs (`P01` `1,338ms`, `P02` `1,573ms`, `P03` avg `14.2ms`, `P04` file `8ms` / scanner `2ms`), 4-Viewport Responsive Matrix (`1440×900`, `1280×800`, Tablet `768×1024`, iPhone `393×852`), WCAG AA Contrast (Dark & Light), All 3 templates (`article`, `ieee`, `thesis` VI + `pdftotext`), Submission Lock + Revise Mode Dual-PDF (`show_deletions=True` & Clean), Dirty Branch Stash & Switch (`restored=True`), Server Restart Persistence (`status=revising`), Local-First Security (`400` on `../` & `.git/`), and Zero Errors Gate (`0` console.error, `0` pageerror, `0` HTTP 5xx).
+- **2-Container Podman Remote Server Network QA (`bash qa/podman_remote_qa.sh`)**: **ALL PASSED (`R01`–`R06`)** on `leafgit-1.23.2-1.noarch.rpm` (`HOST_READY: LeafGit 1.23.2`, `CLIENT_READY: LeafGit 1.23.2`, real SSH + relay tunnel + remote file read + remote `pdflatex` compile + clean teardown).
+- **npm package (`@winxkin/leafgit@1.23.2`)**: published live on npmjs.org.

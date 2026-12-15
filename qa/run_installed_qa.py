@@ -939,11 +939,51 @@ def main() -> int:
                 f"tag={sub_tag}, rev={len(rev_bytes)}B, cln={len(cln_bytes)}B",
             )
 
-            # D01: Dirty branch guard + Stash & Switch preserves uncommitted edits
+            # E04-UI: Real Chromium click flow for Submission popover & Dual-PDF mode switch
+            page.locator("#tabBtnIde").click()
+            page.evaluate("typeof refreshSubmissions === 'function' && refreshSubmissions()")
+            page.wait_for_timeout(400)
+            page.locator("#headerSubmissionBtn").click()
+            page.wait_for_timeout(300)
+            pop_vis = page.locator("#headerSubmissionPopover").is_visible()
+            pop_txt = page.locator("#headerSubmissionPopover").inner_text() if pop_vis else ""
+            qa.shot(page, "06b_submission_revise_popover.png")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            pop_closed = not page.locator("#headerSubmissionPopover").is_visible()
+            qa.record(
+                "E04-UI",
+                "Submission popover real browser click flow & Esc dismiss",
+                pop_vis and sub_tag in pop_txt and pop_closed,
+                f"visible={pop_vis}, tag_shown={sub_tag in pop_txt}, esc_closed={pop_closed}",
+            )
+
+            # D06: RC03 backend API guard rejects slash command to PTY
+            rc03_code = 0
+            if sid:
+                rc03_code, _ = qa.http_json(
+                    f"/api/agent/sessions/{int(sid)}/messages",
+                    method="POST",
+                    body={"content": "/unknown-qa-cmd", "pty_session_id": "qa-pty"},
+                )
+            qa.record(
+                "D06",
+                "RC03 backend API guard rejects /slash command to PTY (HTTP 400)",
+                rc03_code == 400,
+                f"http={rc03_code}",
+            )
+
+            # D01: Dirty branch guard + Stash & Switch preserves edits AND .agents/submissions.yaml
             code_dirty_sw, _ = qa.http_json(
                 "/api/scm/branches/switch",
                 method="POST",
                 body={"name": "qa-draft-v2", "stash": True},
+            )
+            code_sub_mid, sub_mid = qa.http_json("/api/submissions")
+            sub_preserved = (
+                code_sub_mid == 200
+                and isinstance(sub_mid, dict)
+                and sub_mid.get("status") == "revising"
             )
             code_back_sw, _ = qa.http_json(
                 "/api/scm/branches/switch",
@@ -962,9 +1002,9 @@ def main() -> int:
             )
             qa.record(
                 "D01",
-                "Dirty branch guard + 1-click Stash & Switch preserves edits",
-                code_dirty_sw == 200 and code_back_sw == 200 and restored_ok,
-                f"stash_switch={code_dirty_sw}, back_main={code_back_sw}, restored={restored_ok}",
+                "Dirty branch Stash & Switch preserves edits & submission state",
+                code_dirty_sw == 200 and code_back_sw == 200 and sub_preserved and restored_ok,
+                f"stash={code_dirty_sw}, sub_preserved={sub_preserved}, restored={restored_ok}",
             )
 
             # D05: Local-first security boundary (path traversal & .git/ write rejected)
