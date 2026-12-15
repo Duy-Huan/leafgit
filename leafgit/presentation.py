@@ -22,7 +22,10 @@ _CAPTION_RE = re.compile(r"\\caption\{((?:[^{}]|\{[^{}]*\})*)\}", re.DOTALL)
 
 def _clean_tex(text: str) -> str:
     cleaned = re.sub(r"(?<!\\)%.*$", "", text, flags=re.MULTILINE)
-    cleaned = re.sub(r"\\(?:label|ref|cite|footnote)\{[^}]*\}", "", cleaned)
+    cleaned = re.sub(r"\\(?:label|ref|cite|footnote|begin|end)\{[^}]*\}", "", cleaned)
+    cleaned = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", cleaned)
+    cleaned = cleaned.replace("{", "").replace("}", "").replace("\\", "")
+    cleaned = re.sub(r"([%#&_$])", r"\\\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -93,10 +96,11 @@ def _render_beamer_tex(struct: dict[str, Any], theme: str, aspect: str) -> str:
     lines = [
         f"\\documentclass[{aspect_opt}]{{beamer}}",
         f"\\usetheme{{{safe_theme}}}",
+        "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}",
         "\\usepackage[utf8]{inputenc}",
         "\\usepackage{graphicx}",
         "\\usepackage{booktabs}",
-        "\\graphicspath{{../../}}",
+        "\\graphicspath{{../../}{../../images/}{../../figures/}{../../figs/}}",
         f"\\title{{{struct['title']}}}",
         f"\\author{{{struct['author']}}}",
         "\\date{\\today}",
@@ -144,11 +148,12 @@ def _render_poster_tex(struct: dict[str, Any]) -> str:
     lines = [
         "\\documentclass[12pt]{article}",
         "\\usepackage[a0paper,landscape,margin=2.5cm]{geometry}",
+        "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}",
         "\\usepackage[utf8]{inputenc}",
         "\\usepackage{multicol}",
         "\\usepackage{graphicx}",
         "\\usepackage{xcolor}",
-        "\\graphicspath{{../../}}",
+        "\\graphicspath{{../../}{../../images/}{../../figures/}{../../figs/}}",
         "\\definecolor{posterhead}{HTML}{0F766E}",
         "\\pagestyle{empty}",
         "\\begin{document}",
