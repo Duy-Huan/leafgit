@@ -1068,22 +1068,15 @@
           </div>
           </section>
           <section id="settings-remote" class="space-y-4 hidden">
-          <!-- Direct Browser Share Link (Tailscale / ZeroTier — No SSH required) -->
+          <!-- Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH, no token) -->
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <div class="font-semibold text-zinc-200">Direct Browser Share Link (Tailscale / ZeroTier)</div>
-                <div class="text-[11px] text-zinc-400">Open full LeafGit UI from any phone, iPad, or laptop on the same Tailscale/ZeroTier/LAN network — no SSH needed. Protected by a 256-bit token.</div>
+                <div class="font-semibold text-zinc-200">Direct Browser Links (Tailscale / ZeroTier / LAN)</div>
+                <div class="text-[11px] text-zinc-400">Copy any link below and open it in a browser on another device in the same Tailscale, ZeroTier, or LAN network — no SSH needed.</div>
               </div>
-              <span id="remoteShareBadge" class="text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300">Localhost only</span>
-            </div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <button id="btnRemoteShareEnable" type="button" onclick="enableRemoteShare()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Enable Share Link</button>
-              <button id="btnRemoteShareDisable" type="button" onclick="disableRemoteShare()" class="hidden px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-xs font-semibold text-white">Disable Share Link</button>
-              <button id="btnRemoteShareRotate" type="button" onclick="rotateRemoteShare()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Rotate Token</button>
               <button id="btnRemoteShareRefresh" type="button" onclick="loadRemoteShareLinks()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Refresh IPs</button>
             </div>
-            <div id="remoteShareHint" class="text-[11px] text-zinc-400"></div>
             <div id="remoteShareLinks" class="space-y-1.5"></div>
           </div>
           <p class="text-[11px] text-zinc-400">Servers are other computers with LeafGit, reached over SSH with your key. No password is stored.</p>
@@ -8434,33 +8427,10 @@
       }
     }
 
-    // --- Direct Browser Share Links (Tailscale / ZeroTier / LAN) ---
+    // --- Direct Browser Links (Tailscale / ZeroTier / LAN) ---
     function renderRemoteShareState(data) {
-      const badge = document.getElementById('remoteShareBadge');
-      const btnEn = document.getElementById('btnRemoteShareEnable');
-      const btnDis = document.getElementById('btnRemoteShareDisable');
-      const hint = document.getElementById('remoteShareHint');
       const list = document.getElementById('remoteShareLinks');
-      if (!badge || !list) return;
-      const enabled = !!data.enabled;
-      const live = !!data.listening_all;
-      badge.textContent = live
-        ? `Live on 0.0.0.0:${data.port}`
-        : (enabled ? 'Enabled (restart to bind 0.0.0.0)' : 'Localhost only (127.0.0.1)');
-      badge.className = live
-        ? 'text-[11px] px-2 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300'
-        : (enabled
-          ? 'text-[11px] px-2 py-0.5 rounded bg-amber-950 border border-amber-700 text-amber-300'
-          : 'text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300');
-      if (btnEn) btnEn.classList.toggle('hidden', enabled);
-      if (btnDis) btnDis.classList.toggle('hidden', !enabled);
-      if (hint) {
-        hint.textContent = live
-          ? 'Copy any link below and paste it into a browser on another device in the same Tailscale/ZeroTier/LAN network.'
-          : (enabled
-            ? `Restart the server with \`${data.cli_enable || 'lgit serve share on'}\` so it listens on 0.0.0.0.`
-            : `Click Enable Share Link (or run \`${data.cli_enable || 'lgit serve share on'}\`) to allow browser access over Tailscale/ZeroTier without SSH.`);
-      }
+      if (!list) return;
       const links = data.links || [];
       if (!links.length) {
         list.innerHTML = '<div class="text-[11px] text-zinc-500">No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.</div>';
@@ -8480,59 +8450,6 @@
         if (!res.ok) return;
         renderRemoteShareState(await res.json());
       } catch (_) {}
-    }
-
-    async function waitForServerAfterShareChange() {
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        try {
-          const r = await fetch('/api/remote/share');
-          if (r.ok) {
-            renderRemoteShareState(await r.json());
-            await loadProjects();
-            return;
-          }
-        } catch (_) {}
-      }
-    }
-
-    async function enableRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/enable?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Enable failed');
-        renderRemoteShareState(data);
-        showToast(data.restarting ? 'Share Link enabled — restarting server on 0.0.0.0…' : 'Share Link enabled (run `lgit serve share on` if started via `lgit ui`)', 'ok');
-        if (data.restarting) waitForServerAfterShareChange();
-      } catch (err) {
-        showToast(err.message || 'Could not enable Share Link', 'err');
-      }
-    }
-
-    async function disableRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/disable?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Disable failed');
-        renderRemoteShareState(data);
-        showToast('Direct Share Link disabled (localhost only)', 'ok');
-        if (data.restarting) waitForServerAfterShareChange();
-      } catch (err) {
-        showToast(err.message || 'Could not disable Share Link', 'err');
-      }
-    }
-
-    async function rotateRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/rotate?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Rotate failed');
-        renderRemoteShareState(data);
-        showToast('Share token rotated — old links are invalidated', 'ok');
-        if (data.restarting) waitForServerAfterShareChange();
-      } catch (err) {
-        showToast(err.message || 'Could not rotate token', 'err');
-      }
     }
 
     applyUiMode(getUiMode());

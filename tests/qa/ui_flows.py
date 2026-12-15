@@ -3490,21 +3490,12 @@ def v126_features(ui: UI, _paths: Paths) -> None:
         ui.mark = len(ui.responses)
         ui.click("#btnRemoteShareRefresh")
         ui.api("GET", "/api/remote/share")
-        ui.mark = len(ui.responses)
-        ui.click("#btnRemoteShareEnable")
-        ui.api("POST", "/api/remote/share/enable")
-        ui.mark = len(ui.responses)
-        ui.click("#btnRemoteShareRotate")
-        ui.api("POST", "/api/remote/share/rotate")
         ui.js(
-            "() => renderRemoteShareState({ enabled: true, listening_all: true, port: 8765,"
+            "() => renderRemoteShareState({ listening_all: true, port: 8765,"
             " links: [{ label: 'Tailscale', interface: 'tailscale0', ip: '100.64.0.1',"
-            " url: 'http://100.64.0.1:8765/?token=demo' }] })"
+            " url: 'http://100.64.0.1:8765' }] })"
         )
         ui.page.locator("#remoteShareLinks button").first.click()
-        ui.mark = len(ui.responses)
-        ui.click("#btnRemoteShareDisable")
-        ui.api("POST", "/api/remote/share/disable")
         ui.click('#authModal button[onclick="closeAuthModal()"]')
 
         tab(ui, "Orchestra")

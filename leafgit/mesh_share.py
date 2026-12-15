@@ -1,27 +1,14 @@
-"""Direct browser share links over Tailscale, ZeroTier, or local LAN (no SSH required).
-
-Security invariant: binding to ``0.0.0.0`` is only permitted when a non-empty
-authentication token is configured. Every generated link embeds ``?token=...``
-which LeafGit exchanges for an ``HttpOnly; SameSite=Strict`` session cookie on
-first visit and immediately redirects to ``/``.
-"""
+"""Direct browser links over Tailscale, ZeroTier, or local LAN (no SSH, no token)."""
 
 from __future__ import annotations
 
 import ipaddress
-import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
-import urllib.parse
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any
-
-from leafgit.fsutil import atomic_write_text
-from leafgit.registry import get_default_config_dir
 
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _SKIP_IFACE_PREFIXES = ("lo", "docker", "podman", "br-", "virbr", "veth", "cni", "flannel", "cali")
@@ -30,58 +17,12 @@ _IP_ADDR_RE = re.compile(r"^\d+:\s+([^\s:@]+)(?:@[^\s]+)?\s+inet\s+(\d+\.\d+\.\d
 
 @dataclass(frozen=True)
 class MeshInterface:
-    """A detected local IPv4 address suitable for browser sharing."""
+    """A detected local IPv4 address suitable for direct browser access."""
 
     network: str  # "tailscale" | "zerotier" | "lan"
     label: str
     interface: str
     ip: str
-
-
-def _share_config_file(config_dir: Path | None = None) -> Path:
-    return (config_dir or get_default_config_dir()) / "mesh_share.json"
-
-
-def _token_file(config_dir: Path | None = None) -> Path:
-    return (config_dir or get_default_config_dir()) / "server_token"
-
-
-def is_mesh_share_enabled(config_dir: Path | None = None) -> bool:
-    """Return True when direct network sharing (0.0.0.0 + token) is enabled."""
-    path = _share_config_file(config_dir)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return bool(isinstance(data, dict) and data.get("enabled"))
-    except (OSError, ValueError):
-        return False
-
-
-def set_mesh_share_enabled(enabled: bool, config_dir: Path | None = None) -> bool:
-    """Persist the direct network sharing preference."""
-    path = _share_config_file(config_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps({"enabled": bool(enabled)}) + "\n", mode=0o600)
-    return bool(enabled)
-
-
-def read_share_token(config_dir: Path | None = None) -> str:
-    """Read the persisted server token, or empty string if not set."""
-    try:
-        return _token_file(config_dir).read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
-
-
-def ensure_share_token(config_dir: Path | None = None, *, rotate: bool = False) -> str:
-    """Return the existing server token, or generate a new 256-bit URL-safe token."""
-    current = read_share_token(config_dir)
-    if current and not rotate:
-        return current
-    token = secrets.token_urlsafe(32)
-    path = _token_file(config_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, token, mode=0o600)
-    return token
 
 
 def _classify_interface(iface: str, ip_str: str) -> MeshInterface | None:
@@ -139,28 +80,16 @@ def detect_mesh_interfaces() -> list[MeshInterface]:
 def build_share_status(
     port: int,
     *,
-    config_dir: Path | None = None,
-    active_token: str | None = None,
     bind_host: str | None = None,
 ) -> dict[str, Any]:
-    """Build the share link payload for the Web UI and CLI."""
-    enabled = is_mesh_share_enabled(config_dir)
-    token = active_token if active_token is not None else read_share_token(config_dir)
-    effective_bind = bind_host or os.environ.get("LEAFGIT_BIND_HOST", "127.0.0.1")
+    """Build the direct browser link payload for Tailscale, ZeroTier, and LAN."""
+    effective_bind = bind_host or os.environ.get("LEAFGIT_BIND_HOST", "0.0.0.0")
     listening_all = effective_bind in {"0.0.0.0", "::"}
     interfaces = detect_mesh_interfaces()
-    links: list[dict[str, Any]] = []
-    for item in interfaces:
-        base_url = f"http://{item.ip}:{port}"
-        share_url = f"{base_url}/?token={urllib.parse.quote(token, safe='')}" if token else base_url
-        links.append({**asdict(item), "base_url": base_url, "url": share_url})
+    links = [{**asdict(item), "url": f"http://{item.ip}:{port}"} for item in interfaces]
     return {
-        "enabled": enabled,
         "listening_all": listening_all,
         "bind_host": effective_bind,
         "port": port,
-        "token_active": bool(token),
         "links": links,
-        "cli_enable": "lgit serve share on",
-        "cli_disable": "lgit serve share off",
     }

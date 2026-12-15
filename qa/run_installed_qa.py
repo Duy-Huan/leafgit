@@ -1163,11 +1163,21 @@ def main() -> int:
             page.locator("#btnUiModePro").click()
             page.wait_for_timeout(150)
             pro_ok = page.evaluate("() => document.documentElement.dataset.uiMode === 'pro'")
-            # V26-04: Direct Tailscale/ZeroTier Share Link card in Settings > Remote
+            # V26-04: Direct Tailscale/ZeroTier/LAN Links card in Settings > Remote (no token)
             page.locator("#settingsNav-remote").click()
             page.wait_for_timeout(250)
-            share_card_vis = page.locator("#remoteShareBadge").is_visible()
+            share_card_vis = page.locator("#btnRemoteShareRefresh").is_visible()
             code_sh, sh_data = qa.http_json("/api/remote/share")
+            no_token_links = isinstance(sh_data, dict) and all(
+                "?token=" not in str(item.get("url", "")) for item in (sh_data.get("links") or [])
+            )
+            # V26-05: Direct Tailscale IP Host access returns HTTP 200 on /api/projects (zero 401)
+            ts_req = urllib.request.Request(
+                f"{qa.base}/api/projects",
+                headers={"Host": f"100.64.0.9:{args.port}"},
+            )
+            with urllib.request.urlopen(ts_req, timeout=5) as ts_resp:
+                ts_code = ts_resp.status
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
             qa.record(
@@ -1178,9 +1188,15 @@ def main() -> int:
             )
             qa.record(
                 "V26-04",
-                "Settings > Remote: Direct Tailscale/ZeroTier Share Link card & API ready",
-                share_card_vis and code_sh == 200 and isinstance(sh_data, dict),
-                f"card_vis={share_card_vis}, http={code_sh}",
+                "Settings > Remote: Direct Tailscale/ZeroTier/LAN Links ready (zero token)",
+                share_card_vis and code_sh == 200 and no_token_links,
+                f"card_vis={share_card_vis}, http={code_sh}, no_token={no_token_links}",
+            )
+            qa.record(
+                "V26-05",
+                "Direct Tailscale IP Host access to /api/projects returns HTTP 200 (zero 401/403)",
+                ts_code == 200,
+                f"http={ts_code}",
             )
 
             # V26-03: Advisor Review Pack ZIP export

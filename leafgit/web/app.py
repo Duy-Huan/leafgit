@@ -18,17 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import (
-    BackgroundTasks,
-    FastAPI,
-    File,
-    Form,
-    HTTPException,
-    Query,
-    Request,
-    UploadFile,
-    WebSocket,
-)
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -3280,75 +3270,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.mesh_share import build_share_status
 
         port = request.url.port or 8765
-        return build_share_status(port, config_dir=config_dir, active_token=resolved_token or None)
-
-    @fastapi_app.post("/api/remote/share/enable")
-    def enable_remote_share_api(
-        request: Request,
-        tasks: BackgroundTasks,
-        restart: bool = Query(False),
-    ) -> JSONResponse:
-        from leafgit import server
-        from leafgit.mesh_share import (
-            build_share_status,
-            ensure_share_token,
-            set_mesh_share_enabled,
-        )
-
-        token = ensure_share_token(config_dir)
-        set_mesh_share_enabled(True, config_dir)
-        port = request.url.port or 8765
-        restarting = False
-        if restart and server.running():
-            tasks.add_task(server.schedule_share_restart, "serve_share_on")
-            restarting = True
-        payload = build_share_status(port, config_dir=config_dir, active_token=token)
-        payload["restarting"] = restarting
-        response = JSONResponse(content=payload)
-        response.set_cookie(_cookie_name(request), token, httponly=True, samesite="strict")
-        return response
-
-    @fastapi_app.post("/api/remote/share/disable")
-    def disable_remote_share_api(
-        request: Request,
-        tasks: BackgroundTasks,
-        restart: bool = Query(False),
-    ) -> dict[str, Any]:
-        from leafgit import server
-        from leafgit.mesh_share import build_share_status, set_mesh_share_enabled
-
-        set_mesh_share_enabled(False, config_dir)
-        port = request.url.port or 8765
-        restarting = False
-        if restart and server.running():
-            tasks.add_task(server.schedule_share_restart, "serve_share_off")
-            restarting = True
-        payload = build_share_status(
-            port, config_dir=config_dir, active_token=resolved_token or None
-        )
-        payload["restarting"] = restarting
-        return payload
-
-    @fastapi_app.post("/api/remote/share/rotate")
-    def rotate_remote_share_api(
-        request: Request,
-        tasks: BackgroundTasks,
-        restart: bool = Query(False),
-    ) -> JSONResponse:
-        from leafgit import server
-        from leafgit.mesh_share import build_share_status, ensure_share_token
-
-        token = ensure_share_token(config_dir, rotate=True)
-        port = request.url.port or 8765
-        restarting = False
-        if restart and server.running():
-            tasks.add_task(server.schedule_share_restart, "serve_share_rotate")
-            restarting = True
-        payload = build_share_status(port, config_dir=config_dir, active_token=token)
-        payload["restarting"] = restarting
-        response = JSONResponse(content=payload)
-        response.set_cookie(_cookie_name(request), token, httponly=True, samesite="strict")
-        return response
+        return build_share_status(port)
 
     @fastapi_app.get("/api/events")
     def get_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
