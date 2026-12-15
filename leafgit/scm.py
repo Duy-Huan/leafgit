@@ -95,7 +95,14 @@ def switch_branch(gm: GitManager, name: str, *, stash: bool = False) -> str:
     if gm.run_raw(["show-ref", "--verify", "--quiet", f"refs/heads/{name}"]).returncode != 0:
         raise ScmError(f"Unknown branch: {name}")
     if stash and gm.run_raw(["status", "--porcelain"]).stdout.strip():
+        sub_file = gm.repo_path / ".agents" / "submissions.yaml"
+        sub_backup = sub_file.read_bytes() if sub_file.is_file() else None
         gm._run(["stash", "push", "-u", "-m", f"leafgit: auto-stash before switching to {name}"])
+        gm._run(["checkout", name, "--"])
+        if sub_backup is not None:
+            sub_file.parent.mkdir(parents=True, exist_ok=True)
+            sub_file.write_bytes(sub_backup)
+        return name
     gm._run(["checkout", name, "--"])
     return name
 
