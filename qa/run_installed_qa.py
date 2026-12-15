@@ -979,7 +979,7 @@ def main() -> int:
             qa.http_json(
                 "/api/reviews",
                 method="POST",
-                body={"review_file": "r1.md", "content": "1. Please add ablation study.\n"},
+                body={"name": "r1.md", "content": "1. Please add ablation study.\n"},
             )
             c_parse, parsed_r = qa.http_json("/api/reviews/r1.md/parse", method="POST", body={})
             first_item = (
