@@ -99,8 +99,8 @@ The "Branches to check" column includes error paths.
 | D03 | Resilience | Deleted Local Folder Recovery (`leafgit-config`) | Missing local project directory detected cleanly without crash | `run_installed_qa.py` |
 | D04 | Resilience | Zero Errors Gate (Offline/Unauth Graceful UX) | `0` browser `console.error`, `0` uncaught `pageerror`, `0` HTTP `5xx` | `run_installed_qa.py` |
 | D05 | Security | Local-First Security Boundary | Server binds `127.0.0.1` only; rejects `../` path traversal and `.git/` writes | `run_installed_qa.py` |
-| K01 | Packaging | RPM Upgrade (`lgit update`) | Upgrades cleanly, preserves config & auth, `--version` matches release | Manual / `lgit update` |
-| K02 | Packaging | npm Package Parity (`@winxkin/leafgit`) | Fresh `npm install -g` into temp prefix matches release version | CLI verify |
+| K01 | Packaging | RPM Upgrade & Clean Uninstall/Reinstall (`F13`/`X01`) | `lgit update` + `dnf remove` leaves 0 package/bytecode files while keeping papers & config | `podman_lifecycle_qa.sh` |
+| K02 | Packaging | Cross-Distro `.deb` (Ubuntu 24.04) & npm Parity (`@winxkin/leafgit`) | Fresh Ubuntu `.deb` install/run/remove + fresh npm install match release version | `podman_deb_qa.sh` + npm |
 | K03 | Remote | 2-Container Podman Remote Server QA (`R01`–`R06`) | Real SSH + relay tunnel, direct-host `toolbox=""`, remote file read & compile, clean teardown | `podman_remote_qa.sh` |
 
 ## Remote Server Network QA — 2 Podman Containers (mandatory from v1.20+)

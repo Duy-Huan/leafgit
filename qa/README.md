@@ -26,6 +26,9 @@ python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md
 python qa/run_installed_qa.py --expected-version <ver> --screenshots-dir /tmp/qa-shots --report-html /tmp/qa-shots/report.html
 # Real-network Remote Server QA (v1.20+, 2 isolated Podman containers):
 bash qa/podman_remote_qa.sh
+# Cross-distro Ubuntu .deb & Fedora RPM clean uninstall/reinstall QA (v1.24+):
+bash qa/podman_deb_qa.sh
+bash qa/podman_lifecycle_qa.sh
 ```
 
 Running the matrix changes `qa/TEST_MATRIX.md`: commit it together with the code change.

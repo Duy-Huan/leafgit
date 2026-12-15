@@ -2085,6 +2085,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
         forwarded = False
         if req.pty_session_id:
+            if req.content.lstrip().startswith("/"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Slash commands cannot be forwarded to a PTY via /messages; "
+                    "run them directly in the CLI Terminal.",
+                )
             sess = pty_manager.get(req.pty_session_id)
             if sess is not None and sess.alive:
                 att_refs = " ".join(

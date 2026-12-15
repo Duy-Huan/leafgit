@@ -198,6 +198,15 @@ def revise_pdf_path_for(project_dir: Path, main_tex: str) -> Path:
     return project_dir.resolve() / BUILD_DIR / f"{Path(main_tex).stem}_revise.pdf"
 
 
+def _tail_excerpt(text: str, limit: int = 2000) -> str:
+    """Return the last `limit` characters starting on a clean line boundary."""
+    if len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    nl = tail.find("\n")
+    return tail[nl + 1 :] if 0 <= nl < len(tail) - 1 else tail
+
+
 def log_path_for(project_dir: Path, main_tex: str) -> Path:
     """Where the LaTeX log of `main_tex` is (or will be)."""
     return _build_file(project_dir, main_tex, ".log")
@@ -480,7 +489,7 @@ class LatexCompiler:
             duration_ms=duration_ms,
             errors=errors,
             warnings=warnings,
-            raw_log_excerpt=combined[-2000:],
+            raw_log_excerpt=_tail_excerpt(combined, 2000),
         )
 
     def compile(

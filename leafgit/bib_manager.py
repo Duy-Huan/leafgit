@@ -201,7 +201,7 @@ def parse_bibtex(text: str) -> list[BibEntry]:
             scholar_url=scholar_url,
             fields=fields,
         )
-        entry.raw_bibtex = format_bibtex_entry(entry)
+        entry.raw_bibtex = text[match.start() : idx].strip()
         entries.append(entry)
         pos = idx
 

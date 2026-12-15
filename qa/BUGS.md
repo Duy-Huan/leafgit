@@ -61,14 +61,16 @@ Severity: A = data loss or security hole, B = broken feature, C = confusing or d
 
 ### 4.2. Still open
 
-| Code | Case | Severity | Description |
-|---|---|---|---|
-| Q25 | M01 | C | `grep_project`: the column is counted on the original line, but the returned content is whitespace-trimmed |
-| Q26 | C01 | C | `raw_log_excerpt` can start in the middle of a word |
-| Q27 | B01 | C | `list_references` returns a reformatted `raw_bibtex` |
-| Q28 | M01 | C | Some tool descriptions are hard to understand; there is no tool for listing reviews and selection edits yet |
-| Q29 | M01 | C | MCP `serverInfo.version` is the library's version, not LeafGit's |
-| Q30 | W01 | C | Unused JavaScript remains (model pool, context pins) |
+None — all known bugs (`Q01`–`Q59`, `RC01`–`RC06`, `ED01`, `VS01`, `UX01`–`UX03`) are fixed as of `v1.24.0`:
+
+| Code | Case | Severity | Description | Status |
+|---|---|---|---|---|
+| Q25 | M01 | C | `grep_project` trimmed leading whitespace so `column` did not match `text` | Fixed in 1.24.0 |
+| Q26 | C01 | C | `raw_log_excerpt` could start in the middle of a word | Fixed in 1.24.0 |
+| Q27 | B01 | C | `list_references` returned a reformatted `raw_bibtex` | Fixed in 1.24.0 |
+| Q28 | M01 | C | Missing MCP tools for listing reviews and selection edits | Fixed in 1.24.0 (`list_reviews`, `list_selection_edits`) |
+| Q29 | M01 | C | MCP `serverInfo.version` reported the library version instead of LeafGit's | Fixed in 1.24.0 |
+| Q30 | W01 | C | Unused JavaScript remained (model pool, context pins) | Fixed (removed) |
 
 ## Chat and CLI Terminal (branch `Duy-Huan/w-remote`, not released)
 
@@ -78,7 +80,7 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 |---|---|---|---|
 | RC01 | B | `/remote-control` and `/leafgit-remote` in the Web UI chat did nothing: the chat runs the CLI without a terminal | Fixed |
 | RC02 | B | The `/remote` and Connect Remote buttons sent `/remote-control` + `\n` into whatever PTY was open, a shell or another CLI included | Fixed |
-| RC03 | A | An unknown `/...` command in the chat was typed into the open PTY, a shell included (the page no longer sends it; the `messages` API with `pty_session_id` still can) | Fixed in the page |
+| RC03 | A | An unknown `/...` command in the chat was typed into the open PTY, a shell included | Fixed in page & backend API (1.24.0) |
 | RC04 | B | Every Codex message was a new session (no memory); agy's conversation id was lost when the server restarted | Fixed |
 | RC05 | C | Turns from the terminal hook did not reach their chat (ids with and without `-`); a chat turn was recorded by the hook as a second session | Fixed |
 | RC06 | C | The `/` menu listed commands a CLI does not have (`/cost`, `/approvals`, `/help` of Codex; `/plan`, `/compact`, `/review` of agy) | Fixed |
