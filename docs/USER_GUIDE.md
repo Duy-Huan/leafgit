@@ -740,14 +740,13 @@ Open **Settings → Appearance → Workspace Mode** to switch between **Simple M
   - Hides advanced controls (**Branch Switcher**, **Worktrees**, **Command Palette ⌘K**, **Live Diff**, **TikZ**, **Linux Terminal**, and **MCP**) while Git backups and Revise Mode continue working safely underneath.
 - **Pro Mode** (default) exposes the full engineering studio: multi-worktree isolation, branch switching with Stash & Switch, full-width Linux PTY Terminal, Live Processes, MCP server, and TikZ live editor.
 
-## Direct Browser Share Links (Tailscale / ZeroTier — No SSH)
+## Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH)
 
-If you want to open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without setting up SSH**:
+Open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without SSH or token setup**:
 
-1. Open **Settings → Remote → Direct Browser Share Link (Tailscale / ZeroTier)** and click **Enable Share Link** — or run `lgit serve share on` in a terminal.
-2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses, binds to `0.0.0.0` with a mandatory 256-bit secret token, and displays ready-to-copy links (`http://<ip>:8765/?token=...`).
-3. Paste the link into any browser on another device in the same mesh network. LeafGit exchanges `?token=...` for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/` with full UI access.
-4. Click **Rotate Token** (or run `lgit serve share rotate`) to immediately invalidate older links, or **Disable Share Link** (`lgit serve share off`) to return to `127.0.0.1` localhost-only mode.
+1. Open **Settings → Remote → Direct Browser Links (Tailscale / ZeroTier / LAN)** — or run `lgit serve share` in a terminal.
+2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses and displays ready-to-copy links (`http://<ip>:8765`).
+3. Paste the link into any browser on another device in the same mesh network for full Web IDE access.
 
 ## Advisor Collaboration (PDF Comments & Review Pack)
 

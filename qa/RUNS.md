@@ -321,3 +321,16 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - Performance SLAs (`P01` `1,350ms`, `P02` `1,196ms`, `P03` avg `21.5ms`, `P04` file `6ms` / scanner `3ms`), 4-Viewport Matrix (`1440`/`1280`/`768`/`393`), WCAG AA Dark & Light, Zero Errors Gate (`0`/`0`/`0`) — **ALL PASS**.
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.25.1-1.noarch.rpm` (`RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.25.1`)**: published live on npmjs.org.
+
+## 1.26.0 Offline-First, Advisor Collaboration, Simple/Pro Mode & Direct Tailscale/ZeroTier Share Links — 49/49 CERTIFIED (2026-12-15)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.26.0-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.26.0`)**: **49 PASSED, 0 FAILED (49) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
+  - Verified all 4 new `v1.26.0` features on real installed `1.26.0`:
+    - `[V26-01]` 100% Offline-First Web IDE (`has_cdn=False`, `/vendor/tailwindcss.js`, `/vendor/codemirror.mjs`, `/vendor/pdf.mjs`, `/vendor/xterm.mjs` all HTTP `200`, CodeMirror active with `171` spans).
+    - `[V26-02]` Settings → Appearance Workspace Mode toggle (`Simple Mode` hides pro chrome, `Pro Mode` restores it).
+    - `[V26-03]` Advisor Review Pack builds & downloads ZIP cleanly (`build=200, zip=200`).
+    - `[V26-04]` Settings → Remote Direct Tailscale/ZeroTier Share Link card visible & `/api/remote/share` HTTP `200`.
+  - Performance SLAs (`P01` `1,534ms`, `P02` Web IDE load dropped to **`613ms`** thanks to zero-CDN local bundles, `P03` tab switch avg **`7.8ms`**, `P04` file `9ms` / scanner `3ms`), 4-Viewport Matrix (`1440`/`1280`/`768`/`393`), WCAG AA Dark & Light, Zero Errors Gate (`0` console.error, `0` pageerror, `0` HTTP 5xx) — **ALL PASS**.
+- **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.26.0-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.26.0`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.26.0`, `RPM_REINSTALL_DATA_INTACT_OK`).
+- **npm package (`@winxkin/leafgit@1.26.0`)**: published live on npmjs.org.

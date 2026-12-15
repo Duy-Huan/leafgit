@@ -1967,40 +1967,14 @@ def serve_off_cmd() -> None:
 
 
 @serve_app.command("share")
-def serve_share_cmd(
-    action: str = typer.Argument(
-        "links",
-        help="links | on (0.0.0.0 + token) | off (localhost only) | rotate (new token)",
-    ),
-) -> None:
-    """Generate direct Tailscale / ZeroTier / LAN browser links (no SSH required)."""
+def serve_share_cmd() -> None:
+    """Show direct Tailscale / ZeroTier / LAN browser links (no SSH required)."""
     from leafgit import server
     from leafgit.mesh_share import build_share_status
 
-    act = action.strip().lower()
-    if act not in {"links", "on", "off", "rotate"}:
-        _say(f"Unknown share action '{action}'. Use: links, on, off, or rotate.")
-        raise typer.Exit(code=1)
-    with _remote_errors():
-        if act == "on":
-            port = server.serve_share_on()
-            _say(f"Direct browser sharing is ON (0.0.0.0:{port}, token required).")
-        elif act == "off":
-            restarted = server.serve_share_off()
-            _say(
-                "Direct browser sharing is OFF (127.0.0.1 only)."
-                + (" Restarted." if restarted else "")
-            )
-            return
-        elif act == "rotate":
-            port = server.serve_share_rotate()
-            _say(f"Share token rotated on port {port}. Old links no longer work.")
-        else:
-            state = server.running()
-            port = int(state["port"]) if state else server.DEFAULT_PORT
+    state = server.running()
+    port = int(state["port"]) if state else server.DEFAULT_PORT
     status = build_share_status(port)
-    if not status["enabled"]:
-        _say("Direct network sharing is OFF (localhost only). Run `lgit serve share on` to enable.")
     if not status["links"]:
         _say("No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.")
         return

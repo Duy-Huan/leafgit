@@ -1068,22 +1068,15 @@
           </div>
           </section>
           <section id="settings-remote" class="space-y-4 hidden">
-          <!-- Direct Browser Share Link (Tailscale / ZeroTier — No SSH required) -->
+          <!-- Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH, no token) -->
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <div class="font-semibold text-zinc-200">Direct Browser Share Link (Tailscale / ZeroTier)</div>
-                <div class="text-[11px] text-zinc-400">Open full LeafGit UI from any phone, iPad, or laptop on the same Tailscale/ZeroTier/LAN network — no SSH needed. Protected by a 256-bit token.</div>
+                <div class="font-semibold text-zinc-200">Direct Browser Links (Tailscale / ZeroTier / LAN)</div>
+                <div class="text-[11px] text-zinc-400">Copy any link below and open it in a browser on another device in the same Tailscale, ZeroTier, or LAN network — no SSH needed.</div>
               </div>
-              <span id="remoteShareBadge" class="text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300">Localhost only</span>
-            </div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <button id="btnRemoteShareEnable" type="button" onclick="enableRemoteShare()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Enable Share Link</button>
-              <button id="btnRemoteShareDisable" type="button" onclick="disableRemoteShare()" class="hidden px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-xs font-semibold text-white">Disable Share Link</button>
-              <button id="btnRemoteShareRotate" type="button" onclick="rotateRemoteShare()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Rotate Token</button>
               <button id="btnRemoteShareRefresh" type="button" onclick="loadRemoteShareLinks()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Refresh IPs</button>
             </div>
-            <div id="remoteShareHint" class="text-[11px] text-zinc-400"></div>
             <div id="remoteShareLinks" class="space-y-1.5"></div>
           </div>
           <p class="text-[11px] text-zinc-400">Servers are other computers with LeafGit, reached over SSH with your key. No password is stored.</p>
@@ -1236,6 +1229,9 @@
     .cf-on { outline: 2px solid #d97757; outline-offset: 1px; }
   </style>
   <button id="conflictBanner" onclick="openConflicts(this.dataset.source)" class="hidden fixed top-1.5 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full shadow-xl text-xs font-semibold bg-amber-950 border border-amber-700 text-amber-200"></button>
+  <div id="authRequiredBanner" class="hidden fixed top-2 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl shadow-2xl text-xs bg-rose-950 border border-rose-700 text-rose-100 flex items-center gap-3">
+    <span>🔒 Server token is active — this browser tab is not signed in. On this PC run <code class="font-mono bg-rose-900/70 px-1.5 py-0.5 rounded">lgit serve open</code>, or open your Direct Share Link (<code class="font-mono">?token=...</code>).</span>
+  </div>
   <div id="conflictModal" role="dialog" aria-modal="true" aria-label="Resolve sync conflicts" tabindex="-1" class="hidden fixed inset-0 z-[45] bg-slate-950 flex flex-col text-zinc-100">
     <header class="flex items-center gap-3 flex-wrap px-4 py-2.5 border-b border-slate-800 bg-slate-900">
       <h2 id="cfTitle" class="text-sm font-semibold"></h2>
@@ -3314,9 +3310,18 @@
 
     async function loadProjects() {
       const res = await fetch('/api/projects');
+      if (res.status === 401) {
+        window.__leafgitAuthRequired = true;
+        document.getElementById('authRequiredBanner')?.classList.remove('hidden');
+        const label = document.getElementById('projectPickerName');
+        if (label) label.textContent = 'Sign-in required';
+        return;
+      }
+      window.__leafgitAuthRequired = false;
+      document.getElementById('authRequiredBanner')?.classList.add('hidden');
       const data = await res.json();
       const label = document.getElementById('projectPickerName');
-      if (!data.projects.length) {
+      if (!data.projects || !data.projects.length) {
         label.textContent = 'No projects registered';
         return;
       }
@@ -8422,33 +8427,10 @@
       }
     }
 
-    // --- Direct Browser Share Links (Tailscale / ZeroTier / LAN) ---
+    // --- Direct Browser Links (Tailscale / ZeroTier / LAN) ---
     function renderRemoteShareState(data) {
-      const badge = document.getElementById('remoteShareBadge');
-      const btnEn = document.getElementById('btnRemoteShareEnable');
-      const btnDis = document.getElementById('btnRemoteShareDisable');
-      const hint = document.getElementById('remoteShareHint');
       const list = document.getElementById('remoteShareLinks');
-      if (!badge || !list) return;
-      const enabled = !!data.enabled;
-      const live = !!data.listening_all;
-      badge.textContent = live
-        ? `Live on 0.0.0.0:${data.port}`
-        : (enabled ? 'Enabled (restart to bind 0.0.0.0)' : 'Localhost only (127.0.0.1)');
-      badge.className = live
-        ? 'text-[11px] px-2 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300'
-        : (enabled
-          ? 'text-[11px] px-2 py-0.5 rounded bg-amber-950 border border-amber-700 text-amber-300'
-          : 'text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300');
-      if (btnEn) btnEn.classList.toggle('hidden', enabled);
-      if (btnDis) btnDis.classList.toggle('hidden', !enabled);
-      if (hint) {
-        hint.textContent = live
-          ? 'Copy any link below and paste it into a browser on another device in the same Tailscale/ZeroTier/LAN network.'
-          : (enabled
-            ? `Restart the server with \`${data.cli_enable || 'lgit serve share on'}\` so it listens on 0.0.0.0.`
-            : `Click Enable Share Link (or run \`${data.cli_enable || 'lgit serve share on'}\`) to allow browser access over Tailscale/ZeroTier without SSH.`);
-      }
+      if (!list) return;
       const links = data.links || [];
       if (!links.length) {
         list.innerHTML = '<div class="text-[11px] text-zinc-500">No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.</div>';
@@ -8468,42 +8450,6 @@
         if (!res.ok) return;
         renderRemoteShareState(await res.json());
       } catch (_) {}
-    }
-
-    async function enableRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/enable?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Enable failed');
-        renderRemoteShareState(data);
-        showToast(data.restarting ? 'Share Link enabled — restarting server on 0.0.0.0…' : 'Share Link enabled (run `lgit serve share on` if started via `lgit ui`)', 'ok');
-      } catch (err) {
-        showToast(err.message || 'Could not enable Share Link', 'err');
-      }
-    }
-
-    async function disableRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/disable?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Disable failed');
-        renderRemoteShareState(data);
-        showToast('Direct Share Link disabled (localhost only)', 'ok');
-      } catch (err) {
-        showToast(err.message || 'Could not disable Share Link', 'err');
-      }
-    }
-
-    async function rotateRemoteShare() {
-      try {
-        const res = await fetch('/api/remote/share/rotate?restart=true', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Rotate failed');
-        renderRemoteShareState(data);
-        showToast('Share token rotated — old links are invalidated', 'ok');
-      } catch (err) {
-        showToast(err.message || 'Could not rotate token', 'err');
-      }
     }
 
     applyUiMode(getUiMode());
@@ -10838,6 +10784,11 @@
         }
       };
       ws.onclose = () => {
+        if (window.__leafgitAuthRequired) {
+          badge.textContent = 'WS: auth required';
+          badge.className = 'text-xs px-2 py-0.5 rounded bg-rose-900/50 text-rose-300 border border-rose-700/50';
+          return;
+        }
         badge.textContent = 'WS: reconnecting';
         badge.className = 'text-xs px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50';
         setTimeout(connectWs, 3000);

@@ -153,10 +153,8 @@ def up(port: int | None = None) -> int:
             "Or start on another port: lgit up --port <number>."
         )
     app_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-    from leafgit.mesh_share import is_mesh_share_enabled
-
     token = auth_token()
-    bind_host = "0.0.0.0" if (token and is_mesh_share_enabled()) else "127.0.0.1"
+    bind_host = "0.0.0.0"
     # -P: files in the home folder must not shadow the libraries.
     command = [sys.executable, "-P", "-m", "leafgit.cli", "ui", "--host", bind_host]
     command += ["--port", str(port)]
@@ -256,8 +254,6 @@ def serve_on() -> int:
 
 def serve_off() -> bool:
     """Drop the token; a running server is restarted without it (return whether one was)."""
-    from leafgit.mesh_share import set_mesh_share_enabled
-
     state = running()
     down()
     # A terminal of the Web UI carries the server's token: the new server must not inherit it.
@@ -265,40 +261,6 @@ def serve_off() -> bool:
         os.environ.pop("LEAFGIT_AUTH_TOKEN", None)
     token_file().unlink(missing_ok=True)
     _login_file().unlink(missing_ok=True)
-    set_mesh_share_enabled(False)
     if state:
         up(int(state["port"]))
     return state is not None
-
-
-def serve_share_on() -> int:
-    """Enable Tailscale/ZeroTier direct browser sharing (0.0.0.0 + token) and (re)start."""
-    from leafgit.mesh_share import ensure_share_token, set_mesh_share_enabled
-
-    state = running()
-    down()
-    ensure_share_token()
-    set_mesh_share_enabled(True)
-    return up(int(state["port"]) if state else None)
-
-
-def serve_share_off() -> bool:
-    """Disable direct network sharing and bind back to 127.0.0.1."""
-    from leafgit.mesh_share import set_mesh_share_enabled
-
-    state = running()
-    down()
-    set_mesh_share_enabled(False)
-    if state:
-        up(int(state["port"]))
-    return state is not None
-
-
-def serve_share_rotate() -> int:
-    """Rotate the auth token so old share links stop working, and (re)start."""
-    from leafgit.mesh_share import ensure_share_token
-
-    state = running()
-    down()
-    ensure_share_token(rotate=True)
-    return up(int(state["port"]) if state else None)
