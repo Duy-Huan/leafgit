@@ -4,26 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LeafGit — Local-First LaTeX IDE &amp; AI Paper Studio</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <!-- CodeMirror packages share one copy of each other (see the editor script) -->
+  <!-- 100% Offline-First: all vendor bundles are served locally from /vendor/ (zero CDN) -->
   <script type="importmap">
   { "imports": {
-    "@codemirror/state": "https://esm.sh/@codemirror/state@6.5.2",
-    "@codemirror/view": "https://esm.sh/@codemirror/view@6.36.4?external=@codemirror/state",
-    "@lezer/common": "https://esm.sh/@lezer/common@1.2.3",
-    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.1?external=@lezer/common",
-    "@codemirror/language": "https://esm.sh/@codemirror/language@6.10.8?external=@codemirror/state,@codemirror/view,@lezer/common,@lezer/highlight",
-    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6.8.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common",
-    "@codemirror/search": "https://esm.sh/@codemirror/search@6.5.10?external=@codemirror/state,@codemirror/view",
-    "@codemirror/autocomplete": "https://esm.sh/@codemirror/autocomplete@6.18.6?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common",
-    "@codemirror/lint": "https://esm.sh/@codemirror/lint@6.8.5?external=@codemirror/state,@codemirror/view",
-    "codemirror": "https://esm.sh/codemirror@6.0.1?external=@codemirror/autocomplete,@codemirror/commands,@codemirror/language,@codemirror/lint,@codemirror/search,@codemirror/state,@codemirror/view",
-    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6.1.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight"
+    "@codemirror/state": "/vendor/codemirror.mjs",
+    "@codemirror/view": "/vendor/codemirror.mjs",
+    "@lezer/common": "/vendor/codemirror.mjs",
+    "@lezer/highlight": "/vendor/codemirror.mjs",
+    "@codemirror/language": "/vendor/codemirror.mjs",
+    "@codemirror/commands": "/vendor/codemirror.mjs",
+    "@codemirror/search": "/vendor/codemirror.mjs",
+    "@codemirror/autocomplete": "/vendor/codemirror.mjs",
+    "@codemirror/lint": "/vendor/codemirror.mjs",
+    "codemirror": "/vendor/codemirror.mjs",
+    "@codemirror/theme-one-dark": "/vendor/codemirror.mjs"
   } }
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/vendor/tailwindcss.js"></script>
   <script>
     // Neutrals flip as a whole; accents only where a shade is a tinted surface or text on one.
     (() => {
@@ -37,9 +34,9 @@
       } } };
     })();
   </script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="/vendor/xterm.css" />
+  <link rel="stylesheet" href="/vendor/katex.min.css" />
+  <script defer src="/vendor/katex.min.js"></script>
   <style>
     :root {
       --bg-app: #0e0e11;
@@ -420,6 +417,19 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(161, 161, 170, 0.25); border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: rgba(161, 161, 170, 0.45); }
+    /* Simple Mode (Progressive Disclosure): hide advanced dev/Git chrome */
+    html[data-ui-mode="simple"] #headerBranchWrap,
+    html[data-ui-mode="simple"] #headerWorktreeWrap,
+    html[data-ui-mode="simple"] #btnCommandPalette,
+    html[data-ui-mode="simple"] #wsBadge,
+    html[data-ui-mode="simple"] #btnToggleLiveDiff,
+    html[data-ui-mode="simple"] #btnTikz,
+    html[data-ui-mode="simple"] #btnTicketFromSelection,
+    html[data-ui-mode="simple"] #btnSessionViewTerminal,
+    html[data-ui-mode="simple"] #tabBtnWorktrees,
+    html[data-ui-mode="simple"] #tabBtnMcp {
+      display: none !important;
+    }
   </style>
 </head>
 <body class="flex flex-col h-screen">
@@ -1058,6 +1068,24 @@
           </div>
           </section>
           <section id="settings-remote" class="space-y-4 hidden">
+          <!-- Direct Browser Share Link (Tailscale / ZeroTier — No SSH required) -->
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="font-semibold text-zinc-200">Direct Browser Share Link (Tailscale / ZeroTier)</div>
+                <div class="text-[11px] text-zinc-400">Open full LeafGit UI from any phone, iPad, or laptop on the same Tailscale/ZeroTier/LAN network — no SSH needed. Protected by a 256-bit token.</div>
+              </div>
+              <span id="remoteShareBadge" class="text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300">Localhost only</span>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button id="btnRemoteShareEnable" type="button" onclick="enableRemoteShare()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Enable Share Link</button>
+              <button id="btnRemoteShareDisable" type="button" onclick="disableRemoteShare()" class="hidden px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-xs font-semibold text-white">Disable Share Link</button>
+              <button id="btnRemoteShareRotate" type="button" onclick="rotateRemoteShare()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Rotate Token</button>
+              <button id="btnRemoteShareRefresh" type="button" onclick="loadRemoteShareLinks()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Refresh IPs</button>
+            </div>
+            <div id="remoteShareHint" class="text-[11px] text-zinc-400"></div>
+            <div id="remoteShareLinks" class="space-y-1.5"></div>
+          </div>
           <p class="text-[11px] text-zinc-400">Servers are other computers with LeafGit, reached over SSH with your key. No password is stored.</p>
           <div id="remoteList" class="space-y-2"></div>
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
@@ -1133,6 +1161,19 @@
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <span class="font-semibold text-zinc-200">Theme</span>
             <div><button type="button" onclick="toggleThemeMode()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed">Switch dark / light</button></div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="font-semibold text-zinc-200">Workspace Mode</div>
+                <div class="text-[11px] text-zinc-400"><b>Simple Mode</b> hides Git/Worktrees/Terminal/MCP clutter for focused paper writing. <b>Pro Mode</b> shows every engineering tool.</div>
+              </div>
+              <span id="uiModeBadge" class="text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-200">Pro</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnUiModeSimple" type="button" onclick="setUiMode('simple')" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Simple Mode</button>
+              <button id="btnUiModePro" type="button" onclick="setUiMode('pro')" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-xs font-semibold text-white">Pro Mode</button>
+            </div>
           </div>
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
             <span class="font-semibold text-zinc-200">Editor</span>
@@ -2501,10 +2542,14 @@
           <h3 class="text-sm font-semibold text-amber-400">📋 Deep Reviewer Revision Workbench (/leafgit-revise)</h3>
           <div class="flex items-center gap-1.5 flex-wrap">
             <input id="reviewUploadInput" type="file" accept=".md,.txt" multiple class="hidden" onchange="uploadReviewFiles(event)" />
+            <input id="advisorPdfInput" type="file" accept=".pdf" class="hidden" onchange="importAdvisorPdfComments(event)" />
             <button id="btnUploadReviews" type="button" onclick="document.getElementById('reviewUploadInput').click()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">📤 Upload .md</button>
+            <button id="btnImportAdvisorPdf" type="button" onclick="document.getElementById('advisorPdfInput').click()" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 border border-indigo-700 text-[11px] font-semibold text-white">📄 Import PDF Comments</button>
             <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Parse &amp; Triage</button>
             <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal &amp; PDF</button>
             <a id="btnDownloadRebuttalPdf" href="/api/reviews/rebuttal-pdf" target="_blank" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] font-semibold text-white">⬇ Response PDF</a>
+            <button id="btnAdvisorPack" type="button" onclick="buildAdvisorReviewPack()" class="px-2.5 py-1 rounded bg-violet-700 hover:bg-violet-600 text-[11px] font-semibold text-white">📦 Advisor Pack</button>
+            <a id="btnDownloadAdvisorPack" href="/api/reviews/advisor-pack-zip" target="_blank" class="hidden px-2.5 py-1 rounded bg-violet-900 hover:bg-violet-800 border border-violet-700 text-[11px] font-semibold text-violet-100">⬇ Advisor Pack .zip</a>
           </div>
         </div>
         <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
@@ -8295,7 +8340,8 @@
 
     function showSettings(section) {
       if (section === 'info') loadSystemInfo();
-      if (section === 'remote') { renderRemoteList(); loadHosts(); }
+      if (section === 'remote') { renderRemoteList(); loadHosts(); loadRemoteShareLinks(); }
+      if (section === 'appearance') applyUiMode(getUiMode());
       for (const key of SETTINGS_SECTIONS) {
         document.getElementById(`settings-${key}`).classList.toggle('hidden', key !== section);
         document.getElementById(`settingsNav-${key}`).classList.toggle('bg-zinc-800', key === section);
@@ -8306,6 +8352,161 @@
       if (section === 'agents') { loadMcpTools(); loadNodeConfig(); }
       if (section === 'updates') loadUpdateStatus();
     }
+
+    // --- Workspace Mode (Simple vs Pro) ---
+    function getUiMode() {
+      try {
+        return localStorage.getItem('leafgit_ui_mode') === 'simple' ? 'simple' : 'pro';
+      } catch (_) {
+        return 'pro';
+      }
+    }
+
+    function applyUiMode(mode) {
+      const m = mode === 'simple' ? 'simple' : 'pro';
+      document.documentElement.dataset.uiMode = m;
+      const badge = document.getElementById('uiModeBadge');
+      const btnSimple = document.getElementById('btnUiModeSimple');
+      const btnPro = document.getElementById('btnUiModePro');
+      if (badge) badge.textContent = m === 'simple' ? 'Simple' : 'Pro';
+      if (btnSimple && btnPro) {
+        btnSimple.className = m === 'simple'
+          ? 'px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-xs font-semibold text-white'
+          : 'px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200';
+        btnPro.className = m === 'pro'
+          ? 'px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-xs font-semibold text-white'
+          : 'px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200';
+      }
+    }
+
+    function setUiMode(mode) {
+      const m = mode === 'simple' ? 'simple' : 'pro';
+      try { localStorage.setItem('leafgit_ui_mode', m); } catch (_) {}
+      applyUiMode(m);
+      showToast(m === 'simple' ? 'Switched to Simple Mode (focused paper writing)' : 'Switched to Pro Mode (all tools visible)', 'ok');
+    }
+
+    // --- Advisor Collaboration (PDF Comments & Review Pack) ---
+    async function importAdvisorPdfComments(ev) {
+      const file = ev?.target?.files?.[0];
+      if (!file) return;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/reviews/import-pdf-comments', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Import failed');
+        showToast(`Imported ${data.comment_count || 0} PDF comment(s) from ${file.name}`, 'ok');
+        if (typeof loadReviewRounds === 'function') await loadReviewRounds();
+      } catch (err) {
+        showToast(err.message || 'Could not import PDF comments', 'err');
+      } finally {
+        if (ev?.target) ev.target.value = '';
+      }
+    }
+
+    async function buildAdvisorReviewPack() {
+      const btn = document.getElementById('btnAdvisorPack');
+      const dl = document.getElementById('btnDownloadAdvisorPack');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Could not build Advisor Pack');
+        if (dl) dl.classList.remove('hidden');
+        showToast(`Advisor Review Pack ready (${(data.files || []).length} files)`, 'ok');
+      } catch (err) {
+        showToast(err.message || 'Could not build Advisor Pack', 'err');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    // --- Direct Browser Share Links (Tailscale / ZeroTier / LAN) ---
+    function renderRemoteShareState(data) {
+      const badge = document.getElementById('remoteShareBadge');
+      const btnEn = document.getElementById('btnRemoteShareEnable');
+      const btnDis = document.getElementById('btnRemoteShareDisable');
+      const hint = document.getElementById('remoteShareHint');
+      const list = document.getElementById('remoteShareLinks');
+      if (!badge || !list) return;
+      const enabled = !!data.enabled;
+      const live = !!data.listening_all;
+      badge.textContent = live
+        ? `Live on 0.0.0.0:${data.port}`
+        : (enabled ? 'Enabled (restart to bind 0.0.0.0)' : 'Localhost only (127.0.0.1)');
+      badge.className = live
+        ? 'text-[11px] px-2 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300'
+        : (enabled
+          ? 'text-[11px] px-2 py-0.5 rounded bg-amber-950 border border-amber-700 text-amber-300'
+          : 'text-[11px] px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300');
+      if (btnEn) btnEn.classList.toggle('hidden', enabled);
+      if (btnDis) btnDis.classList.toggle('hidden', !enabled);
+      if (hint) {
+        hint.textContent = live
+          ? 'Copy any link below and paste it into a browser on another device in the same Tailscale/ZeroTier/LAN network.'
+          : (enabled
+            ? `Restart the server with \`${data.cli_enable || 'lgit serve share on'}\` so it listens on 0.0.0.0.`
+            : `Click Enable Share Link (or run \`${data.cli_enable || 'lgit serve share on'}\`) to allow browser access over Tailscale/ZeroTier without SSH.`);
+      }
+      const links = data.links || [];
+      if (!links.length) {
+        list.innerHTML = '<div class="text-[11px] text-zinc-500">No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.</div>';
+        return;
+      }
+      list.innerHTML = links.map((item) => `
+        <div class="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800">
+          <span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">${escHtml(item.label)}</span>
+          <input type="text" readonly value="${escHtml(item.url)}" class="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-zinc-200 outline-none" />
+          <button type="button" onclick="copyTextToClipboard(${jsArg(item.url)}, 'Copied share link')" class="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-100">Copy Link</button>
+        </div>`).join('');
+    }
+
+    async function loadRemoteShareLinks() {
+      try {
+        const res = await fetch('/api/remote/share');
+        if (!res.ok) return;
+        renderRemoteShareState(await res.json());
+      } catch (_) {}
+    }
+
+    async function enableRemoteShare() {
+      try {
+        const res = await fetch('/api/remote/share/enable?restart=true', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Enable failed');
+        renderRemoteShareState(data);
+        showToast(data.restarting ? 'Share Link enabled — restarting server on 0.0.0.0…' : 'Share Link enabled (run `lgit serve share on` if started via `lgit ui`)', 'ok');
+      } catch (err) {
+        showToast(err.message || 'Could not enable Share Link', 'err');
+      }
+    }
+
+    async function disableRemoteShare() {
+      try {
+        const res = await fetch('/api/remote/share/disable?restart=true', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Disable failed');
+        renderRemoteShareState(data);
+        showToast('Direct Share Link disabled (localhost only)', 'ok');
+      } catch (err) {
+        showToast(err.message || 'Could not disable Share Link', 'err');
+      }
+    }
+
+    async function rotateRemoteShare() {
+      try {
+        const res = await fetch('/api/remote/share/rotate?restart=true', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Rotate failed');
+        renderRemoteShareState(data);
+        showToast('Share token rotated — old links are invalidated', 'ok');
+      } catch (err) {
+        showToast(err.message || 'Could not rotate token', 'err');
+      }
+    }
+
+    applyUiMode(getUiMode());
 
     async function loadTemplates() {
       const data = await hostRequest('/api/templates');
@@ -11883,7 +12084,7 @@
         import('codemirror'),
         import('@codemirror/theme-one-dark'),
         import('@codemirror/language'),
-        import('https://esm.sh/@codemirror/legacy-modes@6.4.3/mode/stex'),
+        import('/vendor/codemirror.mjs'),
         import('@codemirror/state'),
         import('@lezer/highlight'),
         import('@codemirror/lint'),
@@ -12088,8 +12289,8 @@
     }
 
     try {
-      const pdfjsLib = await import('https://esm.sh/pdfjs-dist@4.8.69/build/pdf.mjs');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://esm.sh/pdfjs-dist@4.8.69/build/pdf.worker.mjs';
+      const pdfjsLib = await import('/vendor/pdf.mjs');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.mjs';
       window.pdfjsLib = pdfjsLib;
       if (typeof refreshPdf === 'function') refreshPdf();
     } catch (_) {
@@ -12097,7 +12298,7 @@
     }
 
     try {
-      const { Terminal } = await import('https://esm.sh/@xterm/xterm@5.5.0');
+      const { Terminal } = await import('/vendor/xterm.mjs');
       window.XtermTerminal = Terminal;
     } catch (_) {
       // Offline mode: fallback pre+input terminal remains active

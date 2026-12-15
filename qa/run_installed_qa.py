@@ -1130,6 +1130,73 @@ def main() -> int:
             qa.record(
                 "A02", "Esc dismisses open modal/overlay cleanly", esc_closed, str(esc_closed)
             )
+
+            # V26-01: 100% Offline-First (zero CDN URLs + /vendor/ bundles HTTP 200)
+            html_body = urllib.request.urlopen(f"{qa.base_url}/", timeout=5).read().decode("utf-8")
+            has_cdn = any(
+                h in html_body
+                for h in ("cdn.tailwindcss.com", "esm.sh", "cdn.jsdelivr.net", "fonts.googleapis")
+            )
+            vendor_ok = all(
+                urllib.request.urlopen(f"{qa.base_url}/vendor/{asset}", timeout=5).status == 200
+                for asset in ("tailwindcss.js", "codemirror.mjs", "pdf.mjs", "xterm.mjs")
+            )
+            qa.record(
+                "V26-01",
+                "100% Offline-First Web IDE (zero CDN links + local /vendor/ bundles HTTP 200)",
+                (not has_cdn) and vendor_ok,
+                f"has_cdn={has_cdn}, vendor_ok={vendor_ok}",
+            )
+
+            # V26-02: Simple Mode vs Pro Mode toggle in Settings > Appearance
+            page.locator("#btnOpenSettings").click()
+            page.wait_for_timeout(250)
+            page.locator("#settingsNav-appearance").click()
+            page.wait_for_timeout(200)
+            page.locator("#btnUiModeSimple").click()
+            page.wait_for_timeout(150)
+            simple_ok = page.evaluate(
+                "() => document.documentElement.dataset.uiMode === 'simple'"
+                " && getComputedStyle("
+                "document.getElementById('tabBtnWorktrees')).display === 'none'"
+            )
+            page.locator("#btnUiModePro").click()
+            page.wait_for_timeout(150)
+            pro_ok = page.evaluate("() => document.documentElement.dataset.uiMode === 'pro'")
+            # V26-04: Direct Tailscale/ZeroTier Share Link card in Settings > Remote
+            page.locator("#settingsNav-remote").click()
+            page.wait_for_timeout(250)
+            share_card_vis = page.locator("#remoteShareBadge").is_visible()
+            code_sh, sh_data = qa.http_json("/api/remote/share")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+            qa.record(
+                "V26-02",
+                "Settings > Appearance: Simple Mode hides pro chrome & Pro Mode restores it",
+                bool(simple_ok and pro_ok),
+                f"simple_ok={simple_ok}, pro_ok={pro_ok}",
+            )
+            qa.record(
+                "V26-04",
+                "Settings > Remote: Direct Tailscale/ZeroTier Share Link card & API ready",
+                share_card_vis and code_sh == 200 and isinstance(sh_data, dict),
+                f"card_vis={share_card_vis}, http={code_sh}",
+            )
+
+            # V26-03: Advisor Review Pack ZIP export
+            code_pk, pk_data = qa.http_json("/api/reviews/advisor-pack", method="POST")
+            zip_status = 0
+            if code_pk == 200:
+                with urllib.request.urlopen(
+                    f"{qa.base_url}/api/reviews/advisor-pack-zip", timeout=5
+                ) as resp:
+                    zip_status = resp.status
+            qa.record(
+                "V26-03",
+                "Advisor Review Pack builds & downloads ZIP cleanly",
+                code_pk == 200 and zip_status == 200 and isinstance(pk_data, dict),
+                f"build={code_pk}, zip={zip_status}",
+            )
             browser.close()
 
         # D02: Server restart persistence (project, submissions, revise color survive restart)

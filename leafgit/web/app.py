@@ -18,7 +18,17 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -622,6 +632,25 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             return response
         html_path = STATIC_DIR / "index.html"
         return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+
+    @fastapi_app.get("/vendor/{asset_path:path}")
+    def serve_vendor_asset(asset_path: str) -> Response:
+        """Serve bundled offline-first JS/CSS assets from leafgit/web/static/vendor/."""
+        vendor_root = (STATIC_DIR / "vendor").resolve()
+        target = (vendor_root / asset_path).resolve()
+        if not target.is_relative_to(vendor_root) or not target.is_file():
+            raise HTTPException(status_code=404, detail="Vendor asset not found.")
+        ext = target.suffix.lower()
+        media = (
+            "application/javascript"
+            if ext in {".js", ".mjs"}
+            else ("text/css" if ext == ".css" else "application/octet-stream")
+        )
+        return Response(
+            content=target.read_bytes(),
+            media_type=media,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @fastapi_app.exception_handler(FileNotFoundError)
     def missing_file(_request: Request, exc: FileNotFoundError) -> JSONResponse:
@@ -1741,6 +1770,48 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"project": proj.name, **res}
+
+    @fastapi_app.post("/api/reviews/import-pdf-comments")
+    async def import_advisor_pdf_api(file: UploadFile = File(...)) -> dict[str, Any]:  # noqa: B008
+        from leafgit.advisor import import_advisor_pdf_comments
+
+        proj = _active_project()
+        data = await file.read()
+        try:
+            res = import_advisor_pdf_comments(proj.path, data, file.filename or "advisor.pdf")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @fastapi_app.post("/api/reviews/advisor-pack")
+    def build_advisor_pack_api() -> dict[str, Any]:
+        from leafgit.advisor import build_advisor_review_pack
+
+        proj = _active_project()
+        res = build_advisor_review_pack(
+            _workspace_root(proj), proj.main_tex, project_name=proj.name
+        )
+        return {"project": proj.name, **res}
+
+    @fastapi_app.get("/api/reviews/advisor-pack-zip")
+    def download_advisor_pack_api() -> Response:
+        from leafgit.advisor import advisor_pack_zip_path
+
+        proj = _active_project()
+        zip_path = advisor_pack_zip_path(_workspace_root(proj), proj.name)
+        if not zip_path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Advisor Review Pack not built yet. Build it first.",
+            )
+        return Response(
+            content=zip_path.read_bytes(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{zip_path.name}"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @fastapi_app.get("/api/reviews/rebuttal-pdf")
     def get_rebuttal_pdf_api() -> Response:
@@ -3203,6 +3274,77 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         return {"project": proj.name, **res}
+
+    @fastapi_app.get("/api/remote/share")
+    def get_remote_share_api(request: Request) -> dict[str, Any]:
+        from leafgit.mesh_share import build_share_status
+
+        port = request.url.port or 8765
+        return build_share_status(port, config_dir=config_dir, active_token=resolved_token or None)
+
+    @fastapi_app.post("/api/remote/share/enable")
+    def enable_remote_share_api(
+        request: Request,
+        tasks: BackgroundTasks,
+        restart: bool = Query(False),
+    ) -> dict[str, Any]:
+        from leafgit import server
+        from leafgit.mesh_share import (
+            build_share_status,
+            ensure_share_token,
+            set_mesh_share_enabled,
+        )
+
+        token = ensure_share_token(config_dir)
+        set_mesh_share_enabled(True, config_dir)
+        port = request.url.port or 8765
+        restarting = False
+        if restart and server.running():
+            tasks.add_task(server.serve_share_on)
+            restarting = True
+        payload = build_share_status(port, config_dir=config_dir, active_token=token)
+        payload["restarting"] = restarting
+        return payload
+
+    @fastapi_app.post("/api/remote/share/disable")
+    def disable_remote_share_api(
+        request: Request,
+        tasks: BackgroundTasks,
+        restart: bool = Query(False),
+    ) -> dict[str, Any]:
+        from leafgit import server
+        from leafgit.mesh_share import build_share_status, set_mesh_share_enabled
+
+        set_mesh_share_enabled(False, config_dir)
+        port = request.url.port or 8765
+        restarting = False
+        if restart and server.running():
+            tasks.add_task(server.serve_share_off)
+            restarting = True
+        payload = build_share_status(
+            port, config_dir=config_dir, active_token=resolved_token or None
+        )
+        payload["restarting"] = restarting
+        return payload
+
+    @fastapi_app.post("/api/remote/share/rotate")
+    def rotate_remote_share_api(
+        request: Request,
+        tasks: BackgroundTasks,
+        restart: bool = Query(False),
+    ) -> dict[str, Any]:
+        from leafgit import server
+        from leafgit.mesh_share import build_share_status, ensure_share_token
+
+        token = ensure_share_token(config_dir, rotate=True)
+        port = request.url.port or 8765
+        restarting = False
+        if restart and server.running():
+            tasks.add_task(server.serve_share_rotate)
+            restarting = True
+        payload = build_share_status(port, config_dir=config_dir, active_token=token)
+        payload["restarting"] = restarting
+        return payload
 
     @fastapi_app.get("/api/events")
     def get_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
