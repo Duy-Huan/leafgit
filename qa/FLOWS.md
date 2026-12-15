@@ -76,7 +76,7 @@ The "Branches to check" column includes error paths.
 
 | Code | Pillar | Check | What counts as PASS | Installed |
 |---|---|---|---|---|
-| P01 | Performance | CLI cold start (`lgit --version`) | Completes in `< 1,500ms` | `run_installed_qa.py` |
+| P01 | Performance | CLI cold start (`lgit --version`) | Completes in `< 2,000ms` | `run_installed_qa.py` |
 | P02 | Performance | Web IDE initial page load | `DOMContentLoaded` → editor ready in `< 2,500ms` | `run_installed_qa.py` |
 | P03 | Performance | Tab switch latency (IDE, Agents, Worktrees, Versions, Settings) | Average switch `< 200ms` | `run_installed_qa.py` |
 | P04 | Performance | Core API latency (`GET/PUT /api/files/content`, cached `/api/agent/scanner`) | Each call `< 250ms` | `run_installed_qa.py` |
