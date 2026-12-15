@@ -9,7 +9,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from leafgit import submissions
+from leafgit import pre_submit, presentation, submissions
 from leafgit.registry import ProjectConfig, ProjectNotFoundError, ProjectRegistry
 
 submit_app = typer.Typer(
@@ -177,3 +177,81 @@ def revise_cmd(
             f"color={state.revise.color_hex}, "
             f"deletions={'on' if state.revise.show_deletions else 'off'})."
         )
+
+
+@submit_app.command("check")
+def check_cmd(
+    double_blind: bool | None = typer.Option(
+        None, "--double-blind/--single-blind", help="Scan for double-blind anonymity leaks."
+    ),
+    max_pages: int | None = typer.Option(None, "--max-pages", help="Maximum allowed PDF pages."),
+    max_words: int | None = typer.Option(None, "--max-words", help="Maximum allowed words."),
+    preset: str = typer.Option(
+        "custom", "--preset", help="Preset: custom | ieee_conf | neurips | ieee_trans | thesis"
+    ),
+    project: str | None = _PROJECT,
+) -> None:
+    """Run optional advisory pre-submission journal checks (never blocks locking)."""
+    with _project(project) as proj:
+        report = pre_submit.run_pre_submit_check(
+            proj.path,
+            proj.main_tex,
+            double_blind=double_blind,
+            max_pages=max_pages,
+            max_words=max_words,
+            venue_preset=preset,
+        )
+        _say(
+            f"Pre-Submit Check ({report.venue_preset}): "
+            f"{report.pass_count} pass, {report.warn_count} warn, {report.fail_count} fail"
+        )
+        for item in report.items:
+            _say(f"  [{item.status.upper()}] {item.title}: {item.detail}")
+
+
+present_app = typer.Typer(
+    help="Optional generator: Beamer slides and Academic posters in others/.",
+    no_args_is_help=True,
+)
+
+
+@present_app.command("slides")
+def present_slides_cmd(
+    theme: str = typer.Option(
+        "Madrid", "--theme", help="Beamer theme (Madrid/Boadilla/Singapore/metropolis)."
+    ),
+    aspect: str = typer.Option("169", "--aspect", help="Aspect ratio: 169 or 43."),
+    no_compile: bool = typer.Option(
+        False, "--no-compile", help="Write .tex without compiling PDF."
+    ),
+    project: str | None = _PROJECT,
+) -> None:
+    """Generate an optional Beamer slide deck from the active paper in others/presentation/."""
+    with _project(project) as proj:
+        res = presentation.generate_presentation(
+            proj.path,
+            proj.main_tex,
+            kind="slides",
+            theme=theme,
+            aspect="43" if aspect == "43" else "169",
+            compile_pdf=not no_compile,
+        )
+        _say(f"Slides written to {res['tex_path']} (compiled={res['compile_success']}).")
+
+
+@present_app.command("poster")
+def present_poster_cmd(
+    no_compile: bool = typer.Option(
+        False, "--no-compile", help="Write .tex without compiling PDF."
+    ),
+    project: str | None = _PROJECT,
+) -> None:
+    """Generate an optional A0 Academic Poster from the active paper in others/poster/."""
+    with _project(project) as proj:
+        res = presentation.generate_presentation(
+            proj.path,
+            proj.main_tex,
+            kind="poster",
+            compile_pdf=not no_compile,
+        )
+        _say(f"Poster written to {res['tex_path']} (compiled={res['compile_success']}).")

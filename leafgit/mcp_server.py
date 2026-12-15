@@ -932,6 +932,59 @@ def list_selection_edits(project: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
+def pre_submit_check(
+    double_blind: bool | None = None,
+    max_pages: int | None = None,
+    venue_preset: str = "custom",
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Run optional advisory pre-submission checks (anonymity, refs, figures, limits)."""
+    from leafgit.pre_submit import run_pre_submit_check
+
+    proj = _resolve_project(project)
+    report = run_pre_submit_check(
+        proj.path,
+        proj.main_tex,
+        double_blind=double_blind,
+        max_pages=max_pages,
+        venue_preset=venue_preset,
+    )
+    return {"project": proj.name, **report.model_dump(mode="json")}
+
+
+@mcp.tool()
+def link_review_to_revise_diff(
+    review_file: str,
+    item_id: str,
+    file_path: str | None = None,
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Optionally attach the current Revise Mode git diff excerpt to a review matrix item."""
+    from leafgit.reviews_manager import ReviewsManager
+
+    proj = _resolve_project(project)
+    row = ReviewsManager(proj.path).auto_link_revise_diff(review_file, item_id, file_path=file_path)
+    return {"project": proj.name, "item": row}
+
+
+@mcp.tool()
+def generate_paper_presentation(
+    kind: Literal["slides", "poster"] = "slides",
+    theme: str = "Madrid",
+    compile_pdf: bool = False,
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Optionally generate Beamer slides or an Academic poster from the paper in others/."""
+    from leafgit.presentation import generate_presentation
+
+    proj = _resolve_project(project)
+    res = generate_presentation(
+        proj.path, proj.main_tex, kind=kind, theme=theme, compile_pdf=compile_pdf
+    )
+    return {"project": proj.name, **res}
+
+
+@mcp.tool()
 def get_scoped_edit_task(
     edit_id: str,
     context_lines: int = 5,
@@ -1311,6 +1364,9 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "poll_pending_prompts": poll_pending_prompts,
     "list_reviews": list_reviews,
     "list_selection_edits": list_selection_edits,
+    "pre_submit_check": pre_submit_check,
+    "link_review_to_revise_diff": link_review_to_revise_diff,
+    "generate_paper_presentation": generate_paper_presentation,
     "get_scoped_edit_task": get_scoped_edit_task,
     "apply_scoped_edit": apply_scoped_edit,
     "ingest_and_parse_review": ingest_and_parse_review,

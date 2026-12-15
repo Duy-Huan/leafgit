@@ -401,7 +401,7 @@
       #editorTools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; margin: 0 4px; min-width: 0; }
       #editorTools::-webkit-scrollbar { display: none; }
       #editorTools span#currentFileLabel { display: inline !important; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
-      #btnSpell, #btnToggleFind, #btnTikz, #btnOpenInlineAi, #btnTicketFromSelection,
+      #btnSpell, #btnToggleFind, #btnTikz, #btnLatexOcr, #btnOpenInlineAi, #btnTicketFromSelection,
       #btnToggleLiveDiff, #lwOutlineBtn, #lwSyncBtn, #lwWordBtn, #btnAiSuggest,
       #layoutIdeBar label, #compileStatusLabel, #layoutModeBoth { display: none !important; }
       /* Agents tab: Chat fills iPhone viewport; sidebar & processes drawer open on demand */
@@ -603,6 +603,34 @@
               <li class="text-zinc-500">No locked submissions yet.</li>
             </ul>
           </div>
+
+          <!-- Optional Pre-Submission Journal Gate (advisory only, never blocks Lock) -->
+          <div class="p-3 border-t border-zinc-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-zinc-200">Pre-Submit Check (Optional)</span>
+              <select id="precheckPreset" class="bg-[#0e0e12] border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] text-zinc-200">
+                <option value="custom">Custom</option>
+                <option value="ieee_conf">IEEE Conf (8p)</option>
+                <option value="neurips">NeurIPS (9p, Blind)</option>
+                <option value="ieee_trans">IEEE Trans (14p)</option>
+                <option value="thesis">Thesis</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                <input id="precheckDoubleBlind" type="checkbox" class="accent-emerald-500" />
+                <span>Double-blind scan</span>
+              </label>
+              <button id="btnRunPreSubmitCheck" type="button" onclick="runPreSubmitCheck()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-zinc-100">Run Check</button>
+            </div>
+            <div id="precheckResults" class="hidden space-y-1 max-h-36 overflow-y-auto text-[11px]"></div>
+          </div>
+
+          <!-- Optional Slides & Poster Reuse (available anytime, not gated by status) -->
+          <div class="p-3 border-t border-zinc-800 flex items-center justify-between gap-2">
+            <span class="text-[11px] text-zinc-400">Reuse manuscript</span>
+            <button id="btnOpenPresentationModal" type="button" onclick="openPresentationModal()" class="px-2.5 py-1 rounded-lg bg-indigo-900/60 hover:bg-indigo-800/70 border border-indigo-700/60 text-[11px] font-medium text-indigo-200">Slides / Poster…</button>
+          </div>
         </div>
       </div>
       <button id="worktreeAlertPill" type="button" onclick="switchTab('sync')" class="hidden min-w-0 truncate text-[10px] px-2 py-0.5 rounded-full bg-amber-950/80 hover:bg-amber-900/80 text-amber-300 border border-amber-600/60 font-medium transition" title="Other Git worktrees have newer or live edits — click to inspect">⚠ 0 worktrees</button>
@@ -760,6 +788,69 @@
         <div id="helpBody" class="flex-1 min-w-0 overflow-y-auto px-5 py-3 space-y-4"></div>
       </div>
     </div>
+    </div>
+  </div>
+
+  <!-- Optional Image-to-LaTeX OCR Modal (Equations & Booktabs Tables) -->
+  <div id="latexOcrModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl p-5 space-y-3 text-xs text-zinc-100">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold">Image-to-LaTeX OCR (Equation / Table)</h3>
+        <button id="btnCloseLatexOcr" type="button" onclick="closeLatexOcrModal()" class="px-2 py-1 rounded hover:bg-zinc-800 text-zinc-400" title="Close">✕</button>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <input id="latexOcrFile" type="file" accept="image/png,image/jpeg,image/webp" class="flex-1 min-w-0 text-zinc-300" />
+        <select id="latexOcrKind" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
+          <option value="auto">Auto</option>
+          <option value="equation">Equation</option>
+          <option value="table">Table (booktabs)</option>
+        </select>
+        <select id="latexOcrProvider" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
+          <option value="claude">claude</option>
+          <option value="agy">agy</option>
+          <option value="gemini">gemini</option>
+          <option value="codex">codex</option>
+          <option value="ollama">ollama</option>
+        </select>
+      </div>
+      <div class="text-[11px] text-zinc-400">Tip: Press Ctrl+V anywhere in this dialog to paste a screenshot directly.</div>
+      <div class="flex items-center gap-2">
+        <button id="btnRunLatexOcr" type="button" onclick="runLatexOcr()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Transcribe to LaTeX</button>
+        <button id="btnInsertLatexOcr" type="button" onclick="insertLatexOcrResult()" class="hidden px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-semibold">Insert at Cursor</button>
+      </div>
+      <textarea id="latexOcrOutput" rows="6" placeholder="Transcribed LaTeX will appear here…" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 font-mono text-xs text-emerald-200"></textarea>
+    </div>
+  </div>
+
+  <!-- Optional Paper-to-Beamer Slides & Academic Poster Modal -->
+  <div id="presentationModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl p-5 space-y-3 text-xs text-zinc-100">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold">Generate Beamer Slides / Academic Poster</h3>
+        <button id="btnClosePresentation" type="button" onclick="closePresentationModal()" class="px-2 py-1 rounded hover:bg-zinc-800 text-zinc-400" title="Close">✕</button>
+      </div>
+      <p class="text-[11px] text-zinc-400">Optional: writes to <code>others/presentation/</code> or <code>others/poster/</code> (synced to GitHub, never pushed to Overleaf).</p>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="space-y-1"><span>Format</span>
+          <select id="presKind" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1">
+            <option value="slides">Beamer Slides (16:9)</option>
+            <option value="poster">Academic Poster (A0)</option>
+          </select>
+        </label>
+        <label class="space-y-1"><span>Beamer Theme</span>
+          <select id="presTheme" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1">
+            <option value="Madrid">Madrid</option>
+            <option value="Boadilla">Boadilla</option>
+            <option value="Singapore">Singapore</option>
+            <option value="metropolis">metropolis</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnGeneratePresentation" type="button" onclick="generatePresentationNow()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Generate &amp; Compile PDF</button>
+        <a id="linkDownloadPresentationPdf" href="/api/presentation/pdf?kind=slides" target="_blank" class="hidden px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">Open PDF</a>
+      </div>
+      <div id="presentationStatus" class="text-[11px] text-zinc-300"></div>
     </div>
   </div>
 
@@ -1153,6 +1244,9 @@
           <button id="btnTikz" onclick="tikzOpen()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Edit TikZ with live preview">
             <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18L12 4 3 20z"/></svg>
             <span>TikZ</span>
+          </button>
+          <button id="btnLatexOcr" type="button" onclick="openLatexOcrModal()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Convert an equation or table image to LaTeX (OCR)">
+            <span>OCR</span>
           </button>
           <button id="btnOpenInlineAi" onclick="openInlineAiFromEditorSelection()" class="px-2 py-0.5 rounded bg-[#2a1f1a] hover:bg-[#382720] border border-[#d97757]/50 text-[11px] text-[#f2a68d] font-medium transition" title="Edit ONLY the highlighted LaTeX lines with AI (Ctrl+I)">
             ✨ AI Edit Selection
@@ -2409,7 +2503,8 @@
             <input id="reviewUploadInput" type="file" accept=".md,.txt" multiple class="hidden" onchange="uploadReviewFiles(event)" />
             <button id="btnUploadReviews" type="button" onclick="document.getElementById('reviewUploadInput').click()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">📤 Upload .md</button>
             <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Parse &amp; Triage</button>
-            <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal</button>
+            <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal &amp; PDF</button>
+            <a id="btnDownloadRebuttalPdf" href="/api/reviews/rebuttal-pdf" target="_blank" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] font-semibold text-white">⬇ Response PDF</a>
           </div>
         </div>
         <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
@@ -3136,6 +3231,8 @@
       } else if (e.key === 'Escape') {
         closeCommandPalette();
         if (!document.getElementById('authModal')?.classList.contains('hidden')) closeAuthModal();
+        closeLatexOcrModal();
+        closePresentationModal();
         for (const id of ['syncDropdownMenu', 'compileDropdownMenu', 'headerSubmissionPopover', 'headerBranchPopover', 'headerWorktreePopover', 'modelPickerPopover']) {
           document.getElementById(id)?.classList.add('hidden');
         }
@@ -4764,6 +4861,18 @@
           const page = parseInt(wrap.dataset.pageNum || '1', 10);
           const x_pt = Math.max(0, (e.clientX - rect.left) / scale);
           const y_pt = Math.max(0, (e.clientY - rect.top) / scale);
+          if (typeof pdfPreviewMode !== 'undefined' && pdfPreviewMode === 'revise') {
+            const inv = await fetch('/api/latex/synctex-inverse', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ page, x_pt, y_pt, mode: 'revise' }),
+            });
+            if (inv.ok) {
+              const d = await inv.json();
+              if (d.file) await selectLinesInEditor(d.file, d.line || 1, d.line || 1);
+              return;
+            }
+          }
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -7834,14 +7943,125 @@
       const res = await fetch('/api/reviews/export-rebuttal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ review_files: null }),
+        body: JSON.stringify({ review_files: null, compile_pdf: true }),
       });
       if (!res.ok) return showToast('Failed to export rebuttal letter', true);
       const d = await res.json();
       const box = document.getElementById('rebuttalExportPreview');
       box.textContent = d.markdown || '';
       box.classList.remove('hidden');
-      showToast(`Exported ${d.markdown_path} & ${d.latex_path}!`);
+      const dl = document.getElementById('btnDownloadRebuttalPdf');
+      if (dl) dl.classList.toggle('hidden', !d.compile_success);
+      showToast(
+        d.compile_success
+          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!`
+          : `Exported ${d.markdown_path} & ${d.latex_path}!`,
+        'success'
+      );
+    }
+
+    async function linkReviewDiff(itemId) {
+      if (!activeReviewFile) return;
+      const res = await fetch('/api/reviews/link-diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ review_file: activeReviewFile, item_id: itemId }),
+      });
+      if (!res.ok) return showToast('Failed to link revise diff', true);
+      await openReviewMatrix(activeReviewFile);
+      showToast(`Linked revise diff to ${itemId}`, 'success');
+    }
+
+    async function runPreSubmitCheck() {
+      const preset = document.getElementById('precheckPreset')?.value || 'custom';
+      const blind = document.getElementById('precheckDoubleBlind')?.checked || false;
+      const res = await fetch('/api/submissions/precheck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_preset: preset, double_blind: blind ? true : null }),
+      });
+      if (!res.ok) return showToast('Pre-submit check failed', true);
+      const d = await res.json();
+      const box = document.getElementById('precheckResults');
+      if (!box) return;
+      box.innerHTML = (d.items || []).map(it => {
+        const cls = it.status === 'fail' ? 'text-rose-300' : (it.status === 'warn' ? 'text-amber-300' : 'text-emerald-300');
+        const icon = it.status === 'fail' ? '✕' : (it.status === 'warn' ? '⚠' : '✓');
+        return `<div class="${cls}"><b>${icon} ${escHtml(it.title)}</b>: ${escHtml(it.detail)}</div>`;
+      }).join('');
+      box.classList.remove('hidden');
+    }
+
+    let _ocrPastedFile = null;
+    function openLatexOcrModal() {
+      _ocrPastedFile = null;
+      document.getElementById('latexOcrModal')?.classList.remove('hidden');
+    }
+    function closeLatexOcrModal() {
+      document.getElementById('latexOcrModal')?.classList.add('hidden');
+    }
+    document.getElementById('latexOcrModal')?.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          _ocrPastedFile = it.getAsFile();
+          showToast('Image pasted — click Transcribe to LaTeX', 'success');
+          break;
+        }
+      }
+    });
+    async function runLatexOcr() {
+      const input = document.getElementById('latexOcrFile');
+      const file = _ocrPastedFile || input?.files?.[0];
+      if (!file) return showToast('Pick or paste an image first', true);
+      const fd = new FormData();
+      fd.append('file', file, file.name || 'pasted.png');
+      fd.append('kind', document.getElementById('latexOcrKind')?.value || 'auto');
+      fd.append('provider', document.getElementById('latexOcrProvider')?.value || 'claude');
+      const res = await fetch('/api/latex/ocr', { method: 'POST', body: fd });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'OCR failed', true);
+      document.getElementById('latexOcrOutput').value = d.latex || '';
+      document.getElementById('btnInsertLatexOcr')?.classList.remove('hidden');
+      showToast('LaTeX transcribed!', 'success');
+    }
+    function insertLatexOcrResult() {
+      const tex = document.getElementById('latexOcrOutput')?.value || '';
+      if (!tex) return;
+      if (window.cmView) {
+        const pos = window.cmView.state.selection.main.head;
+        window.cmView.dispatch({ changes: { from: pos, to: pos, insert: '\n' + tex + '\n' } });
+      }
+      closeLatexOcrModal();
+      showToast('Inserted LaTeX at cursor', 'success');
+    }
+
+    function openPresentationModal() {
+      document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
+      document.getElementById('presentationModal')?.classList.remove('hidden');
+    }
+    function closePresentationModal() {
+      document.getElementById('presentationModal')?.classList.add('hidden');
+    }
+    async function generatePresentationNow() {
+      const kind = document.getElementById('presKind')?.value || 'slides';
+      const theme = document.getElementById('presTheme')?.value || 'Madrid';
+      const st = document.getElementById('presentationStatus');
+      if (st) st.textContent = 'Generating & compiling…';
+      const res = await fetch('/api/presentation/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, theme, compile_pdf: true }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Generation failed', true);
+      if (st) st.textContent = `Written to ${d.tex_path} (compiled=${d.compile_success})`;
+      const link = document.getElementById('linkDownloadPresentationPdf');
+      if (link) {
+        link.href = `/api/presentation/pdf?kind=${encodeURIComponent(kind)}`;
+        link.classList.toggle('hidden', !d.compile_success);
+      }
+      showToast(`Generated ${d.tex_path}`, 'success');
     }
 
     async function openReviewMatrix(reviewFile) {
@@ -7868,7 +8088,8 @@
           <td class="p-2 font-mono text-sky-300">${escHtml(r.target_location || 'TBD')}</td>
           <td class="p-2 space-y-1">
             <div>${escHtml(r.response_plan || '')}</div>
-            ${cid ? `<button type="button" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button>` : ''}
+            ${cid ? `<div class="flex items-center gap-1.5 flex-wrap"><button type="button" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button><button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button></div>` : ''}
+            ${r.linked_diff_excerpt ? `<div class="text-[10px] text-emerald-300/90 font-mono truncate max-w-xs" title="${escHtml(r.linked_diff_excerpt)}">Diff: ${escHtml(r.linked_diff_excerpt)}</div>` : ''}
           </td>
         </tr>`;
       }).join('') : '<tr><td colspan="4" class="p-3 text-slate-500">Click ⚡ Parse &amp; Triage to extract reviewer items, or call apply_reviewer_revision via MCP.</td></tr>';
