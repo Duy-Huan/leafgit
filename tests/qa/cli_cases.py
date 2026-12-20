@@ -630,6 +630,22 @@ def run_matrix(base: Path) -> list[Result]:
     c("vscode remove", [], NO, "terminal")
     c("vscode remove", [], says="Removed", answer="y")
 
+    # Project lifecycle: import (plain -> init-git, re-attach) & delete (unregister/trash/permanent)
+    imp_plain = base / "papers" / "imp-plain"
+    imp_plain.mkdir(parents=True)
+    (imp_plain / "main.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+    c("project import", [str(imp_plain)], NO, "not a Git")
+    c("project import", [str(imp_plain), "--init-git", "--name", "imp-cli"])
+    c("project delete", ["imp-cli", "--mode", "bad"], NO, "Unknown mode")
+    c("project delete", ["imp-cli", "--mode", "trash"], NO, "--confirm")
+    c("project delete", ["imp-cli", "--mode", "unregister"])
+    c("project import", [str(imp_plain), "--name", "imp-cli"], says="Re-attached")
+    c("project delete", ["imp-cli", "--mode", "trash", "--confirm", "imp-cli"])
+    imp_perm = make_paper(base / "papers" / "imp-perm")
+    c("project import", [str(imp_perm), "--name", "imp-perm"])
+    c("project delete", ["imp-perm", "--mode", "permanent", "--confirm", "imp-perm"])
+    c("project use", ["matrix"])
+
     # Removal
     c("project remove", ["second"])
     c("project remove", ["second"], NO)

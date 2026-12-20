@@ -19,7 +19,8 @@ from leafgit import chat_terminal as term
 from leafgit.agent_sessions import AgentSessionStore
 from leafgit.agent_usage import claude_statusline_settings
 from leafgit.remote_bridge import install_remote_command_and_hooks, remote_command_installed
-from leafgit.web.pty_manager import PtyManager, PtySession
+from leafgit.web.pty_manager import ALLOWED_PTY_COMMANDS, PtyManager, PtySession
+from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
 
 TYPE_PAUSE = 0.4  # a CLI reads text and Enter arriving together as a paste
 
@@ -37,6 +38,16 @@ class TerminalRunRequest(BaseModel):
     command: str = ""  # a slash command with its arguments, or nothing: only open the terminal
     chat_id: int | None = None
     install: bool = False
+    worktree_id: str | None = None
+
+
+class TerminalLaunchRequest(BaseModel):
+    provider: str = "claude"
+    model: str = ""
+    effort: str = ""
+    permission: str = ""
+    worktree_id: str | None = None
+    session_id: str = ""
 
 
 def running_terminal(pty_manager: PtyManager, provider: str, chat_uid: str) -> PtySession | None:
@@ -167,7 +178,11 @@ def chat_terminal_router(
             )
             args = term.cli_args(provider, native, proj.name, remote=remote, settings_json=settings)
             try:
-                pty_manager.get_or_create(terminal, provider, proj.path, args=args)
+                term_cwd, _, _ = resolve_workspace_path(proj.path, req.worktree_id)
+            except WorktreeError:
+                term_cwd = proj.path
+            try:
+                pty_manager.get_or_create(terminal, provider, term_cwd, args=args)
             except OSError as exc:
                 detail = f"Could not start {provider}: {exc}"
                 raise HTTPException(status_code=400, detail=detail) from exc
@@ -229,5 +244,57 @@ def chat_terminal_router(
         if state == "idle" and not seen:
             state = "waiting"
         return {"state": state, "message": found}
+
+    @router.post("/api/chat-terminal/launch")
+    def launch(req: TerminalLaunchRequest) -> dict[str, Any]:
+        """Start an interactive CLI terminal with pre-terminal settings in the chosen worktree."""
+        provider = "agy" if req.provider == "antigravity" else req.provider.strip().lower()
+        if provider not in ALLOWED_PTY_COMMANDS:
+            raise HTTPException(
+                status_code=400, detail=f"Unknown terminal command: {req.provider!r}."
+            )
+        proj = active_project()
+        try:
+            workspace_path, is_main, wt_rec = resolve_workspace_path(proj.path, req.worktree_id)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if shutil.which(provider) is None:
+            label = NAMES.get(provider, provider)
+            raise HTTPException(
+                status_code=400,
+                detail=f"{label} ({provider}) is not installed where LeafGit runs.",
+            )
+        wid = wt_rec.worktree_id if wt_rec else "main"
+        branch = wt_rec.branch if wt_rec else "main"
+        terminal = (req.session_id or "").strip() or f"web_{provider}_{wid}"
+        settings = (
+            claude_statusline_settings(config_dir)
+            if provider == "claude" and config_dir is not None
+            else ""
+        )
+        args = term.interactive_cli_args(
+            provider,
+            model=req.model,
+            effort=req.effort,
+            permission=req.permission,
+            workspace_dir=workspace_path,
+            settings_json=settings,
+        )
+        pty_manager.kill(terminal)
+        try:
+            pty_manager.get_or_create(terminal, provider, workspace_path, args=args)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"Could not start {provider}: {exc}"
+            ) from exc
+        return {
+            "terminal": terminal,
+            "provider": provider,
+            "cwd": str(workspace_path),
+            "worktree_id": wid,
+            "branch": branch,
+            "is_main": is_main,
+            "args": args,
+        }
 
     return router

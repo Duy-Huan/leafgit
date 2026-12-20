@@ -33,13 +33,15 @@ from leafgit.scoped_edit import ScopedEditStore
 def test_every_attempt_says_there_is_no_conversation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from leafgit.agent_stream import StreamResult
+
     calls: list[list[str]] = []
 
-    def fake_run(argv: list[str], _cwd: Path, _timeout: int, _hook: object) -> tuple[int, str, str]:
+    def fake_run(argv: list[str], _cwd: Path, **_kwargs: Any) -> StreamResult:
         calls.append(argv)
-        return 1, "", "No conversation found"
+        return StreamResult(returncode=1, stdout="", stderr="No conversation found")
 
-    monkeypatch.setattr(agent_runner, "_run", fake_run)
+    monkeypatch.setattr(agent_runner, "_run_stream", fake_run)
     with pytest.raises(agent_runner.AgentError, match="failed"):
         agent_runner.run_agent("claude", "hi", tmp_path, session_uid="0" * 31 + "1")
     assert len(calls) == 2  # --resume, then --session-id: neither stopped the loop

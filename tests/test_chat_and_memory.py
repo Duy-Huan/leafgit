@@ -44,13 +44,15 @@ def test_split_command() -> None:
 
 
 def test_limits_of_each_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from leafgit.agent_stream import StreamResult
+
     seen: list[list[str]] = []
 
-    def fake_run(argv: list[str], _cwd: Path, _timeout: int, _hook: object) -> tuple[int, str, str]:
+    def fake_run(argv: list[str], _cwd: Path, **_kwargs: Any) -> StreamResult:
         seen.append(argv)
-        return 0, "ok", ""
+        return StreamResult(returncode=0, stdout="ok", stderr="", reply="ok")
 
-    monkeypatch.setattr(agent_runner, "_run", fake_run)
+    monkeypatch.setattr(agent_runner, "_run_stream", fake_run)
     for provider in ("claude", "codex", "agy"):
         for mode in ("ask", "agent"):
             agent_runner.run_agent(provider, "p", tmp_path, mode=mode, session_uid="0" * 32)
@@ -181,9 +183,12 @@ def test_fix_turn_shows_a_change_that_can_be_undone(
 
         done = turn("tidy the paper", 2)
         change_id = done["attachments"][0]["change_id"]
-        assert source.read_text(encoding="utf-8") == "fixed\n"
+        # With protect_main_branch enabled (default), edits land in the auto-created chat worktree.
+        wt_source = sample_git_repo / ".leafgit" / "worktrees" / f"chat-{sid}" / "main.tex"
+        assert source.read_text(encoding="utf-8") == original
+        assert wt_source.read_text(encoding="utf-8") == "fixed\n"
         undone = client.post(f"/api/chat/changes/{change_id}/undo")
-        assert undone.json()["undone"] and source.read_text(encoding="utf-8") == original
+        assert undone.json()["undone"] and wt_source.read_text(encoding="utf-8") == original
         assert client.post(f"/api/chat/changes/{change_id}/undo").status_code == 409
         assert client.post("/api/chat/changes/nope/undo").status_code == 404
 

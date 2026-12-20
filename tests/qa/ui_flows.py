@@ -2253,14 +2253,18 @@ def chat(ui: UI, paths: Paths) -> None:
         send("add a comment")
         ui.shown('[onclick^="undoChatChange"]', 40)
         ui.has("#agentChatTimeline", "main.tex")
-        text = (paper / "main.tex").read_text("utf-8")
-        assert "fixed by fake agent" in text and "% unsaved before fix" in text
+        main_text = (paper / "main.tex").read_text("utf-8")
+        assert "% unsaved before fix" in main_text
+        assert "fixed by fake agent" not in main_text  # Protect main kept main checkout clean
+        wt_candidates = sorted((paper / ".leafgit" / "worktrees").glob("chat-*/main.tex"))
+        assert wt_candidates, "expected auto-created chat worktree under .leafgit/worktrees/"
+        wt_main = wt_candidates[-1]
+        wt_text = wt_main.read_text("utf-8")
+        assert "fixed by fake agent" in wt_text
     with ui.case("Chat", "Undo puts the file back"):
         ui.click('[onclick^="undoChatChange"]')
         ui.toast("Undone")
-        ui.until(
-            lambda: "fixed by fake agent" not in (paper / "main.tex").read_text("utf-8"), "undone"
-        )
+        ui.until(lambda: "fixed by fake agent" not in wt_main.read_text("utf-8"), "undone")
     with ui.case("Chat", "/leafgit-ask without words is refused", NO):
         send("/leafgit-ask")
         ui.has("#agentChatTimeline", "Write what you want", 40)
@@ -2866,6 +2870,7 @@ def tickets(ui: UI, paths: Paths) -> None:
         ui.gone("#issueTargetPicker")
         ui.true("document.getElementById('issueFormTarget').value === 'sections/intro.tex'")
         ui.click("#btnIssueBrowse")
+        ui.shown("#issueTargetPicker")
         ui.click("#btnIssueBrowse")
         ui.gone("#issueTargetPicker")
     with ui.case("Issues", "create a ticket"):
@@ -3172,22 +3177,30 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.page.locator("#headerNewWorktreeInput").press("Enter")
         ui.api("POST", "/api/worktrees")
         ui.has("#headerWorktreeLabel", "hdr-wt")
-        ui.page.locator('#headerWorktreeList button:has-text("Switch")').first.click()
+        ui.page.locator(
+            '#headerWorktreeList > div:has-text("Primary repository") button:has-text("Switch")'
+        ).first.click()
         ui.api("POST", "/api/worktrees/main/activate")
         ui.click("#btnHeaderWorktreeSwitcher")
         ui.shown("#headerWorktreePopover")
-        ui.page.locator('#headerWorktreeList button:has-text("Switch")').first.click()
+        ui.page.locator(
+            '#headerWorktreeList > div:has-text("hdr-wt") button:has-text("Switch")'
+        ).first.click()
         ui.api("POST", "/api/worktrees/wt-hdr-wt/activate")
         ui.click("#btnHeaderWorktreeSwitcher")
         ui.shown("#headerWorktreePopover")
-        ui.page.locator('#headerWorktreeList button[title="Open Merge Center"]').first.click()
+        ui.page.locator(
+            '#headerWorktreeList > div:has-text("hdr-wt") button[title="Open Merge Center"]'
+        ).first.click()
         ui.shown("#mergeCenterModal")
         ui.click("#btnCloseMergeCenter")
         ui.gone("#mergeCenterModal")
         ui.click("#btnHeaderWorktreeSwitcher")
         ui.shown("#headerWorktreePopover")
         ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
-        ui.page.locator("#headerWorktreeList button[title='Delete worktree']").first.click()
+        ui.page.locator(
+            '#headerWorktreeList > div:has-text("hdr-wt") button[title="Delete worktree"]'
+        ).first.click()
         ui.js("window.confirm = window.__origConfirm;")
         ui.api("DELETE", "/api/worktrees/wt-hdr-wt")
         ui.click("#btnHeaderWorktreeSwitcher")
@@ -3203,7 +3216,7 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.fill("#wtTabNewInput", "diff-tab")
         ui.click("#btnWtTabCreate")
         ui.api("POST", "/api/worktrees")
-        ui.page.locator("#wtTabList > div").nth(1).click()
+        ui.page.locator('#wtTabList > div:has-text("diff-tab")').first.click()
         ui.api("GET", "/api/worktrees/wt-diff-tab/diff")
         # Make an edit inside wt-diff-tab via IDE API so per-file diff card renders
         ui.click("#btnWtTabOpenIde")
@@ -3229,10 +3242,13 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#tabIde")
         tab(ui, "Worktrees")
         ui.shown("#tabWorktrees")
-        ui.page.locator('#wtTabList button:has-text("Open IDE")').last.click()
+        ui.page.locator(
+            '#wtTabList > div:has-text("diff-tab") button:has-text("Open IDE")'
+        ).first.click()
         ui.shown("#tabIde")
         tab(ui, "Worktrees")
         ui.shown("#tabWorktrees")
+        ui.page.locator('#wtTabList > div:has-text("diff-tab")').first.click()
         ui.click("#btnWtTabSync")
         ui.api("POST", "/api/worktrees/wt-diff-tab/sync-from-main")
         ui.js("document.getElementById('btnWtTabAiResolve').classList.remove('hidden')")
@@ -3510,4 +3526,216 @@ def v126_features(ui: UI, _paths: Paths) -> None:
         ui.click("#btnAdvisorPack")
         ui.api("POST", "/api/reviews/advisor-pack")
         ui.shown("#btnDownloadAdvisorPack")
+        tab(ui, "Ide")
+
+
+@flow
+def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
+    with ui.case(
+        "v1.27.0 Project Lifecycle",
+        "Import Local (plain -> init git), Import GitHub (browse/search/clone/cancel), Remove & Delete Local",
+    ):
+        plain = paths["papers"] / "ui-imp-local"
+        plain.mkdir(parents=True, exist_ok=True)
+        (plain / "main.tex").write_text(
+            "\\documentclass{article}\n\\begin{document}Imported\\end{document}\n",
+            encoding="utf-8",
+        )
+        # Seed a bare GitHub repo in the sandbox so Browse & Clone work offline
+        gh_src = make_paper(paths["papers"] / "ui-gh-src")
+        gh_bare = paths["base"] / "github" / "matrix" / "ui-gh-paper.git"
+        gh_bare.parent.mkdir(parents=True, exist_ok=True)
+        git(paths["base"], "clone", "-q", "--bare", str(gh_src), str(gh_bare))
+
+        # 1. Open Import modal from Project Picker and import plain local folder
+        ui.click("#btnProjectPicker")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportProject")
+        ui.shown("#importProjectModal")
+        ui.api("GET", "/api/fs/browse")
+        ui.fill("#importLocalPath", str(plain))
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalBrowse")
+        ui.api("GET", "/api/fs/browse")
+        ui.shown("#importLocalInitGitRow")
+        ui.fill("#importLocalName", "ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalSubmit")
+        ui.api("POST", "/api/projects/import/local", 201)
+        ui.gone("#importProjectModal")
+
+        # 2. + New Project -> Import from GitHub + Choose Save in (location) via Browse, Clone & Import
+        ui.click("#btnProjectPicker")
+        ui.click(ui.on("openNewProject()"))
+        ui.shown("#newProjectModal")
+        ui.click("#btnNewProjectImportLocal")
+        ui.shown("#importProjectModal")
+        ui.shown("#importTabLocal")
+        ui.click("#btnCloseImportModal")
+        ui.click("#btnProjectPicker")
+        ui.click(ui.on("openNewProject()"))
+        ui.shown("#newProjectModal")
+        ui.fill("#npParent", str(paths["papers"]))
+        ui.mark = len(ui.responses)
+        ui.click("#btnNewProjectImportGithub")
+        ui.shown("#importProjectModal")
+        ui.shown("#importTabGithub")
+        ui.api("GET", "/api/github/repos")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportGithubBrowse")
+        ui.api("GET", "/api/host/folders")
+        ui.shown("#importGithubBrowser")
+        ui.click("#btnImportGithubBrowse")
+        ui.mark = len(ui.responses)
+        ui.click("#btnLoadGithubRepos")
+        ui.api("GET", "/api/github/repos")
+        ui.fill("#importGithubSearch", "ui-gh")
+        ui.fill("#importGithubUrl", "https://github.com/matrix/ui-gh-paper.git")
+        ui.fill("#importGithubParent", str(paths["papers"]))
+        ui.fill("#importGithubTarget", "")
+        ui.fill("#importGithubName", "ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportGithubSubmit")
+        ui.api("POST", "/api/projects/import/github", 202)
+        ui.gone("#importProjectModal")
+
+        # Exercise Cancel button, Local tab switch, and Close button deterministically
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.click("#btnImportTabGithub")
+        ui.js("document.getElementById('importGithubProgressWrap').classList.remove('hidden')")
+        ui.click("#btnCancelGithubImport")
+        ui.click("#btnImportTabLocal")
+        ui.shown("#importTabLocal")
+        ui.click("#btnCloseImportModal")
+        ui.gone("#importProjectModal")
+
+        # 3. Danger Zone: Remove (cancel then confirm), Re-attach, Delete Local (name gate + trash)
+        settings(ui, "paper")
+        ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.click("#btnDangerRemoveProject")
+        ui.shown("#deleteProjectModal")
+        ui.click("#btnCancelDeleteProject")
+        ui.gone("#deleteProjectModal")
+        ui.click("#btnDangerRemoveProject")
+        ui.shown("#deleteProjectModal")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-imp-local")
+        ui.gone("#deleteProjectModal")
+        assert plain.is_dir(), "Remove Project must keep local files intact"
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+
+        # Re-attach ui-imp-local, then Delete Local (trash) requiring exact project name
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.fill("#importLocalPath", str(plain))
+        ui.click("#btnImportLocalBrowse")
+        ui.fill("#importLocalName", "ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalSubmit")
+        ui.api("POST", "/api/projects/import/local", 201)
+
+        settings(ui, "paper")
+        ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDangerDeleteProject")
+        ui.api("GET", "/api/projects/ui-imp-local/delete-check")
+        ui.shown("#deleteProjectModal")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === true")
+        ui.fill("#deleteConfirmInput", "wrong-name")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === true")
+        ui.fill("#deleteConfirmInput", "ui-imp-local")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === false")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-imp-local")
+        ui.gone("#deleteProjectModal")
+        assert not plain.exists(), "Delete Local (trash) must remove folder from original path"
+
+        # Wait for Settings > Project settings dropdown refresh before selecting ui-gh-cloned
+        ui.true(
+            "Array.from(document.getElementById('settingsProject').options).every(o => o.value !== 'ui-imp-local')"
+        )
+        ui.page.locator("#settingsProject").select_option("ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDangerDeleteProject")
+        ui.api("GET", "/api/projects/ui-gh-cloned/delete-check")
+        ui.shown("#deleteProjectModal")
+        ui.fill("#deleteConfirmInput", "ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-gh-cloned")
+        ui.gone("#deleteProjectModal")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+        ui.js("switchProject('matrix')")
+        ui.api("POST", "/api/projects/matrix/activate")
+
+
+@flow
+def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
+    with ui.case(
+        "v1.27.0 AI Chat & Terminal Overhaul",
+        "AI runtime settings, Ollama test connection, live Thinking, Send/Stop button, pre-terminal launcher, and sharp xterm",
+    ):
+        # Settings -> Agents: AI timeouts & Ollama Test connection
+        settings(ui, "agents")
+        ui.fill("#aiIdleTimeoutInput", "660")
+        ui.fill("#aiMaxWallInput", "7200")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSaveAiSettings")
+        ui.api("PUT", "/api/settings/ai")
+        ui.mark = len(ui.responses)
+        ui.click("#btnTestOllama")
+        ui.api("GET", "/api/agent/ollama/diagnose")
+        ui.shown("#ollamaDiagnoseOutput")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+
+        # Agents tab: branch · worktree badge, live Thinking stream, Send <-> Stop state
+        tab(ui, "Agents")
+        ui.shown("#chatWorktreeBadge")
+        ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'idle'")
+        ui.js(
+            """() => {
+            selectedAgentSessionId = selectedAgentSessionId || 1;
+            handleAgentStreamEvent({
+              session_id: selectedAgentSessionId,
+              provider: 'claude',
+              worktree_id: 'wt-chat-1',
+              branch: 'leafgit/wt/chat-1',
+              kind: 'thinking',
+              text: 'Live reasoning check...'
+            });
+            }"""
+        )
+        ui.shown("#chatLiveThinkingBox")
+        ui.has("#chatLiveThinkingText", "Live reasoning check")
+        ui.has("#chatWorktreeBadge", "leafgit/wt/chat-1")
+        ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'running'")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSendChatMessage")
+        ui.api("POST", "/api/agent/sessions/.*/stop")
+        ui.js(
+            """() => {
+            chatWaiting.delete(selectedAgentSessionId);
+            chatStreamState.delete(selectedAgentSessionId);
+            renderLiveChatStream(selectedAgentSessionId);
+            }"""
+        )
+        ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'idle'")
+
+        # CLI Terminal: pre-terminal settings launcher + sharp xterm CSS
+        ui.click("#btnSessionViewTerminal")
+        ui.shown("#terminalPreSettings")
+        ui.page.locator("#termPreProvider").select_option("sh")
+        ui.mark = len(ui.responses)
+        ui.click("#btnLaunchConfiguredTerminal")
+        ui.api("POST", "/api/chat-terminal/launch")
+        ui.true(
+            """(() => {
+            const s = getComputedStyle(document.getElementById('ptyTerminalHost'));
+            return s.opacity === '1' && (s.letterSpacing === '0px' || s.letterSpacing === 'normal');
+            })()"""
+        )
+        ui.click("#btnSessionViewChat")
         tab(ui, "Ide")

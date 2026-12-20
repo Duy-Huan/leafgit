@@ -1,9 +1,8 @@
 """Local Ollama HTTP API client for LeafGit (stdlib-only, zero external dependencies).
 
-Talks directly to the local Ollama daemon (`OLLAMA_HOST`, default `http://127.0.0.1:11434`):
-- `list_local_models()`: discovers pulled models via `GET /api/tags`.
-- `run_ollama_turn()`: runs multi-turn chat via `POST /api/chat` with optional workspace
-  context and safe `<leafgit_edit path="...">...</leafgit_edit>` file edits in `agent` mode.
+Supports multi-host discovery (`configured_url`, `OLLAMA_HOST`, loopback, container host aliases,
+and container gateway), `ollama list` CLI fallback with concrete failure diagnostics, live NDJSON
+streaming with `think: true` reasoning events, idle-timeout, and Stop cancellation.
 """
 
 from __future__ import annotations
@@ -11,26 +10,104 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from leafgit.agent_stream import DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_WALL, AgentEvent
+
 DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
-_TAG_TIMEOUT = 1.5
+_TAG_TIMEOUT = 4.0
+_SECONDARY_TIMEOUT = 1.5
+_DEFAULT_CANDIDATES: tuple[str, ...] = (
+    "http://127.0.0.1:11434",
+    "http://localhost:11434",
+    "http://[::1]:11434",
+    "http://host.containers.internal:11434",
+    "http://host.docker.internal:11434",
+)
 _EDIT_BLOCK_RE = re.compile(
     r'<leafgit_edit\s+path="([^"]+)">\s*\n?(.*?)\n?</leafgit_edit>',
     re.DOTALL,
 )
+_CLI_ROW_RE = re.compile(r"^(\S+)\s+([0-9a-f]{6,})\s+(\S+\s+\S+)\s+(.+)$")
 
 
-def ollama_host() -> str:
-    """Return normalized Ollama base URL from `OLLAMA_HOST` or localhost default."""
-    raw = (os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST).strip().rstrip("/")
-    if not raw.startswith(("http://", "https://")):
-        raw = f"http://{raw}"
-    return raw
+def normalize_ollama_url(raw: str) -> str:
+    """Normalize an Ollama host string into a clean ``http(s)://host:port`` URL."""
+    val = raw.strip().rstrip("/")
+    if not val:
+        return ""
+    if not val.startswith(("http://", "https://")):
+        val = f"http://{val}"
+    return val
+
+
+def ollama_host(configured_url: str = "") -> str:
+    """Return normalized primary Ollama base URL from config, ``OLLAMA_HOST``, or loopback."""
+    chosen = configured_url.strip() or (os.environ.get("OLLAMA_HOST") or "").strip()
+    return normalize_ollama_url(chosen) or DEFAULT_OLLAMA_HOST
+
+
+def _container_gateway_host(route_file: Path | None = None) -> str | None:
+    """Parse Linux ``/proc/net/route`` for the default gateway IPv4 address, if available."""
+    path = route_file or Path("/proc/net/route")
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[1:]
+    except OSError:
+        return None
+    for line in lines:
+        cols = line.split()
+        if len(cols) >= 3 and cols[1] == "00000000":
+            try:
+                gw_bytes = bytes.fromhex(cols[2])
+                if len(gw_bytes) == 4:
+                    ip = socket.inet_ntoa(gw_bytes[::-1])
+                    if ip not in ("0.0.0.0", "127.0.0.1"):
+                        return f"http://{ip}:11434"
+            except (ValueError, OSError):
+                continue
+    return None
+
+
+def candidate_hosts(configured_url: str = "") -> list[str]:
+    """Return deduplicated Ollama host URLs in priority order."""
+    raw_list: list[str] = []
+    if configured_url.strip():
+        raw_list.append(configured_url)
+    if env_host := (os.environ.get("OLLAMA_HOST") or "").strip():
+        raw_list.append(env_host)
+    raw_list.extend(_DEFAULT_CANDIDATES)
+    if gw := _container_gateway_host():
+        raw_list.append(gw)
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for item in raw_list:
+        norm = normalize_ollama_url(item)
+        if norm and norm not in seen:
+            seen.add(norm)
+            ordered.append(norm)
+    return ordered
+
+
+def find_ollama_cli(*, include_user_local: bool = True) -> str | None:
+    """Locate the ``ollama`` CLI on PATH or standard user-local install locations."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if include_user_local:
+        local_bin = Path.home() / ".local" / "ollama" / "bin" / "ollama"
+        if local_bin.is_file() and os.access(local_bin, os.X_OK):
+            return str(local_bin)
+    return None
 
 
 def _format_size(num_bytes: int | float | None) -> str:
@@ -40,21 +117,10 @@ def _format_size(num_bytes: int | float | None) -> str:
     return f"{gb:.1f} GB" if gb >= 1.0 else f"{float(num_bytes) / (1024**2):.0f} MB"
 
 
-def list_local_models(timeout: float = _TAG_TIMEOUT) -> tuple[bool, list[dict[str, str]]]:
-    """Query `GET /api/tags` on the local Ollama daemon.
-
-    Returns `(reachable, models)`. Never raises on connection errors.
-    """
-    url = f"{ollama_host()}/api/tags"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return False, []
+def _parse_tags_payload(payload: Any) -> list[dict[str, str]]:
     raw_models = payload.get("models") if isinstance(payload, dict) else None
     if not isinstance(raw_models, list):
-        return True, []
+        return []
     models: list[dict[str, str]] = []
     for item in raw_models:
         if not isinstance(item, dict):
@@ -78,7 +144,175 @@ def list_local_models(timeout: float = _TAG_TIMEOUT) -> tuple[bool, list[dict[st
                 "best_for": "Private offline local LLM via Ollama",
             }
         )
-    return True, models
+    return models
+
+
+def _format_url_error(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, OSError) and reason.errno is not None:
+            return f"errno {reason.errno}: {reason.strerror or reason}"
+        return str(reason or exc)
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    if isinstance(exc, OSError) and exc.errno is not None:
+        return f"errno {exc.errno}: {exc.strerror or exc}"
+    return str(exc)
+
+
+def _query_tags_url(url: str, *, timeout: float) -> tuple[bool, list[dict[str, str]], str]:
+    req = urllib.request.Request(
+        f"{url}/api/tags", headers={"Accept": "application/json"}, method="GET"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return False, [], _format_url_error(exc)
+    return True, _parse_tags_payload(payload), ""
+
+
+def _cli_list_models(
+    cli_path: str, *, host: str = "", timeout: float = 4.0
+) -> tuple[bool, list[dict[str, str]], str]:
+    """Fallback to ``ollama list`` CLI when direct HTTP probes fail."""
+    env = dict(os.environ)
+    if host:
+        env["OLLAMA_HOST"] = host
+    try:
+        proc = subprocess.run(
+            [cli_path, "list"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, [], str(exc)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        return False, [], (detail[-1] if detail else f"exit {proc.returncode}")
+    models: list[dict[str, str]] = []
+    for raw in proc.stdout.splitlines()[1:]:
+        line = raw.strip()
+        if not line:
+            continue
+        match = _CLI_ROW_RE.match(line)
+        name = match.group(1) if match else line.split()[0]
+        size_str = match.group(3) if match else ""
+        models.append(
+            {
+                "id": name,
+                "label": f"{name} ({size_str})" if size_str else name,
+                "provider": "ollama",
+                "cli": "ollama",
+                "tier": "Local",
+                "best_for": "Private offline local LLM via Ollama",
+            }
+        )
+    return True, models, ""
+
+
+def probe_hosts(
+    *,
+    configured_url: str = "",
+    timeout: float = _TAG_TIMEOUT,
+    retries: int = 1,
+    cli_path: str | None = None,
+    use_cli_fallback: bool = True,
+    include_user_local_cli: bool = True,
+) -> dict[str, Any]:
+    """Probe candidate Ollama hosts with retry and optional ``ollama list`` fallback.
+
+    Returns a rich diagnostic dictionary including ``reachable``, ``status``, ``active_host``,
+    ``models``, ``reason``, ``attempts``, ``cli_path``, and ``cli_fallback_used``.
+    """
+    hosts = candidate_hosts(configured_url)
+    resolved_cli = (
+        cli_path
+        if cli_path is not None
+        else find_ollama_cli(include_user_local=include_user_local_cli)
+    )
+    attempts: list[dict[str, str]] = []
+
+    for idx, host in enumerate(hosts):
+        host_timeout = timeout if idx == 0 else min(timeout, _SECONDARY_TIMEOUT)
+        tries = (1 + max(0, retries)) if idx == 0 else 1
+        last_err = ""
+        for _ in range(tries):
+            ok, models, err = _query_tags_url(host, timeout=host_timeout)
+            if ok:
+                status = "available" if models else "no_models"
+                return {
+                    "reachable": True,
+                    "status": status,
+                    "active_host": host,
+                    "models": models,
+                    "reason": "" if models else "no_models",
+                    "attempts": attempts,
+                    "cli_path": resolved_cli or "",
+                    "cli_fallback_used": False,
+                }
+            last_err = err
+        attempts.append({"host": host, "error": last_err})
+
+    if use_cli_fallback and resolved_cli:
+        cli_ok, cli_models, cli_err = _cli_list_models(resolved_cli, host=hosts[0])
+        if cli_ok:
+            status = "available" if cli_models else "no_models"
+            return {
+                "reachable": True,
+                "status": status,
+                "active_host": hosts[0],
+                "models": cli_models,
+                "reason": "" if cli_models else "no_models",
+                "attempts": attempts,
+                "cli_path": resolved_cli,
+                "cli_fallback_used": True,
+            }
+        attempts.append({"host": f"cli:{resolved_cli}", "error": cli_err})
+
+    primary = attempts[0] if attempts else {"host": hosts[0], "error": "unreachable"}
+    if not resolved_cli:
+        return {
+            "reachable": False,
+            "status": "missing_cli",
+            "active_host": "",
+            "models": [],
+            "reason": "cli_missing",
+            "attempts": attempts,
+            "cli_path": "",
+            "cli_fallback_used": False,
+        }
+    return {
+        "reachable": False,
+        "status": "offline",
+        "active_host": "",
+        "models": [],
+        "reason": f"unreachable: {primary['host']} ({primary['error']})",
+        "attempts": attempts,
+        "cli_path": resolved_cli,
+        "cli_fallback_used": False,
+    }
+
+
+def list_local_models(
+    timeout: float = _TAG_TIMEOUT,
+    *,
+    configured_url: str = "",
+    retries: int = 0,
+) -> tuple[bool, list[dict[str, str]]]:
+    """Query candidate Ollama hosts for local models. Never raises on connection errors."""
+    diag = probe_hosts(
+        configured_url=configured_url,
+        timeout=timeout,
+        retries=retries,
+        use_cli_fallback=True,
+    )
+    return bool(diag["reachable"]), list(diag["models"])
 
 
 def _workspace_snippet(cwd: Path, *, max_chars: int = 6000) -> str:
@@ -101,7 +335,7 @@ def _workspace_snippet(cwd: Path, *, max_chars: int = 6000) -> str:
 
 
 def _apply_safe_edits(cwd: Path, reply: str) -> tuple[str, list[str]]:
-    """Apply `<leafgit_edit path="...">...</leafgit_edit>` blocks safely within `cwd`."""
+    """Apply ``<leafgit_edit path="...">...</leafgit_edit>`` blocks safely within ``cwd``."""
     root = cwd.resolve()
     edited: list[str] = []
     for match in _EDIT_BLOCK_RE.finditer(reply):
@@ -122,6 +356,38 @@ def _apply_safe_edits(cwd: Path, reply: str) -> tuple[str, list[str]]:
     return (f"{cleaned}\n\n{summary}".strip() if cleaned else summary), edited
 
 
+def _iter_json_lines(resp: Any) -> Any:
+    """Yield decoded JSON lines from either a streaming HTTPResponse or a `.read()` test stub."""
+    if hasattr(resp, "readline"):
+        while True:
+            raw = resp.readline()
+            if not raw:
+                break
+            yield raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+        return
+    raw_all = resp.read()
+    text = raw_all.decode("utf-8", errors="replace") if isinstance(raw_all, bytes) else str(raw_all)
+    for line in text.splitlines():
+        if line.strip():
+            yield line
+
+
+def _post_chat(
+    base_url: str,
+    payload: dict[str, Any],
+    *,
+    timeout: float,
+) -> Any:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url}/api/chat",
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
+        method="POST",
+    )
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def run_ollama_turn(
     prompt: str,
     cwd: Path,
@@ -129,18 +395,29 @@ def run_ollama_turn(
     model: str | None = None,
     mode: str = "agent",
     history: list[dict[str, str]] | None = None,
-    timeout: int = 300,
+    timeout: int = DEFAULT_IDLE_TIMEOUT,
+    max_wall: float = DEFAULT_MAX_WALL,
+    system_prompt: str = "",
+    configured_url: str = "",
     on_tokens: Callable[[dict[str, int]], object] | None = None,
+    on_event: Callable[[AgentEvent], object] | None = None,
+    cancel_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """Send one turn to the local Ollama `/api/chat` endpoint and return the assistant reply."""
+    """Send one streaming turn to Ollama ``/api/chat`` (with ``think: true`` and Stop support)."""
     from leafgit.agent_runner import AgentError
 
     chosen = (model or "").strip()
+    base_url = ollama_host(configured_url)
     if not chosen:
-        reachable, models = list_local_models()
+        reachable, models = (
+            list_local_models(configured_url=configured_url)
+            if configured_url
+            else list_local_models()
+        )
         if not reachable:
             raise AgentError(
-                f"Ollama is not reachable at {ollama_host()}. Start it with `ollama serve`."
+                f"Ollama is not reachable at {base_url}. Start it with `ollama serve`."
             )
         if not models:
             raise AgentError(
@@ -152,6 +429,8 @@ def run_ollama_turn(
         "You are an expert LaTeX academic writing assistant "
         "running locally via Ollama inside LeafGit."
     ]
+    if system_prompt.strip():
+        system_lines.append(system_prompt.strip())
     if mode == "agent":
         system_lines.append(
             "When you need to modify or create a file in the workspace, wrap the full updated "
@@ -170,39 +449,108 @@ def run_ollama_turn(
             messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": prompt})
 
-    body = json.dumps({"model": chosen, "messages": messages, "stream": False}).encode("utf-8")
-    req = urllib.request.Request(
-        f"{ollama_host()}/api/chat",
-        data=body,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-        method="POST",
-    )
+    req_payload: dict[str, Any] = {
+        "model": chosen,
+        "messages": messages,
+        "stream": True,
+        "think": True,
+    }
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data: dict[str, Any] = json.loads(resp.read().decode("utf-8", errors="replace"))
+        resp_cm = _post_chat(base_url, req_payload, timeout=timeout)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:400]
-        raise AgentError(f"Ollama HTTP {exc.code} ({chosen}): {detail}") from exc
+        if exc.code == 400 and "think" in detail.lower():
+            req_payload.pop("think", None)
+            try:
+                resp_cm = _post_chat(base_url, req_payload, timeout=timeout)
+            except urllib.error.HTTPError as retry_exc:
+                retry_detail = retry_exc.read().decode("utf-8", errors="replace")[:400]
+                raise AgentError(
+                    f"Ollama HTTP {retry_exc.code} ({chosen}): {retry_detail}"
+                ) from retry_exc
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as retry_exc:
+                raise AgentError(f"Ollama request failed ({base_url}): {retry_exc}") from retry_exc
+        else:
+            raise AgentError(f"Ollama HTTP {exc.code} ({chosen}): {detail}") from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise AgentError(f"Ollama request failed ({ollama_host()}): {exc}") from exc
+        raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
 
-    msg = data.get("message") if isinstance(data, dict) else None
-    reply = str(msg.get("content") or "").strip() if isinstance(msg, dict) else ""
+    started_at = clock()
+    content_parts: list[str] = []
+    in_tok = 0
+    out_tok = 0
+    stopped = False
+    timed_out = False
+
+    try:
+        with resp_cm as resp:
+            for raw_line in _iter_json_lines(resp):
+                if cancel_event is not None and cancel_event.is_set():
+                    stopped = True
+                    break
+                if (clock() - started_at) >= max_wall:
+                    timed_out = True
+                    break
+                try:
+                    data = json.loads(raw_line)
+                except ValueError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                msg = data.get("message")
+                if isinstance(msg, dict):
+                    thought = str(msg.get("thinking") or "")
+                    if thought and on_event is not None:
+                        on_event(AgentEvent(kind="thinking", text=thought))
+                    chunk = str(msg.get("content") or "")
+                    if chunk:
+                        content_parts.append(chunk)
+                        if on_event is not None:
+                            on_event(AgentEvent(kind="text", text=chunk))
+                if data.get("prompt_eval_count"):
+                    in_tok = int(data["prompt_eval_count"])
+                if data.get("eval_count"):
+                    out_tok = int(data["eval_count"])
+                if data.get("done"):
+                    break
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        if not content_parts:
+            raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
+        timed_out = True
+
+    reply = "".join(content_parts).strip()
+    if in_tok + out_tok > 0:
+        tok_dict = {
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "context_tokens": in_tok + out_tok,
+        }
+        if on_tokens is not None:
+            on_tokens(tok_dict)
+        if on_event is not None:
+            on_event(AgentEvent(kind="usage", text="", meta=tok_dict))
+
+    if stopped:
+        return f"{reply}\n\n_(stopped)_".strip() if reply else "_(stopped)_"
+    if timed_out:
+        return (
+            f"{reply}\n\n_(stopped: exceeded max runtime)_".strip()
+            if reply
+            else "_(stopped: exceeded max runtime)_"
+        )
     if not reply:
         raise AgentError(f"Ollama ({chosen}) returned an empty reply.")
-
-    if on_tokens is not None:
-        in_tok = int(data.get("prompt_eval_count") or 0)
-        out_tok = int(data.get("eval_count") or 0)
-        if in_tok + out_tok > 0:
-            on_tokens(
-                {
-                    "input_tokens": in_tok,
-                    "output_tokens": out_tok,
-                    "context_tokens": in_tok + out_tok,
-                }
-            )
-
     if mode == "agent":
         reply, _ = _apply_safe_edits(cwd, reply)
     return reply
+
+
+def diagnose_ollama(*, configured_url: str = "", timeout: float = _TAG_TIMEOUT) -> dict[str, Any]:
+    """Run a multi-host + CLI diagnostic probe for Settings and ``/api/agent/ollama/diagnose``."""
+    return probe_hosts(
+        configured_url=configured_url,
+        timeout=timeout,
+        retries=1,
+        use_cli_fallback=True,
+        include_user_local_cli=True,
+    )

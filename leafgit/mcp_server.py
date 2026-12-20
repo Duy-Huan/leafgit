@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import importlib
 import inspect
+import os
 import threading
 import time
 from collections import defaultdict
@@ -30,6 +32,9 @@ from leafgit.server import app_dir
 # A Git hook or agent setting written by a tool call would run code later.
 _OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
 _SENSITIVE_ARG_TOKENS = ("token", "secret", "password", "cookie", "api_key", "auth")
+current_mcp_worktree: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "current_mcp_worktree", default=""
+)
 
 
 def _record_tool_action(
@@ -115,6 +120,19 @@ def _resolve_project(project: str | None = None) -> ProjectConfig:
     return registry.get_project(project)
 
 
+def _workspace_root(proj: ProjectConfig) -> Path:
+    """Resolve the active or session-scoped worktree folder for file/compile/git MCP tools."""
+    wid = current_mcp_worktree.get() or os.environ.get("LEAFGIT_WORKTREE_ID", "")
+    if not wid and not (proj.path / ".leafgit" / "registry" / "worktrees.json").exists():
+        return proj.path
+    from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+
+    try:
+        return resolve_workspace_path(proj.path, wid or None)[0]
+    except WorktreeError:
+        return proj.path
+
+
 def _safe_project_path(root: Path, rel_path: str) -> Path:
     if "\x00" in rel_path:
         raise ValueError(f"Path '{rel_path}' contains invalid null byte.")
@@ -176,9 +194,8 @@ def list_project_files(project: str | None = None) -> dict[str, Any]:
     """List the paper's source files with sizes. Build outputs, .git, .paper_materials and
     skills are left out (use orchestra_get_materials and list_paper_skills for those)."""
     proj = _resolve_project(project)
-    files = [
-        {"path": rel, "size": (proj.path / rel).stat().st_size} for rel in source_files(proj.path)
-    ]
+    ws_root = _workspace_root(proj)
+    files = [{"path": rel, "size": (ws_root / rel).stat().st_size} for rel in source_files(ws_root)]
     return {"project": proj.name, "main_tex": proj.main_tex, "files": files}
 
 
@@ -211,7 +228,8 @@ def read_latex_file(
             "ref": ref,
             "content": read_main_file(proj.path, rel_path, ref=ref),
         }
-    target = _safe_project_path(proj.path, rel_path)
+    ws_root = _workspace_root(proj)
+    target = _safe_project_path(ws_root, rel_path)
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {rel_path}")
     return {
@@ -225,14 +243,15 @@ def read_latex_file(
 def write_latex_file(rel_path: str, content: str, project: str | None = None) -> dict[str, Any]:
     """Create or overwrite a LaTeX file inside the active or specified project."""
     proj = _resolve_project(project)
-    target = _safe_project_path(proj.path, rel_path)
-    if target == proj.path.resolve() or target.is_dir():
+    ws_root = _workspace_root(proj)
+    target = _safe_project_path(ws_root, rel_path)
+    if target == ws_root.resolve() or target.is_dir():
         raise ValueError(f"Path '{rel_path}' points to a directory, not a file.")
     if target.name.lower() in LATEXMK_RC_NAMES:
         raise ValueError("latexmkrc files cannot be written: latexmk executes them.")
     if target.name.lower() == "notebooklm_config.json":
         raise ValueError("The NotebookLM link is the author's choice: it cannot be written here.")
-    parts = [part.lower() for part in target.relative_to(proj.path.resolve()).parts]
+    parts = [part.lower() for part in target.relative_to(ws_root.resolve()).parts]
     if parts[:2] == [".agents", "issues"]:
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
     atomic_write_text(target, content)
@@ -256,8 +275,9 @@ def compile_project(
     `clean=True` deletes the files of earlier builds first, for stale .aux/.bbl errors.
     """
     proj = _resolve_project(project)
+    ws_root = _workspace_root(proj)
     result = LatexCompiler().compile(
-        project_dir=proj.path,
+        project_dir=ws_root,
         main_tex=proj.main_tex,
         engine=engine or proj.engine,
         clean=clean,
@@ -278,7 +298,7 @@ def compile_project(
 def git_status_and_diff(project: str | None = None) -> dict[str, Any]:
     """Inspect local Git branch status, diff, and recent commits."""
     proj = _resolve_project(project)
-    gm = GitManager(proj.path)
+    gm = GitManager(_workspace_root(proj))
     return {
         "project": proj.name,
         "status": gm.status().model_dump(),
@@ -293,7 +313,7 @@ def git_commit_and_push(
 ) -> dict[str, Any]:
     """Commit all local changes and optionally push to GitHub."""
     proj = _resolve_project(project)
-    gm = GitManager(proj.path)
+    gm = GitManager(_workspace_root(proj))
     commit_sha = gm.commit(message, add_all=True)
     pushed = False
     if push_remote:
@@ -398,16 +418,17 @@ def grep_project(
     from leafgit.overleaf_wrapper import IGNORED_DIRS, TEXT_SUFFIXES
 
     proj = _resolve_project(project)
+    ws_root = _workspace_root(proj)
     flags = 0 if case_sensitive else re.IGNORECASE
     try:
         pattern = re.compile(query if regex else re.escape(query), flags)
     except re.error as exc:
         raise ValueError(f"Invalid regular expression: {exc}") from exc
     matches: list[dict[str, Any]] = []
-    for path in sorted(proj.path.rglob("*")):
+    for path in sorted(ws_root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
-        rel = path.relative_to(proj.path)
+        rel = path.relative_to(ws_root)
         if any(part in IGNORED_DIRS for part in rel.parts):
             continue
         for lineno, line in enumerate(
@@ -1487,8 +1508,11 @@ def create_mcp_sse_app(http_manager: StreamableHTTPSessionManager | None = None)
 
     async def asgi_wrapper(scope: dict[str, Any], receive: Any, send: Any) -> None:
         source = "sse"
+        worktree = ""
         if scope.get("type") == "http":
             qs = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
+            if "worktree" in qs and qs["worktree"] and qs["worktree"][0].strip():
+                worktree = qs["worktree"][0].strip()
             if "agent" in qs and qs["agent"] and qs["agent"][0].strip():
                 source = qs["agent"][0].strip()
             else:
@@ -1499,6 +1523,7 @@ def create_mcp_sse_app(http_manager: StreamableHTTPSessionManager | None = None)
                             source = header_val
                         break
         token = current_agent_source.set(source)
+        wt_token = current_mcp_worktree.set(worktree)
         try:
             path = str(scope.get("path", "")).rstrip("/")
             if http_manager is not None and path.endswith(("/mcp", "/mcp/http")):
@@ -1506,6 +1531,7 @@ def create_mcp_sse_app(http_manager: StreamableHTTPSessionManager | None = None)
             else:
                 await inner(scope, receive, _one_response(send))
         finally:
+            current_mcp_worktree.reset(wt_token)
             current_agent_source.reset(token)
 
     return _AsgiApp(asgi_wrapper)

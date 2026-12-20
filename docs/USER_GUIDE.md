@@ -758,3 +758,20 @@ When collaborating with an advisor or co-author who prefers reading PDFs instead
 ## 100% Offline-First Web IDE
 
 All Web IDE libraries (CodeMirror 6 + LaTeX syntax highlighting, PDF.js viewer, xterm.js Linux terminal, KaTeX math preview, and Tailwind CSS) are bundled directly inside LeafGit under `/vendor/`. You can open `lgit ui`, edit LaTeX, compile PDFs, and run local AI models on flights, at conferences, or on air-gapped lab machines with zero Internet access.
+
+## Project Lifecycle: Import Local, Import from GitHub, Remove & Delete
+
+- **Import Local Folder** (Project Picker → **Import Project → Local Folder**, `+ New Project → 📁 Local Folder`, or `lgit project import <path>`):
+  - Browse folders on the server, inspect whether `.git` and `.tex` files exist, optionally initialize Git (`main` + initial commit) for unzipped Overleaf folders, or **Re-attach** a previously removed project preserving `.leafgit/` worktrees and session history. LeafGit excludes `.leafgit/` via `.git/info/exclude` without modifying `.gitignore`.
+- **Import from GitHub** (`+ New Project → ↓ Import from GitHub`, Project Picker → **Import Project → GitHub Repo**, or `lgit project import <url>`):
+  - Paste an SSH/HTTPS repository URL (with optional PAT via `GIT_ASKPASS`, never saved or logged) or click **Load Repos** to browse your GitHub repositories, pick a save directory with **Save in (location) → Browse…**, watch live clone progress, or click **Cancel** (which cleans up partial folders automatically).
+- **Remove Project vs. Delete Project (Local)** (**Settings → Paper → Danger Zone** or `lgit project remove` / `lgit project delete`):
+  - **Remove Project** only unregisters the project from LeafGit while keeping 100% of files on disk.
+  - **Delete Project (Local)** checks for active runs, uncommitted files, and unpushed commits across `main` and worktrees, requires typing the exact project name, moves the folder to `~/.config/leafgit/trash/` (auto-purged after 7 days) unless **Delete permanently** is checked, and never touches remote GitHub or Overleaf projects.
+
+## Live AI Reasoning Stream, Stop Control, Auto-Worktree & Ollama Diagnostics
+
+- **Live Reasoning & Tool Stream**: Chat sessions stream thinking, tool calls, and text deltas in real time from Claude, Codex, Antigravity, Gemini, and local Ollama (`stream: true`, `think: true`).
+- **Idle Timeout & Stop (`■`)**: The send button switches from `↑` to `■` while an AI turn runs — click `■` (or press `Esc`) to stop the CLI process group immediately and keep partial output. Configure **Idle timeout** (default `600s` of silence) and **Max runtime** (default `4h`) in **Settings → Agents**.
+- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
+- **Ollama Diagnostics**: Configure a custom Ollama URL or click **Test connection** in **Settings → Agents** to probe `OLLAMA_HOST`, localhost, container gateways, and `ollama list` with concrete status reasons.

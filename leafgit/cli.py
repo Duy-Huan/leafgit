@@ -299,6 +299,81 @@ def project_remove(name: str = typer.Argument(..., help="Project name to remove.
     console.print(f"[yellow]Removed project '{name}'[/yellow]")
 
 
+@project_app.command("import")
+def project_import(
+    source: str = typer.Argument(..., help="Local folder path or GitHub repository URL."),
+    name: str = typer.Option("", "--name", "-n", help="Optional project alias."),
+    init_git: bool = typer.Option(
+        False, "--init-git", help="Initialize a Git repository if missing."
+    ),
+    target_dir: str = typer.Option(
+        "", "--target-dir", "-d", help="Destination folder when cloning a GitHub URL."
+    ),
+    branch: str = typer.Option("", "--branch", "-b", help="Branch to clone from a GitHub URL."),
+) -> None:
+    """Import an existing local folder or clone a GitHub repository into LeafGit."""
+    from leafgit.project_lifecycle import (
+        GitHubCloneJob,
+        LifecycleError,
+        bootstrap_project,
+        prepare_clone_target,
+        valid_clone_url,
+    )
+    from leafgit.registry import default_projects_dir
+
+    reg = ProjectRegistry()
+    with _cli_errors(LifecycleError):
+        if valid_clone_url(source):
+            target = prepare_clone_target(reg, source, target_dir, default_projects_dir())
+            token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+            job = GitHubCloneJob(
+                reg,
+                source.strip(),
+                target,
+                branch=branch.strip(),
+                token=token,
+                name=name.strip(),
+            )
+            job.start()
+            job.join()
+            if job.status != "done":
+                raise LifecycleError(job.error or f"Clone {job.status}.")
+            res = job.project
+        else:
+            res = bootstrap_project(reg, source, name=name, init_git=init_git)
+    verb = "Re-attached" if res.get("reattached") else "Imported"
+    console.print(f"[green]{verb} project '{res['name']}'[/green] -> {res['path']}")
+
+
+@project_app.command("delete")
+def project_delete(
+    name: str = typer.Argument(..., help="Project name to remove or delete locally."),
+    mode: str = typer.Option("trash", "--mode", "-m", help="unregister|trash|permanent"),
+    confirm: str = typer.Option(
+        "", "--confirm", help="Type the exact project name to confirm local deletion."
+    ),
+) -> None:
+    """Remove a project or delete its local folder (GitHub and Overleaf are untouched)."""
+    from leafgit.project_lifecycle import MODES, LifecycleError, delete_project
+    from leafgit.registry import get_default_config_dir
+
+    if mode not in MODES:
+        console.print(
+            f"Unknown mode '{mode}'; use unregister, trash or permanent.", style="red", markup=False
+        )
+        raise typer.Exit(code=1)
+    if mode != "unregister" and confirm != name:
+        console.print(f"Confirm local deletion with --confirm {name}.", style="red", markup=False)
+        raise typer.Exit(code=1)
+    reg = ProjectRegistry()
+    with _cli_errors(LifecycleError, ProjectNotFoundError):
+        result = delete_project(reg, name, mode, get_default_config_dir())
+    if mode == "trash" and "trash_path" in result:
+        console.print(f"[yellow]Moved project '{name}' to trash:[/yellow] {result['trash_path']}")
+    else:
+        console.print(f"[yellow]Deleted project '{name}' ({mode})[/yellow]")
+
+
 @bib_app.command("list")
 def bib_list(
     bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Relative path to .bib file."),
