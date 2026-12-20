@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -1212,6 +1213,116 @@ def main() -> int:
                 "Advisor Review Pack builds & downloads ZIP cleanly",
                 code_pk == 200 and zip_status == 200 and isinstance(pk_data, dict),
                 f"build={code_pk}, zip={zip_status}",
+            )
+
+            # V27-A1: Browse + Import Local plain folder (init_git, .git/info/exclude, guards)
+            imp_dir = tmp_root / "v27_import_plain"
+            imp_dir.mkdir(exist_ok=True)
+            (imp_dir / "draft.tex").write_text(
+                "\\documentclass{article}\n\\begin{document}V27\\end{document}\n",
+                encoding="utf-8",
+            )
+            c_br, d_br = qa.http_json(f"/api/fs/browse?path={urllib.parse.quote(str(imp_dir))}")
+            c_imp, d_imp = qa.http_json(
+                "/api/projects/import/local",
+                method="POST",
+                body={
+                    "path": str(imp_dir),
+                    "init_git_if_missing": True,
+                    "project_name": "v27-imp",
+                },
+            )
+            c_dup, _ = qa.http_json(
+                "/api/projects/import/local", method="POST", body={"path": str(imp_dir)}
+            )
+            c_sys, _ = qa.http_json("/api/projects/import/local", method="POST", body={"path": "/"})
+            excl_ok = (imp_dir / ".git" / "info" / "exclude").is_file() and ".leafgit/" in (
+                imp_dir / ".git" / "info" / "exclude"
+            ).read_text(encoding="utf-8")
+            no_gitignore = not (imp_dir / ".gitignore").exists()
+            qa.record(
+                "V27-A1",
+                "Import Local: browse, init-git, .git/info/exclude, duplicate & system guards",
+                c_br == 200
+                and c_imp == 201
+                and isinstance(d_imp, dict)
+                and d_imp.get("main_tex") == "draft.tex"
+                and excl_ok
+                and no_gitignore
+                and c_dup == 409
+                and c_sys == 400,
+                f"browse={c_br}, imp={c_imp}, dup={c_dup}, sys={c_sys}, excl={excl_ok}",
+            )
+
+            # V27-A2: Remove (unregister) keeps 100% of files & Re-attach restores .leafgit/
+            c_rm, _ = qa.http_json("/api/projects/v27-imp?mode=unregister", method="DELETE")
+            files_kept = (imp_dir / "draft.tex").is_file() and (imp_dir / ".leafgit").is_dir()
+            c_re, d_re = qa.http_json(
+                "/api/projects/import/local",
+                method="POST",
+                body={"path": str(imp_dir), "project_name": "v27-imp"},
+            )
+            qa.record(
+                "V27-A2",
+                "Remove Project keeps 100% of local files and re-import re-attaches .leafgit/",
+                c_rm == 200
+                and files_kept
+                and c_re == 201
+                and isinstance(d_re, dict)
+                and bool(d_re.get("reattached")),
+                f"rm={c_rm}, kept={files_kept}, re={c_re}, reattached={d_re}",
+            )
+
+            # V27-A3: Delete pre-flight (dirty warning) & Trash mode moves folder to config/trash
+            (imp_dir / "dirty.tmp").write_text("uncommitted\n", encoding="utf-8")
+            c_dc, d_dc = qa.http_json("/api/projects/v27-imp/delete-check")
+            c_tr, d_tr = qa.http_json("/api/projects/v27-imp?mode=trash", method="DELETE")
+            trash_ok = (
+                c_tr == 200
+                and isinstance(d_tr, dict)
+                and Path(str(d_tr.get("trash_path", ""))).is_dir()
+                and not imp_dir.exists()
+            )
+            qa.http_json("/api/projects/qa-thesis/activate", method="POST")
+            qa.record(
+                "V27-A3",
+                "Delete pre-flight warns on dirty files and trash moves folder to <config>/trash",
+                c_dc == 200
+                and isinstance(d_dc, dict)
+                and int(d_dc.get("dirty_files_count", 0)) >= 1
+                and trash_ok,
+                f"check={c_dc}/{d_dc}, trash={c_tr}/{trash_ok}",
+            )
+
+            # V27-A4: UI Import Project modal (2 tabs) & Project settings Danger Zone gate
+            page.locator("#btnProjectPicker").click()
+            page.wait_for_timeout(150)
+            page.locator("#btnImportProject").click()
+            page.wait_for_timeout(200)
+            imp_vis = page.locator("#importProjectModal").is_visible()
+            page.locator("#btnImportTabGithub").click()
+            page.wait_for_timeout(150)
+            gh_tab_vis = page.locator("#importTabGithub").is_visible()
+            page.locator("#btnCloseImportModal").click()
+            page.wait_for_timeout(150)
+            page.locator("#btnOpenSettings").click()
+            page.wait_for_timeout(200)
+            page.locator("#settingsNav-paper").click()
+            page.wait_for_timeout(250)
+            page.locator("#btnDangerDeleteProject").click()
+            page.wait_for_timeout(250)
+            gate_disabled = page.locator("#btnConfirmDeleteProject").is_disabled()
+            page.locator("#deleteConfirmInput").fill("qa-thesis")
+            page.wait_for_timeout(100)
+            gate_enabled = not page.locator("#btnConfirmDeleteProject").is_disabled()
+            page.locator("#btnCancelDeleteProject").click()
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+            qa.record(
+                "V27-A4",
+                "UI Import Project modal (Local/GitHub tabs) & Danger Zone exact-name gate",
+                imp_vis and gh_tab_vis and gate_disabled and gate_enabled,
+                f"imp={imp_vis}, gh={gh_tab_vis}, dis={gate_disabled}, en={gate_enabled}",
             )
             browser.close()
 

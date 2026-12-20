@@ -3511,3 +3511,127 @@ def v126_features(ui: UI, _paths: Paths) -> None:
         ui.api("POST", "/api/reviews/advisor-pack")
         ui.shown("#btnDownloadAdvisorPack")
         tab(ui, "Ide")
+
+
+@flow
+def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
+    with ui.case(
+        "v1.27.0 Project Lifecycle",
+        "Import Local (plain -> init git), Import GitHub (browse/search/clone/cancel), Remove & Delete Local",
+    ):
+        plain = paths["papers"] / "ui-imp-local"
+        plain.mkdir(parents=True, exist_ok=True)
+        (plain / "main.tex").write_text(
+            "\\documentclass{article}\n\\begin{document}Imported\\end{document}\n",
+            encoding="utf-8",
+        )
+        # Seed a bare GitHub repo in the sandbox so Browse & Clone work offline
+        gh_src = make_paper(paths["papers"] / "ui-gh-src")
+        gh_bare = paths["base"] / "github" / "matrix" / "ui-gh-paper.git"
+        gh_bare.parent.mkdir(parents=True, exist_ok=True)
+        git(paths["base"], "clone", "-q", "--bare", str(gh_src), str(gh_bare))
+
+        # 1. Open Import modal from Project Picker and import plain local folder
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.shown("#importProjectModal")
+        ui.fill("#importLocalPath", str(plain))
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalBrowse")
+        ui.api("GET", "/api/fs/browse")
+        ui.shown("#importLocalInitGitRow")
+        ui.fill("#importLocalName", "ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalSubmit")
+        ui.api("POST", "/api/projects/import/local", 201)
+        ui.gone("#importProjectModal")
+
+        # 2. GitHub tab: Load Repos, filter search, Clone & Import, Cancel handler, Switch Local, Close
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.shown("#importProjectModal")
+        ui.click("#btnImportTabGithub")
+        ui.shown("#importTabGithub")
+        ui.mark = len(ui.responses)
+        ui.click("#btnLoadGithubRepos")
+        ui.api("GET", "/api/github/repos")
+        ui.fill("#importGithubSearch", "ui-gh")
+        ui.fill("#importGithubUrl", "https://github.com/matrix/ui-gh-paper.git")
+        ui.fill("#importGithubTarget", str(paths["papers"] / "ui-gh-cloned"))
+        ui.fill("#importGithubName", "ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportGithubSubmit")
+        ui.api("POST", "/api/projects/import/github", 202)
+        ui.gone("#importProjectModal")
+
+        # Exercise Cancel button, Local tab switch, and Close button deterministically
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.click("#btnImportTabGithub")
+        ui.js("document.getElementById('importGithubProgressWrap').classList.remove('hidden')")
+        ui.click("#btnCancelGithubImport")
+        ui.click("#btnImportTabLocal")
+        ui.shown("#importTabLocal")
+        ui.click("#btnCloseImportModal")
+        ui.gone("#importProjectModal")
+
+        # 3. Danger Zone: Remove (cancel then confirm), Re-attach, Delete Local (name gate + trash)
+        settings(ui, "paper")
+        ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.click("#btnDangerRemoveProject")
+        ui.shown("#deleteProjectModal")
+        ui.click("#btnCancelDeleteProject")
+        ui.gone("#deleteProjectModal")
+        ui.click("#btnDangerRemoveProject")
+        ui.shown("#deleteProjectModal")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-imp-local")
+        ui.gone("#deleteProjectModal")
+        assert plain.is_dir(), "Remove Project must keep local files intact"
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+
+        # Re-attach ui-imp-local, then Delete Local (trash) requiring exact project name
+        ui.click("#btnProjectPicker")
+        ui.click("#btnImportProject")
+        ui.fill("#importLocalPath", str(plain))
+        ui.click("#btnImportLocalBrowse")
+        ui.fill("#importLocalName", "ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnImportLocalSubmit")
+        ui.api("POST", "/api/projects/import/local", 201)
+
+        settings(ui, "paper")
+        ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDangerDeleteProject")
+        ui.api("GET", "/api/projects/ui-imp-local/delete-check")
+        ui.shown("#deleteProjectModal")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === true")
+        ui.fill("#deleteConfirmInput", "wrong-name")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === true")
+        ui.fill("#deleteConfirmInput", "ui-imp-local")
+        ui.true("document.getElementById('btnConfirmDeleteProject').disabled === false")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-imp-local")
+        ui.gone("#deleteProjectModal")
+        assert not plain.exists(), "Delete Local (trash) must remove folder from original path"
+
+        # Wait for Settings > Project settings dropdown refresh before selecting ui-gh-cloned
+        ui.true(
+            "Array.from(document.getElementById('settingsProject').options).every(o => o.value !== 'ui-imp-local')"
+        )
+        ui.page.locator("#settingsProject").select_option("ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnDangerDeleteProject")
+        ui.api("GET", "/api/projects/ui-gh-cloned/delete-check")
+        ui.shown("#deleteProjectModal")
+        ui.fill("#deleteConfirmInput", "ui-gh-cloned")
+        ui.mark = len(ui.responses)
+        ui.click("#btnConfirmDeleteProject")
+        ui.api("DELETE", "/api/projects/ui-gh-cloned")
+        ui.gone("#deleteProjectModal")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+        ui.js("switchProject('matrix')")
+        ui.api("POST", "/api/projects/matrix/activate")

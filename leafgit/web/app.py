@@ -486,6 +486,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     from leafgit.agent_sessions import AgentSessionStore
     from leafgit.mcp_server import create_mcp_http_manager, create_mcp_sse_app
+    from leafgit.project_lifecycle import purge_trash
     from leafgit.sync_engine import AutoSyncDaemon, SyncEngine
     from leafgit.web.account_routes import account_router
     from leafgit.web.chat_terminal_routes import chat_terminal_router, holds_session
@@ -494,6 +495,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     from leafgit.web.issue_routes import issues_router
     from leafgit.web.new_routes import new_router
     from leafgit.web.presentation_routes import presentation_router
+    from leafgit.web.project_routes import project_router
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.scm_routes import scm_router
     from leafgit.web.submission_routes import submission_router
@@ -506,6 +508,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        from leafgit.registry import get_default_config_dir as _default_cfg
+
+        purge_trash(config_dir or _default_cfg())
         async with mcp_http.run():
             yield
         pty_manager.detach_all()  # tmux sessions go on for the next server
@@ -672,6 +677,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     workspace_pins = WorkspacePinRegistry()
     fastapi_app.include_router(worktree_router(_active_project, bus, workspace_pins))
     fastapi_app.include_router(conflicts_router(_active_project, bus, lambda: OverleafClient()))
+    fastapi_app.include_router(
+        project_router(config_dir, bus, pty_manager, agent_locks, session_store, stop_vscode)
+    )
 
     @fastapi_app.get("/api/projects")
     def list_projects() -> dict[str, Any]:
@@ -712,15 +720,6 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         return proj.model_dump()
-
-    @fastapi_app.delete("/api/projects/{name}")
-    def delete_project(name: str) -> dict[str, str]:
-        reg = _registry()
-        try:
-            reg.remove_project(name)
-        except ProjectNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"removed": name}
 
     @fastapi_app.get("/api/files")
     def list_files() -> dict[str, Any]:

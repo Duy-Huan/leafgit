@@ -209,6 +209,58 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/projects/matrix/activate")
     g("DELETE", "/api/projects/from-api")
     g("DELETE", "/api/projects/ghost", NO)
+    # Track A: Project Lifecycle (browse, import local/GitHub, import jobs, delete-check, delete)
+    g("GET", f"/api/fs/browse?path={base / 'papers'}")
+    g("GET", "/api/fs/browse?path=relative", NO)
+    plain_imp = base / "papers" / "plain-imp"
+    plain_imp.mkdir(parents=True)
+    (plain_imp / "paper.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+    g(
+        "POST",
+        "/api/projects/import/local",
+        NO,
+        json={"path": str(plain_imp), "init_git_if_missing": False},
+    )
+    g(
+        "POST",
+        "/api/projects/import/local",
+        json={"path": str(plain_imp), "init_git_if_missing": True, "project_name": "plain-imp"},
+    )
+    g("POST", "/api/projects/import/local", NO, json={"path": str(plain_imp)})
+    g("GET", "/api/github/repos")
+    g("POST", "/api/projects/import/github", NO, json={"repo_url": "not-a-url"})
+    gh_imp_dest = base / "papers" / "gh-imp-dest"
+    r_gh = g(
+        "POST",
+        "/api/projects/import/github",
+        status=202,
+        json={
+            "repo_url": "https://github.com/matrix/from-api.git",
+            "target_dir": str(gh_imp_dest),
+            "project_name": "gh-imp",
+        },
+    )
+    jid = r_gh["import_job_id"]
+    for _ in range(80):
+        polled = g("GET", f"/api/import-jobs/{jid}")
+        if polled["status"] != "running":
+            break
+        time.sleep(0.05)
+    g("GET", "/api/import-jobs/missing", NO)
+    g("DELETE", f"/api/import-jobs/{jid}")
+    g("DELETE", "/api/import-jobs/missing", NO)
+    g("GET", "/api/projects/plain-imp/delete-check")
+    g("GET", "/api/projects/ghost/delete-check", NO)
+    g("DELETE", "/api/projects/plain-imp?mode=bad", NO)
+    g("DELETE", "/api/projects/plain-imp?mode=unregister")
+    g(
+        "POST",
+        "/api/projects/import/local",
+        json={"path": str(plain_imp), "project_name": "plain-imp"},
+    )
+    g("DELETE", "/api/projects/plain-imp?mode=trash")
+    g("DELETE", "/api/projects/gh-imp?mode=permanent")
+    g("POST", "/api/projects/matrix/activate")
     g("GET", "/api/system/info")
     g("GET", "/api/system/node")
     g("POST", "/api/system/node", json={"device_name": "box", "node_role": "primary"})

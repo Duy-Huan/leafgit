@@ -475,8 +475,9 @@
             <input id="projectPickerSearch" type="text" placeholder="Search projects…" oninput="renderProjectPicker()" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs" />
           </div>
           <div id="projectPickerList" class="max-h-[60vh] overflow-y-auto p-1.5 space-y-2"></div>
-          <div class="p-1.5 border-t border-zinc-800">
+          <div class="p-1.5 border-t border-zinc-800 space-y-0.5">
             <button id="btnNewProject" type="button" onclick="openNewProject()" class="w-full text-left px-2 py-1 rounded-lg hover:bg-zinc-800 text-emerald-400 font-semibold">+ New Project</button>
+            <button id="btnImportProject" type="button" onclick="openImportProject()" class="w-full text-left px-2 py-1 rounded-lg hover:bg-zinc-800 text-sky-400 font-semibold">↓ Import Project…</button>
           </div>
           <div class="flex gap-2 p-2 border-t border-zinc-800">
             <button type="button" onclick="openRemoteSettings()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">+ Add server…</button>
@@ -876,6 +877,122 @@
     <div id="npRemoteList" class="space-y-2"></div>
   </div>
 
+  <!-- Import Project modal (Local Folder | GitHub Repo) -->
+  <div id="importProjectModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg max-h-[92vh] overflow-y-auto space-y-3 p-5 bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl text-xs text-zinc-100">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold">↓ Import Project</h3>
+        <button id="btnCloseImportModal" type="button" onclick="closeImportProject()" class="px-2 py-1 rounded hover:bg-zinc-800 text-zinc-400">✕</button>
+      </div>
+      <div class="flex gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800">
+        <button id="btnImportTabLocal" type="button" onclick="switchImportTab('local')" class="flex-1 px-2.5 py-1.5 rounded-md font-semibold bg-emerald-700 text-white">Local Folder</button>
+        <button id="btnImportTabGithub" type="button" onclick="switchImportTab('github')" class="flex-1 px-2.5 py-1.5 rounded-md font-semibold text-zinc-400 hover:text-zinc-100">GitHub Repo</button>
+      </div>
+
+      <!-- Tab 1: Local Folder -->
+      <div id="importTabLocal" class="space-y-3">
+        <div class="space-y-1">
+          <label for="importLocalPath" class="block text-zinc-300 font-medium">Folder path</label>
+          <div class="flex gap-2">
+            <input id="importLocalPath" type="text" placeholder="~/papers/my-paper" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+            <button id="btnImportLocalBrowse" type="button" onclick="browseImportLocal()" class="shrink-0 px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100">Browse</button>
+          </div>
+        </div>
+        <div id="importLocalBrowser" class="hidden max-h-44 overflow-y-auto rounded-lg bg-[#0e0e12] border border-zinc-800 p-2 space-y-1"></div>
+        <div id="importLocalStatus" class="hidden rounded-lg bg-[#101014] border border-zinc-800 p-2.5 space-y-1 text-[11px]"></div>
+        <label id="importLocalInitGitRow" class="hidden flex items-center gap-2 text-zinc-300 cursor-pointer">
+          <input id="importLocalInitGit" type="checkbox" checked class="accent-emerald-500 w-4 h-4 shrink-0" />
+          <span>Initialize Git repo (<code class="font-mono">main</code> branch + initial commit)</span>
+        </label>
+        <label class="block space-y-1">
+          <span class="text-zinc-400">Project name (optional)</span>
+          <input id="importLocalName" type="text" maxlength="64" placeholder="Defaults to folder name" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-zinc-100" />
+        </label>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="btnImportLocalSubmit" type="button" onclick="submitImportLocal()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold">Import Folder</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: GitHub Repo -->
+      <div id="importTabGithub" class="hidden space-y-3">
+        <div class="space-y-2">
+          <label class="block space-y-1">
+            <span class="text-zinc-300 font-medium">Repository URL (HTTPS or SSH)</span>
+            <input id="importGithubUrl" type="text" placeholder="https://github.com/user/repo.git or git@github.com:user/repo.git" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block space-y-1">
+              <span class="text-zinc-400">Target folder (optional)</span>
+              <input id="importGithubTarget" type="text" placeholder="~/leafgit/<repo>" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-zinc-400">Branch (optional)</span>
+              <input id="importGithubBranch" type="text" placeholder="default" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+            </label>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block space-y-1">
+              <span class="text-zinc-400">Project name (optional)</span>
+              <input id="importGithubName" type="text" maxlength="64" placeholder="Defaults to repo name" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-zinc-100" />
+            </label>
+            <label class="block space-y-1">
+              <span class="text-zinc-400">PAT (optional, private HTTPS)</span>
+              <input id="importGithubToken" type="password" autocomplete="off" placeholder="Never saved or logged" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+            </label>
+          </div>
+        </div>
+        <div class="rounded-lg bg-[#101014] border border-zinc-800 p-2.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-zinc-300">Browse GitHub Repos</span>
+            <button id="btnLoadGithubRepos" type="button" onclick="loadGithubRepos()" class="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100">Load Repos</button>
+          </div>
+          <input id="importGithubSearch" type="text" oninput="renderGithubRepoList()" placeholder="Filter repositories…" class="hidden w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-zinc-100" />
+          <div id="importGithubRepoList" class="max-h-40 overflow-y-auto space-y-1 text-[11px] text-zinc-400">Click Load Repos to list your GitHub repositories (uses gh CLI or PAT above).</div>
+        </div>
+        <div id="importGithubProgressWrap" class="hidden rounded-lg bg-[#101014] border border-zinc-700 p-2.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span id="importGithubProgressText" class="text-[11px] text-zinc-200 font-mono">Cloning… 0%</span>
+            <button id="btnCancelGithubImport" type="button" onclick="cancelGithubImport()" class="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-semibold">Cancel</button>
+          </div>
+          <div class="w-full h-2 rounded bg-zinc-800 overflow-hidden">
+            <div id="importGithubProgressBar" class="h-full bg-emerald-500 transition-all" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="btnImportGithubSubmit" type="button" onclick="submitImportGithub()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold">Clone &amp; Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remove / Delete Local Project confirmation modal -->
+  <div id="deleteProjectModal" class="hidden fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md space-y-3 p-5 bg-[#16161b] border border-rose-800/80 rounded-2xl shadow-2xl text-xs text-zinc-100">
+      <div class="flex items-center justify-between">
+        <h3 id="deleteProjectTitle" class="text-sm font-semibold text-rose-400">Remove Project</h3>
+        <button id="btnCancelDeleteProject" type="button" onclick="closeDeleteProjectModal()" class="px-2 py-1 rounded hover:bg-zinc-800 text-zinc-400">✕</button>
+      </div>
+      <div id="deleteProjectSummary" class="text-zinc-300 space-y-1.5"></div>
+      <div id="deleteProjectWarnings" class="hidden rounded-lg bg-rose-950/60 border border-rose-800 p-2.5 text-[11px] text-rose-200 space-y-1"></div>
+      <div class="rounded-lg bg-zinc-900 border border-zinc-800 p-2 text-[11px] text-zinc-400">
+        Your remote GitHub repository and Overleaf project are never modified or deleted.
+      </div>
+      <div id="deleteLocalControls" class="hidden space-y-2.5">
+        <label class="flex items-center gap-2 text-zinc-300 cursor-pointer">
+          <input id="deletePermanentCheck" type="checkbox" class="accent-rose-500 w-4 h-4 shrink-0" />
+          <span>Delete permanently (skip 7-day Trash)</span>
+        </label>
+        <label class="block space-y-1">
+          <span class="text-zinc-300">Type <strong id="deleteConfirmTarget" class="font-mono text-rose-300"></strong> to confirm:</span>
+          <input id="deleteConfirmInput" type="text" oninput="updateDeleteConfirmState()" autocomplete="off" placeholder="Exact project name" class="w-full bg-slate-950 border border-rose-800/80 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="btnConfirmDeleteProject" type="button" onclick="confirmDeleteProject()" class="px-3.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Settings (accounts, paper links, projects, sync, agents, appearance, updates) -->
   <div id="authModal" onclick="if(event.target===this) closeAuthModal()" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-3xl h-[85vh] flex flex-col bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl text-xs text-zinc-100">
@@ -1017,13 +1134,38 @@
         </label>
       </div>
 
+      <!-- Danger Zone: Remove from LeafGit vs Delete local folder -->
+      <div id="projectDangerZone" class="p-3.5 rounded-xl bg-rose-950/20 border border-rose-900/70 space-y-3">
+        <div>
+          <div class="font-semibold text-rose-400">Danger Zone</div>
+          <div class="text-[11px] text-zinc-400">GitHub repositories and Overleaf projects are never affected.</div>
+        </div>
+        <div class="flex items-center justify-between gap-3 pt-1 border-t border-rose-950/60">
+          <div>
+            <div class="font-medium text-zinc-200">Remove Project</div>
+            <div class="text-[11px] text-zinc-400">Unregister from LeafGit only. Keeps 100% of your local files on disk.</div>
+          </div>
+          <button id="btnDangerRemoveProject" type="button" onclick="openDeleteProjectModal('unregister')" class="shrink-0 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium">Remove Project</button>
+        </div>
+        <div class="flex items-center justify-between gap-3 pt-2 border-t border-rose-950/60">
+          <div>
+            <div class="font-medium text-rose-300">Delete Project (Local)</div>
+            <div class="text-[11px] text-zinc-400">Remove from LeafGit and move local folder to Trash (7 days) or delete permanently.</div>
+          </div>
+          <button id="btnDangerDeleteProject" type="button" onclick="openDeleteProjectModal('trash')" class="shrink-0 px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-semibold">Delete Local…</button>
+        </div>
+      </div>
+
           </section>
           <section id="settings-projects" class="space-y-4 hidden">
       <!-- Register New Local Paper Repo -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-indigo-400">Register Paper Repo</h2>
-          <button type="button" onclick="closeAuthModal(); openNewProject()" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">+ New Project</button>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="openImportProject()" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">↓ Import Project…</button>
+            <button type="button" onclick="closeAuthModal(); openNewProject()" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">+ New Project</button>
+          </div>
         </div>
         <label class="block space-y-1 text-[11px] text-zinc-400"><span>Where</span>
           <select id="opWhere" onchange="chooseProjectHost('open', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100"></select></label>
@@ -3230,6 +3372,7 @@
       { label: 'Open Settings', group: 'Nav', run: () => openSettings() },
       { label: 'Help: commands and skills', group: 'Nav', run: () => openHelp() },
       { label: 'New Project', group: 'Nav', run: () => openNewProject() },
+      { label: 'Import Project (Local Folder or GitHub)', group: 'Nav', run: () => openImportProject() },
       { label: 'Open Project (this machine or a server)', group: 'Nav', run: () => toggleProjectPicker(true) },
       { label: 'Check for LeafGit Updates', group: 'Nav', run: () => openSettings('updates') },
     ];
@@ -3272,6 +3415,8 @@
       } else if (e.key === 'Escape') {
         closeCommandPalette();
         if (!document.getElementById('authModal')?.classList.contains('hidden')) closeAuthModal();
+        closeImportProject();
+        closeDeleteProjectModal();
         closeLatexOcrModal();
         closePresentationModal();
         for (const id of ['syncDropdownMenu', 'compileDropdownMenu', 'headerSubmissionPopover', 'headerBranchPopover', 'headerWorktreePopover', 'modelPickerPopover']) {
@@ -5494,6 +5639,358 @@
       }
       showToast(`Added project ${name}`);
       loadProjects();
+    }
+
+    // === Project Lifecycle: Import (Local / GitHub) & Danger Zone (Remove / Delete) ===
+    let importLocalInspect = null;
+    let importGithubReposCache = [];
+    let activeImportJobId = null;
+    const completedImportJobIds = new Set();
+    let deleteModalState = { project: '', mode: 'unregister', activeRuns: 0 };
+
+    function openImportProject(tab = 'local') {
+      toggleProjectPicker(false);
+      if (!document.getElementById('authModal')?.classList.contains('hidden')) closeAuthModal();
+      document.getElementById('importProjectModal').classList.remove('hidden');
+      switchImportTab(tab);
+      if (tab === 'local' && !document.getElementById('importLocalPath').value.trim()) {
+        browseImportLocal('');
+      }
+    }
+
+    function closeImportProject() {
+      document.getElementById('importProjectModal')?.classList.add('hidden');
+    }
+
+    function switchImportTab(tab) {
+      const isLocal = tab === 'local';
+      document.getElementById('importTabLocal').classList.toggle('hidden', !isLocal);
+      document.getElementById('importTabGithub').classList.toggle('hidden', isLocal);
+      const bLocal = document.getElementById('btnImportTabLocal');
+      const bGh = document.getElementById('btnImportTabGithub');
+      bLocal.className = isLocal
+        ? 'flex-1 px-2.5 py-1.5 rounded-md font-semibold bg-emerald-700 text-white'
+        : 'flex-1 px-2.5 py-1.5 rounded-md font-semibold text-zinc-400 hover:text-zinc-100';
+      bGh.className = !isLocal
+        ? 'flex-1 px-2.5 py-1.5 rounded-md font-semibold bg-emerald-700 text-white'
+        : 'flex-1 px-2.5 py-1.5 rounded-md font-semibold text-zinc-400 hover:text-zinc-100';
+    }
+
+    async function browseImportLocal(explicitPath) {
+      const input = document.getElementById('importLocalPath');
+      const path = explicitPath !== undefined ? explicitPath : input.value.trim();
+      const url = path ? `/api/fs/browse?path=${encodeURIComponent(path)}` : '/api/fs/browse';
+      const res = await fetch(url);
+      const data = await res.json().catch(() => ({}));
+      const statusBox = document.getElementById('importLocalStatus');
+      const browserBox = document.getElementById('importLocalBrowser');
+      if (!res.ok) {
+        importLocalInspect = null;
+        statusBox.classList.remove('hidden');
+        statusBox.textContent = data.detail || 'Could not inspect folder.';
+        statusBox.className = 'rounded-lg bg-rose-950/60 border border-rose-800 p-2.5 text-[11px] text-rose-200';
+        return;
+      }
+      importLocalInspect = data;
+      input.value = data.path;
+      browserBox.classList.remove('hidden');
+      browserBox.replaceChildren();
+      if (data.parent) {
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'w-full text-left px-2 py-1 rounded hover:bg-zinc-800 font-mono text-[11px] text-zinc-400';
+        up.textContent = '↑ ..';
+        up.addEventListener('click', () => browseImportLocal(data.parent));
+        browserBox.appendChild(up);
+      }
+      for (const entry of (data.folders || [])) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'w-full flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-zinc-800 text-left text-[11px]';
+        const left = document.createElement('span');
+        left.className = 'font-mono text-zinc-200 truncate';
+        left.textContent = entry.name + '/';
+        const badges = document.createElement('span');
+        badges.className = 'flex items-center gap-1 shrink-0';
+        if (entry.is_git_repo) {
+          const b = document.createElement('span');
+          b.className = 'px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 text-[10px]';
+          b.textContent = 'git';
+          badges.appendChild(b);
+        }
+        if (entry.has_tex_files) {
+          const b = document.createElement('span');
+          b.className = 'px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 text-[10px]';
+          b.textContent = 'tex';
+          badges.appendChild(b);
+        }
+        if (entry.already_registered) {
+          const b = document.createElement('span');
+          b.className = 'px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 text-[10px]';
+          b.textContent = 'registered';
+          badges.appendChild(b);
+        }
+        row.append(left, badges);
+        row.addEventListener('click', () => browseImportLocal(entry.path));
+        browserBox.appendChild(row);
+      }
+      const lines = [];
+      lines.push(data.is_git_repo
+        ? `Git repository (branch: ${data.branch || 'main'}${data.remote ? ', remote: ' + data.remote : ''})`
+        : 'Plain folder (no .git yet)');
+      lines.push(data.has_tex_files ? `LaTeX detected (main: ${data.main_tex})` : 'No .tex files detected yet');
+      if (data.has_leafgit_dir) lines.push('Existing .leafgit/ found — will re-attach config & history.');
+      if (data.already_registered) lines.push(`Already registered as "${data.already_registered}".`);
+      if (data.blocked) lines.push(`Blocked: ${data.blocked}`);
+      statusBox.classList.remove('hidden');
+      statusBox.className = data.blocked
+        ? 'rounded-lg bg-rose-950/60 border border-rose-800 p-2.5 space-y-1 text-[11px] text-rose-200'
+        : 'rounded-lg bg-[#101014] border border-zinc-800 p-2.5 space-y-1 text-[11px] text-zinc-300';
+      statusBox.replaceChildren(...lines.map((ln) => {
+        const d = document.createElement('div');
+        d.textContent = ln;
+        return d;
+      }));
+      const initRow = document.getElementById('importLocalInitGitRow');
+      initRow.classList.toggle('hidden', Boolean(data.is_git_repo || data.already_registered || data.blocked));
+      const submit = document.getElementById('btnImportLocalSubmit');
+      submit.disabled = Boolean(data.blocked);
+      submit.textContent = data.already_registered ? 'Open Existing Project' : 'Import Folder';
+    }
+
+    async function submitImportLocal() {
+      const path = document.getElementById('importLocalPath').value.trim();
+      if (!path) return showToast('Enter a folder path first', true);
+      if (importLocalInspect && importLocalInspect.path === path && importLocalInspect.already_registered) {
+        const existing = importLocalInspect.already_registered;
+        closeImportProject();
+        await switchProject(existing);
+        return;
+      }
+      const res = await fetch('/api/projects/import/local', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path,
+          init_git_if_missing: document.getElementById('importLocalInitGit').checked,
+          project_name: document.getElementById('importLocalName').value.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(data.detail || 'Import failed', true);
+      showToast(data.reattached ? `Re-attached ${data.name}` : `Imported ${data.name}`);
+      closeImportProject();
+      await loadProjects();
+    }
+
+    async function loadGithubRepos() {
+      const token = document.getElementById('importGithubToken').value.trim();
+      const headers = token ? { 'X-GitHub-Token': token } : {};
+      const listEl = document.getElementById('importGithubRepoList');
+      listEl.textContent = 'Loading GitHub repositories…';
+      const res = await fetch('/api/github/repos', { headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        listEl.textContent = data.detail || 'Could not load GitHub repositories.';
+        return;
+      }
+      importGithubReposCache = data.repos || [];
+      if (data.default_root) {
+        document.getElementById('importGithubTarget').placeholder = `${data.default_root}/<repo>`;
+      }
+      document.getElementById('importGithubSearch').classList.remove('hidden');
+      renderGithubRepoList();
+    }
+
+    function renderGithubRepoList() {
+      const listEl = document.getElementById('importGithubRepoList');
+      const q = (document.getElementById('importGithubSearch').value || '').trim().toLowerCase();
+      const rows = importGithubReposCache.filter((r) =>
+        !q || (r.nameWithOwner || '').toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q)
+      );
+      listEl.replaceChildren();
+      if (!rows.length) {
+        listEl.textContent = 'No matching repositories found.';
+        return;
+      }
+      for (const repo of rows) {
+        const item = document.createElement('div');
+        item.className = 'flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-zinc-900/70 border border-zinc-800';
+        const info = document.createElement('div');
+        info.className = 'min-w-0';
+        const title = document.createElement('div');
+        title.className = 'font-mono text-zinc-100 truncate';
+        title.textContent = repo.nameWithOwner + (repo.isPrivate ? ' (private)' : '');
+        const desc = document.createElement('div');
+        desc.className = 'text-[10px] text-zinc-400 truncate';
+        desc.textContent = repo.description || repo.url;
+        info.append(title, desc);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shrink-0 px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold';
+        btn.textContent = 'Import';
+        btn.addEventListener('click', () => {
+          document.getElementById('importGithubUrl').value = repo.url;
+          submitImportGithub();
+        });
+        item.append(info, btn);
+        listEl.appendChild(item);
+      }
+    }
+
+    function handleImportProgressEvent(payload) {
+      if (!payload) return;
+      if (activeImportJobId && payload.id && payload.id !== activeImportJobId) return;
+      if (payload.id && completedImportJobIds.has(payload.id)) return;
+      const wrap = document.getElementById('importGithubProgressWrap');
+      const txt = document.getElementById('importGithubProgressText');
+      const bar = document.getElementById('importGithubProgressBar');
+      wrap.classList.remove('hidden');
+      const pct = Math.max(0, Math.min(100, Number(payload.percent || 0)));
+      bar.style.width = `${pct}%`;
+      if (payload.status === 'done') {
+        if (payload.id) completedImportJobIds.add(payload.id);
+        activeImportJobId = null;
+        txt.textContent = `Imported ${payload.project?.name || ''} (100%)`;
+        document.getElementById('btnImportGithubSubmit').disabled = false;
+        showToast(`Imported ${payload.project?.name || 'repository'}`);
+        closeImportProject();
+        loadProjects();
+      } else if (payload.status === 'cancelled') {
+        if (payload.id) completedImportJobIds.add(payload.id);
+        activeImportJobId = null;
+        txt.textContent = 'Clone cancelled and cleaned up.';
+        document.getElementById('btnImportGithubSubmit').disabled = false;
+        showToast('GitHub import cancelled');
+      } else if (payload.status === 'failed') {
+        if (payload.id) completedImportJobIds.add(payload.id);
+        activeImportJobId = null;
+        txt.textContent = `Failed: ${payload.error || 'clone error'}`;
+        document.getElementById('btnImportGithubSubmit').disabled = false;
+        showToast(payload.error || 'GitHub import failed', true);
+      } else {
+        txt.textContent = `Cloning… ${pct}%`;
+      }
+    }
+
+    async function submitImportGithub() {
+      const repo_url = document.getElementById('importGithubUrl').value.trim();
+      if (!repo_url) return showToast('Enter a GitHub repository URL', true);
+      const submit = document.getElementById('btnImportGithubSubmit');
+      submit.disabled = true;
+      const wrap = document.getElementById('importGithubProgressWrap');
+      wrap.classList.remove('hidden');
+      document.getElementById('importGithubProgressText').textContent = 'Starting clone… 0%';
+      document.getElementById('importGithubProgressBar').style.width = '0%';
+      const res = await fetch('/api/projects/import/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repo_url,
+          target_dir: document.getElementById('importGithubTarget').value.trim(),
+          branch: document.getElementById('importGithubBranch').value.trim(),
+          auth_token: document.getElementById('importGithubToken').value.trim(),
+          project_name: document.getElementById('importGithubName').value.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        submit.disabled = false;
+        document.getElementById('importGithubProgressText').textContent = data.detail || 'Could not start clone.';
+        return showToast(data.detail || 'Could not start clone', true);
+      }
+      if (completedImportJobIds.has(data.import_job_id)) return;
+      if (data.status === 'running') activeImportJobId = data.import_job_id;
+      handleImportProgressEvent(data);
+    }
+
+    async function cancelGithubImport() {
+      if (!activeImportJobId) return;
+      const res = await fetch(`/api/import-jobs/${encodeURIComponent(activeImportJobId)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) handleImportProgressEvent({ ...data, status: data.status === 'running' ? 'cancelled' : data.status });
+    }
+
+    async function openDeleteProjectModal(mode) {
+      const projName = document.getElementById('settingsProject')?.value || settingsProject || '';
+      if (!projName) return showToast('Select a project first', true);
+      deleteModalState = { project: projName, mode, activeRuns: 0 };
+      const title = document.getElementById('deleteProjectTitle');
+      const summary = document.getElementById('deleteProjectSummary');
+      const warnings = document.getElementById('deleteProjectWarnings');
+      const localBox = document.getElementById('deleteLocalControls');
+      const confirmInput = document.getElementById('deleteConfirmInput');
+      const permCheck = document.getElementById('deletePermanentCheck');
+      confirmInput.value = '';
+      permCheck.checked = false;
+      warnings.classList.add('hidden');
+      warnings.replaceChildren();
+      if (mode === 'unregister') {
+        title.textContent = `Remove "${projName}" from LeafGit`;
+        summary.textContent = 'This only removes the project from LeafGit. All local files (.git, .tex, .bib, figures) stay intact on disk.';
+        localBox.classList.add('hidden');
+      } else {
+        title.textContent = `Delete "${projName}" locally`;
+        summary.textContent = 'Checking repository status and active processes…';
+        localBox.classList.remove('hidden');
+        document.getElementById('deleteConfirmTarget').textContent = projName;
+        const res = await fetch(`/api/projects/${encodeURIComponent(projName)}/delete-check`);
+        const info = await res.json().catch(() => ({}));
+        if (res.ok) {
+          deleteModalState.activeRuns = Number(info.active_runs || 0);
+          summary.textContent = `Folder: ${info.path || ''}`;
+          const items = [];
+          if (info.active_runs > 0) items.push(`Blocked: ${info.active_runs} active agent run(s) or terminal(s). Stop them before deleting.`);
+          if (info.dirty_files_count > 0) items.push(`Warning: ${info.dirty_files_count} uncommitted file(s) across workspace/worktrees.`);
+          if (info.unpushed_commits > 0) items.push(`Warning: ${info.unpushed_commits} unpushed commit(s) will be lost locally.`);
+          if (info.worktrees_count > 0) items.push(`Includes ${info.worktrees_count} local worktree(s).`);
+          if (items.length) {
+            warnings.classList.remove('hidden');
+            warnings.replaceChildren(...items.map((t) => {
+              const d = document.createElement('div');
+              d.textContent = t;
+              return d;
+            }));
+          }
+        }
+      }
+      document.getElementById('deleteProjectModal').classList.remove('hidden');
+      updateDeleteConfirmState();
+    }
+
+    function closeDeleteProjectModal() {
+      document.getElementById('deleteProjectModal')?.classList.add('hidden');
+    }
+
+    function updateDeleteConfirmState() {
+      const btn = document.getElementById('btnConfirmDeleteProject');
+      if (deleteModalState.mode === 'unregister') {
+        btn.disabled = false;
+        btn.textContent = 'Remove Project';
+        return;
+      }
+      const typed = document.getElementById('deleteConfirmInput').value;
+      btn.disabled = deleteModalState.activeRuns > 0 || typed !== deleteModalState.project;
+      btn.textContent = 'Delete Local Project';
+    }
+
+    async function confirmDeleteProject() {
+      const projName = deleteModalState.project;
+      if (!projName) return;
+      const mode = deleteModalState.mode === 'unregister'
+        ? 'unregister'
+        : (document.getElementById('deletePermanentCheck').checked ? 'permanent' : 'trash');
+      const res = await fetch(`/api/projects/${encodeURIComponent(projName)}?mode=${encodeURIComponent(mode)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(data.detail || 'Delete failed', true);
+      closeDeleteProjectModal();
+      showToast(mode === 'unregister' ? `Removed ${projName} (files kept)` : `Deleted ${projName} (${mode})`);
+      await loadProjects();
+      if (!document.getElementById('authModal')?.classList.contains('hidden')) {
+        await loadProjectLinks('');
+      }
     }
 
     function appendEvent(ev) {
@@ -10753,6 +11250,7 @@
       ws.onmessage = (msg) => {
         const ev = JSON.parse(msg.data);
         appendEvent(ev);
+        if (ev.event_type === 'import_progress' && ev.payload) handleImportProgressEvent(ev.payload);
         if (ev.event_type === 'project_switched') { vscodeProjectChanged(); loadSubmissionState(); }
         if (ev.event_type === 'submission') loadSubmissionState();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
