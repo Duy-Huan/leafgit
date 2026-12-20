@@ -1,23 +1,31 @@
-"""Run one turn of the user's own claude / agy / codex CLI for the Web UI and return its reply."""
+"""Run one turn of the user's own claude / agy / codex / gemini CLI or Ollama for the Web UI."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
-import signal
 import subprocess
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from leafgit.agent_usage import parse_claude_rate_limit_event
+from leafgit.agent_stream import (
+    DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_MAX_WALL,
+    AgentEvent,
+    StreamParser,
+    StreamResult,
+    extract_tokens,
+    run_streaming_process,
+)
 from leafgit.chat_terminal import COMMANDS
 from leafgit.language import writing_rule
 
-TIMEOUT = 300
+TIMEOUT = DEFAULT_IDLE_TIMEOUT  # idle timeout default (600s), no fixed 300s wall clock
 _ALIASES = {
     "claude": "claude",
     "agy": "agy",
@@ -31,7 +39,7 @@ _RATE_LIMIT_RE = re.compile(
     r"\b429\b|rate[ _-]?limit|too many requests|quota exceeded|resource_exhausted",
     re.IGNORECASE,
 )
-_VALID_EFFORTS = frozenset({"low", "medium", "high", "max"})
+_VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 _CLAUDE_SAFE_TOOLS = (
     "Edit,Write,Read,Grep,Glob,"
     "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
@@ -46,43 +54,6 @@ class AgentError(Exception):
 
 def _env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "LEAFGIT_AUTH_TOKEN"}
-
-
-def _run(
-    argv: list[str],
-    cwd: Path,
-    timeout: int,
-    on_start: Callable[[subprocess.Popen[str]], None] | None = None,
-) -> tuple[int, str, str]:
-    try:
-        # Its own session and no stdin: the CLI cannot sit waiting for an answer.
-        proc = subprocess.Popen(
-            argv,
-            cwd=str(cwd),
-            env=_env(),
-            text=True,
-            errors="replace",
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-    except FileNotFoundError as exc:
-        raise AgentError(
-            f"'{argv[0]}' is not on the server's PATH. Install it, then `lgit down; lgit up`."
-        ) from exc
-    except OSError as exc:
-        raise AgentError(f"Could not start '{argv[0]}': {exc}") from exc
-    if on_start is not None:
-        on_start(proc)  # lets the caller stop a turn nobody waits for
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)  # its helpers hold the pipes too
-        proc.communicate()
-        raise AgentError(f"'{argv[0]}' did not answer within {timeout} seconds.") from exc
-    return proc.returncode, out.strip(), err.strip()
 
 
 # What each CLI may do in a turn. "text" only answers (the selection editor), "ask" also reads the
@@ -175,7 +146,7 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
         if level == "accept_edits":
             return ["--permission-mode", "acceptEdits"]
         if level == "approve_safe":
-            return ["--permission-mode", "default", "--allowedTools", _CLAUDE_SAFE_TOOLS]
+            return ["--permission-mode", "dontAsk", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         return ["--dangerously-skip-permissions"]
     if provider == "codex":
         if level == "ask":
@@ -196,6 +167,10 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
     return ["--approval-mode", "yolo"]
 
 
+def _claude_mcp_json(mcp_url: str) -> str:
+    return json.dumps({"mcpServers": {"leafgit": {"type": "http", "url": mcp_url}}})
+
+
 def _commands(
     provider: str,
     prompt: str,
@@ -206,41 +181,156 @@ def _commands(
     *,
     effort: str | None = None,
     permission: str | None = None,
+    system_prompt: str = "",
+    add_dirs: list[Path] | None = None,
+    workspace_dir: Path | None = None,
+    mcp_url: str = "",
 ) -> list[list[str]]:
-    """The command to try, and for a chat the one that starts its conversation."""
+    """Build verified CLI argv candidates (resume first, then fresh session)."""
     pick = ["--model", model] if model and not model.startswith("-") else []
     limits = _permission_flags(provider, permission, mode)
     eff = _effort_flags(provider, effort)
+    is_chat = mode not in ("text", "suggest")
+    dirs = [str(d.resolve()) for d in (add_dirs or [])]
+    use_mcp = bool(mcp_url and mode == "agent" and (permission or "").lower() != "ask")
+    effective_prompt = (
+        f"{system_prompt}\n\n{prompt}" if (system_prompt and provider != "claude") else prompt
+    )
+
     if provider == "codex":
-        if mode in ("text", "suggest"):
-            return [["codex", "exec", *limits, *pick, *eff, "--", prompt]]
-        fresh = ["codex", "exec", *limits, *pick, *eff, "--json", "--", prompt]
+        if not is_chat:
+            return [["codex", "exec", *limits, *pick, *eff, "--", effective_prompt]]
+        extra: list[str] = []
+        if workspace_dir is not None:
+            extra += ["-C", str(workspace_dir.resolve())]
+        for d in dirs:
+            extra += ["--add-dir", d]
+        mcp_cfg = ["-c", f'mcp_servers.leafgit.url="{mcp_url}"'] if use_mcp else []
+        fresh = [
+            "codex",
+            "exec",
+            *limits,
+            *pick,
+            *eff,
+            *extra,
+            *mcp_cfg,
+            "--json",
+            "--",
+            effective_prompt,
+        ]
         if not known:
             return [fresh]
-        if mode == "ask" or permission == "ask":  # `exec resume` has no --sandbox
-            limits = ["-c", 'sandbox_mode="read-only"']
+        # Verified against `codex exec resume --help`: no --sandbox, -C, or --add-dir on resume.
+        resume_limits = (
+            ["-c", 'sandbox_mode="read-only"']
+            if (mode == "ask" or permission == "ask")
+            else (
+                ["--dangerously-bypass-approvals-and-sandbox"]
+                if "--dangerously-bypass-approvals-and-sandbox" in limits
+                else []
+            )
+        )
         return [
-            ["codex", "exec", "resume", *limits, *pick, *eff, "--json", known, "--", prompt],
+            [
+                "codex",
+                "exec",
+                "resume",
+                *resume_limits,
+                *pick,
+                *eff,
+                *mcp_cfg,
+                "--json",
+                known,
+                "--",
+                effective_prompt,
+            ],
             fresh,
         ]
+
     if provider == "agy":
+        fmt = "stream-json" if is_chat else "json"
+        dir_flags = [flag for d in dirs for flag in ("--add-dir", d)] if is_chat else []
         # agy takes the prompt only as the value of -p.
-        base = ["agy", "-p", prompt, "--output-format", "json", *limits, *pick, *eff]
+        base = [
+            "agy",
+            "-p",
+            effective_prompt,
+            "--output-format",
+            fmt,
+            *limits,
+            *pick,
+            *eff,
+            *dir_flags,
+        ]
         return [[*base, "--conversation", known] if known else base]
+
     if provider == "gemini":
-        fmt = [] if mode in ("text", "suggest") else ["-o", "stream-json"]
-        base = ["gemini", "-p", prompt, *fmt, *limits, *pick]
+        fmt_flags = ["-o", "stream-json"] if is_chat else []
+        dir_flags = [flag for d in dirs for flag in ("--include-directories", d)] if is_chat else []
+        base = ["gemini", "-p", effective_prompt, *fmt_flags, *limits, *pick, *dir_flags]
         return [[*base, "--resume", known] if known else base]
-    stream = [] if mode in ("text", "suggest") else ["--output-format", "stream-json", "--verbose"]
-    base = ["claude", "-p", *pick, *eff, *stream, *limits]
+
+    stream = (
+        ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+        if is_chat
+        else []
+    )
+    sys_flags = ["--append-system-prompt", system_prompt] if (is_chat and system_prompt) else []
+    dir_flags = [flag for d in dirs for flag in ("--add-dir", d)] if is_chat else []
+    mcp_flags = ["--mcp-config", _claude_mcp_json(mcp_url)] if use_mcp else []
+    base = ["claude", "-p", *pick, *eff, *stream, *sys_flags, *dir_flags, *mcp_flags, *limits]
     tail = ["--", prompt]  # everything after "--" is read as prompt text
-    if mode in ("text", "suggest"):
+    if not is_chat:
         return [[*base, *tail]]
     try:
         sid = str(uuid.UUID(session_uid))  # LeafGit chat ids are UUIDs without dashes
     except ValueError:
         return [[*base, *tail]]
     return [[*base, "--resume", sid, *tail], [*base, "--session-id", sid, *tail]]
+
+
+def _run_stream(
+    argv: list[str],
+    cwd: Path,
+    *,
+    provider: str,
+    mode: str,
+    idle_timeout: float,
+    max_wall: float,
+    session_uid: str,
+    conversations: dict[str, str] | None,
+    on_start: Callable[[subprocess.Popen[str]], None] | None,
+    on_event: Callable[[AgentEvent], object] | None,
+    on_usage: Callable[[list[dict[str, Any]]], object] | None,
+    on_tokens: Callable[[dict[str, int]], object] | None,
+    cancel_event: threading.Event | None,
+    clock: Callable[[], float],
+) -> StreamResult:
+    try:
+        return run_streaming_process(
+            argv,
+            cwd,
+            env=_env(),
+            provider=provider,
+            mode=mode,
+            idle_timeout=idle_timeout,
+            max_wall=max_wall,
+            session_uid=session_uid,
+            conversations=conversations,
+            on_start=on_start,
+            on_event=on_event,
+            on_usage=on_usage,
+            on_tokens=on_tokens,
+            cancel_event=cancel_event,
+            clock=clock,
+            popen=subprocess.Popen,
+        )
+    except FileNotFoundError as exc:
+        raise AgentError(
+            f"'{argv[0]}' is not on the server's PATH. Install it, then `lgit down; lgit up`."
+        ) from exc
+    except OSError as exc:
+        raise AgentError(f"Could not start '{argv[0]}': {exc}") from exc
 
 
 def run_agent(
@@ -256,12 +346,20 @@ def run_agent(
     conversations: dict[str, str] | None = None,
     history: list[dict[str, str]] | None = None,
     timeout: int = TIMEOUT,
+    max_wall: float = DEFAULT_MAX_WALL,
+    system_prompt: str = "",
+    add_dirs: list[Path] | None = None,
+    mcp_url: str = "",
+    ollama_url: str = "",
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
+    on_event: Callable[[AgentEvent], object] | None = None,
     on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
     on_rate_limit: Callable[[str], object] | None = None,
+    cancel_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """One reply from the CLI or local Ollama daemon. `conversations` keeps CLI session ids."""
+    """One streamed turn from a CLI or Ollama daemon. ``conversations`` tracks session ids."""
     name = _ALIASES.get(provider.strip().lower())
     if name is None:
         raise AgentError(f"Unknown agent: {provider!r}.")
@@ -275,54 +373,82 @@ def run_agent(
             mode=mode or "agent",
             history=history,
             timeout=timeout,
+            max_wall=max_wall,
+            system_prompt=system_prompt,
+            configured_url=ollama_url,
             on_tokens=on_tokens,
+            on_event=on_event,
+            cancel_event=cancel_event,
+            clock=clock,
         )
     known = (conversations or {}).get(session_uid, "")
     commands = _commands(
-        name, prompt, session_uid, model, mode, known, effort=effort, permission=permission
+        name,
+        prompt,
+        session_uid,
+        model,
+        mode,
+        known,
+        effort=effort,
+        permission=permission,
+        system_prompt=system_prompt,
+        add_dirs=add_dirs,
+        workspace_dir=cwd if add_dirs else None,
+        mcp_url=mcp_url,
     )
+    result = StreamResult(returncode=-1, stdout="", stderr="")
+    last_argv = commands[0]
     for argv in commands:
-        code, out, err = _run(argv, cwd, timeout, on_start)
-        if code == 0 or not any(missing in out + err for missing in _NO_CONVERSATION):
+        last_argv = argv
+        result = _run_stream(
+            argv,
+            cwd,
+            provider=name,
+            mode=mode,
+            idle_timeout=float(timeout),
+            max_wall=max_wall,
+            session_uid=session_uid,
+            conversations=conversations,
+            on_start=on_start,
+            on_event=on_event,
+            on_usage=on_usage,
+            on_tokens=on_tokens,
+            cancel_event=cancel_event,
+            clock=clock,
+        )
+        if result.stopped or result.timed_out:
             break
-    if name == "codex" and mode not in ("text", "suggest"):
-        out, err = _codex_reply(out, err, session_uid, conversations, on_tokens=on_tokens)
-    if name == "claude" and mode not in ("text", "suggest"):
-        out = _claude_reply(out, on_usage=on_usage, on_tokens=on_tokens)
-    if code != 0:
-        detail = (err or out)[-1500:]
+        if result.returncode == 0 or not any(
+            missing in result.stdout + result.stderr for missing in _NO_CONVERSATION
+        ):
+            break
+
+    if result.stopped:
+        return f"{result.reply}\n\n_(stopped)_".strip() if result.reply else "_(stopped)_"
+
+    if result.timed_out:
+        if result.reply:
+            return f"{result.reply}\n\n_(stopped: {result.timeout_reason})_"
+        raise AgentError(f"'{last_argv[0]}' did not answer ({result.timeout_reason}).")
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout)[-1500:]
         if on_rate_limit is not None and _RATE_LIMIT_RE.search(detail):
             on_rate_limit(detail[:300])
-        raise AgentError(f"{name} failed (exit {code}): {detail}")
-    if name == "agy":
-        out = _agy_reply(out, session_uid, conversations, on_tokens=on_tokens)
-    if name == "gemini" and mode not in ("text", "suggest"):
-        out = _gemini_reply(out, session_uid, conversations, on_tokens=on_tokens)
-    if not out:
-        raise AgentError(f"{name} returned an empty reply. {err[-1500:]}".strip())
-    return out
+        raise AgentError(f"{name} failed (exit {result.returncode}): {detail}")
+
+    if not result.reply:
+        raise AgentError(f"{name} returned an empty reply. {result.stderr[-1500:]}".strip())
+    return result.reply
 
 
 def _extract_tokens(usage: Any) -> dict[str, int] | None:
-    if not isinstance(usage, dict):
-        return None
-    inp = int(usage.get("input_tokens") or 0)
-    cache = int(
-        usage.get("cache_read_input_tokens")
-        or usage.get("cached_input_tokens")
-        or usage.get("cache_read_tokens")
-        or 0
-    )
-    out = int(usage.get("output_tokens") or 0)
-    total = inp + cache
-    if total <= 0 and out <= 0:
-        return None
-    return {
-        "input_tokens": inp,
-        "cache_read_tokens": cache,
-        "output_tokens": out,
-        "context_tokens": total,
-    }
+    return extract_tokens(usage)
+
+
+def _feed_all(parser: StreamParser, text: str) -> None:
+    for line in text.splitlines():
+        parser.feed_line(line)
 
 
 def _claude_reply(
@@ -331,46 +457,14 @@ def _claude_reply(
     on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> str:
-    """Extract reply text, `rate_limit_event` windows, and token usage from Claude stream-json."""
-    events: list[dict[str, Any]] = []
-    for line in stdout.splitlines():
-        with contextlib.suppress(ValueError):
-            if isinstance(event := json.loads(line), dict) and "type" in event:
-                events.append(event)
-    if not events:
-        return stdout
-    rate_windows: list[dict[str, Any]] = []
-    result_text: str | None = None
-    assistant_chunks: list[str] = []
-    tokens: dict[str, int] | None = None
-    for event in events:
-        etype = event.get("type")
-        if etype == "rate_limit_event":
-            rate_windows.extend(parse_claude_rate_limit_event(event))
-        elif etype == "result":
-            if isinstance(event.get("result"), str):
-                result_text = event["result"].strip()
-            if found := _extract_tokens(event.get("usage")):
-                tokens = found
-        elif etype == "assistant":
-            message = event.get("message")
-            if isinstance(message, dict):
-                if found := _extract_tokens(message.get("usage")):
-                    tokens = found
-                content = message.get("content")
-                if isinstance(content, list):
-                    for block in content:
-                        if isinstance(block, dict) and block.get("type") == "text":
-                            text = str(block.get("text") or "").strip()
-                            if text:
-                                assistant_chunks.append(text)
-    if rate_windows and on_usage is not None:
-        on_usage(rate_windows)
-    if tokens and on_tokens is not None:
-        on_tokens(tokens)
-    if result_text is not None:
-        return result_text
-    return "\n".join(assistant_chunks).strip()
+    """Extract reply text, ``rate_limit_event`` windows, and token usage from Claude stream-json."""
+    parser = StreamParser("claude")
+    _feed_all(parser, stdout)
+    if parser._rate_windows and on_usage is not None:
+        on_usage(list(parser._rate_windows))
+    if parser._tokens and on_tokens is not None:
+        on_tokens(parser._tokens)
+    return parser.final_reply(stdout)
 
 
 def _codex_reply(
@@ -381,33 +475,13 @@ def _codex_reply(
     *,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> tuple[str, str]:
-    """(reply, errors) of `codex exec --json`, noting its thread id and token usage."""
-    events = []
-    for line in stdout.splitlines():
-        with contextlib.suppress(ValueError):
-            if isinstance(event := json.loads(line), dict) and "type" in event:
-                events.append(event)
-    if not events:
-        return stdout, stderr
-    replies, errors = [], []
-    tokens: dict[str, int] | None = None
-    for event in events:
-        item = event.get("item") or {}
-        if event["type"] == "thread.started":
-            thread = str(event.get("thread_id") or "")
-            if conversations is not None and session_uid and thread[:1] not in ("", "-"):
-                conversations[session_uid] = thread
-        elif event["type"] == "item.completed" and item.get("type") == "agent_message":
-            replies.append(str(item.get("text", "")).strip())
-        elif event["type"] == "turn.completed":
-            if found := _extract_tokens(event.get("usage")):
-                tokens = found
-        elif event["type"] in ("error", "turn.failed"):
-            failure = event.get("error") or event
-            errors.append(str(failure.get("message", "")))
-    if tokens and on_tokens is not None:
-        on_tokens(tokens)
-    return (replies[-1] if replies else ""), "\n".join([*errors, stderr]).strip()
+    """(reply, errors) of ``codex exec --json``, noting its thread id and token usage."""
+    parser = StreamParser(
+        "codex", session_uid=session_uid, conversations=conversations, on_tokens=on_tokens
+    )
+    _feed_all(parser, stdout)
+    err = "\n".join([*parser.errors, stderr]).strip() if parser.errors else stderr
+    return parser.final_reply(stdout), err
 
 
 def _agy_reply(
@@ -417,17 +491,11 @@ def _agy_reply(
     *,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> str:
-    try:
-        data = json.loads(stdout)
-        reply = str(data["response"]).strip()
-    except (ValueError, KeyError, TypeError):
-        return stdout
-    conversation = str(data.get("conversation_id") or "")
-    if conversations is not None and session_uid and conversation[:1] not in ("", "-"):
-        conversations[session_uid] = conversation
-    if (tokens := _extract_tokens(data.get("usage"))) and on_tokens is not None:
-        on_tokens(tokens)
-    return reply
+    parser = StreamParser(
+        "agy", session_uid=session_uid, conversations=conversations, on_tokens=on_tokens
+    )
+    _feed_all(parser, stdout)
+    return parser.final_reply(stdout)
 
 
 def _gemini_reply(
@@ -437,31 +505,12 @@ def _gemini_reply(
     *,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
 ) -> str:
-    """Extract reply, session id, and token usage from `gemini -o stream-json` or plain text."""
-    events: list[dict[str, Any]] = []
-    for line in stdout.splitlines():
-        with contextlib.suppress(ValueError):
-            if isinstance(obj := json.loads(line), dict):
-                events.append(obj)
-    if not events:
-        return stdout
-    chunks: list[str] = []
-    tokens: dict[str, int] | None = None
-    for event in events:
-        sid = str(event.get("session_id") or "")
-        if conversations is not None and session_uid and sid[:1] not in ("", "-"):
-            conversations[session_uid] = sid
-        if isinstance(event.get("response"), str) and event["response"].strip():
-            chunks.append(event["response"].strip())
-        elif event.get("type") == "message" and event.get("role") == "assistant":
-            text = str(event.get("content") or "").strip()
-            if text:
-                chunks.append(text)
-        if found := _extract_tokens(event.get("stats") or event.get("usage")):
-            tokens = found
-    if tokens and on_tokens is not None:
-        on_tokens(tokens)
-    return "\n".join(chunks).strip() if chunks else stdout
+    """Extract reply, session id, and token usage from ``gemini -o stream-json`` or plain text."""
+    parser = StreamParser(
+        "gemini", session_uid=session_uid, conversations=conversations, on_tokens=on_tokens
+    )
+    _feed_all(parser, stdout)
+    return parser.final_reply(stdout) or stdout
 
 
 _EDIT_PROMPT = """You are editing one passage of a LaTeX paper.

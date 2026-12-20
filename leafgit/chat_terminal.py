@@ -102,6 +102,94 @@ def cli_args(
     return args
 
 
+def interactive_cli_args(
+    provider: str,
+    *,
+    model: str = "",
+    effort: str = "",
+    permission: str = "",
+    workspace_dir: Path | None = None,
+    settings_json: str = "",
+) -> list[str]:
+    """Verified interactive CLI arguments for the pre-terminal settings launcher."""
+    mod = model.strip() if model and not model.strip().startswith("-") else ""
+    eff = effort.strip().lower()
+    perm = permission.strip().lower()
+    wdir = str(workspace_dir.resolve()) if workspace_dir is not None else ""
+
+    if provider == "claude":
+        args: list[str] = []
+        if mod:
+            args += ["--model", mod]
+        if eff in ("low", "medium", "high", "xhigh", "max"):
+            args += ["--effort", eff]
+        if perm == "ask":
+            args += ["--permission-mode", "plan"]
+        elif perm == "accept_edits":
+            args += ["--permission-mode", "acceptEdits"]
+        elif perm == "approve_safe":
+            args += ["--permission-mode", "dontAsk"]
+        elif perm == "full":
+            args += ["--dangerously-skip-permissions"]
+        if wdir:
+            args += ["--add-dir", wdir]
+        if settings_json:
+            args += ["--settings", settings_json]
+        return args
+
+    if provider == "codex":
+        args = []
+        if mod:
+            args += ["-m", mod]
+        if eff in ("low", "medium", "high", "xhigh", "max"):
+            mapped = "xhigh" if eff == "max" else eff
+            args += ["-c", f'model_reasoning_effort="{mapped}"']
+        if perm == "ask":
+            args += ["-s", "read-only"]
+        elif perm in ("accept_edits", "approve_safe"):
+            args += ["-s", "workspace-write"]
+        elif perm == "full":
+            args += ["--dangerously-bypass-approvals-and-sandbox"]
+        if wdir:
+            args += ["-C", wdir]
+        return args
+
+    if provider == "agy":
+        args = []
+        if mod:
+            args += ["--model", mod]
+        if eff in ("low", "medium", "high", "xhigh", "max"):
+            args += ["--effort", eff]
+        if perm == "ask":
+            args += ["--sandbox", "--mode", "plan"]
+        elif perm in ("accept_edits", "approve_safe"):
+            args += ["--mode", "accept-edits"]
+        elif perm == "full":
+            args += ["--dangerously-skip-permissions", "--mode", "auto"]
+        if wdir:
+            args += ["--add-dir", wdir]
+        return args
+
+    if provider == "gemini":
+        args = []
+        if mod:
+            args += ["-m", mod]
+        if perm == "ask":
+            args += ["--approval-mode", "plan"]
+        elif perm in ("accept_edits", "approve_safe"):
+            args += ["--approval-mode", "auto_edit"]
+        elif perm == "full":
+            args += ["--approval-mode", "yolo"]
+        if wdir:
+            args += ["--include-directories", wdir]
+        return args
+
+    if provider == "ollama":
+        return ["run", mod] if mod else ["list"]
+
+    return []
+
+
 def plain_text(screen: str, *, typed_only: bool = False) -> str:
     """The screen without escape sequences.
 

@@ -981,6 +981,19 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/mcp/tools")
     g("POST", "/api/mcp/call", NO, json={"tool": "ghost", "arguments": {}})
 
+    # Track B (v1.27.0): AI settings, Ollama diagnose, chat turn Stop, pre-terminal launch
+    g("GET", "/api/settings/ai")
+    g(
+        "PUT",
+        "/api/settings/ai",
+        json={"idle_timeout_seconds": 600, "max_wall_seconds": 14400, "ollama_url": ""},
+    )
+    g("GET", "/api/agent/ollama/diagnose")
+    g("POST", "/api/agent/sessions/999/stop")
+    g("POST", "/api/chat-terminal/launch", json={"provider": "sh", "worktree_id": "main"})
+    g("POST", "/api/chat-terminal/launch", NO, json={"provider": "rm"})
+    api.call("DELETE", "/api/pty/sessions/web_sh_main", name="clean launched terminal")
+
 
 def mcp_cases(api: Api, paper: Path) -> None:
     """Every MCP tool once more than it needs: a call that works and one that is refused."""

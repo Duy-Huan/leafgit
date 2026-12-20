@@ -1324,6 +1324,117 @@ def main() -> int:
                 imp_vis and gh_tab_vis and gate_disabled and gate_enabled,
                 f"imp={imp_vis}, gh={gh_tab_vis}, dis={gate_disabled}, en={gate_enabled}",
             )
+
+            # V27-01: AI runtime settings (idle-timeout + max runtime cap)
+            code_ai_get, ai_get = qa.http_json("/api/settings/ai")
+            code_ai_put, ai_put = qa.http_json(
+                "/api/settings/ai",
+                method="PUT",
+                body={"idle_timeout_seconds": 660, "max_wall_seconds": 14400},
+            )
+            idle_val = ai_put.get("idle_timeout_seconds") if isinstance(ai_put, dict) else ""
+            qa.record(
+                "V27-01",
+                "AI runtime settings (idle-timeout & max runtime cap) persist cleanly",
+                code_ai_get == 200
+                and code_ai_put == 200
+                and isinstance(ai_get, dict)
+                and isinstance(ai_put, dict)
+                and idle_val == 660,
+                f"get={code_ai_get}, put={code_ai_put}, idle={idle_val}",
+            )
+
+            # V27-02: Ollama multi-host diagnostics endpoint
+            code_ol, ol_diag = qa.http_json("/api/agent/ollama/diagnose")
+            ol_status = ol_diag.get("status") if isinstance(ol_diag, dict) else ""
+            qa.record(
+                "V27-02",
+                "Ollama diagnose endpoint reports structured status and concrete reason",
+                code_ol == 200
+                and isinstance(ol_diag, dict)
+                and "status" in ol_diag
+                and "attempts" in ol_diag,
+                f"http={code_ol}, status={ol_status}",
+            )
+
+            # V27-03: Stop endpoint + Send <-> Stop button + live Thinking stream UI
+            code_stop, stop_data = qa.http_json("/api/agent/sessions/999/stop", method="POST")
+            page.evaluate("switchTab('agents')")
+            page.wait_for_timeout(300)
+            stream_check = page.evaluate(
+                """() => {
+                selectedAgentSessionId = selectedAgentSessionId || 1;
+                handleAgentStreamEvent({
+                  session_id: selectedAgentSessionId,
+                  provider: 'claude',
+                  worktree_id: 'wt-chat-1',
+                  branch: 'leafgit/wt/chat-1',
+                  kind: 'thinking',
+                  text: 'V27 live reasoning'
+                });
+                const btnState = document.getElementById('btnSendChatMessage')?.dataset?.state;
+                const thinkTxt = document.getElementById('chatLiveThinkingText')?.textContent || '';
+                const badge = document.getElementById('chatWorktreeBadge')?.textContent || '';
+                chatWaiting.delete(selectedAgentSessionId);
+                chatStreamState.delete(selectedAgentSessionId);
+                renderLiveChatStream(selectedAgentSessionId);
+                const idleState = document.getElementById('btnSendChatMessage')?.dataset?.state;
+                return { btnState, thinkTxt, badge, idleState };
+                }"""
+            )
+            qa.record(
+                "V27-03",
+                "Live Thinking stream, Send <-> Stop state toggle, and branch · worktree badge",
+                code_stop == 200
+                and isinstance(stop_data, dict)
+                and stream_check.get("btnState") == "running"
+                and stream_check.get("idleState") == "idle"
+                and "V27 live reasoning" in str(stream_check.get("thinkTxt"))
+                and "leafgit/wt/chat-1" in str(stream_check.get("badge")),
+                f"stop={code_stop}, ui={stream_check}",
+            )
+
+            # V27-04: Pre-terminal settings launcher & worktree cwd
+            code_tl, tl_data = qa.http_json(
+                "/api/chat-terminal/launch",
+                method="POST",
+                body={"provider": "sh", "worktree_id": "main"},
+            )
+            if code_tl == 200 and isinstance(tl_data, dict) and tl_data.get("terminal"):
+                qa.http_json(f"/api/pty/sessions/{tl_data['terminal']}", method="DELETE")
+            qa.record(
+                "V27-04",
+                "Pre-terminal settings launcher starts PTY in resolved workspace folder",
+                code_tl == 200 and isinstance(tl_data, dict) and bool(tl_data.get("cwd")),
+                f"http={code_tl}, cwd={tl_data.get('cwd') if isinstance(tl_data, dict) else ''}",
+            )
+
+            # V27-05: CLI Terminal pre-settings UI & sharp rendering CSS
+            page.click("#btnSessionViewTerminal")
+            page.wait_for_timeout(200)
+            term_sharp = page.evaluate(
+                """() => {
+                const pre = document.getElementById('terminalPreSettings');
+                const host = document.getElementById('ptyTerminalHost');
+                const cs = host ? getComputedStyle(host) : null;
+                return {
+                  hasPre: Boolean(pre && !pre.classList.contains('hidden')),
+                  opacity: cs ? cs.opacity : '',
+                  letterSpacing: cs ? cs.letterSpacing : '',
+                  filter: cs ? cs.filter : '',
+                };
+                }"""
+            )
+            qa.record(
+                "V27-05",
+                "CLI Terminal pre-settings panel visible and sharp rendering styles active",
+                bool(term_sharp.get("hasPre"))
+                and term_sharp.get("opacity") == "1"
+                and term_sharp.get("letterSpacing") in ("0px", "normal")
+                and term_sharp.get("filter") in ("none", ""),
+                f"term={term_sharp}",
+            )
+            page.click("#btnSessionViewChat")
             browser.close()
 
         # D02: Server restart persistence (project, submissions, revise color survive restart)
