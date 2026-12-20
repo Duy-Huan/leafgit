@@ -17,8 +17,9 @@ from leafgit.worktree_manager import (
 from leafgit.worktree_registry import WorktreeRecord, WorktreeRegistry
 
 _MCP_TOOL_HIGHLIGHTS = (
-    "read_latex_file, write_latex_file, compile_latex, check_repo_layout, "
-    "get_project_status, git_diff, git_commit, search_bib, list_worktrees"
+    "list_project_files, read_latex_file, write_latex_file, compile_project, "
+    "grep_project, git_status_and_diff, git_commit_and_push, list_references, "
+    "verify_citations, list_paper_skills"
 )
 
 

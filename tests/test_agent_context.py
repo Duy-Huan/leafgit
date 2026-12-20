@@ -517,3 +517,114 @@ def test_pre_terminal_settings_launch_and_worktree_cwd(
             for s in client.get("/api/pty/sessions").json()["sessions"]:
                 client.delete(f"/api/pty/sessions/{s['session_id']}")
     assert WorktreeRegistry(sample_git_repo).get(wt.worktree_id) is not None
+
+
+def test_mcp_worktree_scoping_and_authenticated_turn_mcp_url(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit import mcp_server
+    from leafgit.worktree_manager import create_worktree
+
+    monkeypatch.setenv("LEAFGIT_CONFIG_DIR", str(config_dir))
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("paper")
+    proj = reg.get_project("paper")
+
+    # 1. Without worktrees.json and without ContextVar/env -> proj.path
+    assert mcp_server._workspace_root(proj) == sample_git_repo.resolve()
+
+    # 2. Create an active worktree -> _workspace_root resolves to active worktree
+    wt = create_worktree(sample_git_repo, "mcp-wt", activate=True)
+    wt_dir = (sample_git_repo / wt.rel_path).resolve()
+    assert mcp_server._workspace_root(proj) == wt_dir
+
+    # 3. Unknown worktree id falls back cleanly to proj.path
+    tok_bad = mcp_server.current_mcp_worktree.set("wt-does-not-exist")
+    try:
+        assert mcp_server._workspace_root(proj) == sample_git_repo.resolve()
+    finally:
+        mcp_server.current_mcp_worktree.reset(tok_bad)
+
+    # 4. ContextVar worktree scopes write/read/list/grep/git to worktree, leaving main untouched!
+    main_orig = (sample_git_repo / "main.tex").read_text(encoding="utf-8")
+    tok_wt = mcp_server.current_mcp_worktree.set(wt.worktree_id)
+    try:
+        mcp_server.write_latex_file("wt_note.tex", "Worktree-only MCP content\n")
+        assert (wt_dir / "wt_note.tex").is_file()
+        assert not (sample_git_repo / "wt_note.tex").exists()
+        assert (sample_git_repo / "main.tex").read_text(encoding="utf-8") == main_orig
+        assert "Worktree-only" in mcp_server.read_latex_file("wt_note.tex")["content"]
+        listed = [f["path"] for f in mcp_server.list_project_files()["files"]]
+        assert "wt_note.tex" in listed
+        grepped = mcp_server.grep_project("Worktree-only")["matches"]
+        assert any(m["path"] == "wt_note.tex" for m in grepped)
+        st = mcp_server.git_status_and_diff()
+        assert st["status"]["branch"] == wt.branch
+    finally:
+        mcp_server.current_mcp_worktree.reset(tok_wt)
+
+    # 5. agent_runner._env exports LEAFGIT_WORKTREE_ID when non-empty
+    assert agent_runner._env("wt-abc")["LEAFGIT_WORKTREE_ID"] == "wt-abc"
+    assert "LEAFGIT_WORKTREE_ID" not in agent_runner._env("")
+
+    # 6. create_mcp_sse_app ASGI wrapper sets & resets current_mcp_worktree from ?worktree=
+    import asyncio
+
+    seen_wt: list[str] = []
+
+    class _FakeHttpMgr:
+        async def handle_request(self, _scope: Any, _receive: Any, _send: Any) -> None:
+            seen_wt.append(mcp_server.current_mcp_worktree.get())
+
+    asgi = mcp_server.create_mcp_sse_app(_FakeHttpMgr())  # type: ignore[arg-type]
+    asyncio.run(
+        asgi(
+            {
+                "type": "http",
+                "path": "/mcp",
+                "query_string": f"agent=claude&worktree={wt.worktree_id}".encode(),
+                "headers": [],
+            },
+            None,
+            None,
+        )
+    )
+    assert seen_wt == [wt.worktree_id]
+    assert mcp_server.current_mcp_worktree.get() == ""
+
+    # 7. Authenticated server passes &token=...&worktree=... in mcp_url to run_agent
+    seen_mcp_urls: list[str] = []
+    seen_wt_ids: list[str] = []
+
+    def capture_agent(_prov: str, _prompt: str, _cwd: Path, **kw: Any) -> str:
+        seen_mcp_urls.append(str(kw.get("mcp_url") or ""))
+        seen_wt_ids.append(str(kw.get("worktree_id") or ""))
+        return "ok"
+
+    monkeypatch.setattr(agent_runner, "run_agent", capture_agent)
+    headers = {"Authorization": "Bearer secret-tok", "Origin": "http://testserver"}
+    with TestClient(create_app(config_dir=config_dir, auth_token="secret-tok")) as client:
+        sid = client.post(
+            "/api/agent/sessions",
+            headers=headers,
+            json={
+                "agent_name": "claude",
+                "session_title": "AuthMCP",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()["id"]
+        client.post(
+            "/api/remote-sync/dispatch",
+            headers=headers,
+            json={"provider": "claude", "prompt": "Check", "run": True, "session_id": sid},
+        )
+        for _ in range(80):
+            if seen_mcp_urls:
+                break
+            time.sleep(0.05)
+
+    assert seen_mcp_urls
+    assert "token=secret-tok" in seen_mcp_urls[0]
+    assert f"worktree={seen_wt_ids[0]}" in seen_mcp_urls[0]

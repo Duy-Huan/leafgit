@@ -52,8 +52,11 @@ class AgentError(Exception):
     """The CLI gave no reply; the message is shown to the user."""
 
 
-def _env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k != "LEAFGIT_AUTH_TOKEN"}
+def _env(worktree_id: str = "") -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k != "LEAFGIT_AUTH_TOKEN"}
+    if worktree_id:
+        env["LEAFGIT_WORKTREE_ID"] = worktree_id
+    return env
 
 
 # What each CLI may do in a turn. "text" only answers (the selection editor), "ask" also reads the
@@ -305,12 +308,13 @@ def _run_stream(
     on_tokens: Callable[[dict[str, int]], object] | None,
     cancel_event: threading.Event | None,
     clock: Callable[[], float],
+    worktree_id: str = "",
 ) -> StreamResult:
     try:
         return run_streaming_process(
             argv,
             cwd,
-            env=_env(),
+            env=_env(worktree_id),
             provider=provider,
             mode=mode,
             idle_timeout=idle_timeout,
@@ -350,6 +354,7 @@ def run_agent(
     system_prompt: str = "",
     add_dirs: list[Path] | None = None,
     mcp_url: str = "",
+    worktree_id: str = "",
     ollama_url: str = "",
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
     on_event: Callable[[AgentEvent], object] | None = None,
@@ -415,6 +420,7 @@ def run_agent(
             on_tokens=on_tokens,
             cancel_event=cancel_event,
             clock=clock,
+            worktree_id=worktree_id,
         )
         if result.stopped or result.timed_out:
             break

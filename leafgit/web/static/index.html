@@ -742,6 +742,13 @@
         <h3 class="text-sm font-semibold">+ New Project</h3>
         <button type="button" onclick="closeNewProject()" class="px-2 py-1 rounded hover:bg-zinc-800 text-zinc-400">✕</button>
       </div>
+      <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-900/90 border border-zinc-800 text-[11px]">
+        <span class="text-zinc-400">Already have a paper?</span>
+        <div class="flex items-center gap-1.5">
+          <button id="btnNewProjectImportGithub" type="button" onclick="openImportFromNewProject('github')" class="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-600 text-white font-semibold">↓ Import from GitHub</button>
+          <button id="btnNewProjectImportLocal" type="button" onclick="openImportFromNewProject('local')" class="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200">📁 Local Folder</button>
+        </div>
+      </div>
       <label class="block space-y-1"><span>Where</span>
         <select id="npWhere" onchange="chooseProjectHost('new', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1"></select></label>
       <label class="block space-y-1"><span>Name</span>
@@ -937,10 +944,18 @@
             <span class="text-zinc-300 font-medium">Repository URL (HTTPS or SSH)</span>
             <input id="importGithubUrl" type="text" placeholder="https://github.com/user/repo.git or git@github.com:user/repo.git" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
           </label>
+          <div class="space-y-1">
+            <label for="importGithubParent" class="block text-zinc-300 font-medium">Save in (location)</label>
+            <div class="flex gap-2">
+              <input id="importGithubParent" type="text" placeholder="~/leafgit" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+              <button id="btnImportGithubBrowse" type="button" onclick="togglePathBrowser('importGithubBrowser', document.getElementById('importGithubParent').value)" class="shrink-0 px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100">Browse…</button>
+            </div>
+            <div id="importGithubBrowser" class="hidden space-y-1.5"></div>
+          </div>
           <div class="grid grid-cols-2 gap-2">
             <label class="block space-y-1">
-              <span class="text-zinc-400">Target folder (optional)</span>
-              <input id="importGithubTarget" type="text" placeholder="~/leafgit/<repo>" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
+              <span class="text-zinc-400">Exact target path (optional)</span>
+              <input id="importGithubTarget" type="text" placeholder="<Save in>/<repo>" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs text-zinc-100" />
             </label>
             <label class="block space-y-1">
               <span class="text-zinc-400">Branch (optional)</span>
@@ -4540,9 +4555,11 @@
       const res = await fetch('/api/clean', { method: 'POST' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Could not clear the cache', true);
-      document.getElementById('diagnosticsPanel').innerHTML =
+      const html =
         `<div class="text-slate-300">Deleted ${d.count} build file${d.count === 1 ? '' : 's'}.</div>` +
         (d.removed || []).map(n => `<div class="text-slate-500">${escHtml(n)}</div>`).join('');
+      if (typeof lwSummary !== 'undefined') { lwSummary = html; lwProblemsReport = null; }
+      document.getElementById('diagnosticsPanel').innerHTML = html;
       showToast(`Cleared ${d.count} cached file${d.count === 1 ? '' : 's'}`);
     }
 
@@ -5759,6 +5776,17 @@
       }
     }
 
+    function openImportFromNewProject(tab = 'github') {
+      const parentDir = (document.getElementById('npParent')?.value || '').trim();
+      closeNewProject();
+      if (parentDir) {
+        const ghParent = document.getElementById('importGithubParent');
+        if (ghParent && !ghParent.value.trim()) ghParent.value = parentDir;
+      }
+      openImportProject(tab);
+      if (tab === 'github') loadGithubRepos();
+    }
+
     function closeImportProject() {
       document.getElementById('importProjectModal')?.classList.add('hidden');
     }
@@ -5777,12 +5805,17 @@
         : 'flex-1 px-2.5 py-1.5 rounded-md font-semibold text-zinc-400 hover:text-zinc-100';
     }
 
+    let importBrowseSeq = 0;
+
     async function browseImportLocal(explicitPath) {
+      const seq = ++importBrowseSeq;
       const input = document.getElementById('importLocalPath');
-      const path = explicitPath !== undefined ? explicitPath : input.value.trim();
+      const startVal = input.value;
+      const path = explicitPath !== undefined ? explicitPath : startVal.trim();
       const url = path ? `/api/fs/browse?path=${encodeURIComponent(path)}` : '/api/fs/browse';
       const res = await fetch(url);
       const data = await res.json().catch(() => ({}));
+      if (seq !== importBrowseSeq || (explicitPath === '' && input.value !== startVal)) return;
       const statusBox = document.getElementById('importLocalStatus');
       const browserBox = document.getElementById('importLocalBrowser');
       if (!res.ok) {
@@ -5898,6 +5931,8 @@
       importGithubReposCache = data.repos || [];
       if (data.default_root) {
         document.getElementById('importGithubTarget').placeholder = `${data.default_root}/<repo>`;
+        const ghParent = document.getElementById('importGithubParent');
+        if (ghParent) ghParent.placeholder = data.default_root;
       }
       document.getElementById('importGithubSearch').classList.remove('hidden');
       renderGithubRepoList();
@@ -5983,15 +6018,24 @@
       wrap.classList.remove('hidden');
       document.getElementById('importGithubProgressText').textContent = 'Starting clone… 0%';
       document.getElementById('importGithubProgressBar').style.width = '0%';
+      let target_dir = document.getElementById('importGithubTarget').value.trim();
+      const project_name = document.getElementById('importGithubName').value.trim();
+      if (!target_dir) {
+        const parentLoc = (document.getElementById('importGithubParent')?.value || '').trim().replace(/\/+$/, '');
+        if (parentLoc) {
+          const slug = project_name || repo_url.replace(/\/+$/, '').split(/[/:]/).pop().replace(/\.git$/, '') || 'paper';
+          target_dir = `${parentLoc}/${slug}`;
+        }
+      }
       const res = await fetch('/api/projects/import/github', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           repo_url,
-          target_dir: document.getElementById('importGithubTarget').value.trim(),
+          target_dir,
           branch: document.getElementById('importGithubBranch').value.trim(),
           auth_token: document.getElementById('importGithubToken').value.trim(),
-          project_name: document.getElementById('importGithubName').value.trim(),
+          project_name,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -10030,6 +10074,7 @@
       folderBrowser: { repo: true },
       npBrowser: { folder: true, target: 'npParent' },
       accountCloneBrowser: { folder: true, target: 'accountCloneParent' },
+      importGithubBrowser: { folder: true, target: 'importGithubParent' },
       nlmBrowser: { files: 'pdf' },
     };
 

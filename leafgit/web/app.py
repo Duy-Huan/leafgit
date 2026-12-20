@@ -2640,6 +2640,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                     )
                                 )
 
+                        turn_mcp_url = (
+                            f"{mcp_url}?agent={quote(provider, safe='')}"
+                            f"&worktree={quote(wid, safe='')}"
+                        )
+                        if resolved_token:
+                            turn_mcp_url += f"&token={quote(resolved_token, safe='')}"
+
                         try:
                             reply = await asyncio.to_thread(
                                 run_agent,
@@ -2657,7 +2664,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 max_wall=float(ai_cfg["max_wall_seconds"]),
                                 system_prompt=ctx_rules,
                                 add_dirs=[workspace_path],
-                                mcp_url=mcp_url,
+                                mcp_url=turn_mcp_url,
+                                worktree_id=wid,
                                 ollama_url=str(ai_cfg["ollama_url"]),
                                 on_start=lambda proc: run_registry.attach_proc(sid, proc),
                                 on_event=_on_stream_event,
