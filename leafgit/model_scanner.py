@@ -13,12 +13,13 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from leafgit.model_pool import OFFLINE_FALLBACK_MODELS, _classify_tier
-from leafgit.ollama_client import list_local_models
+from leafgit.ollama_client import probe_hosts
 
 SCAN_PROVIDERS: tuple[str, ...] = ("claude", "codex", "agy", "gemini", "ollama")
 DEFAULT_SCAN_TTL = 300.0
@@ -95,6 +96,42 @@ def _run_cli(cmd: list[str], *, timeout: float = LIVE_DISCOVERY_TIMEOUT) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return proc.stdout if proc.returncode == 0 else ""
+
+
+_PROBE_LOCK = threading.Lock()
+_PROBE_CACHE: dict[str, tuple[float, bool, str]] = {}
+
+
+def probe_cli_binary(bin_path: str, *, ttl: float = DEFAULT_SCAN_TTL) -> tuple[bool, str]:
+    """Verify a CLI binary is actually runnable via ``--version`` / ``--help`` (cached)."""
+    now = time.monotonic()
+    with _PROBE_LOCK:
+        cached = _PROBE_CACHE.get(bin_path)
+        if cached is not None and (now - cached[0]) < ttl:
+            return cached[1], cached[2]
+    runnable = False
+    version = ""
+    for flag in ("--version", "--help"):
+        try:
+            proc = subprocess.run(
+                [bin_path, flag],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            break
+        if proc.returncode == 0:
+            runnable = True
+            first = next(
+                (ln.strip() for ln in (proc.stdout or proc.stderr).splitlines() if ln.strip()), ""
+            )
+            version = first[:120]
+            break
+    with _PROBE_LOCK:
+        _PROBE_CACHE[bin_path] = (now, runnable, version)
+    return runnable, version
 
 
 def _discover_agy_models(bin_path: str) -> list[dict[str, Any]]:
@@ -262,8 +299,14 @@ def _models_for(provider: str, bin_path: str | None = None) -> tuple[list[dict[s
 class ModelScanner:
     """Scans installed agent CLIs, auth readiness, and 429 cooldowns with TTL caching."""
 
-    def __init__(self, *, ttl: float = DEFAULT_SCAN_TTL) -> None:
+    def __init__(
+        self,
+        *,
+        ttl: float = DEFAULT_SCAN_TTL,
+        ollama_url_getter: Callable[[], str] | None = None,
+    ) -> None:
         self.ttl = ttl
+        self._ollama_url_getter = ollama_url_getter
         self._lock = threading.Lock()
         self._cached_at: float = 0.0
         self._cache: dict[str, dict[str, Any]] = {}
@@ -299,41 +342,56 @@ class ModelScanner:
 
     def scan_provider(self, provider: str) -> dict[str, Any]:
         if provider == "ollama":
-            cli_found = shutil.which("ollama") is not None
-            reachable, local_models = list_local_models()
-            if reachable and local_models:
-                status = "available"
-            elif reachable:
-                status = "no_models"
-            elif cli_found:
-                status = "offline"
-            else:
-                status = "missing_cli"
+            configured_url = self._ollama_url_getter() if self._ollama_url_getter else ""
+            cli_path = shutil.which("ollama") or ""
+            diag = probe_hosts(
+                configured_url=configured_url,
+                timeout=2.5,
+                retries=0,
+                cli_path=cli_path,
+                use_cli_fallback=bool(cli_path),
+            )
+            reachable = bool(diag["reachable"])
+            local_models = list(diag["models"])
             return {
                 "provider": "ollama",
-                "installed": cli_found or reachable,
+                "installed": bool(cli_path) or reachable,
                 "auth_ok": reachable,
-                "status": status,
+                "status": str(diag["status"]),
                 "cooldown_until": None,
                 "cooldown_reason": "",
                 "supports_effort": False,
                 "effort_levels": [],
                 "models": local_models,
                 "model_source": "ollama_local" if reachable else "offline",
+                "diagnostics": {
+                    "active_host": diag["active_host"],
+                    "reason": diag["reason"],
+                    "attempts": diag["attempts"],
+                    "cli_path": diag["cli_path"],
+                    "cli_fallback_used": diag["cli_fallback_used"],
+                },
             }
         bin_path = shutil.which(provider)
         installed = bin_path is not None
+        models, model_source = _models_for(provider, bin_path if installed else None)
+        runnable, cli_version = (
+            probe_cli_binary(bin_path, ttl=self.ttl) if bin_path is not None else (False, "")
+        )
+        if installed and not runnable and model_source != "fallback":
+            runnable = True
         auth_ok = _auth_present(provider) if installed else False
         until, reason = self.cooldown_info(provider)
         if not installed:
             status = "missing_cli"
+        elif not runnable:
+            status = "broken_cli"
         elif until is not None:
             status = "rate_limited"
         elif not auth_ok:
             status = "not_logged_in"
         else:
             status = "available"
-        models, model_source = _models_for(provider, bin_path if installed else None)
         live_efforts = next(
             (m.get("effort_levels") for m in models if m.get("effort_levels")), None
         )
@@ -341,6 +399,8 @@ class ModelScanner:
         return {
             "provider": provider,
             "installed": installed,
+            "runnable": runnable,
+            "cli_version": cli_version,
             "auth_ok": auth_ok,
             "status": status,
             "cooldown_until": int(until) if until is not None else None,

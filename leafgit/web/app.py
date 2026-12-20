@@ -215,6 +215,12 @@ class DirtyFilesRequest(BaseModel):
     files: list[str] = Field(default_factory=list)
 
 
+class AiSettingsUpdateRequest(BaseModel):
+    idle_timeout_seconds: int | None = None
+    max_wall_seconds: int | None = None
+    ollama_url: str | None = None
+
+
 class ResolveSelectionRequest(BaseModel):
     page: int = 1
     x_pt: float = 72.0
@@ -2014,13 +2020,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     live_model_pool = LiveModelPool()
 
+    from leafgit.agent_stream import (
+        AgentEvent,
+        RunRegistry,
+        load_ai_settings,
+        save_ai_settings,
+    )
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
     from leafgit.model_scanner import ModelScanner, context_window_for
     from leafgit.registry import get_default_config_dir
 
-    usage_tracker = AgentUsageTracker(config_dir or get_default_config_dir())
-    model_scanner = ModelScanner()
+    effective_cfg_dir = config_dir or get_default_config_dir()
+    usage_tracker = AgentUsageTracker(effective_cfg_dir)
+    model_scanner = ModelScanner(
+        ollama_url_getter=lambda: str(load_ai_settings(effective_cfg_dir).get("ollama_url") or "")
+    )
+    run_registry = RunRegistry()
     session_context_tokens: dict[int, dict[str, Any]] = {}
     dirty_buffers: dict[str, list[str]] = {}
 
@@ -2050,8 +2066,43 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     @fastapi_app.get("/api/agent/scanner")
     def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
-        """Scan claude/codex/agy/gemini CLI availability, auth state, and 429 cooldowns."""
+        """Scan claude/codex/agy/gemini/ollama CLI availability, auth state, and 429 cooldowns."""
         return model_scanner.scan(refresh=refresh)
+
+    @fastapi_app.get("/api/settings/ai")
+    def get_ai_settings() -> dict[str, Any]:
+        """Return persisted AI runtime timeouts and Ollama URL override."""
+        return load_ai_settings(effective_cfg_dir)
+
+    @fastapi_app.put("/api/settings/ai")
+    def update_ai_settings(req: AiSettingsUpdateRequest) -> dict[str, Any]:
+        """Update persisted AI runtime timeouts and Ollama URL override."""
+        updated = save_ai_settings(
+            effective_cfg_dir,
+            idle_timeout_seconds=req.idle_timeout_seconds,
+            max_wall_seconds=req.max_wall_seconds,
+            ollama_url=req.ollama_url,
+        )
+        model_scanner._cached_at = 0.0
+        return updated
+
+    @fastapi_app.get("/api/agent/ollama/diagnose")
+    def diagnose_ollama_endpoint(url: str | None = Query(None)) -> dict[str, Any]:
+        """Probe configured and candidate Ollama hosts + CLI fallback with concrete reasons."""
+        from leafgit.ollama_client import diagnose_ollama
+
+        target_url = (
+            url.strip()
+            if url is not None
+            else str(load_ai_settings(effective_cfg_dir).get("ollama_url") or "")
+        )
+        return diagnose_ollama(configured_url=target_url)
+
+    @fastapi_app.post("/api/agent/sessions/{session_id}/stop")
+    def stop_agent_session_turn(session_id: int) -> dict[str, Any]:
+        """Stop an in-flight chat turn (SIGTERM -> grace -> SIGKILL process group)."""
+        stopped = run_registry.stop(session_id)
+        return {"session_id": session_id, "stopped": stopped}
 
     @fastapi_app.get("/api/agent/context/{session_id}")
     def agent_context_usage(session_id: int) -> dict[str, Any]:
@@ -2349,17 +2400,26 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         cmd: str = Query("bash"),
         session_id: str = Query("default"),
         persist: bool = Query(True),
+        worktree_id: str | None = Query(None),
         token: str | None = Query(None),
     ) -> None:
         import contextlib
         import json
+
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
 
         if not _websocket_allowed(websocket, token):
             await websocket.close(code=1008)
             return
 
         active = _registry().get_active()
-        cwd = active.path if active else Path.cwd()
+        if active is not None:
+            try:
+                cwd, _, _ = resolve_workspace_path(active.path, worktree_id)
+            except WorktreeError:
+                cwd = active.path
+        else:
+            cwd = Path.cwd()
         try:
             session = pty_manager.attach(session_id=session_id, command=cmd, cwd=cwd)
         except ValueError:
@@ -2445,25 +2505,49 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"project": proj.name, **result}
 
-    async def _chat_turn(proj: ProjectConfig, req: RemoteDispatchRequest, sid: int) -> None:
+    async def _chat_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, *, mcp_url: str = ""
+    ) -> None:
         import time
 
-        from leafgit import chat_changes, handoff_compiler, permissions
+        from leafgit import agent_context, chat_changes, handoff_compiler, permissions
         from leafgit.agent_runner import AgentError, run_agent, split_command
-        from leafgit.language import writing_rule
-        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
 
         changes: list[dict[str, Any]] = []
-        # Resolve workspace (main or active/requested worktree) and pin this run to it.
-        try:
-            workspace_path, is_main, wt_rec = resolve_workspace_path(proj.path, req.worktree_id)
-        except WorktreeError:
-            workspace_path, is_main, wt_rec = proj.path, True, None
-        wid = wt_rec.worktree_id if wt_rec else "main"
+        leaked_main: list[str] = []
+        thinking_parts: list[str] = []
+        mode_preview = (
+            "ask" if req.prompt.strip().lower().startswith(("/leafgit-ask", "/ask")) else "agent"
+        )
+        resolution = agent_context.ensure_chat_worktree(
+            proj.path,
+            session_id=sid,
+            worktree_id=req.worktree_id,
+            protect_main_branch=proj.protect_main_branch,
+            mode=mode_preview,
+        )
+        workspace_path = resolution.workspace_path
+        is_main = resolution.is_main
+        wid = resolution.worktree_id
         run_id = f"run-{sid}-{int(time.time() * 1000)}"
         workspace_pins.pin(run_id, wid)
+        if resolution.auto_created:
+            await bus.publish(
+                SyncEvent(
+                    event_type="worktree_updated",
+                    project=proj.name,
+                    message=f"Auto-created chat worktree {resolution.branch}",
+                    payload={
+                        "session_id": sid,
+                        "worktree_id": wid,
+                        "branch": resolution.branch,
+                        "worktree_name": resolution.worktree_name,
+                    },
+                )
+            )
         # One turn at a time per chat (the CLI continues one conversation), and one editing turn
         # per workspace (Read-Parallel / Write-Queue), so each knows which changes are its own.
+        active_run = run_registry.register(sid, run_id)
         try:
             async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
                 try:
@@ -2482,7 +2566,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                             proj.path, workspace_path, wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
-                    prompt = f"{prompt}\n\n[{writing_rule(proj.language)}]"
+                    ctx_rules = agent_context.build_agent_context(
+                        proj.name,
+                        proj.path,
+                        resolution,
+                        language=proj.language,
+                        protect_main_branch=proj.protect_main_branch,
+                        mcp_url=mcp_url,
+                    )
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,
@@ -2492,15 +2583,20 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         if req.permission
                         else None
                     )
+                    ai_cfg = load_ai_settings(effective_cfg_dir)
                     fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
                     async with fixing if mode == "agent" else contextlib.nullcontext():
                         before = None  # what to show as changes; a folder without Git has none
+                        before_main = None
                         checkpoint_sha = ""
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
                                 before = chat_changes.snapshot(workspace_path)
                             if is_main and not proj.protect_main_branch:
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
+                        if proj.protect_main_branch:
+                            with contextlib.suppress(ValueError):
+                                before_main = chat_changes.snapshot(proj.path)
                         # The native session this chat continues, kept per chat and CLI.
                         known = session_store.native_session(sid, provider)
                         conversations = {req.session_uid: known} if known else {}
@@ -2522,6 +2618,29 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 "checkpoint_sha": checkpoint_sha,
                             }
 
+                        def _on_stream_event(ev: AgentEvent) -> None:
+                            if ev.kind == "thinking" and ev.text:
+                                thinking_parts.append(ev.text)
+                            if ev.kind in ("thinking", "text", "tool_use", "tool_result", "error"):
+                                bus.publish_sync(
+                                    SyncEvent(
+                                        event_type="agent_stream",
+                                        project=proj.name,
+                                        message="",
+                                        payload={
+                                            "session_id": sid,
+                                            "run_id": run_id,
+                                            "provider": provider,
+                                            "worktree_id": wid,
+                                            "branch": resolution.branch,
+                                            "kind": ev.kind,
+                                            "text": ev.text,
+                                            "ts": ev.ts,
+                                            "meta": ev.meta,
+                                        },
+                                    )
+                                )
+
                         try:
                             reply = await asyncio.to_thread(
                                 run_agent,
@@ -2535,11 +2654,20 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 permission=eff_perm,
                                 conversations=conversations,
                                 history=history,
+                                timeout=int(ai_cfg["idle_timeout_seconds"]),
+                                max_wall=float(ai_cfg["max_wall_seconds"]),
+                                system_prompt=ctx_rules,
+                                add_dirs=[workspace_path],
+                                mcp_url=mcp_url,
+                                ollama_url=str(ai_cfg["ollama_url"]),
+                                on_start=lambda proc: run_registry.attach_proc(sid, proc),
+                                on_event=_on_stream_event,
                                 on_usage=usage_tracker.record_claude,
                                 on_tokens=_record_tokens,
                                 on_rate_limit=lambda msg: model_scanner.record_rate_limit(
                                     provider, reason=msg
                                 ),
+                                cancel_event=active_run.cancel_event,
                             )
                         finally:  # a turn that failed half way has still changed files
                             if (native := conversations.get(req.session_uid, "")) != known:
@@ -2548,6 +2676,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 done := chat_changes.record(workspace_path, before)
                             ):
                                 changes.append(done)
+                            if before_main is not None:
+                                leaked_main = agent_context.revert_main_leaks(
+                                    proj.path, before_main
+                                )
                             if checkpoint_sha and sid not in session_context_tokens:
                                 session_context_tokens[sid] = {
                                     "context_tokens": None,
@@ -2555,9 +2687,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                     "percent": None,
                                     "checkpoint_sha": checkpoint_sha,
                                 }
+                    if leaked_main:
+                        reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
                 except (AgentError, ValueError, OSError) as exc:
                     reply = f"⚠️ {exc}"
         finally:
+            run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         with contextlib.suppress(OSError):
             handoff_compiler.append_turn(
@@ -2577,11 +2712,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 model=req.model_name or "",
                 popup=req.popup,
             )
+        stored_attachments: list[dict[str, Any]] = list(changes)
+        full_thinking = "".join(thinking_parts).strip()
+        if full_thinking:
+            stored_attachments.append({"kind": "thinking", "text": full_thinking[:12_000]})
         session_store.add_message(
             sid,
             "assistant",
             reply,
-            attachments=changes,
+            attachments=stored_attachments,
             repo_path=proj.path,
             provider=req.provider,
             model_name=req.model_name or "",
@@ -2594,16 +2733,21 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 payload={
                     "session_id": sid,
                     "session_uid": req.session_uid,
+                    "run_id": run_id,
                     "worktree_id": wid,
+                    "branch": resolution.branch,
+                    "worktree_name": resolution.worktree_name,
                     "provider": req.provider,
                     "model_name": req.model_name or "",
+                    "stopped": active_run.stopped,
+                    "leaked_main_reverted": leaked_main,
                     "changed": [f["path"] for c in changes for f in c["files"]],
                 },
             )
         )
 
     @fastapi_app.post("/api/remote-sync/dispatch")
-    async def remote_sync_dispatch(req: RemoteDispatchRequest) -> dict[str, Any]:
+    async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
 
         proj = _active_project()
@@ -2618,7 +2762,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             provider = "agy" if req.provider == "antigravity" else req.provider
             if held := holds_session(pty_manager, provider, req.session_uid):
                 raise HTTPException(status_code=409, detail=held)
-            _start_agent_turn(_chat_turn(proj, req, req.session_id))
+            port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp"
+            _start_agent_turn(_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))
             return {"project": proj.name, "running": True}
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
@@ -2704,14 +2850,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/chat/changes/{change_id}/undo")
     def undo_chat_change(change_id: str) -> dict[str, Any]:
         from leafgit import chat_changes
+        from leafgit.worktree_registry import WorktreeRegistry
 
         proj = _active_project()
-        try:
-            return chat_changes.undo(proj.path, change_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        roots = [proj.path] + [
+            proj.path / rec.rel_path for rec in WorktreeRegistry(proj.path).list_records()
+        ]
+        last_missing: KeyError | None = None
+        for root in roots:
+            try:
+                return chat_changes.undo(root, change_id)
+            except KeyError as exc:
+                last_missing = exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=404, detail=str(last_missing.args[0]) if last_missing else change_id
+        )
 
     @fastapi_app.get("/api/memory")
     def agent_memory() -> dict[str, Any]:

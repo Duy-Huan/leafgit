@@ -1,0 +1,203 @@
+"""Per-turn agent context rules, auto-worktree routing, and post-turn `main` leak guard."""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from leafgit import chat_changes
+from leafgit.language import writing_rule
+from leafgit.worktree_manager import (
+    WorktreeError,
+    create_worktree,
+    resolve_workspace_path,
+    slugify_name,
+)
+from leafgit.worktree_registry import WorktreeRecord, WorktreeRegistry
+
+_MCP_TOOL_HIGHLIGHTS = (
+    "read_latex_file, write_latex_file, compile_latex, check_repo_layout, "
+    "get_project_status, git_diff, git_commit, search_bib, list_worktrees"
+)
+
+
+@dataclass(slots=True)
+class WorkspaceResolution:
+    """Resolved workspace directory and branch metadata for a single chat turn."""
+
+    workspace_path: Path
+    is_main: bool
+    worktree_id: str
+    branch: str
+    worktree_name: str
+    auto_created: bool = False
+    record: WorktreeRecord | None = None
+
+
+def current_branch(repo_path: Path) -> str:
+    """Return the checked-out Git branch name for ``repo_path``, defaulting to ``main``."""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=str(repo_path),
+        text=True,
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
+    name = proc.stdout.strip() if proc.returncode == 0 else ""
+    return name or "main"
+
+
+def ensure_chat_worktree(
+    repo_path: Path,
+    *,
+    session_id: int | str,
+    worktree_id: str | None,
+    protect_main_branch: bool,
+    mode: str,
+) -> WorkspaceResolution:
+    """Resolve turn workspace, auto-creating/reusing ``leafgit/wt/chat-<sid>`` on protected main.
+
+    - If the chat is already targeting a worktree, open the CLI directly in that worktree folder.
+    - If targeting ``main`` while ``protect_main_branch`` is enabled and ``mode == "agent"``,
+      automatically create or reuse the dedicated chat worktree ``leafgit/wt/chat-<sid>``.
+    """
+    root = repo_path.resolve()
+    try:
+        workspace_path, is_main, wt_rec = resolve_workspace_path(root, worktree_id)
+    except WorktreeError:
+        workspace_path, is_main, wt_rec = root, True, None
+
+    if not is_main and wt_rec is not None:
+        return WorkspaceResolution(
+            workspace_path=workspace_path,
+            is_main=False,
+            worktree_id=wt_rec.worktree_id,
+            branch=wt_rec.branch,
+            worktree_name=wt_rec.name,
+            auto_created=False,
+            record=wt_rec,
+        )
+
+    if protect_main_branch and mode == "agent":
+        slug = f"chat-{slugify_name(str(session_id))}"
+        chat_wid = f"wt-{slug}"
+        registry = WorktreeRegistry(root)
+        existing = registry.get(chat_wid)
+        if existing is not None:
+            existing_path = (root / existing.rel_path).resolve()
+            if existing_path.is_dir():
+                return WorkspaceResolution(
+                    workspace_path=existing_path,
+                    is_main=False,
+                    worktree_id=existing.worktree_id,
+                    branch=existing.branch,
+                    worktree_name=existing.name,
+                    auto_created=False,
+                    record=existing,
+                )
+            registry.remove(chat_wid)
+        try:
+            created = create_worktree(root, slug, activate=False)
+            return WorkspaceResolution(
+                workspace_path=(root / created.rel_path).resolve(),
+                is_main=False,
+                worktree_id=created.worktree_id,
+                branch=created.branch,
+                worktree_name=created.name,
+                auto_created=True,
+                record=created,
+            )
+        except WorktreeError:
+            pass
+
+    return WorkspaceResolution(
+        workspace_path=root,
+        is_main=True,
+        worktree_id="main",
+        branch=current_branch(root),
+        worktree_name="main",
+        auto_created=False,
+        record=None,
+    )
+
+
+def list_project_skills(repo_path: Path) -> list[str]:
+    """Return names of local project skills under ``skills/`` (sorted, up to 20)."""
+    skills_dir = repo_path / "skills"
+    if not skills_dir.is_dir():
+        return []
+    found: list[str] = []
+    for entry in sorted(skills_dir.iterdir()):
+        if entry.is_dir() and (entry / "SKILL.md").is_file():
+            found.append(entry.name)
+        elif entry.is_file() and entry.suffix.lower() == ".md":
+            found.append(entry.stem)
+    return found[:20]
+
+
+def build_agent_context(
+    project_name: str,
+    repo_path: Path,
+    resolution: WorkspaceResolution,
+    *,
+    language: str = "en",
+    protect_main_branch: bool = True,
+    mcp_url: str = "",
+) -> str:
+    """Build the compact per-turn system rule/context block injected into every CLI turn."""
+    root = repo_path.resolve()
+    allowed = resolution.workspace_path.resolve()
+    lines = [
+        "[LeafGit Session Context]",
+        f"- Project: {project_name}",
+        f"- Branch: {resolution.branch} | Worktree: {resolution.worktree_id}"
+        f" ({resolution.worktree_name})",
+        f"- Allowed working directory (ONLY edit files inside this absolute path): {allowed}",
+    ]
+    if not resolution.is_main:
+        lines.append(
+            f"- Main checkout ({root}) is PROTECTED and READ-ONLY for this turn. "
+            "Never modify files outside your assigned worktree directory."
+        )
+    elif protect_main_branch:
+        lines.append("- Protect main is ENABLED: do NOT modify files on `main`; answer read-only.")
+    lines.extend(
+        [
+            "- Never commit or edit `.leafgit/`. Never modify `others/`, `AGENTS.md`, `CLAUDE.md`, "
+            "or `.agents/issues/` unless explicitly instructed.",
+            f"- Language rule: {writing_rule(language)}",
+            f"- LeafGit MCP tools available: {_MCP_TOOL_HIGHLIGHTS}"
+            + (f" (endpoint: {mcp_url})" if mcp_url else ""),
+        ]
+    )
+    skills = list_project_skills(allowed) or list_project_skills(root)
+    if skills:
+        lines.append(f"- Local paper skills: {', '.join(skills)}")
+    return "\n".join(lines)
+
+
+def revert_main_leaks(repo_path: Path, before_main: chat_changes.Snapshot) -> list[str]:
+    """Detect and immediately revert any file edits that leaked onto protected ``main``."""
+    after = chat_changes.snapshot(repo_path)
+    reverted: list[str] = []
+    for name in sorted(set(before_main) | set(after)):
+        old, new = before_main.get(name), after.get(name)
+        if old == new:
+            continue
+        if not isinstance(old, str):
+            chat_changes._put(repo_path, name, old)
+        reverted.append(name)
+    return reverted
+
+
+def format_main_leak_warning(leaked_paths: list[str]) -> str:
+    """Format a warning appended to the chat turn when protected ``main`` edits were reverted."""
+    if not leaked_paths:
+        return ""
+    listed = ", ".join(f"`{p}`" for p in leaked_paths)
+    return (
+        f"\n\n> ⚠️ **Protect main guard:** Unauthorized edits on `main` were reverted ({listed}). "
+        "Work stays isolated in the chat worktree."
+    )

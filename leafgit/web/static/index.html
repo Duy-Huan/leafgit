@@ -216,7 +216,24 @@
     html.light [class~="text-white"]:not(:is([class~="bg-emerald-500"],[class~="bg-emerald-600"],[class~="bg-emerald-700"],[class~="bg-emerald-800"],[class~="bg-amber-500"],[class~="bg-amber-600"],[class~="bg-amber-700"],[class~="bg-amber-800"],[class~="bg-sky-500"],[class~="bg-sky-600"],[class~="bg-sky-700"],[class~="bg-sky-800"],[class~="bg-rose-500"],[class~="bg-rose-600"],[class~="bg-rose-700"],[class~="bg-rose-800"],[class~="bg-indigo-500"],[class~="bg-indigo-600"],[class~="bg-indigo-700"],[class~="bg-indigo-800"],[class~="bg-teal-500"],[class~="bg-teal-600"],[class~="bg-teal-700"],[class~="bg-teal-800"],[class~="bg-purple-500"],[class~="bg-purple-600"],[class~="bg-purple-700"],[class~="bg-purple-800"],[class~="bg-violet-500"],[class~="bg-violet-600"],[class~="bg-violet-700"],[class~="bg-violet-800"],[class~="bg-orange-500"],[class~="bg-orange-600"],[class~="bg-orange-700"],[class~="bg-orange-800"],[class~="bg-[#d97757]"])) { color: #18181b !important; }
     html.light [class~="hover:text-white"]:not(:is([class~="bg-emerald-500"],[class~="bg-emerald-600"],[class~="bg-emerald-700"],[class~="bg-emerald-800"],[class~="bg-amber-500"],[class~="bg-amber-600"],[class~="bg-amber-700"],[class~="bg-amber-800"],[class~="bg-sky-500"],[class~="bg-sky-600"],[class~="bg-sky-700"],[class~="bg-sky-800"],[class~="bg-rose-500"],[class~="bg-rose-600"],[class~="bg-rose-700"],[class~="bg-rose-800"],[class~="bg-indigo-500"],[class~="bg-indigo-600"],[class~="bg-indigo-700"],[class~="bg-indigo-800"],[class~="bg-teal-500"],[class~="bg-teal-600"],[class~="bg-teal-700"],[class~="bg-teal-800"],[class~="bg-purple-500"],[class~="bg-purple-600"],[class~="bg-purple-700"],[class~="bg-purple-800"],[class~="bg-violet-500"],[class~="bg-violet-600"],[class~="bg-violet-700"],[class~="bg-violet-800"],[class~="bg-orange-500"],[class~="bg-orange-600"],[class~="bg-orange-700"],[class~="bg-orange-800"],[class~="bg-[#d97757]"])):hover { color: #18181b !important; }
     html.light [class~="hover:bg-white"]:hover { background-color: #3f3f46 !important; }
-    html.light :is(#ptyTerminalHost, #ptyFallbackInput) { color: #e4e4e7; }
+    html.light :is(#ptyTerminalHost, #ptyFallbackInput) { color: #18181b; }
+    html.light #ptyTerminalHost { background-color: #ffffff !important; border-color: #d4d4d8 !important; }
+    html.light #ptyTerminalHost .xterm-viewport { background-color: #ffffff !important; }
+    #ptyTerminalHost,
+    #ptyTerminalHost .xterm,
+    #ptyTerminalHost .xterm-viewport,
+    #ptyTerminalHost .xterm-screen,
+    #ptyTerminalHost .xterm-rows {
+      letter-spacing: 0 !important;
+      opacity: 1 !important;
+      filter: none !important;
+      font-variant-ligatures: none;
+      text-rendering: geometricPrecision;
+      -webkit-font-smoothing: subpixel-antialiased;
+    }
+    #ptyTerminalHost .xterm-screen canvas {
+      image-rendering: crisp-edges;
+    }
     html.light .cm-editor { background-color: #fff; }
     /* layout: slim left rail, resizable file tree, editor/PDF view modes */
     :root { --layout-rail-w: 48px; --layout-tree-w: 224px; }
@@ -1118,6 +1135,33 @@
           </div>
           </section>
           <section id="settings-agents" class="space-y-4 hidden">
+          <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-3">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div class="font-semibold text-zinc-200">AI Chat Runtime &amp; Ollama</div>
+                <div class="text-[11px] text-zinc-400">Idle timeout resets on every streamed event; absolute cap prevents runaway turns.</div>
+              </div>
+              <button id="btnSaveAiSettings" type="button" onclick="saveAiSettings()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Save AI settings</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label class="space-y-1 text-zinc-400">
+                <span>Idle timeout (seconds, default 600)</span>
+                <input id="aiIdleTimeoutInput" type="number" min="10" max="86400" value="600" class="w-full bg-[#16161b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-zinc-100" />
+              </label>
+              <label class="space-y-1 text-zinc-400">
+                <span>Max runtime cap (seconds, default 14400 = 4h)</span>
+                <input id="aiMaxWallInput" type="number" min="60" max="86400" value="14400" class="w-full bg-[#16161b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-zinc-100" />
+              </label>
+            </div>
+            <div class="space-y-1.5 text-xs">
+              <label for="aiOllamaUrlInput" class="block text-zinc-400">Ollama URL override (optional; highest priority over OLLAMA_HOST)</label>
+              <div class="flex items-center gap-2 flex-wrap">
+                <input id="aiOllamaUrlInput" type="text" placeholder="http://127.0.0.1:11434" class="flex-1 min-w-[200px] bg-[#16161b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-zinc-100 font-mono" />
+                <button id="btnTestOllama" type="button" onclick="testOllamaConnection()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200">Test connection</button>
+              </div>
+              <div id="ollamaDiagnoseOutput" class="hidden p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-zinc-300 whitespace-pre-wrap"></div>
+            </div>
+          </div>
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <span class="font-semibold text-zinc-200">This machine</span>
             <div class="flex items-center gap-2 flex-wrap">
@@ -2141,6 +2185,7 @@
             <span id="activeModelIcon" class="text-[#f2a68d]">✦</span>
             <span id="activeModelLabel">Claude CLI</span>
           </span>
+          <span id="chatWorktreeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-emerald-300 shrink-0" title="Active Git branch and worktree for this chat">main · main</span>
           <input id="activeChatAgentSelect" type="hidden" value="claude" />
           <input id="activeChatModelId" type="hidden" value="" />
 
@@ -2164,9 +2209,20 @@
       <div id="agentChatScrollArea" class="flex-1 overflow-y-auto px-5 py-6">
         <div class="max-w-3xl mx-auto space-y-5">
           <div id="agentChatTimeline" class="space-y-5"></div>
-          <div id="chatEngineWaiting" class="hidden flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#18181d] border border-zinc-800/90 text-xs text-zinc-400">
-            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-            <span id="chatEngineWaitingLabel">Dispatched to native CLI engine — waiting for streamed reply...</span>
+          <div id="chatEngineWaiting" class="hidden px-3.5 py-2.5 rounded-2xl bg-[#18181d] border border-zinc-800/90 text-xs text-zinc-300 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                <span id="chatEngineWaitingLabel" class="truncate text-zinc-300">Dispatched to native CLI engine — waiting for streamed reply...</span>
+              </div>
+              <span id="chatElapsedTimer" class="font-mono text-[11px] text-zinc-500 shrink-0">0:00</span>
+            </div>
+            <details id="chatLiveThinkingBox" class="hidden rounded-xl bg-[#141418] border border-zinc-800/80 px-3 py-2 text-xs" open>
+              <summary class="cursor-pointer select-none text-amber-300 font-medium">Thinking…</summary>
+              <pre id="chatLiveThinkingText" class="mt-1.5 whitespace-pre-wrap text-[11px] font-mono text-zinc-400 max-h-48 overflow-y-auto"></pre>
+            </details>
+            <div id="chatLiveToolsList" class="hidden flex flex-wrap gap-1"></div>
+            <div id="chatLiveStreamText" class="hidden text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap"></div>
           </div>
           <pre id="agentCommitDiffBox" class="hidden max-h-60 overflow-auto bg-[#18181b] border border-zinc-800 rounded-xl p-3.5 text-[11px] font-mono text-zinc-200"></pre>
         </div>
@@ -2264,7 +2320,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <span id="chatForwardPtyHint" class="text-[11px] text-zinc-500 hidden sm:inline">Enter</span>
-                <button id="btnSendChatMessage" onclick="sendChatMessage()" class="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center font-bold text-sm transition shadow" title="Send message or /command (Enter)">
+                <button id="btnSendChatMessage" data-state="idle" onclick="sendChatMessage()" class="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center font-bold text-sm transition shadow" title="Send message or /command (Enter)">
                   ↑
                 </button>
               </div>
@@ -2306,6 +2362,50 @@
             <button onclick="detachPty()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-300" title="Detach while keeping /remote-control alive">Detach</button>
             <button onclick="killPty()" class="px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800/60 text-xs text-rose-200">Kill</button>
           </div>
+        </div>
+        <div id="terminalPreSettings" class="p-2.5 rounded-xl bg-[#141418] border border-zinc-800 flex items-end gap-2 flex-wrap text-[11px]">
+          <label class="space-y-0.5 text-zinc-400">
+            <span class="block text-[10px]">Provider</span>
+            <select id="termPreProvider" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="agy">agy</option>
+              <option value="gemini">gemini</option>
+              <option value="ollama">ollama</option>
+              <option value="sh">shell</option>
+            </select>
+          </label>
+          <label class="space-y-0.5 text-zinc-400">
+            <span class="block text-[10px]">Model</span>
+            <input id="termPreModel" type="text" placeholder="default" class="w-36 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200 font-mono" />
+          </label>
+          <label class="space-y-0.5 text-zinc-400">
+            <span class="block text-[10px]">Effort</span>
+            <select id="termPreEffort" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
+              <option value="">default</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+            </select>
+          </label>
+          <label class="space-y-0.5 text-zinc-400">
+            <span class="block text-[10px]">Permission</span>
+            <select id="termPrePermission" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
+              <option value="accept_edits">Accept edits</option>
+              <option value="ask">Ask / Plan</option>
+              <option value="approve_safe">Approve safe</option>
+              <option value="full">Full access</option>
+            </select>
+          </label>
+          <label class="space-y-0.5 text-zinc-400">
+            <span class="block text-[10px]">Worktree / folder</span>
+            <select id="termPreWorktree" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
+              <option value="main">main (base)</option>
+            </select>
+          </label>
+          <button id="btnLaunchConfiguredTerminal" type="button" onclick="launchConfiguredTerminal()" class="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">▶ Launch Terminal</button>
         </div>
         <div id="terminalStatus" role="status" class="hidden px-3 py-1.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs break-words text-zinc-300"></div>
         <div id="ptyTerminalHost" class="flex-1 min-h-[360px] bg-[#09090b] rounded-xl border border-zinc-800 overflow-hidden p-2"></div>
@@ -3203,6 +3303,7 @@
       document.getElementById('btnThemeToggle').textContent = isLight ? '☾' : '☀';
       localStorage.setItem('leafgit_theme', isLight ? 'light' : 'dark');
       if (window.applyEditorTheme) window.applyEditorTheme();
+      if (typeof applyTerminalTheme === 'function') applyTerminalTheme();
     }
 
     (function restoreTheme() {
@@ -6579,6 +6680,9 @@
     function renderAttachmentChips(attachments) {
       if (!attachments || !attachments.length) return '';
       return `<div class="flex flex-wrap gap-2 mb-2.5">${attachments.map(a => {
+        if (a.kind === 'thinking' && a.text) {
+          return `<details class="w-full rounded-xl bg-[#141418] border border-zinc-800/80 px-3 py-2 text-xs"><summary class="cursor-pointer select-none text-amber-300 font-medium">Thinking</summary><pre class="mt-1.5 whitespace-pre-wrap text-[11px] font-mono text-zinc-400 max-h-56 overflow-y-auto">${escHtml(a.text)}</pre></details>`;
+        }
         if (a.change_id) return renderChangeCard(a);
         if (a.is_image && a.url) {
           return `<img src="${escHtml(a.url)}" alt="${escHtml(a.original_name || a.filename)}" onclick="openImageLightbox(${jsArg(a.url)})" class="h-24 max-w-[200px] object-cover rounded-xl border border-zinc-700/80 cursor-zoom-in hover:opacity-90 transition" />`;
@@ -6925,14 +7029,19 @@
       return Boolean(tab && !tab.classList.contains('hidden') && panel && !panel.classList.contains('hidden'));
     }
 
+    let ptyResizeObserver = null;
+
     function fitPtyTerminal() {
       if (!ptyTerm) return;
       const host = document.getElementById('ptyTerminalHost');
       if (!host) return;
       const rect = host.getBoundingClientRect();
       if (rect.width < 100 || rect.height < 80) return;
-      const cols = Math.max(40, Math.floor((rect.width - 20) / 7.4));
-      const rows = Math.max(12, Math.floor((rect.height - 16) / 16.5));
+      const cell = ptyTerm._core?._renderService?.dimensions?.css?.cell;
+      const cellW = (cell && cell.width > 3) ? cell.width : 8.0;
+      const cellH = (cell && cell.height > 8) ? cell.height : 17.0;
+      const cols = Math.max(40, Math.floor((rect.width - 20) / cellW));
+      const rows = Math.max(12, Math.floor((rect.height - 16) / cellH));
       try { ptyTerm.resize(cols, rows); } catch (_) {}
       if (ptySocket && ptySocket.readyState === 1) {
         ptySocket.send(JSON.stringify({ type: 'resize', cols, rows }));
@@ -7349,6 +7458,10 @@
     function handleComposerKeydown(event) {
       if (event.key === 'Escape') {
         hideSlashMenu();
+        if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
+          event.preventDefault();
+          stopChatTurn(selectedAgentSessionId);
+        }
         return;
       }
       if (event.key === 'Enter' && !event.shiftKey) {
@@ -7377,6 +7490,10 @@
 
     async function sendChatMessage() {
       hideSlashMenu();
+      if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
+        await stopChatTurn(selectedAgentSessionId);
+        return;
+      }
       const input = document.getElementById('chatComposerInput');
       const rawText = input.value.trim();
       if (!rawText && !pendingAttachments.length) return;
@@ -7467,6 +7584,15 @@
       }
       if (!sent || !sent.ok) return showToast(`Could not start ${agent}`, true);
       chatWaiting.set(sessionId, agent);
+      chatStreamState.set(sessionId, {
+        startedAt: Date.now(),
+        thinking: '',
+        text: '',
+        tools: [],
+        status: `${agent} is working…`,
+      });
+      ensureChatElapsedTicker();
+      syncSendButtonState(sessionId);
       pollChatReply(sessionId);
       await selectAgentSession(sessionId);
     }
@@ -7497,7 +7623,13 @@
       const res = await fetch('/api/chat-terminal/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, command, chat_id: chatId, install }),
+        body: JSON.stringify({
+          provider,
+          command,
+          chat_id: chatId,
+          install,
+          worktree_id: window.v17ActiveWorktree || 'main',
+        }),
       }).catch(() => null);
       const data = res ? await res.json().catch(() => ({})) : {};
       if (!res || !res.ok) {
@@ -7561,13 +7693,149 @@
     }
 
     const chatWaiting = new Map();  // chat id -> agent still working on it
+    const chatStreamState = new Map();  // chat id -> live streaming thinking/tools/text
+    let chatElapsedInterval = null;
 
-    function showChatWaiting(id) {
+    function updateChatWorktreeBadge(branch, worktreeName) {
+      const el = document.getElementById('chatWorktreeBadge');
+      if (!el) return;
+      const b = branch || 'main';
+      const w = worktreeName || 'main';
+      el.textContent = `${b} · ${w}`;
+      const isolated = w !== 'main' && b !== 'main';
+      el.className = isolated
+        ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-[10px] font-mono text-emerald-300 shrink-0'
+        : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-zinc-300 shrink-0';
+    }
+
+    function syncSendButtonState(id) {
+      const btn = document.getElementById('btnSendChatMessage');
+      if (!btn) return;
+      const running = Boolean(id && chatWaiting.has(id));
+      btn.dataset.state = running ? 'running' : 'idle';
+      if (running) {
+        btn.textContent = '■';
+        btn.title = 'Stop running turn (Esc)';
+        btn.className = 'w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center font-bold text-sm transition shadow';
+      } else {
+        btn.textContent = '↑';
+        btn.title = 'Send message or /command (Enter)';
+        btn.className = 'w-8 h-8 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center font-bold text-sm transition shadow';
+      }
+    }
+
+    function ensureChatElapsedTicker() {
+      if (chatElapsedInterval) return;
+      chatElapsedInterval = setInterval(() => {
+        if (!chatWaiting.size) {
+          clearInterval(chatElapsedInterval);
+          chatElapsedInterval = null;
+          return;
+        }
+        if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
+          renderLiveChatStream(selectedAgentSessionId);
+        }
+      }, 1000);
+    }
+
+    function renderLiveChatStream(id) {
       const waitingEl = document.getElementById('chatEngineWaiting');
       if (!waitingEl) return;
       const agent = chatWaiting.get(id);
+      syncSendButtonState(id);
       waitingEl.classList.toggle('hidden', !agent);
-      if (agent) document.getElementById('chatEngineWaitingLabel').textContent = `${agent} is working…`;
+      if (!agent) return;
+      const st = chatStreamState.get(id) || { startedAt: Date.now(), thinking: '', text: '', tools: [], status: `${agent} is working…` };
+      const lbl = document.getElementById('chatEngineWaitingLabel');
+      if (lbl) lbl.textContent = st.status || `${agent} is working…`;
+      const timerEl = document.getElementById('chatElapsedTimer');
+      if (timerEl) {
+        const sec = Math.max(0, Math.floor((Date.now() - (st.startedAt || Date.now())) / 1000));
+        const m = Math.floor(sec / 60);
+        const s = String(sec % 60).padStart(2, '0');
+        timerEl.textContent = `${m}:${s}`;
+      }
+      const thinkBox = document.getElementById('chatLiveThinkingBox');
+      const thinkTxt = document.getElementById('chatLiveThinkingText');
+      if (thinkBox && thinkTxt) {
+        thinkBox.classList.toggle('hidden', !st.thinking);
+        if (st.thinking) {
+          thinkTxt.textContent = st.thinking;
+          thinkTxt.scrollTop = thinkTxt.scrollHeight;
+        }
+      }
+      const toolsBox = document.getElementById('chatLiveToolsList');
+      if (toolsBox) {
+        toolsBox.classList.toggle('hidden', !st.tools.length);
+        if (st.tools.length) {
+          toolsBox.innerHTML = st.tools.slice(-8).map(t => `<span class="px-2 py-0.5 rounded-lg bg-[#141418] border border-zinc-800 font-mono text-[10px] text-sky-300">${escHtml(t)}</span>`).join('');
+        }
+      }
+      const textEl = document.getElementById('chatLiveStreamText');
+      if (textEl) {
+        textEl.classList.toggle('hidden', !st.text);
+        if (st.text) textEl.textContent = st.text;
+      }
+    }
+
+    function handleAgentStreamEvent(payload) {
+      if (!payload || !payload.session_id) return;
+      const sid = payload.session_id;
+      if (!chatWaiting.has(sid)) {
+        chatWaiting.set(sid, payload.provider || 'agent');
+        ensureChatElapsedTicker();
+      }
+      let st = chatStreamState.get(sid);
+      if (!st) {
+        st = { startedAt: Date.now(), thinking: '', text: '', tools: [], status: '' };
+        chatStreamState.set(sid, st);
+      }
+      const kind = payload.kind;
+      if (kind === 'thinking' && payload.text) {
+        st.thinking += payload.text;
+        st.status = `${payload.provider || 'agent'} is thinking…`;
+      } else if (kind === 'tool_use' && payload.text) {
+        st.tools.push(`⚙ ${payload.text}`);
+        st.status = `Using tool: ${payload.text}`;
+      } else if (kind === 'tool_result' && payload.text) {
+        st.tools.push(`✓ ${payload.text}`);
+      } else if (kind === 'text' && payload.text) {
+        st.text += payload.text;
+        st.status = `${payload.provider || 'agent'} is responding…`;
+      } else if (kind === 'error' && payload.text) {
+        st.status = `Error: ${payload.text}`;
+      }
+      if (payload.branch || payload.worktree_id) {
+        updateChatWorktreeBadge(payload.branch || 'main', payload.worktree_id || 'main');
+      }
+      if (selectedAgentSessionId === sid) {
+        renderLiveChatStream(sid);
+        const scrollArea = document.getElementById('agentChatScrollArea');
+        if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+      }
+    }
+
+    async function stopChatTurn(id) {
+      if (!id) return;
+      const st = chatStreamState.get(id);
+      if (st) st.status = 'Stopping…';
+      renderLiveChatStream(id);
+      await fetch(`/api/agent/sessions/${id}/stop`, { method: 'POST' }).catch(() => null);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
+        const tabAgents = document.getElementById('tabAgents');
+        const settingsOpen = !document.getElementById('settingsModal')?.classList.contains('hidden');
+        const cmdOpen = !document.getElementById('commandPaletteModal')?.classList.contains('hidden');
+        if (tabAgents && !tabAgents.classList.contains('hidden') && !settingsOpen && !cmdOpen) {
+          stopChatTurn(selectedAgentSessionId);
+        }
+      }
+    });
+
+    function showChatWaiting(id) {
+      renderLiveChatStream(id);
     }
 
     // The WebSocket normally brings the reply first; this covers a dropped connection.
@@ -7577,6 +7845,8 @@
         const messages = (await res.json()).messages || [];
         if (messages.length && messages[messages.length - 1].role === 'assistant') {
           chatWaiting.delete(id);
+          chatStreamState.delete(id);
+          syncSendButtonState(id);
           if (selectedAgentSessionId === id) await selectAgentSession(id);
           return;
         }
@@ -7657,9 +7927,94 @@
       box.textContent = res.ok ? data.diff : (data.detail || 'Could not load diff');
     }
 
-    async function connectPty(cmd, terminalId = '') {
+    function xtermThemeForMode() {
+      const isLight = document.documentElement.classList.contains('light');
+      if (isLight) {
+        return {
+          background: '#ffffff',
+          foreground: '#18181b',
+          cursor: '#18181b',
+          cursorAccent: '#ffffff',
+          selectionBackground: '#bfdbfe',
+          black: '#18181b',
+          red: '#dc2626',
+          green: '#059669',
+          yellow: '#b45309',
+          blue: '#1d4ed8',
+          magenta: '#7c3aed',
+          cyan: '#0e7490',
+          white: '#52525b',
+          brightBlack: '#52525b',
+          brightRed: '#ef4444',
+          brightGreen: '#10b981',
+          brightYellow: '#d97706',
+          brightBlue: '#2563eb',
+          brightMagenta: '#8b5cf6',
+          brightCyan: '#0891b2',
+          brightWhite: '#09090b',
+        };
+      }
+      return {
+        background: '#09090b',
+        foreground: '#fafafa',
+        cursor: '#fafafa',
+        cursorAccent: '#09090b',
+        selectionBackground: '#3f3f46',
+        black: '#27272a',
+        red: '#f87171',
+        green: '#34d399',
+        yellow: '#fbbf24',
+        blue: '#60a5fa',
+        magenta: '#c084fc',
+        cyan: '#22d3ee',
+        white: '#f4f4f5',
+        brightBlack: '#a1a1aa',
+        brightRed: '#fca5a5',
+        brightGreen: '#6ee7b7',
+        brightYellow: '#fde047',
+        brightBlue: '#93c5fd',
+        brightMagenta: '#d8b4fe',
+        brightCyan: '#67e8f9',
+        brightWhite: '#ffffff',
+      };
+    }
+
+    function applyTerminalTheme() {
+      if (!ptyTerm) return;
+      try {
+        ptyTerm.options.theme = xtermThemeForMode();
+      } catch (_) {}
+    }
+
+    async function launchConfiguredTerminal() {
+      const provider = document.getElementById('termPreProvider')?.value || 'claude';
+      const model = (document.getElementById('termPreModel')?.value || '').trim();
+      const effort = document.getElementById('termPreEffort')?.value || '';
+      const permission = document.getElementById('termPrePermission')?.value || 'accept_edits';
+      const worktreeId = document.getElementById('termPreWorktree')?.value || window.v17ActiveWorktree || 'main';
+      const res = await fetch('/api/chat-terminal/launch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          model,
+          effort,
+          permission,
+          worktree_id: worktreeId,
+        }),
+      }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) {
+        return showTerminalStatus(data.detail || `Could not launch ${provider}`, true);
+      }
+      showTerminalStatus(`Launched ${provider} in ${data.branch || worktreeId} (${data.cwd || ''})`);
+      await connectPty(provider, data.terminal, worktreeId);
+    }
+
+    async function connectPty(cmd, terminalId = '', worktreeId = '') {
       document.getElementById('ptyDrawerPanel').classList.remove('hidden');
       if (ptySocket) ptySocket.close();
+      const targetWt = worktreeId || window.v17ActiveWorktree || 'main';
       activePtyId = terminalId || `web_${cmd}`;
       const host = document.getElementById('ptyTerminalHost');
       const badge = document.getElementById('ptyStatusBadge');
@@ -7669,13 +8024,28 @@
       if (!ptyTerm && window.XtermTerminal) {
         host.innerHTML = '';
         ptyTerm = new window.XtermTerminal({
-          theme: { background: '#09090b', foreground: '#e4e4e7' },
-          fontSize: 12,
+          theme: xtermThemeForMode(),
+          fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+          fontSize: 13,
+          lineHeight: 1.25,
+          letterSpacing: 0,
+          fontWeight: '400',
+          fontWeightBold: '600',
+          minimumContrastRatio: 4.5,
+          allowTransparency: false,
+          scrollback: 5000,
           cursorBlink: true,
         });
         ptyTerm.open(host);
+        if (window.ResizeObserver && !ptyResizeObserver) {
+          ptyResizeObserver = new ResizeObserver(() => {
+            if (isTerminalModeActive()) fitPtyTerminal();
+          });
+          ptyResizeObserver.observe(host);
+        }
         useXterm = true;
       } else if (ptyTerm) {
+        applyTerminalTheme();
         ptyTerm.reset();
         useXterm = true;
       } else {
@@ -7684,7 +8054,7 @@
       }
 
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ptySocket = new WebSocket(`${proto}//${location.host}/ws/pty?cmd=${encodeURIComponent(cmd)}&session_id=${encodeURIComponent(activePtyId)}&persist=true`);
+      ptySocket = new WebSocket(`${proto}//${location.host}/ws/pty?cmd=${encodeURIComponent(cmd)}&session_id=${encodeURIComponent(activePtyId)}&persist=true&worktree_id=${encodeURIComponent(targetWt)}`);
       ptySocket.onopen = () => {
         badge.textContent = `live: ${cmd}`;
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/70';
@@ -8361,8 +8731,71 @@
       if (section === 'paper') loadProjectLinks();
       if (section === 'templates') loadTemplates();
       if (section === 'sync') loadDaemonStatus();
-      if (section === 'agents') { loadMcpTools(); loadNodeConfig(); }
+      if (section === 'agents') { loadMcpTools(); loadNodeConfig(); loadAiSettings(); }
       if (section === 'updates') loadUpdateStatus();
+    }
+
+    async function loadAiSettings() {
+      const res = await fetch('/api/settings/ai').catch(() => null);
+      if (!res || !res.ok) return;
+      const d = await res.json();
+      const idleEl = document.getElementById('aiIdleTimeoutInput');
+      const wallEl = document.getElementById('aiMaxWallInput');
+      const urlEl = document.getElementById('aiOllamaUrlInput');
+      if (idleEl) idleEl.value = String(d.idle_timeout_seconds ?? 600);
+      if (wallEl) wallEl.value = String(d.max_wall_seconds ?? 14400);
+      if (urlEl) urlEl.value = d.ollama_url || '';
+    }
+
+    async function saveAiSettings() {
+      const idleVal = parseInt(document.getElementById('aiIdleTimeoutInput')?.value || '600', 10);
+      const wallVal = parseInt(document.getElementById('aiMaxWallInput')?.value || '14400', 10);
+      const urlVal = (document.getElementById('aiOllamaUrlInput')?.value || '').trim();
+      const res = await fetch('/api/settings/ai', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idle_timeout_seconds: Number.isFinite(idleVal) ? idleVal : 600,
+          max_wall_seconds: Number.isFinite(wallVal) ? wallVal : 14400,
+          ollama_url: urlVal,
+        }),
+      }).catch(() => null);
+      if (!res || !res.ok) return showToast('Could not save AI settings', true);
+      const saved = await res.json();
+      const idleEl = document.getElementById('aiIdleTimeoutInput');
+      const wallEl = document.getElementById('aiMaxWallInput');
+      if (idleEl) idleEl.value = String(saved.idle_timeout_seconds);
+      if (wallEl) wallEl.value = String(saved.max_wall_seconds);
+      showToast('AI runtime settings saved');
+      scanAgentModels(true);
+    }
+
+    async function testOllamaConnection() {
+      const outEl = document.getElementById('ollamaDiagnoseOutput');
+      const urlVal = (document.getElementById('aiOllamaUrlInput')?.value || '').trim();
+      if (outEl) {
+        outEl.classList.remove('hidden');
+        outEl.textContent = 'Probing Ollama hosts…';
+      }
+      const q = urlVal ? `?url=${encodeURIComponent(urlVal)}` : '';
+      const res = await fetch(`/api/agent/ollama/diagnose${q}`).catch(() => null);
+      if (!res || !res.ok) {
+        if (outEl) outEl.textContent = 'Error: /api/agent/ollama/diagnose failed';
+        return;
+      }
+      const d = await res.json();
+      const lines = [];
+      if (d.reachable) {
+        const names = (d.models || []).map(m => m.id).join(', ') || '(none pulled)';
+        lines.push(`✓ Connected: ${d.active_host}${d.cli_fallback_used ? ' (via CLI fallback)' : ''}`);
+        lines.push(`Status: ${d.status} · Models (${(d.models || []).length}): ${names}`);
+      } else {
+        lines.push(`✗ ${d.status}: ${d.reason || 'unreachable'}`);
+        for (const a of (d.attempts || []).slice(0, 6)) {
+          lines.push(`  - ${a.host}: ${a.error}`);
+        }
+      }
+      if (outEl) outEl.textContent = lines.join('\n');
     }
 
     // --- Workspace Mode (Simple vs Pro) ---
@@ -9535,12 +9968,13 @@
         }
       }
       if (hint) hint.textContent = levels.length ? `${levels.length} levels` : 'Not supported';
+      const ollamaDiagReason = current.diagnostics?.reason ? ` (${current.diagnostics.reason})` : '';
       const ollamaHint = current.provider === 'ollama'
         ? (current.status === 'offline'
-          ? 'Ollama daemon offline. Run: ollama serve'
+          ? `Ollama daemon offline${ollamaDiagReason}. Check Settings → Agents → Test connection`
           : (current.status === 'no_models'
             ? 'No local models. Run: ollama pull qwen2.5-coder:7b'
-            : 'Install Ollama from ollama.com'))
+            : `Ollama unavailable${ollamaDiagReason}. Install from ollama.com or set URL in Settings → Agents`))
         : `No models (${current.status})`;
       modBox.innerHTML = models.length
         ? models.map(m => `<button type="button" onclick="selectScannerModel(${jsArg(current.provider)}, ${jsArg(m.id)}, ${jsArg(m.label)})" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-zinc-800"><div class="flex items-center justify-between gap-2"><span class="text-zinc-200 font-medium truncate">${escHtml(m.label)}</span>${m.source && m.source !== 'fallback' ? `<span class="shrink-0 text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">live</span>` : ''}</div><div class="text-[10px] text-zinc-500 truncate">${escHtml(m.id)} · ${escHtml(m.tier || '')}</div></button>`).join('')
@@ -10166,6 +10600,13 @@
       }
       if (dot) dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${isWt ? 'bg-emerald-400' : 'bg-zinc-400'}`;
       if (lbl) lbl.textContent = isWt ? `wt: ${activeWt.name}` : mainBranch;
+      updateChatWorktreeBadge(isWt ? activeWt.branch : mainBranch, isWt ? activeWt.name : 'main');
+      const termWtSel = document.getElementById('termPreWorktree');
+      if (termWtSel) {
+        const prev = termWtSel.value;
+        termWtSel.innerHTML = `<option value="main">${escHtml(mainBranch)} (base)</option>` + wts.map(w => `<option value="${escHtml(w.worktree_id)}">${escHtml(w.name)} (${escHtml(w.branch)})</option>`).join('');
+        termWtSel.value = (activeId && Array.from(termWtSel.options).some(o => o.value === activeId)) ? activeId : (prev || 'main');
+      }
       if (diffEl) {
         diffEl.classList.toggle('hidden', !isWt);
         if (isWt) diffEl.textContent = `+${activeWt.added || 0} -${activeWt.deleted || 0}`;
@@ -10756,7 +11197,9 @@
         if (ev.event_type === 'project_switched') { vscodeProjectChanged(); loadSubmissionState(); }
         if (ev.event_type === 'submission') loadSubmissionState();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
-        if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
+        if (ev.event_type === 'agent_stream' && ev.payload) {
+          handleAgentStreamEvent(ev.payload);
+        } else if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
           renderInlineAiDiff(ev.payload);
           loadAgentProcesses();
         } else if (
@@ -10764,6 +11207,17 @@
           ev.event_type === 'remote_session_bound' ||
           ev.event_type === 'remote_prompt_dispatched'
         ) {
+          if (ev.event_type === 'remote_sync_turn' && ev.payload?.session_id) {
+            chatWaiting.delete(ev.payload.session_id);
+            chatStreamState.delete(ev.payload.session_id);
+            syncSendButtonState(ev.payload.session_id);
+            if (ev.payload.branch || ev.payload.worktree_name) {
+              updateChatWorktreeBadge(ev.payload.branch, ev.payload.worktree_name || ev.payload.worktree_id);
+            }
+            if (ev.payload.leaked_main_reverted && ev.payload.leaked_main_reverted.length) {
+              showToast(`Protect main reverted unauthorized edits: ${ev.payload.leaked_main_reverted.join(', ')}`, true);
+            }
+          }
           loadAgentSessions(false);
           loadActiveRemotesHub();
           loadAgentProcesses();

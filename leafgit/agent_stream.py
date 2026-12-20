@@ -1,0 +1,749 @@
+"""Line-by-line streaming CLI runner, live event parsers, idle-timeout, and Stop registry.
+
+Replaces blocking ``proc.communicate()`` for AI chat turns so the Web UI receives live thinking,
+tool calls, and text deltas as the CLI emits them, never fabricates reasoning, enforces an
+activity-resetting idle timeout plus a 4-hour absolute cap, and lets the user stop a running turn
+while preserving partial output.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import queue
+import signal
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from leafgit.agent_usage import parse_claude_rate_limit_event
+from leafgit.fsutil import atomic_write_text
+
+DEFAULT_IDLE_TIMEOUT = 600  # seconds of silence before interrupting a turn
+DEFAULT_MAX_WALL = 14_400  # 4-hour absolute wall-clock cap
+MIN_IDLE_TIMEOUT = 10
+MAX_IDLE_TIMEOUT = 86_400
+MIN_MAX_WALL = 60
+MAX_MAX_WALL = 86_400
+STOP_GRACE_SECONDS = 3.0
+_POLL_INTERVAL = 0.05
+
+
+def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, parsed))
+
+
+def ai_settings_path(config_dir: Path) -> Path:
+    return config_dir / "ai_settings.json"
+
+
+def load_ai_settings(config_dir: Path) -> dict[str, Any]:
+    """Load persisted AI chat runtime and Ollama settings from ``config_dir``."""
+    defaults: dict[str, Any] = {
+        "idle_timeout_seconds": DEFAULT_IDLE_TIMEOUT,
+        "max_wall_seconds": DEFAULT_MAX_WALL,
+        "ollama_url": "",
+    }
+    path = ai_settings_path(config_dir)
+    if not path.is_file():
+        return defaults
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    return {
+        "idle_timeout_seconds": _clamp_int(
+            raw.get("idle_timeout_seconds"),
+            DEFAULT_IDLE_TIMEOUT,
+            MIN_IDLE_TIMEOUT,
+            MAX_IDLE_TIMEOUT,
+        ),
+        "max_wall_seconds": _clamp_int(
+            raw.get("max_wall_seconds"),
+            DEFAULT_MAX_WALL,
+            MIN_MAX_WALL,
+            MAX_MAX_WALL,
+        ),
+        "ollama_url": str(raw.get("ollama_url") or "").strip(),
+    }
+
+
+def save_ai_settings(
+    config_dir: Path,
+    *,
+    idle_timeout_seconds: int | None = None,
+    max_wall_seconds: int | None = None,
+    ollama_url: str | None = None,
+) -> dict[str, Any]:
+    """Update and persist AI chat runtime and Ollama settings."""
+    current = load_ai_settings(config_dir)
+    if idle_timeout_seconds is not None:
+        current["idle_timeout_seconds"] = _clamp_int(
+            idle_timeout_seconds, DEFAULT_IDLE_TIMEOUT, MIN_IDLE_TIMEOUT, MAX_IDLE_TIMEOUT
+        )
+    if max_wall_seconds is not None:
+        current["max_wall_seconds"] = _clamp_int(
+            max_wall_seconds, DEFAULT_MAX_WALL, MIN_MAX_WALL, MAX_MAX_WALL
+        )
+    if ollama_url is not None:
+        current["ollama_url"] = ollama_url.strip()
+    config_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        ai_settings_path(config_dir), json.dumps(current, indent=2, sort_keys=True) + "\n"
+    )
+    return current
+
+
+@dataclass(slots=True)
+class AgentEvent:
+    """Single live event emitted by an agent CLI or local Ollama stream."""
+
+    kind: str  # thinking | text | tool_use | tool_result | usage | error | heartbeat
+    text: str = ""
+    ts: float = field(default_factory=time.time)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "text": self.text,
+            "ts": self.ts,
+            "meta": dict(self.meta),
+        }
+
+
+@dataclass(slots=True)
+class StreamResult:
+    """Result of a streamed CLI execution, preserving partial output on stop/timeout."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    reply: str = ""
+    thinking: str = ""
+    stopped: bool = False
+    timed_out: bool = False
+    timeout_reason: str = ""
+    events: list[AgentEvent] = field(default_factory=list)
+
+
+def _terminate_process_group(
+    proc: subprocess.Popen[str], *, grace: float = STOP_GRACE_SECONDS
+) -> None:
+    """Send SIGTERM to ``proc``'s process group, escalating to SIGKILL after ``grace`` seconds."""
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=max(0.05, grace))
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=1.0)
+
+
+@dataclass
+class ActiveRun:
+    """Live metadata for an in-flight chat turn so Stop can cancel it cleanly."""
+
+    session_key: str
+    run_id: str
+    started_at: float = field(default_factory=time.time)
+    proc: subprocess.Popen[str] | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    stopped: bool = False
+
+
+class RunRegistry:
+    """Thread-safe registry of running chat turns keyed by session id."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._runs: dict[str, ActiveRun] = {}
+
+    def register(
+        self,
+        session_key: int | str,
+        run_id: str,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> ActiveRun:
+        key = str(session_key)
+        run = ActiveRun(
+            session_key=key,
+            run_id=run_id,
+            cancel_event=cancel_event if cancel_event is not None else threading.Event(),
+        )
+        with self._lock:
+            self._runs[key] = run
+        return run
+
+    def attach_proc(
+        self, session_key: int | str, proc: subprocess.Popen[str], *, grace: float = 0.5
+    ) -> None:
+        key = str(session_key)
+        kill_now = False
+        with self._lock:
+            run = self._runs.get(key)
+            if run is not None:
+                run.proc = proc
+                kill_now = run.stopped
+        if kill_now:
+            _terminate_process_group(proc, grace=grace)
+
+    def unregister(self, session_key: int | str, run_id: str | None = None) -> None:
+        key = str(session_key)
+        with self._lock:
+            cur = self._runs.get(key)
+            if cur is not None and (run_id is None or cur.run_id == run_id):
+                self._runs.pop(key, None)
+
+    def get(self, session_key: int | str) -> ActiveRun | None:
+        with self._lock:
+            return self._runs.get(str(session_key))
+
+    def is_running(self, session_key: int | str) -> bool:
+        return self.get(session_key) is not None
+
+    def stop(self, session_key: int | str, *, grace: float = STOP_GRACE_SECONDS) -> bool:
+        """Stop the active turn for ``session_key`` (SIGTERM -> grace -> SIGKILL)."""
+        key = str(session_key)
+        with self._lock:
+            run = self._runs.get(key)
+            if run is None:
+                return False
+            run.stopped = True
+            run.cancel_event.set()
+            proc = run.proc
+        if proc is not None:
+            _terminate_process_group(proc, grace=grace)
+        return True
+
+
+def extract_tokens(usage: Any) -> dict[str, int] | None:
+    """Normalize token usage dictionaries emitted by Claude, Codex, Agy, Gemini, or Ollama."""
+    if not isinstance(usage, dict):
+        return None
+    inp = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+    cache = int(
+        usage.get("cache_read_input_tokens")
+        or usage.get("cached_input_tokens")
+        or usage.get("cache_read_tokens")
+        or 0
+    )
+    out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+    total = inp + cache
+    if total <= 0 and out <= 0:
+        return None
+    return {
+        "input_tokens": inp,
+        "cache_read_tokens": cache,
+        "output_tokens": out,
+        "context_tokens": total,
+    }
+
+
+def _suffix_delta(prev: str, full: str) -> str:
+    """Return only the newly added suffix when a CLI sends cumulative item snapshots."""
+    if not full:
+        return ""
+    if prev and full.startswith(prev):
+        return full[len(prev) :]
+    return full
+
+
+class StreamParser:
+    """Incremental line-by-line JSON event parser for Claude, Codex, Agy, and Gemini."""
+
+    def __init__(
+        self,
+        provider: str,
+        *,
+        session_uid: str = "",
+        conversations: dict[str, str] | None = None,
+        on_event: Callable[[AgentEvent], object] | None = None,
+        on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
+        on_tokens: Callable[[dict[str, int]], object] | None = None,
+    ) -> None:
+        self.provider = provider
+        self.session_uid = session_uid
+        self.conversations = conversations
+        self.on_event = on_event
+        self.on_usage = on_usage
+        self.on_tokens = on_tokens
+
+        self.events: list[AgentEvent] = []
+        self.thinking_chunks: list[str] = []
+        self.text_chunks: list[str] = []
+        self.assistant_messages: list[str] = []
+        self.result_text: str | None = None
+        self.errors: list[str] = []
+        self.plain_lines: list[str] = []
+        self.saw_json = False
+
+        self._saw_thinking_delta = False
+        self._saw_text_delta = False
+        self._seen_tool_ids: set[str] = set()
+        self._codex_item_text: dict[str, str] = {}
+        self._rate_windows: list[dict[str, Any]] = []
+        self._tokens: dict[str, int] | None = None
+
+    def _emit(
+        self, kind: str, text: str = "", meta: dict[str, Any] | None = None
+    ) -> list[AgentEvent]:
+        ev = AgentEvent(kind=kind, text=text, meta=meta or {})
+        self.events.append(ev)
+        if kind == "thinking" and text:
+            self.thinking_chunks.append(text)
+        elif kind == "text" and text:
+            self.text_chunks.append(text)
+        if self.on_event is not None:
+            self.on_event(ev)
+        return [ev]
+
+    def _record_conversation(self, cid: str) -> None:
+        if self.conversations is not None and self.session_uid and cid[:1] not in ("", "-"):
+            self.conversations[self.session_uid] = cid
+
+    def _record_tokens(self, usage: Any) -> list[AgentEvent]:
+        found = extract_tokens(usage)
+        if not found:
+            return []
+        self._tokens = found
+        if self.on_tokens is not None:
+            self.on_tokens(found)
+        return self._emit("usage", "", found)
+
+    def feed_line(self, raw_line: str) -> list[AgentEvent]:
+        """Parse one stdout line and emit any resulting live events."""
+        line = raw_line.strip()
+        if not line:
+            return []
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            self.plain_lines.append(raw_line.rstrip("\r\n"))
+            return self._emit("heartbeat", "")
+        if not isinstance(obj, dict):
+            self.plain_lines.append(raw_line.rstrip("\r\n"))
+            return self._emit("heartbeat", "")
+
+        self.saw_json = True
+        if self.provider == "claude":
+            return self._parse_claude(obj)
+        if self.provider == "codex":
+            return self._parse_codex(obj)
+        if self.provider == "agy":
+            return self._parse_agy(obj)
+        return self._parse_gemini(obj)
+
+    def _parse_claude(self, obj: dict[str, Any]) -> list[AgentEvent]:
+        etype = obj.get("type")
+        emitted: list[AgentEvent] = []
+        if etype == "stream_event":
+            inner = obj.get("event")
+            if not isinstance(inner, dict):
+                return self._emit("heartbeat")
+            itype = inner.get("type")
+            if itype == "message_start":
+                self._saw_thinking_delta = False
+                self._saw_text_delta = False
+                msg = inner.get("message")
+                if isinstance(msg, dict):
+                    emitted.extend(self._record_tokens(msg.get("usage")))
+                return emitted or self._emit("heartbeat")
+            if itype == "content_block_start":
+                block = inner.get("content_block")
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    tid = str(block.get("id") or "")
+                    name = str(block.get("name") or "tool")
+                    if tid:
+                        self._seen_tool_ids.add(tid)
+                    return self._emit("tool_use", name, {"id": tid})
+                return self._emit("heartbeat")
+            if itype == "content_block_delta":
+                delta = inner.get("delta")
+                if not isinstance(delta, dict):
+                    return self._emit("heartbeat")
+                dtype = delta.get("type")
+                if dtype == "thinking_delta":
+                    chunk = str(delta.get("thinking") or "")
+                    if chunk:
+                        self._saw_thinking_delta = True
+                        return self._emit("thinking", chunk)
+                elif dtype == "text_delta":
+                    chunk = str(delta.get("text") or "")
+                    if chunk:
+                        self._saw_text_delta = True
+                        return self._emit("text", chunk)
+                return self._emit("heartbeat")
+            return self._emit("heartbeat")
+
+        if etype == "rate_limit_event":
+            windows = parse_claude_rate_limit_event(obj)
+            if windows:
+                self._rate_windows.extend(windows)
+                if self.on_usage is not None:
+                    self.on_usage(list(self._rate_windows))
+            return self._emit("heartbeat")
+
+        if etype == "assistant":
+            message = obj.get("message")
+            if isinstance(message, dict):
+                emitted.extend(self._record_tokens(message.get("usage")))
+                content = message.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if not isinstance(block, dict):
+                            continue
+                        btype = block.get("type")
+                        if btype == "thinking":
+                            thought = str(block.get("thinking") or "")
+                            if thought and not self._saw_thinking_delta:
+                                emitted.extend(self._emit("thinking", thought))
+                        elif btype == "text":
+                            text = str(block.get("text") or "").strip()
+                            if text:
+                                self.assistant_messages.append(text)
+                                if not self._saw_text_delta:
+                                    emitted.extend(self._emit("text", text))
+                        elif btype == "tool_use":
+                            tid = str(block.get("id") or "")
+                            if not tid or tid not in self._seen_tool_ids:
+                                if tid:
+                                    self._seen_tool_ids.add(tid)
+                                emitted.extend(
+                                    self._emit("tool_use", str(block.get("name") or "tool"))
+                                )
+            return emitted or self._emit("heartbeat")
+
+        if etype == "user":
+            message = obj.get("message")
+            if isinstance(message, dict) and isinstance(message.get("content"), list):
+                for block in message["content"]:
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        tid = str(block.get("tool_use_id") or "")
+                        is_err = bool(block.get("is_error"))
+                        emitted.extend(
+                            self._emit(
+                                "tool_result",
+                                "error" if is_err else "ok",
+                                {"id": tid, "is_error": is_err},
+                            )
+                        )
+            return emitted or self._emit("heartbeat")
+
+        if etype == "result":
+            if isinstance(obj.get("result"), str):
+                self.result_text = obj["result"].strip()
+            emitted.extend(self._record_tokens(obj.get("usage")))
+            return emitted or self._emit("heartbeat")
+
+        return self._emit("heartbeat")
+
+    def _parse_codex(self, obj: dict[str, Any]) -> list[AgentEvent]:
+        etype = str(obj.get("type") or "")
+        if etype == "thread.started":
+            self._record_conversation(str(obj.get("thread_id") or ""))
+            return self._emit("heartbeat")
+
+        if etype in ("item.started", "item.updated", "item.completed"):
+            item = obj.get("item")
+            if not isinstance(item, dict):
+                return self._emit("heartbeat")
+            itype = str(item.get("type") or "")
+            item_id = str(item.get("id") or f"{itype}:{len(self._codex_item_text)}")
+            if itype == "reasoning":
+                text = str(item.get("text") or "")
+                if not text and isinstance(item.get("summary"), list):
+                    text = "\n".join(str(s) for s in item["summary"] if s)
+                delta = _suffix_delta(self._codex_item_text.get(item_id, ""), text)
+                if text:
+                    self._codex_item_text[item_id] = text
+                return self._emit("thinking", delta) if delta else self._emit("heartbeat")
+            if itype == "agent_message":
+                text = str(item.get("text") or "")
+                delta = _suffix_delta(self._codex_item_text.get(item_id, ""), text)
+                if text:
+                    self._codex_item_text[item_id] = text
+                if etype == "item.completed" and text.strip():
+                    self.assistant_messages.append(text.strip())
+                return self._emit("text", delta) if delta else self._emit("heartbeat")
+            if itype in ("command_execution", "mcp_tool_call", "file_change"):
+                label = str(
+                    item.get("command") or item.get("tool") or item.get("name") or itype
+                ).strip()
+                if etype == "item.completed":
+                    status = str(item.get("status") or "ok")
+                    return self._emit("tool_result", f"{label}: {status}", {"tool": label})
+                if etype == "item.started":
+                    return self._emit("tool_use", label, {"id": item_id})
+            return self._emit("heartbeat")
+
+        if etype == "turn.completed":
+            return self._record_tokens(obj.get("usage")) or self._emit("heartbeat")
+
+        if etype in ("error", "turn.failed"):
+            err_obj = obj.get("error")
+            failure: dict[str, Any] = err_obj if isinstance(err_obj, dict) else obj
+            msg = str(failure.get("message") or "").strip()
+            if msg:
+                self.errors.append(msg)
+                return self._emit("error", msg)
+            return self._emit("heartbeat")
+
+        return self._emit("heartbeat")
+
+    def _parse_agy(self, obj: dict[str, Any]) -> list[AgentEvent]:
+        emitted: list[AgentEvent] = []
+        cid = str(obj.get("conversation_id") or obj.get("session_id") or "")
+        if cid:
+            self._record_conversation(cid)
+        emitted.extend(self._record_tokens(obj.get("usage")))
+
+        etype = str(obj.get("type") or "")
+        if etype in ("thinking", "reasoning", "thought"):
+            thought = str(obj.get("thinking") or obj.get("text") or obj.get("content") or "")
+            if thought:
+                emitted.extend(self._emit("thinking", thought))
+        elif etype in ("tool_use", "tool_call"):
+            name = str(obj.get("name") or obj.get("tool") or "tool")
+            emitted.extend(self._emit("tool_use", name))
+        elif etype == "tool_result":
+            emitted.extend(self._emit("tool_result", str(obj.get("status") or "ok")))
+        elif etype == "error":
+            msg = str(obj.get("message") or obj.get("error") or "").strip()
+            if msg:
+                self.errors.append(msg)
+                emitted.extend(self._emit("error", msg))
+        elif etype in ("text", "delta", "assistant", "message"):
+            text = str(obj.get("delta") or obj.get("text") or obj.get("content") or "")
+            if text:
+                emitted.extend(self._emit("text", text))
+
+        if (
+            isinstance(obj.get("thinking"), str)
+            and obj["thinking"]
+            and etype not in ("thinking", "reasoning", "thought")
+        ):
+            emitted.extend(self._emit("thinking", obj["thinking"]))
+        if isinstance(obj.get("response"), str):
+            resp = obj["response"].strip()
+            self.result_text = resp
+            if resp and not self.text_chunks:
+                emitted.extend(self._emit("text", resp))
+        return emitted or self._emit("heartbeat")
+
+    def _parse_gemini(self, obj: dict[str, Any]) -> list[AgentEvent]:
+        emitted: list[AgentEvent] = []
+        sid = str(obj.get("session_id") or "")
+        if sid:
+            self._record_conversation(sid)
+        emitted.extend(self._record_tokens(obj.get("stats") or obj.get("usage")))
+
+        etype = str(obj.get("type") or "")
+        if etype in ("thought", "thinking", "reasoning"):
+            thought = str(obj.get("content") or obj.get("text") or obj.get("thought") or "")
+            if thought:
+                emitted.extend(self._emit("thinking", thought))
+        elif etype in ("tool_use", "tool_call"):
+            name = str(obj.get("tool_name") or obj.get("name") or "tool")
+            emitted.extend(self._emit("tool_use", name))
+        elif etype == "tool_result":
+            emitted.extend(self._emit("tool_result", str(obj.get("status") or "ok")))
+        elif etype == "error":
+            msg = str(obj.get("message") or obj.get("error") or "").strip()
+            if msg:
+                self.errors.append(msg)
+                emitted.extend(self._emit("error", msg))
+        elif etype == "message" and obj.get("role") == "assistant":
+            text = str(obj.get("content") or "")
+            if text:
+                if obj.get("delta"):
+                    emitted.extend(self._emit("text", text))
+                elif text.strip():
+                    self.assistant_messages.append(text.strip())
+                    emitted.extend(self._emit("text", text))
+
+        if isinstance(obj.get("response"), str) and obj["response"].strip():
+            resp = obj["response"].strip()
+            self.result_text = resp
+            if not self.text_chunks:
+                emitted.extend(self._emit("text", resp))
+        return emitted or self._emit("heartbeat")
+
+    def final_reply(self, fallback_stdout: str = "") -> str:
+        """Return the best assembled reply text (including partial streamed text)."""
+        if self.result_text is not None:
+            return self.result_text
+        if self.provider == "codex" and self.assistant_messages:
+            return self.assistant_messages[-1]
+        if self.assistant_messages and not self._saw_text_delta:
+            return "\n".join(self.assistant_messages).strip()
+        if self.text_chunks:
+            return "".join(self.text_chunks).strip()
+        if self.saw_json:
+            return ""
+        return "\n".join(self.plain_lines).strip() or fallback_stdout.strip()
+
+    def final_thinking(self) -> str:
+        """Return accumulated thinking text emitted by the CLI (empty when none emitted)."""
+        return "".join(self.thinking_chunks).strip()
+
+
+def run_streaming_process(
+    argv: list[str],
+    cwd: Path,
+    *,
+    env: dict[str, str],
+    provider: str,
+    mode: str = "agent",
+    idle_timeout: float = DEFAULT_IDLE_TIMEOUT,
+    max_wall: float = DEFAULT_MAX_WALL,
+    session_uid: str = "",
+    conversations: dict[str, str] | None = None,
+    on_start: Callable[[subprocess.Popen[str]], None] | None = None,
+    on_event: Callable[[AgentEvent], object] | None = None,
+    on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
+    on_tokens: Callable[[dict[str, int]], object] | None = None,
+    cancel_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
+    stop_grace: float = STOP_GRACE_SECONDS,
+) -> StreamResult:
+    """Run ``argv`` with line-by-line streaming, idle timeout, max wall cap, and stop support."""
+    proc = popen(
+        argv,
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        errors="replace",
+        bufsize=1,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    if on_start is not None:
+        on_start(proc)
+
+    parse_structured = mode not in ("text", "suggest")
+    parser = StreamParser(
+        provider,
+        session_uid=session_uid,
+        conversations=conversations,
+        on_event=on_event if parse_structured else None,
+        on_usage=on_usage,
+        on_tokens=on_tokens,
+    )
+
+    lines_q: queue.Queue[tuple[str, str | None]] = queue.Queue()
+
+    def _reader(tag: str, stream: Any) -> None:
+        try:
+            if stream is not None:
+                for line in iter(stream.readline, ""):
+                    lines_q.put((tag, line))
+        except (OSError, ValueError):
+            pass
+        finally:
+            lines_q.put((tag, None))
+
+    t_out = threading.Thread(target=_reader, args=("out", proc.stdout), daemon=True)
+    t_err = threading.Thread(target=_reader, args=("err", proc.stderr), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    out_lines: list[str] = []
+    err_lines: list[str] = []
+    eof_count = 0
+    started_at = clock()
+    last_activity = started_at
+    stopped = False
+    timed_out = False
+    timeout_reason = ""
+
+    while eof_count < 2:
+        if cancel_event is not None and cancel_event.is_set():
+            stopped = True
+            _terminate_process_group(proc, grace=stop_grace)
+            break
+
+        now = clock()
+        if (now - last_activity) >= idle_timeout:
+            timed_out = True
+            timeout_reason = f"idle for {int(idle_timeout)} seconds"
+            _terminate_process_group(proc, grace=stop_grace)
+            break
+        if (now - started_at) >= max_wall:
+            timed_out = True
+            timeout_reason = f"exceeded max runtime of {int(max_wall)} seconds"
+            _terminate_process_group(proc, grace=stop_grace)
+            break
+
+        try:
+            tag, chunk = lines_q.get(timeout=_POLL_INTERVAL)
+        except queue.Empty:
+            continue
+
+        if chunk is None:
+            eof_count += 1
+            continue
+
+        last_activity = clock()
+        if tag == "out":
+            out_lines.append(chunk)
+            if parse_structured:
+                parser.feed_line(chunk)
+        else:
+            err_lines.append(chunk)
+
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        proc.wait(timeout=2.0)
+    t_out.join(timeout=0.5)
+    t_err.join(timeout=0.5)
+
+    # Drain any lines buffered just before exit so partial output is never dropped.
+    while True:
+        try:
+            tag, chunk = lines_q.get_nowait()
+        except queue.Empty:
+            break
+        if chunk is None:
+            continue
+        if tag == "out":
+            out_lines.append(chunk)
+            if parse_structured:
+                parser.feed_line(chunk)
+        else:
+            err_lines.append(chunk)
+
+    raw_stdout = "".join(out_lines).strip()
+    raw_stderr = "".join(err_lines).strip()
+    combined_err = "\n".join([*parser.errors, raw_stderr]).strip() if parser.errors else raw_stderr
+    reply = parser.final_reply(raw_stdout) if parse_structured else raw_stdout
+    returncode = proc.returncode if proc.returncode is not None else -1
+    return StreamResult(
+        returncode=returncode,
+        stdout=raw_stdout,
+        stderr=combined_err,
+        reply=reply,
+        thinking=parser.final_thinking(),
+        stopped=stopped,
+        timed_out=timed_out,
+        timeout_reason=timeout_reason,
+        events=parser.events,
+    )
