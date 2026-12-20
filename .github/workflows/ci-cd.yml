@@ -131,6 +131,33 @@ jobs:
           path: matrix-report/
           retention-days: 14
 
+  stress-qa:
+    name: Stress, Concurrency & Soak QA (S01-S07)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install TeX Live and tmux
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            texlive-latex-base texlive-latex-recommended texlive-plain-generic latexmk latexdiff tmux
+      - name: Install LeafGit
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Run Pillar 8 Stress, Concurrency & Soak QA (S01-S07)
+        run: python qa/run_stress_qa.py --lgit-bin lgit --report-json stress-report/stress_report.json
+      - name: Upload stress QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-qa-report
+          path: stress-report/
+          retention-days: 14
+
   agent-evals:
     name: Agent evals (coder_eval)
     runs-on: ubuntu-latest
@@ -480,7 +507,7 @@ jobs:
   release:
     name: Auto Tag & GitHub Release
     needs:
-      [lint-and-typecheck, test, e2e-playwright, test-matrix, agent-evals, rpm, install, deb, install-deb, windows, npm]
+      [lint-and-typecheck, test, e2e-playwright, test-matrix, stress-qa, agent-evals, rpm, install, deb, install-deb, windows, npm]
     if: >-
       always() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
@@ -488,6 +515,7 @@ jobs:
       needs.test.result == 'success' &&
       needs.e2e-playwright.result == 'success' &&
       needs.test-matrix.result == 'success' &&
+      needs.stress-qa.result == 'success' &&
       needs.agent-evals.result == 'success' &&
       needs.rpm.result == 'success' &&
       needs.install.result == 'success' &&
