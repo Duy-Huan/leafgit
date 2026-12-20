@@ -361,3 +361,16 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - Performance SLAs (`P01` CLI cold start `1,545ms`, `P02` Web IDE load **`656ms`**, `P03` tab switch avg **`8.5ms`**, `P04` file `6ms` / scanner `3ms`), 4-Viewport Responsive Matrix (`1440`/`1280`/`768`/`393`, zero horizontal overflow), WCAG AA Dark & Light, Zero Errors Gate (`0` console.error, `0` pageerror, `0` HTTP 5xx) — **ALL PASS**.
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.27.0-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.27.0`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.27.0`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.27.0`)**: published live on npmjs.org.
+
+## 1.27.2 Hotfix: Real `agy` Stream-JSON & Baked-Effort Fix, Claude/Codex Error & Folder Hardening, CLI Terminal Context/MCP Parity & Pre-Terminal Model Dropdown — 59/59 CERTIFIED (2026-12-20)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.27.2-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.27.2`)**: **59 PASSED, 0 FAILED (59) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED** (`P01` `1,397ms`, `P02` Web IDE load **`614ms`**, `P03` tab switch avg **`8.5ms`**, `P04` file `9ms` / scanner `4ms`, `0` console errors, `0` pageerrors, `0` HTTP 5xx).
+  - **Live Installed Chat Session & CLI Terminal E2E (`/usr/bin/lgit ui` `1.27.2`)**:
+    - Pre-terminal `#termPreModel` `<select>` dropdown verified live via Playwright: `agy` (`24` options), `claude` (`14` options), `codex` (`13` options), `ollama` (`2` options incl. `qwen2.5:0.5b`), `sh` (`disabled=True`).
+    - Real `agy` turn (`gemini-4-neon-high` + `effort="low"`): **PASS** (`LIVE_V1272_AGY_OK`, auto-created `wt-chat-1`).
+    - Real `agy` exit-3 quota (`claude-opus-5-5-high`): clean `RESOURCE_EXHAUSTED (code 429)` message (zero raw `AGY_ERROR:` dump).
+    - Real `ollama` (`qwen2.5:0.5b`) turn: **PASS** (`OK`).
+    - Real `claude` & `codex` turns: clean human errors (zero truncated JSON, zero untrusted-directory error).
+    - Real CLI Terminal `/api/chat-terminal/launch` in `wt-chat-1`: **PASS** (worktree `cwd` + `LEAFGIT_WORKTREE_ID` + worktree-scoped MCP parity).
+- **npm package (`@winxkin/leafgit@1.27.2`)**: published live on npmjs.org.
