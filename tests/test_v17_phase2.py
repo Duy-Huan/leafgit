@@ -387,7 +387,7 @@ def test_agent_runner_effort_permissions_tokens_gemini_and_429(
             elif prov == "codex":
                 assert 'model_reasoning_effort="xhigh"' in flat
             elif prov == "agy":
-                assert "--effort max" in flat
+                assert "--effort xhigh" in flat
             else:
                 assert "--effort" not in flat
 
