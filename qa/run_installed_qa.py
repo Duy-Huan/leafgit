@@ -1294,7 +1294,7 @@ def main() -> int:
                 f"check={c_dc}/{d_dc}, trash={c_tr}/{trash_ok}",
             )
 
-            # V27-A4: UI Import Project modal (2 tabs) & Project settings Danger Zone gate
+            # V27-A4: UI Import Project (Local/GitHub/+New) & Danger Zone gate
             page.locator("#btnProjectPicker").click()
             page.wait_for_timeout(150)
             page.locator("#btnImportProject").click()
@@ -1303,11 +1303,35 @@ def main() -> int:
             page.locator("#btnImportTabGithub").click()
             page.wait_for_timeout(150)
             gh_tab_vis = page.locator("#importTabGithub").is_visible()
+            gh_loc_vis = page.locator("#importGithubParent").is_visible()
             page.locator("#btnCloseImportModal").click()
             page.wait_for_timeout(150)
+            # Also verify + New Project -> Import from GitHub shortcut
+            page.evaluate("openNewProject()")
+            page.wait_for_timeout(200)
+            page.locator("#btnNewProjectImportGithub").click()
+            page.wait_for_timeout(200)
+            new_to_gh_vis = (
+                page.locator("#importProjectModal").is_visible()
+                and page.locator("#importTabGithub").is_visible()
+            )
+            page.locator("#btnCloseImportModal").click()
+            page.wait_for_timeout(150)
+            # Verify Danger Zone active-PTY safety block AND exact-name unlock once PTY is closed
             page.locator("#btnOpenSettings").click()
             page.wait_for_timeout(200)
             page.locator("#settingsNav-paper").click()
+            page.wait_for_timeout(250)
+            page.locator("#btnDangerDeleteProject").click()
+            page.wait_for_timeout(250)
+            blocked_warn = "Blocked:" in page.locator("#deleteProjectWarnings").inner_text()
+            page.locator("#deleteConfirmInput").fill("qa-thesis")
+            page.wait_for_timeout(100)
+            blocked_stays_disabled = page.locator("#btnConfirmDeleteProject").is_disabled()
+            page.locator("#btnCancelDeleteProject").click()
+            page.wait_for_timeout(150)
+            # Close active PTY terminals from U04 so project is clean to delete
+            page.evaluate("() => typeof killPty === 'function' ? killPty() : Promise.resolve()")
             page.wait_for_timeout(250)
             page.locator("#btnDangerDeleteProject").click()
             page.wait_for_timeout(250)
@@ -1320,9 +1344,18 @@ def main() -> int:
             page.wait_for_timeout(150)
             qa.record(
                 "V27-A4",
-                "UI Import Project modal (Local/GitHub tabs) & Danger Zone exact-name gate",
-                imp_vis and gh_tab_vis and gate_disabled and gate_enabled,
-                f"imp={imp_vis}, gh={gh_tab_vis}, dis={gate_disabled}, en={gate_enabled}",
+                "UI Import Project (Local/GitHub/+New) & Danger Zone PTY-block + exact-name gate",
+                imp_vis
+                and gh_tab_vis
+                and gh_loc_vis
+                and new_to_gh_vis
+                and blocked_warn
+                and blocked_stays_disabled
+                and gate_disabled
+                and gate_enabled,
+                f"imp={imp_vis}, gh={gh_tab_vis}, loc={gh_loc_vis}, new2gh={new_to_gh_vis}, "
+                f"pty_blk={blocked_warn and blocked_stays_disabled}, "
+                f"dis={gate_disabled}, en={gate_enabled}",
             )
 
             # V27-01: AI runtime settings (idle-timeout + max runtime cap)

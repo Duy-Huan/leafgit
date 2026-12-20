@@ -343,3 +343,21 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - Verified `[V26-04]` (`no_token=True, http=200`), `[V26-05]` (direct Tailscale IP `Host` access to `/api/projects` returns HTTP `200`, zero `401`/`403`), `[V26-01]` (`has_cdn=False, vendor_ok=True`, Web IDE load **`635ms`**), `[V26-02]` (Simple/Pro Mode), `[V26-03]` (Advisor Pack ZIP), scoped-edit WebSocket race fix (`55b111d`), and Zero Errors Gate (`0`/`0`/`0`).
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.26.1-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.26.1`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.26.1`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.26.1`)**: published live on npmjs.org.
+
+## 1.27.0 Project Lifecycle Management, AI Chat Overhaul, Worktree-Scoped MCP, Sharp Terminal & Ollama Diagnostics — 59/59 CERTIFIED (2026-12-20)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.27.0-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.27.0`)**: **59 PASSED, 0 FAILED (59) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
+  - Verified all 9 new `v1.27.0` checks on real installed `1.27.0`:
+    - `[V27-A1]` Import Local: `/api/fs/browse` (`200`), plain folder `--init-git` (`201`), `.git/info/exclude` (`.leafgit/`), duplicate (`409`) & system-folder (`400`) guards.
+    - `[V27-A2]` Remove Project (`unregister`, `200`) keeps 100% of local files and re-import (`201`) re-attaches `.leafgit/` (`reattached=True`).
+    - `[V27-A3]` Delete pre-flight (`/delete-check`, `dirty_files_count=1`) & Trash move to `<config>/trash/` (`200`).
+    - `[V27-A4]` UI Import Project modal (Local & GitHub tabs, `Save in (location)` folder picker, `+ New Project → ↓ Import from GitHub` shortcut) + Danger Zone active-PTY safety block (`Blocked:` keeps delete disabled) & exact-name gate unlock once PTY is closed.
+    - `[V27-01]` AI runtime settings (`idle_timeout_seconds=660`, `max_wall_seconds=14400`) persist cleanly.
+    - `[V27-02]` `/api/agent/ollama/diagnose` returns structured multi-host status & concrete reason (`http=200`).
+    - `[V27-03]` Live Thinking stream, Send (`↑`) ↔ Stop (`■`) state toggle (`POST /api/agent/sessions/{id}/stop`), and `branch · worktree` badge (`leafgit/wt/chat-1 · wt-chat-1`).
+    - `[V27-04]` Pre-terminal settings launcher starts PTY in resolved workspace folder (`http=200`).
+    - `[V27-05]` CLI Terminal pre-settings panel visible and sharp rendering styles active (`opacity: 1`, `letterSpacing: normal`, `filter: none`).
+  - Performance SLAs (`P01` CLI cold start `1,545ms`, `P02` Web IDE load **`656ms`**, `P03` tab switch avg **`8.5ms`**, `P04` file `6ms` / scanner `3ms`), 4-Viewport Responsive Matrix (`1440`/`1280`/`768`/`393`, zero horizontal overflow), WCAG AA Dark & Light, Zero Errors Gate (`0` console.error, `0` pageerror, `0` HTTP 5xx) — **ALL PASS**.
+- **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.27.0-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.27.0`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.27.0`, `RPM_REINSTALL_DATA_INTACT_OK`).
+- **npm package (`@winxkin/leafgit@1.27.0`)**: published live on npmjs.org.
