@@ -628,3 +628,41 @@ def test_mcp_worktree_scoping_and_authenticated_turn_mcp_url(
     assert seen_mcp_urls
     assert "token=secret-tok" in seen_mcp_urls[0]
     assert f"worktree={seen_wt_ids[0]}" in seen_mcp_urls[0]
+
+
+def test_cli_terminal_context_mcp_and_agy_effort_parity(tmp_path: Path) -> None:
+    """Verify CLI Terminal interactive_cli_args matches Chat UI on context, MCP, and agy effort."""
+    from leafgit import chat_terminal as term
+
+    mcp_url = "http://127.0.0.1:8765/mcp?agent=codex&worktree=wt-1"
+    claude_args = term.interactive_cli_args(
+        "claude",
+        model="claude-sonnet-4-6",
+        effort="high",
+        permission="accept_edits",
+        workspace_dir=tmp_path,
+        system_prompt="LeafGit Rules",
+        mcp_url="http://127.0.0.1:8765/mcp?agent=claude&worktree=wt-1",
+    )
+    assert "--append-system-prompt" in claude_args and "LeafGit Rules" in claude_args
+    assert "--mcp-config" in claude_args
+
+    codex_args = term.interactive_cli_args(
+        "codex",
+        model="gpt-5.4",
+        effort="max",
+        permission="approve_safe",
+        workspace_dir=tmp_path,
+        mcp_url=mcp_url,
+    )
+    assert any("mcp_servers.leafgit.url=" in a and "worktree=wt-1" in a for a in codex_args)
+
+    # agy baked-effort models skip --effort; base models map max -> xhigh
+    agy_baked = term.interactive_cli_args(
+        "agy", model="gemini-4-neon-high", effort="low", permission="full", workspace_dir=tmp_path
+    )
+    assert "--effort" not in agy_baked
+    agy_base = term.interactive_cli_args(
+        "agy", model="", effort="max", permission="accept_edits", workspace_dir=tmp_path
+    )
+    assert "--effort" in agy_base and "xhigh" in agy_base
