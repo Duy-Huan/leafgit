@@ -449,6 +449,9 @@ class StreamParser:
         if etype == "result":
             if isinstance(obj.get("result"), str):
                 self.result_text = obj["result"].strip()
+                if obj.get("is_error") and self.result_text:
+                    self.errors.append(self.result_text)
+                    emitted.extend(self._emit("error", self.result_text))
             emitted.extend(self._record_tokens(obj.get("usage")))
             return emitted or self._emit("heartbeat")
 

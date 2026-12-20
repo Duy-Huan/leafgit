@@ -243,6 +243,7 @@ def _commands(
         fresh = [
             "codex",
             "exec",
+            "--skip-git-repo-check",
             *limits,
             *pick,
             *eff,
