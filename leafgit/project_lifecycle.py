@@ -113,8 +113,11 @@ def inspect_folder(registry: ProjectRegistry, path: str) -> dict[str, Any]:
 
 def browse_folders(registry: ProjectRegistry, path: str = "") -> dict[str, Any]:
     """Server-side folder listing enriched with Git, LaTeX and registration flags."""
+    effective_path = path.strip()
+    if not effective_path and not Path.home().is_dir():
+        effective_path = str(Path.cwd())
     try:
-        listing = list_folders(path)
+        listing = list_folders(effective_path)
     except DesktopError as exc:
         raise LifecycleError(str(exc)) from exc
     registered = {_real(p.local_path): p.name for p in registry.list_projects()}

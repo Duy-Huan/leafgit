@@ -747,7 +747,10 @@ def test_project_lifecycle_web_api_and_lifespan_purge(
 
 
 def test_cli_project_import_and_delete(
-    config_dir: Path, sample_git_repo: Path, tmp_path: Path
+    config_dir: Path,
+    sample_git_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runner = CliRunner()
 
@@ -819,3 +822,8 @@ def test_cli_project_import_and_delete(
             ],
         )
     assert r_gh_fail.exit_code == 1
+
+    # Uncreated $HOME fallback in browse_folders("") (CI sandbox safety)
+    monkeypatch.setenv("HOME", str(tmp_path / "uncreated-ci-home"))
+    browsed = pl.browse_folders(ProjectRegistry(config_dir), "")
+    assert Path(browsed["path"]).is_dir()

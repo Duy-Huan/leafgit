@@ -2870,6 +2870,7 @@ def tickets(ui: UI, paths: Paths) -> None:
         ui.gone("#issueTargetPicker")
         ui.true("document.getElementById('issueFormTarget').value === 'sections/intro.tex'")
         ui.click("#btnIssueBrowse")
+        ui.shown("#issueTargetPicker")
         ui.click("#btnIssueBrowse")
         ui.gone("#issueTargetPicker")
     with ui.case("Issues", "create a ticket"):
@@ -3548,8 +3549,10 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
 
         # 1. Open Import modal from Project Picker and import plain local folder
         ui.click("#btnProjectPicker")
+        ui.mark = len(ui.responses)
         ui.click("#btnImportProject")
         ui.shown("#importProjectModal")
+        ui.api("GET", "/api/fs/browse")
         ui.fill("#importLocalPath", str(plain))
         ui.mark = len(ui.responses)
         ui.click("#btnImportLocalBrowse")

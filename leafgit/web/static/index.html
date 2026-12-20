@@ -6935,11 +6935,21 @@
     }
 
     let targetFiles = [];
+    let targetPickerOpening = false;
+    let targetPickerSeq = 0;
 
     async function toggleTargetPicker() {
       const picker = document.getElementById('issueTargetPicker');
-      if (!picker.classList.contains('hidden')) return picker.classList.add('hidden');
+      if (!picker.classList.contains('hidden') || targetPickerOpening) {
+        targetPickerOpening = false;
+        targetPickerSeq += 1;
+        return picker.classList.add('hidden');
+      }
+      const seq = ++targetPickerSeq;
+      targetPickerOpening = true;
       const data = await hostRequest('/api/files');
+      if (seq !== targetPickerSeq) return;
+      targetPickerOpening = false;
       if (!data) return;
       const compiled = data.main_tex.replace(/\.tex$/i, '.pdf');
       targetFiles = data.files.map(f => f.path).filter(p => !BUILD_FILE_RE.test(p) && p !== compiled);

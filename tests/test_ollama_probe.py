@@ -188,6 +188,18 @@ def test_probe_hosts_alternate_host_and_cli_fallback(
     monkeypatch.setattr(ollama_client.shutil, "which", lambda _n: "/usr/bin/ollama")
     assert ollama_client.find_ollama_cli() == "/usr/bin/ollama"
 
+    # diagnose_ollama delegates to probe_hosts with CLI fallback enabled
+    monkeypatch.setattr(
+        ollama_client,
+        "probe_hosts",
+        lambda **kw: {"status": "ok", "models": ["qwen2.5:0.5b"], "kw": kw},
+    )
+    diag_helper = ollama_client.diagnose_ollama(
+        configured_url="http://127.0.0.1:11434",
+        timeout=0.2,
+    )
+    assert diag_helper["status"] == "ok" and diag_helper["kw"]["use_cli_fallback"] is True
+
 
 def test_ollama_streaming_thinking_retry_stop_and_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -246,7 +258,16 @@ def test_ollama_streaming_thinking_retry_stop_and_timeout(
                 req.full_url, 400, "Bad Request", {}, io.BytesIO(b"model does not support thinking")
             )
         assert "think" not in body
-        return _StreamResponse([{"message": {"content": "No-think reply"}, "done": True}])
+        return _StreamResponse(
+            [
+                {
+                    "message": {"content": "No-think reply"},
+                    "done": True,
+                    "prompt_eval_count": 5,
+                    "eval_count": 3,
+                }
+            ]
+        )
 
     monkeypatch.setattr(ollama_client.urllib.request, "urlopen", retry_no_think)
     assert (
