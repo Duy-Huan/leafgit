@@ -35,6 +35,11 @@ _ALIASES = {
     "ollama": "ollama",
 }
 _NO_CONVERSATION = ("No conversation found", "no rollout found")  # claude, codex
+_AGY_MISSING_CONV_RE = re.compile(r'conversation\s+"?[^"\n]+"?\s+not found', re.IGNORECASE)
+_AGY_BAKED_EFFORT_RE = re.compile(
+    r"(?:-(?:none|low|medium|high|xhigh|max)$|orchestrator)", re.IGNORECASE
+)
+_AGY_ERROR_RE = re.compile(r"AGY_ERROR:\s*(\{.*\})")
 _RATE_LIMIT_RE = re.compile(
     r"\b429\b|rate[ _-]?limit|too many requests|quota exceeded|resource_exhausted",
     re.IGNORECASE,
@@ -129,14 +134,40 @@ def split_command(message: str) -> tuple[str, str]:
     return "agent", message  # a plain request, a skill or a custom command of the CLI
 
 
-def _effort_flags(provider: str, effort: str | None) -> list[str]:
+def _effort_flags(provider: str, effort: str | None, model: str | None = None) -> list[str]:
     lvl = (effort or "").strip().lower()
     if lvl not in _VALID_EFFORTS or provider == "gemini":
         return []
     if provider == "codex":
         mapped = "xhigh" if lvl == "max" else lvl
         return ["-c", f'model_reasoning_effort="{mapped}"']
+    if provider == "agy":
+        # agy model IDs like `gemini-4-neon-high` or `claude-opus-5-5-high` bake effort in;
+        # passing `--effort` alongside them causes `agy` to fail with a conflict error.
+        if model and _AGY_BAKED_EFFORT_RE.search(model.strip()):
+            return []
+        mapped = "xhigh" if lvl == "max" else lvl
+        return ["--effort", mapped]
     return ["--effort", lvl]
+
+
+def _is_missing_conversation(text: str) -> bool:
+    return any(m in text for m in _NO_CONVERSATION) or bool(_AGY_MISSING_CONV_RE.search(text))
+
+
+def _format_cli_error(provider: str, detail: str) -> str:
+    """Turn raw CLI stderr/JSON (such as ``AGY_ERROR: {...}``) into a clean user message."""
+    if provider == "agy":
+        match = _AGY_ERROR_RE.search(detail)
+        if match:
+            try:
+                payload = json.loads(match.group(1))
+            except ValueError:
+                payload = {}
+            short = str(payload.get("short_error") or "").strip()
+            if short:
+                return short
+    return detail
 
 
 def _permission_flags(provider: str, permission: str | None, mode: str) -> list[str]:
@@ -192,7 +223,7 @@ def _commands(
     """Build verified CLI argv candidates (resume first, then fresh session)."""
     pick = ["--model", model] if model and not model.startswith("-") else []
     limits = _permission_flags(provider, permission, mode)
-    eff = _effort_flags(provider, effort)
+    eff = _effort_flags(provider, effort, model)
     is_chat = mode not in ("text", "suggest")
     dirs = [str(d.resolve()) for d in (add_dirs or [])]
     use_mcp = bool(mcp_url and mode == "agent" and (permission or "").lower() != "ask")
@@ -265,13 +296,13 @@ def _commands(
             *eff,
             *dir_flags,
         ]
-        return [[*base, "--conversation", known] if known else base]
+        return [[*base, "--conversation", known], base] if known else [base]
 
     if provider == "gemini":
         fmt_flags = ["-o", "stream-json"] if is_chat else []
         dir_flags = [flag for d in dirs for flag in ("--include-directories", d)] if is_chat else []
         base = ["gemini", "-p", effective_prompt, *fmt_flags, *limits, *pick, *dir_flags]
-        return [[*base, "--resume", known] if known else base]
+        return [[*base, "--resume", known], base] if known else [base]
 
     stream = (
         ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
@@ -424,9 +455,7 @@ def run_agent(
         )
         if result.stopped or result.timed_out:
             break
-        if result.returncode == 0 or not any(
-            missing in result.stdout + result.stderr for missing in _NO_CONVERSATION
-        ):
+        if result.returncode == 0 or not _is_missing_conversation(result.stdout + result.stderr):
             break
 
     if result.stopped:
@@ -438,13 +467,14 @@ def run_agent(
         raise AgentError(f"'{last_argv[0]}' did not answer ({result.timeout_reason}).")
 
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout)[-1500:]
+        detail = _format_cli_error(name, (result.stderr or result.stdout)[-1500:])
         if on_rate_limit is not None and _RATE_LIMIT_RE.search(detail):
             on_rate_limit(detail[:300])
         raise AgentError(f"{name} failed (exit {result.returncode}): {detail}")
 
     if not result.reply:
-        raise AgentError(f"{name} returned an empty reply. {result.stderr[-1500:]}".strip())
+        err_tail = _format_cli_error(name, result.stderr[-1500:]).strip()
+        raise AgentError(f"{name} returned an empty reply. {err_tail}".strip())
     return result.reply
 
 

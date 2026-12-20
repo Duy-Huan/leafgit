@@ -8078,6 +8078,10 @@
         currentSessionUid = created.session_uid || '';
       }
 
+      if (chatSending.has(selectedAgentSessionId || 0)) return;
+      const sendingKey = selectedAgentSessionId || 0;
+      chatSending.add(sendingKey);
+      try {
       const attachmentsToSend = [...pendingAttachments];
       input.value = '';
       pendingAttachments = [];
@@ -8093,6 +8097,8 @@
         }),
       });
       if (!res.ok) return showToast('Failed to send message', true);
+      const userMsg = await res.json().catch(() => ({}));
+      const userMsgId = Number(userMsg.id || 0);
 
       const sessionId = selectedAgentSessionId;
       const refs = attachmentsToSend.map(a => a.rel_path && `@${a.rel_path}`).filter(Boolean);
@@ -8123,17 +8129,7 @@
       window.v17PendingHandoff = false;
       window.v17HandoffFrom = null;
       document.getElementById('handoffPendingBadge')?.classList.add('hidden');
-      let sent = await dispatch();
-      if (sent && sent.status === 409) {  // the CLI Terminal holds this native session
-        const why = (await sent.json()).detail;
-        if (!confirm(`${why}\n\nClose that terminal and send this message in the chat?`)) {
-          await selectAgentSession(sessionId);
-          return showTerminalStatus(why, true);
-        }
-        await fetch(`/api/pty/sessions/${encodeURIComponent(`native_${agent}_${currentSessionUid}`)}`, { method: 'DELETE' });
-        sent = await dispatch();
-      }
-      if (!sent || !sent.ok) return showToast(`Could not start ${agent}`, true);
+      // Mark running BEFORE dispatch so fast errors/stream events never race ahead of state setup.
       chatWaiting.set(sessionId, agent);
       chatStreamState.set(sessionId, {
         startedAt: Date.now(),
@@ -8144,8 +8140,30 @@
       });
       ensureChatElapsedTicker();
       syncSendButtonState(sessionId);
-      pollChatReply(sessionId);
+      let sent = await dispatch();
+      if (sent && sent.status === 409) {  // the CLI Terminal holds this native session
+        const why = (await sent.json()).detail;
+        if (!confirm(`${why}\n\nClose that terminal and send this message in the chat?`)) {
+          chatWaiting.delete(sessionId);
+          chatStreamState.delete(sessionId);
+          syncSendButtonState(sessionId);
+          await selectAgentSession(sessionId);
+          return showTerminalStatus(why, true);
+        }
+        await fetch(`/api/pty/sessions/${encodeURIComponent(`native_${agent}_${currentSessionUid}`)}`, { method: 'DELETE' });
+        sent = await dispatch();
+      }
+      if (!sent || !sent.ok) {
+        chatWaiting.delete(sessionId);
+        chatStreamState.delete(sessionId);
+        syncSendButtonState(sessionId);
+        return showToast(`Could not start ${agent}`, true);
+      }
+      pollChatReply(sessionId, userMsgId);
       await selectAgentSession(sessionId);
+      } finally {
+        chatSending.delete(sendingKey);
+      }
     }
 
     // --- Interactive commands: run in this chat's own CLI terminal (/api/chat-terminal) ---
@@ -8245,6 +8263,8 @@
 
     const chatWaiting = new Map();  // chat id -> agent still working on it
     const chatStreamState = new Map();  // chat id -> live streaming thinking/tools/text
+    const chatSending = new Set();  // chat ids with in-flight POST /messages + /dispatch
+    const completedChatRunIds = new Set();  // finished run_ids to drop late agent_stream events
     let chatElapsedInterval = null;
 
     function updateChatWorktreeBadge(branch, worktreeName) {
@@ -8331,6 +8351,7 @@
 
     function handleAgentStreamEvent(payload) {
       if (!payload || !payload.session_id) return;
+      if (payload.run_id && completedChatRunIds.has(payload.run_id)) return;
       const sid = payload.session_id;
       if (!chatWaiting.has(sid)) {
         chatWaiting.set(sid, payload.provider || 'agent');
@@ -8390,11 +8411,12 @@
     }
 
     // The WebSocket normally brings the reply first; this covers a dropped connection.
-    async function pollChatReply(id) {
+    async function pollChatReply(id, minMsgId = 0) {
       const res = await fetch(`/api/agent/sessions/${id}`).catch(() => null);
       if (res && res.ok) {
         const messages = (await res.json()).messages || [];
-        if (messages.length && messages[messages.length - 1].role === 'assistant') {
+        const last = messages.length ? messages[messages.length - 1] : null;
+        if (last && last.role === 'assistant' && Number(last.id || 0) > minMsgId) {
           chatWaiting.delete(id);
           chatStreamState.delete(id);
           syncSendButtonState(id);
@@ -8402,7 +8424,7 @@
           return;
         }
       }
-      if (chatWaiting.has(id)) setTimeout(() => pollChatReply(id), 2000);
+      if (chatWaiting.has(id)) setTimeout(() => pollChatReply(id, minMsgId), 2000);
     }
 
     function openRemoteConnectModal(provider) {
@@ -11761,9 +11783,18 @@
           ev.event_type === 'remote_prompt_dispatched'
         ) {
           if (ev.event_type === 'remote_sync_turn' && ev.payload?.session_id) {
+            if (ev.payload.run_id) {
+              completedChatRunIds.add(ev.payload.run_id);
+              if (completedChatRunIds.size > 100) {
+                completedChatRunIds.delete(completedChatRunIds.values().next().value);
+              }
+            }
             chatWaiting.delete(ev.payload.session_id);
             chatStreamState.delete(ev.payload.session_id);
             syncSendButtonState(ev.payload.session_id);
+            if (!document.getElementById('popupChatPanel')?.classList.contains('hidden')) {
+              loadPopupTranscript();
+            }
             if (ev.payload.branch || ev.payload.worktree_name) {
               updateChatWorktreeBadge(ev.payload.branch, ev.payload.worktree_name || ev.payload.worktree_id);
             }

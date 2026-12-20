@@ -828,3 +828,138 @@ def test_ai_settings_and_stop_via_testclient(
             a.get("kind") == "thinking" and a.get("text") == "Live thought"
             for a in msgs[-1]["attachments"]
         )
+
+
+def test_agy_real_event_envelope_effort_and_error_formatting(tmp_path: Path) -> None:
+    """Cover real `agy 1.5.x` stream-json envelopes, baked-effort guard, and AGY_ERROR parsing."""
+    convs: dict[str, str] = {}
+    tok_seen: list[dict[str, int]] = []
+    ev_seen: list[AgentEvent] = []
+    p = StreamParser(
+        "agy",
+        session_uid="agy-live",
+        conversations=convs,
+        on_event=ev_seen.append,
+        on_tokens=tok_seen.append,
+    )
+    for obj in [
+        {"event": "init", "conversation_id": "conv-init"},
+        {"event": "step_update", "step_update": "not-a-dict"},
+        {"event": "step_update", "step_update": {"step_type": "user_input", "state": "DONE"}},
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-step",
+                "step_type": "agent_response",
+                "state": "ACTIVE",
+                "thinking_delta": "Checking equations. ",
+                "text_delta": "Hello ",
+                "usage": {"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 20},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {"step_type": "tool", "state": "ACTIVE", "tool_name": "run_command"},
+        },
+        {
+            "event": "step_update",
+            "step_update": {"step_type": "tool", "state": "DONE", "tool_name": "run_command"},
+        },
+        {
+            "event": "step_update",
+            "step_update": {"step_type": "tool", "state": "ERROR", "tool_name": "run_command"},
+        },
+        {
+            "event": "step_update",
+            "step_update": {"step_type": "tool", "state": "QUEUED", "tool_name": "run_command"},
+        },
+        {"event": "result", "result": "not-a-dict"},
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-final",
+                "status": "SUCCESS",
+                "response": "Hello world!",
+                "usage": {"input_tokens": 150, "output_tokens": 25},
+            },
+        },
+    ]:
+        p.feed_line(json.dumps(obj))
+
+    assert convs["agy-live"] == "conv-final"
+    assert p.final_thinking() == "Checking equations."
+    assert p.final_reply() == "Hello world!"
+    assert tok_seen[-1]["input_tokens"] == 150
+    assert any(e.kind == "tool_use" and e.text == "run_command" for e in ev_seen)
+    assert any(e.kind == "tool_result" and e.meta.get("is_error") is True for e in ev_seen)
+
+    # Result without prior text_delta emits text; denied_actions & error emit actionable errors
+    p2 = StreamParser("agy")
+    p2.feed_line(json.dumps({"event": "result", "result": {"response": "Direct reply"}}))
+    assert p2.final_reply() == "Direct reply"
+
+    p3 = StreamParser("agy")
+    p3.feed_line(
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "response": "",
+                    "denied_actions": [{"action": "command", "display_name": "Bash"}, "skip"],
+                },
+            }
+        )
+    )
+    assert p3.errors and "Bash" in p3.errors[0]
+
+    p4 = StreamParser("agy")
+    p4.feed_line(
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "status": "ERROR",
+                    "response": "",
+                    "error": "Third-party quota reached.",
+                },
+            }
+        )
+    )
+    assert p4.errors == ["Third-party quota reached."]
+
+    p5 = StreamParser("agy")
+    p5.feed_line(json.dumps({"event": "result", "result": {"status": "SUCCESS"}}))
+    assert p5.final_reply() == ""
+
+    # Effort flag guard: baked-effort agy models skip --effort; base models map max -> xhigh
+    assert agent_runner._effort_flags("agy", "low", "gemini-4-neon-high") == []
+    assert agent_runner._effort_flags("agy", "high", "gemini-pro-orchestrator") == []
+    assert agent_runner._effort_flags("agy", "max", "") == ["--effort", "xhigh"]
+    assert agent_runner._effort_flags("agy", "medium", "custom-base") == ["--effort", "medium"]
+
+    # AGY_ERROR JSON formatting
+    raw_err = (
+        'error: quota\nAGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): quota reached"}'
+    )
+    assert agent_runner._format_cli_error("agy", raw_err) == (
+        "RESOURCE_EXHAUSTED (code 429): quota reached"
+    )
+    assert agent_runner._format_cli_error("agy", "AGY_ERROR: {not-json}") == "AGY_ERROR: {not-json}"
+    assert agent_runner._format_cli_error("agy", 'AGY_ERROR: {"status":"ERR"}') == (
+        'AGY_ERROR: {"status":"ERR"}'
+    )
+    assert agent_runner._format_cli_error("agy", "plain error") == "plain error"
+    assert agent_runner._format_cli_error("claude", raw_err) == raw_err
+
+    # Stale conversation fallback for agy and gemini
+    assert agent_runner._is_missing_conversation('error: conversation "abc-1" not found')
+    agy_cmds = agent_runner._commands("agy", "hi", "s1", None, "agent", "old-cid")
+    assert (
+        len(agy_cmds) == 2
+        and "--conversation" in agy_cmds[0]
+        and "--conversation" not in agy_cmds[1]
+    )
+    gem_cmds = agent_runner._commands("gemini", "hi", "s1", None, "agent", "old-gid")
+    assert len(gem_cmds) == 2 and "--resume" in gem_cmds[0] and "--resume" not in gem_cmds[1]
+    assert tmp_path.is_dir()

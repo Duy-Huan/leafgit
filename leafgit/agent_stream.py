@@ -514,6 +514,74 @@ class StreamParser:
             self._record_conversation(cid)
         emitted.extend(self._record_tokens(obj.get("usage")))
 
+        # Real `agy --output-format stream-json` emits nested `event` envelopes:
+        # `init`, `step_update`, and `result`.
+        event = str(obj.get("event") or "")
+        if event == "step_update":
+            step = obj.get("step_update")
+            if isinstance(step, dict):
+                scid = str(step.get("conversation_id") or "")
+                if scid:
+                    self._record_conversation(scid)
+                emitted.extend(self._record_tokens(step.get("usage")))
+                thought = str(
+                    step.get("thinking_delta")
+                    or step.get("thought_delta")
+                    or step.get("thinking")
+                    or step.get("thought")
+                    or ""
+                )
+                if thought:
+                    emitted.extend(self._emit("thinking", thought))
+                delta = str(step.get("text_delta") or "")
+                if delta:
+                    emitted.extend(self._emit("text", delta))
+                if step.get("step_type") == "tool":
+                    tname = str(step.get("tool_name") or "tool")
+                    state = str(step.get("state") or "").upper()
+                    if state == "ACTIVE":
+                        emitted.extend(self._emit("tool_use", tname))
+                    elif state in ("DONE", "ERROR"):
+                        emitted.extend(
+                            self._emit(
+                                "tool_result",
+                                f"{tname}: {state.lower()}",
+                                {"tool": tname, "is_error": state == "ERROR"},
+                            )
+                        )
+            return emitted or self._emit("heartbeat")
+
+        if event == "result":
+            res = obj.get("result")
+            if isinstance(res, dict):
+                rcid = str(res.get("conversation_id") or "")
+                if rcid:
+                    self._record_conversation(rcid)
+                emitted.extend(self._record_tokens(res.get("usage")))
+                err = str(res.get("error") or "").strip()
+                if err:
+                    self.errors.append(err)
+                    emitted.extend(self._emit("error", err))
+                if isinstance(res.get("response"), str):
+                    resp = res["response"].strip()
+                    if resp:
+                        self.result_text = resp
+                        if not self.text_chunks:
+                            emitted.extend(self._emit("text", resp))
+                    elif isinstance(res.get("denied_actions"), list) and res["denied_actions"]:
+                        denied = [
+                            str(a.get("display_name") or a.get("action") or "tool")
+                            for a in res["denied_actions"]
+                            if isinstance(a, dict)
+                        ]
+                        msg = (
+                            f"agy denied tool permission ({', '.join(denied) or 'tool'}) "
+                            "in headless mode. Switch chat permission to Full/Auto to allow tools."
+                        )
+                        self.errors.append(msg)
+                        emitted.extend(self._emit("error", msg))
+            return emitted or self._emit("heartbeat")
+
         etype = str(obj.get("type") or "")
         if etype in ("thinking", "reasoning", "thought"):
             thought = str(obj.get("thinking") or obj.get("text") or obj.get("content") or "")
