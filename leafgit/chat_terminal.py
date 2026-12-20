@@ -7,12 +7,16 @@ Text is only typed into an input box that is visibly empty, never into a shell.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
 from pathlib import Path
 
 TERMINAL_PREFIX = "native_"  # the terminal of one chat's native session
+_AGY_BAKED_EFFORT_RE = re.compile(
+    r"(?:-(?:none|low|medium|high|xhigh|max)$|orchestrator)", re.IGNORECASE
+)
 
 # The slash commands LeafGit may type into each CLI's terminal; each was seen in the menu or the
 # messages of claude 2.1.337, codex-cli 0.172.0 and agy 1.5.26.
@@ -110,12 +114,15 @@ def interactive_cli_args(
     permission: str = "",
     workspace_dir: Path | None = None,
     settings_json: str = "",
+    system_prompt: str = "",
+    mcp_url: str = "",
 ) -> list[str]:
     """Verified interactive CLI arguments for the pre-terminal settings launcher."""
     mod = model.strip() if model and not model.strip().startswith("-") else ""
     eff = effort.strip().lower()
     perm = permission.strip().lower()
     wdir = str(workspace_dir.resolve()) if workspace_dir is not None else ""
+    use_mcp = bool(mcp_url and perm != "ask")
 
     if provider == "claude":
         args: list[str] = []
@@ -133,6 +140,13 @@ def interactive_cli_args(
             args += ["--dangerously-skip-permissions"]
         if wdir:
             args += ["--add-dir", wdir]
+        if system_prompt:
+            args += ["--append-system-prompt", system_prompt]
+        if use_mcp:
+            args += [
+                "--mcp-config",
+                json.dumps({"mcpServers": {"leafgit": {"type": "http", "url": mcp_url}}}),
+            ]
         if settings_json:
             args += ["--settings", settings_json]
         return args
@@ -150,6 +164,8 @@ def interactive_cli_args(
             args += ["-s", "workspace-write"]
         elif perm == "full":
             args += ["--dangerously-bypass-approvals-and-sandbox"]
+        if use_mcp:
+            args += ["-c", f'mcp_servers.leafgit.url="{mcp_url}"']
         if wdir:
             args += ["-C", wdir]
         return args
@@ -158,8 +174,11 @@ def interactive_cli_args(
         args = []
         if mod:
             args += ["--model", mod]
-        if eff in ("low", "medium", "high", "xhigh", "max"):
-            args += ["--effort", eff]
+        if eff in ("low", "medium", "high", "xhigh", "max") and not (
+            mod and _AGY_BAKED_EFFORT_RE.search(mod)
+        ):
+            mapped = "xhigh" if eff == "max" else eff
+            args += ["--effort", mapped]
         if perm == "ask":
             args += ["--sandbox", "--mode", "plan"]
         elif perm in ("accept_edits", "approve_safe"):

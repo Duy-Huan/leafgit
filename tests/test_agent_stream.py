@@ -193,6 +193,11 @@ def test_stream_parser_all_providers() -> None:
         {"type": "user", "message": "bad"},
         {
             "type": "result",
+            "is_error": True,
+            "result": "You've hit your weekly limit",
+        },
+        {
+            "type": "result",
             "result": "Final answer",
             "usage": {"input_tokens": 200, "output_tokens": 50},
         },

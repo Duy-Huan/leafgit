@@ -2523,7 +2523,7 @@
         <div id="terminalPreSettings" class="p-2.5 rounded-xl bg-[#141418] border border-zinc-800 flex items-end gap-2 flex-wrap text-[11px]">
           <label class="space-y-0.5 text-zinc-400">
             <span class="block text-[10px]">Provider</span>
-            <select id="termPreProvider" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
+            <select id="termPreProvider" onchange="renderTerminalPreModelOptions()" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200">
               <option value="claude">claude</option>
               <option value="codex">codex</option>
               <option value="agy">agy</option>
@@ -2534,7 +2534,9 @@
           </label>
           <label class="space-y-0.5 text-zinc-400">
             <span class="block text-[10px]">Model</span>
-            <input id="termPreModel" type="text" placeholder="default" class="w-36 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200 font-mono" />
+            <select id="termPreModel" class="w-48 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-zinc-200 font-mono">
+              <option value="">default</option>
+            </select>
           </label>
           <label class="space-y-0.5 text-zinc-400">
             <span class="block text-[10px]">Effort</span>
@@ -10449,6 +10451,44 @@
       window.v17ScannerData = await res.json();
       renderModelPicker();
       renderPopupModelSelect();
+      renderTerminalPreModelOptions();
+    }
+
+    function renderTerminalPreModelOptions() {
+      const provSel = document.getElementById('termPreProvider');
+      const modelSel = document.getElementById('termPreModel');
+      const effSel = document.getElementById('termPreEffort');
+      if (!provSel || !modelSel) return;
+      const prov = provSel.value || 'claude';
+      const prev = modelSel.value || '';
+      if (prov === 'sh') {
+        modelSel.innerHTML = '<option value="">(shell)</option>';
+        modelSel.disabled = true;
+        if (effSel) effSel.disabled = true;
+        return;
+      }
+      modelSel.disabled = false;
+      const pInfo = (window.v17ScannerData?.providers || {})[prov] || {};
+      const models = Array.isArray(pInfo.models) ? pInfo.models : [];
+      const opts = ['<option value="">default</option>'];
+      for (const m of models) {
+        const id = String(m.id || '');
+        const label = String(m.label || id);
+        if (id) opts.push(`<option value="${escHtml(id)}">${escHtml(label)}</option>`);
+      }
+      modelSel.innerHTML = opts.join('');
+      if (prev && [...modelSel.options].some(o => o.value === prev)) {
+        modelSel.value = prev;
+      } else {
+        const activeProv = document.getElementById('activeChatAgentSelect')?.value || '';
+        const activeModel = document.getElementById('activeChatModelId')?.value || '';
+        if (activeProv === prov && activeModel && [...modelSel.options].some(o => o.value === activeModel)) {
+          modelSel.value = activeModel;
+        }
+      }
+      if (effSel) {
+        effSel.disabled = pInfo.supports_effort === false;
+      }
     }
 
     function renderPopupModelSelect() {
@@ -11056,10 +11096,15 @@
       if (window._lastVersionsList) renderVersions(window._lastVersionsList);
     }
 
+    let submissionStateSeq = 0;
+
     async function loadSubmissionState() {
+      const seq = ++submissionStateSeq;
       const res = await fetch('/api/submissions').catch(() => null);
-      if (!res || !res.ok) return;
-      renderSubmissionState(await res.json());
+      if (!res || !res.ok || seq !== submissionStateSeq) return;
+      const data = await res.json();
+      if (seq !== submissionStateSeq) return;
+      renderSubmissionState(data);
     }
 
     async function submitPaperLock() {
@@ -11085,6 +11130,7 @@
     }
 
     async function updateReviseConfig(patch) {
+      const seq = ++submissionStateSeq;
       const res = await fetch('/api/submissions/revise-mode', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -11096,7 +11142,7 @@
         await loadSubmissionState();
         return null;
       }
-      renderSubmissionState(data.state);
+      if (seq === submissionStateSeq) renderSubmissionState(data.state);
       return data.state;
     }
 

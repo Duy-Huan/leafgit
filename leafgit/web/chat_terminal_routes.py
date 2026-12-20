@@ -11,10 +11,12 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from leafgit import agent_context
 from leafgit import chat_terminal as term
 from leafgit.agent_sessions import AgentSessionStore
 from leafgit.agent_usage import claude_statusline_settings
@@ -178,11 +180,18 @@ def chat_terminal_router(
             )
             args = term.cli_args(provider, native, proj.name, remote=remote, settings_json=settings)
             try:
-                term_cwd, _, _ = resolve_workspace_path(proj.path, req.worktree_id)
+                term_cwd, _, wt_rec = resolve_workspace_path(proj.path, req.worktree_id)
             except WorktreeError:
-                term_cwd = proj.path
+                term_cwd, wt_rec = proj.path, None
+            wid = wt_rec.worktree_id if wt_rec else "main"
             try:
-                pty_manager.get_or_create(terminal, provider, term_cwd, args=args)
+                pty_manager.get_or_create(
+                    terminal,
+                    provider,
+                    term_cwd,
+                    args=args,
+                    extra_env={"LEAFGIT_WORKTREE_ID": wid},
+                )
             except OSError as exc:
                 detail = f"Could not start {provider}: {exc}"
                 raise HTTPException(status_code=400, detail=detail) from exc
@@ -246,7 +255,7 @@ def chat_terminal_router(
         return {"state": state, "message": found}
 
     @router.post("/api/chat-terminal/launch")
-    def launch(req: TerminalLaunchRequest) -> dict[str, Any]:
+    def launch(req: TerminalLaunchRequest, request: Request) -> dict[str, Any]:
         """Start an interactive CLI terminal with pre-terminal settings in the chosen worktree."""
         provider = "agy" if req.provider == "antigravity" else req.provider.strip().lower()
         if provider not in ALLOWED_PTY_COMMANDS:
@@ -267,6 +276,27 @@ def chat_terminal_router(
         wid = wt_rec.worktree_id if wt_rec else "main"
         branch = wt_rec.branch if wt_rec else "main"
         terminal = (req.session_id or "").strip() or f"web_{provider}_{wid}"
+        port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
+        base_mcp_url = f"http://127.0.0.1:{port}/mcp"
+        turn_mcp_url = (
+            f"{base_mcp_url}?agent={quote(provider, safe='')}&worktree={quote(wid, safe='')}"
+        )
+        resolution = agent_context.WorkspaceResolution(
+            workspace_path=workspace_path,
+            is_main=is_main,
+            worktree_id=wid,
+            branch=branch,
+            worktree_name=wt_rec.name if wt_rec else "main",
+            record=wt_rec,
+        )
+        ctx_rules = agent_context.build_agent_context(
+            proj.name,
+            proj.path,
+            resolution,
+            language=proj.language,
+            protect_main_branch=proj.protect_main_branch,
+            mcp_url=base_mcp_url,
+        )
         settings = (
             claude_statusline_settings(config_dir)
             if provider == "claude" and config_dir is not None
@@ -279,10 +309,18 @@ def chat_terminal_router(
             permission=req.permission,
             workspace_dir=workspace_path,
             settings_json=settings,
+            system_prompt=ctx_rules,
+            mcp_url=turn_mcp_url,
         )
         pty_manager.kill(terminal)
         try:
-            pty_manager.get_or_create(terminal, provider, workspace_path, args=args)
+            pty_manager.get_or_create(
+                terminal,
+                provider,
+                workspace_path,
+                args=args,
+                extra_env={"LEAFGIT_WORKTREE_ID": wid},
+            )
         except OSError as exc:
             raise HTTPException(
                 status_code=400, detail=f"Could not start {provider}: {exc}"

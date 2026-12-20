@@ -101,7 +101,12 @@ def _tmux_sessions(tmux: str) -> dict[str, dict[str, str]]:
 
 
 def _new_tmux_session(
-    tmux: str, session_id: str, command: str, cwd: Path, args_of_command: tuple[str, ...] = ()
+    tmux: str,
+    session_id: str,
+    command: str,
+    cwd: Path,
+    args_of_command: tuple[str, ...] = (),
+    extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     if shutil.which(command) is None:  # tmux would start and end at once, without a word
         raise FileNotFoundError(command)
@@ -121,6 +126,8 @@ def _new_tmux_session(
     for variable in stale:
         args += ["set-environment", "-gu", variable, ";"]
     args += ["new-session", "-d", "-s", name, "-x", "120", "-y", "32"]
+    for ek, ev in (extra_env or {}).items():
+        args += ["-e", f"{ek}={ev}"]
     args += ["-c", meta["cwd"].replace("#", "##"), command, *args_of_command, ";"]  # -c expands
     if session_id.startswith(TERMINAL_PREFIX):  # if the CLI ends at once, keep what it said
         args += ["set-option", "-t", f"={name}:", "remain-on-exit", "on", ";"]
@@ -143,6 +150,7 @@ class PtySession:
         cwd: Path,
         tmux: str | None = None,
         args: tuple[str, ...] = (),
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         self.session_id = session_id
         self.command = command
@@ -163,6 +171,9 @@ class PtySession:
         master_fd, slave_fd = pty.openpty()
         self.master_fd = master_fd
         self.resize(*size)
+        proc_env = _session_env()
+        if extra_env:
+            proc_env.update(extra_env)
         try:
             self.proc = subprocess.Popen(
                 argv,
@@ -170,7 +181,7 @@ class PtySession:
                 stdin=slave_fd,
                 stdout=slave_fd,
                 stderr=slave_fd,
-                env=_session_env(),
+                env=proc_env,
                 start_new_session=True,
                 close_fds=True,
             )
@@ -335,7 +346,12 @@ class PtyManager:
         self._lock = threading.RLock()
 
     def get_or_create(
-        self, session_id: str, command: str, cwd: Path, args: tuple[str, ...] | list[str] = ()
+        self,
+        session_id: str,
+        command: str,
+        cwd: Path,
+        args: tuple[str, ...] | list[str] = (),
+        extra_env: dict[str, str] | None = None,
     ) -> PtySession:
         """Return an existing live session or spawn a new whitelisted PTY session."""
         if command not in ALLOWED_PTY_COMMANDS:
@@ -349,7 +365,9 @@ class PtyManager:
             self._forget(session_id)
             tmux = find_tmux()
             if tmux is None:
-                session = PtySession(session_id, command, cwd, args=tuple(args))
+                session = PtySession(
+                    session_id, command, cwd, args=tuple(args), extra_env=extra_env
+                )
                 self._sessions[session_id] = session
                 return session
             meta = _tmux_sessions(tmux).get(session_id)
@@ -357,7 +375,9 @@ class PtyManager:
                 _tmux(tmux, "kill-session", "-t", f"={_target(session_id)}")
                 meta = None
             if meta is None:
-                meta = _new_tmux_session(tmux, session_id, command, cwd, tuple(args))
+                meta = _new_tmux_session(
+                    tmux, session_id, command, cwd, tuple(args), extra_env=extra_env
+                )
             return self._join(tmux, meta)
 
     def attach(self, session_id: str, command: str, cwd: Path) -> PtySession:
