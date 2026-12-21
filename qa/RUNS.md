@@ -424,3 +424,11 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 - **Automated**: `tests/test_v128_chat_errors.py` (agy JSON envelope, Claude failure reasons, no re-run of a resumed Claude session, text turns without reasoning fallbacks, Ollama host fallback and `num_ctx`, memory report, any chat failure still answers, Edit with AI in a worktree with its model, projects without Git); coverage of `leafgit/` stays at 100%.
 - **Matrix** (`tests/qa/run_matrix.py`): new cases for `GET /api/agent/ollama/context`, the context field and model estimate in Settings -> Agents, and the live model list in Edit with AI. The Worktrees flow no longer races the Merge Center after a delete (`v17ActiveWorktree` is reset at once, and only the newest worktree list is applied).
 - **Not verified here**: a real Ollama daemon (none in this toolbox), so the memory estimate was only run against faked `/api/show` data; NVIDIA/AMD VRAM reading was not run on a machine with a GPU.
+
+## v1.29.0: skills, Auto-Fix guardrails, AI-session matrix (2026-12-22)
+
+| Part | Ran | Result |
+|---|---|---|
+| AI session matrix (`tests/test_ai_session_matrix.py`) | 627 cases with the HTTP layer: 25 CLI behaviours x claude/codex/agy/gemini x ask/agent (4 permissions) x new/resumed, oversized prompts, missing or unstartable CLI, recorded real output, exceptions in every provider incl. Ollama, blank replies, odd requests, 3 messages at once | 0 failed after the fixes (119 of 593 failed on 1.27.5 code, 59 on 1.28.0) |
+| Real CLIs (temporary repo) | claude: ask/agent x 4 permissions x 2-turn resume; agy: quota error shown cleanly | PASS; codex, gemini not signed in |
+| `tests/qa/run_matrix.py` | cli 333, api 680, ui 458 | 0 failed, 0 gaps |

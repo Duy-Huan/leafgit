@@ -104,3 +104,12 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | UX01 | C | Success toasts for branch switch/create and account clone (`showToast(msg, 'success')`) rendered with red error styling because `showToast(msg, isError)` treated any truthy second argument as an error | Fixed in 1.21.0 |
 | UX02 | C | `#authGithubBadge` (`Connected (<user>)`) wrapped onto two lines inside the Settings > Accounts card pill | Fixed in 1.21.0 |
 | UX03 | C | Pressing `Escape` while the Settings modal (`#authModal`) is open does not dismiss the modal (caught by 7-Pillar QA check `A02` on installed `1.23.1`) | Fixed in 1.23.2 |
+
+## AI session (found by the AI session matrix, 1.29.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| AI01 | A | A CLI that printed its whole answer and then exited non-zero or was killed showed `claude failed (exit 1): {"type": "system"...}` (raw event stream) instead of the answer | Fixed in 1.29.0 |
+| AI02 | B | A cut-off JSON line was shown as the reply | Fixed in 1.29.0 |
+| AI03 | B | A prompt over 128 KB failed with `[Errno 7] Argument list too long` | Fixed in 1.29.0 (clear "too long" message) |
+| AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |

@@ -2286,6 +2286,9 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"][data-mode="once"]')
         ui.gone("#skillMenu")
         ui.true("document.getElementById('chatComposerInput').value === 'polish this '")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        ui.gone('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.fill(composer, "")
     with ui.case("Chat", "a skill is attached once; Escape closes the menu and typing stays"):
         ui.fill(composer, "@tikz")
         ui.shown("#skillMenu")
