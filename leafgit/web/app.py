@@ -3233,7 +3233,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             known = isinstance(exc, AgentError | OSError | KeyError | ValueError)
             if not known:
                 logger.exception("Scoped edit %s failed", edit_id)
-            problem = str(exc) if known else _unexpected_error("The editing agent", exc)
+            problem = str(exc)
             try:
                 task = store.record_reply(edit_id, error=problem)
             except KeyError:
