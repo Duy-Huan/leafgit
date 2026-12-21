@@ -168,3 +168,45 @@ def test_a_matrix_whose_rows_are_not_a_list_reads_as_empty(paper: Path) -> None:
     path = paper / ".paper_materials" / "reviews" / "r1_matrix.json"
     path.write_text(json.dumps({"rows": "broken"}), encoding="utf-8")
     assert ReviewsManager(paper).get_matrix(REVIEW) == []
+
+
+def test_web_routes(paper: Path, tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from leafgit.web.app import create_app
+
+    client = TestClient(create_app(config_dir=tmp_path / "cfg"))
+    rows = client.get(f"/api/reviews/{REVIEW}/matrix").json()["rows"]
+    assert rows[0]["autofix"]["label"] == "Awaiting Logs"
+    assert rows[1]["autofix"]["code"] == "target_unresolved"
+
+    first = client.post(f"/api/reviews/{REVIEW}/auto-fix", json={"item_id": "R1-C1"})
+    assert first.status_code == 409
+    assert first.json()["detail"]["code"] == "needs_experiment"
+    everything = client.post(f"/api/reviews/{REVIEW}/auto-fix", json={})
+    assert everything.status_code == 409
+    assert {b["code"] for b in everything.json()["detail"]["blocked"]} == {
+        "needs_experiment",
+        "target_unresolved",
+        "rebuttal_only",
+    }
+
+    item = f"/api/reviews/{REVIEW}/items/R1-C2"
+    assert client.patch(item, json={"target_location": "TBD"}).status_code == 400
+    assert client.patch(item, json={"target_location": "main.tex:L3"}).status_code == 200
+    mixed = client.post(f"/api/reviews/{REVIEW}/auto-fix", json={}).json()
+    assert mixed["count"] == 1 and len(mixed["blocked"]) == 2
+
+    suggested = client.get("/api/skills/suggest", params={"worktree": "wt-outline"}).json()
+    assert suggested["stage"] == "materials"
+    assert suggested["skills"] == ["orchestra_outline_graph"]
+    assert client.get("/api/skills/suggest").json()["skills"] == ["orchestra_material_gate"]
+
+    up = client.post(
+        "/api/materials/upload",
+        params={"kind": "experiment"},
+        files={"file": ("ablation.csv", b"a,b\n1,2\n", "text/csv")},
+    )
+    assert up.status_code == 200
+    rows = client.get(f"/api/reviews/{REVIEW}/matrix").json()["rows"]
+    assert rows[0]["status"] == "pending"

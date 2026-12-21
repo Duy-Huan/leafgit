@@ -2799,7 +2799,7 @@
 
     <!-- Two-Tier Skills Manager (Locked Core MCP vs. Repo Custom skills/) & Deep /leafgit-revise Workbench -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      <div id="skillsPanel" class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h3 class="text-sm font-semibold text-purple-400">🧩 Core MCP vs. Repo Skills</h3>
           <div class="flex items-center gap-2">
@@ -2816,23 +2816,51 @@
             <button id="btnCreateRepoSkill" type="button" onclick="createRepoCustomSkill()" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Create Skill</button>
           </div>
         </div>
-        <div class="space-y-1.5">
-          <div class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">🔒 Core MCP Skills (Locked)</div>
-          <div id="coreSkillsPillList" class="flex flex-wrap gap-1.5 text-xs"></div>
-          <div class="text-[10px] uppercase tracking-wider text-purple-300/80 font-semibold pt-1">🧩 Repo Custom Skills (skills/)</div>
-          <div id="skillsPillList" class="flex flex-wrap gap-1.5 text-xs"></div>
-        </div>
-        <textarea id="skillEditorText" rows="5" class="w-full bg-slate-950 border border-slate-700 rounded p-2.5 text-xs font-mono text-slate-200" placeholder="Select a Core or Repo skill above..."></textarea>
-        <div class="flex items-center justify-between gap-2">
-          <span id="skillLockNotice" class="text-[11px] text-slate-400"></span>
-          <div class="flex items-center gap-1.5">
-            <button id="btnDeleteRepoSkill" type="button" onclick="deleteSelectedSkill()" class="hidden px-2.5 py-1 rounded bg-rose-900/80 hover:bg-rose-800 text-xs text-rose-200">🗑 Delete</button>
-            <button id="btnSaveRepoSkill" type="button" onclick="saveSelectedSkill()" class="px-3 py-1 rounded bg-purple-700 hover:bg-purple-600 text-xs font-semibold text-white">💾 Save Repo Skill</button>
+        <div class="flex gap-3" style="height: 26rem;">
+          <!-- Left: filter + tree -->
+          <div id="skillTreePane" class="flex flex-col gap-2 min-w-0" style="width: 38%;">
+            <input id="skillFilterInput" type="search" oninput="renderSkillTree()" placeholder="Filter skills..." autocomplete="off" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100" />
+            <div id="skillTree" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-1.5 text-xs space-y-1">
+              <details id="skillRootCore" open>
+                <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">🔒 Core MCP Skills (Locked)</summary>
+                <div id="coreSkillsPillList" class="pl-1"></div>
+              </details>
+              <details id="skillRootRepo" open>
+                <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold uppercase tracking-wider text-purple-300/80">🧩 Repo Custom Skills (skills/)</summary>
+                <div id="skillsPillList" class="pl-1"></div>
+              </details>
+            </div>
+          </div>
+          <!-- Right: inspector -->
+          <div id="skillInspector" class="flex flex-col gap-2 min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span id="skillInspectorName" class="text-sm font-mono font-semibold text-slate-100 truncate">No skill selected</span>
+                  <span id="skillLockBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold"></span>
+                </div>
+                <div id="skillBreadcrumb" class="text-[11px] text-slate-500 font-mono truncate"></div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button id="btnSkillPreviewToggle" type="button" onclick="toggleSkillPreview()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">✏️ Edit</button>
+                <button id="btnCopySkillRef" type="button" onclick="copySkillRef()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">📋 Copy @skill</button>
+                <button id="btnInsertSkillRef" type="button" onclick="insertSkillRef()" class="px-2 py-1 rounded bg-purple-800 hover:bg-purple-700 text-[11px] font-semibold text-white">➕ Insert @skill</button>
+              </div>
+            </div>
+            <div id="skillPreview" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 text-sm text-zinc-200"></div>
+            <textarea id="skillEditorText" class="hidden flex-1 w-full bg-slate-950 border border-slate-700 rounded p-2.5 text-xs font-mono text-slate-200" placeholder="Select a Core or Repo skill on the left..."></textarea>
+            <div class="flex items-center justify-between gap-2">
+              <span id="skillLockNotice" class="text-[11px] text-slate-400"></span>
+              <div class="flex items-center gap-1.5">
+                <button id="btnDeleteRepoSkill" type="button" onclick="deleteSelectedSkill()" class="hidden px-2.5 py-1 rounded bg-rose-900/80 hover:bg-rose-800 text-xs text-rose-200">🗑 Delete</button>
+                <button id="btnSaveRepoSkill" type="button" onclick="saveSelectedSkill()" class="px-3 py-1 rounded bg-purple-700 hover:bg-purple-600 text-xs font-semibold text-white">💾 Save Repo Skill</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      <div class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <h3 class="text-sm font-semibold text-amber-400">📋 Deep Reviewer Revision Workbench (/leafgit-revise)</h3>
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -9115,6 +9143,7 @@
       inp.value = '';
       showToast('Uploaded material into .paper_materials/');
       loadOrchestraAndMaterials();
+      if (activeReviewFile) openReviewMatrix(activeReviewFile);
     }
 
     async function deleteMaterial(kind, name) {
@@ -9146,25 +9175,84 @@
     let selectedSkillName = null;
     let selectedSkillLocked = false;
     let activeReviewFile = null;
+    let skillCatalog = [];
+    let skillStageFolder = '';
+    let skillPreviewMode = true;
+    const skillOpenFolders = new Set();
+
+    function skillMatches(skill, words) {
+      const hay = [skill.name, skill.category, skill.description, ...(skill.aliases || [])].join(' ').toLowerCase();
+      return words.every(w => hay.includes(w));
+    }
+
+    function highlightSkillName(name, words) {
+      let html = escHtml(name);
+      for (const w of words) {
+        const at = name.toLowerCase().indexOf(w);
+        if (at >= 0) {
+          html = escHtml(name.slice(0, at)) + '<mark class="bg-amber-500/30 text-amber-100 rounded px-0.5">' +
+            escHtml(name.slice(at, at + w.length)) + '</mark>' + escHtml(name.slice(at + w.length));
+          break;
+        }
+      }
+      return html;
+    }
+
+    function skillTreeHtml(skills, locked, words) {
+      const groups = new Map();
+      for (const s of skills) {
+        const key = s.category || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(s);
+      }
+      const item = s => `<button type="button" onclick="openSkill(${jsArg(s.name)}, ${locked})" data-skill="${escHtml(s.name)}" title="${escHtml(s.description || s.title || '')}" class="skill-tree-item w-full text-left px-2 py-1 rounded hover:bg-slate-800 font-mono ${locked ? 'text-zinc-300' : 'text-purple-200'} ${s.name === selectedSkillName ? 'bg-slate-800 ring-1 ring-purple-600/60' : ''}">${locked ? '🔒 ' : ''}${highlightSkillName(s.name, words)}</button>`;
+      let html = '';
+      for (const [cat, list] of groups) {
+        if (!cat) { html += list.map(item).join(''); continue; }
+        const open = words.length > 0 || skillOpenFolders.has(`${locked}:${cat}`) || (locked && cat === skillStageFolder);
+        html += `<details data-folder="${escHtml(`${locked}:${cat}`)}" ${open ? 'open' : ''} ontoggle="skillFolderToggled(this)">` +
+          `<summary class="cursor-pointer select-none px-1 py-0.5 text-zinc-400">${escHtml(cat)} <span class="text-zinc-600">(${list.length})</span></summary>` +
+          `<div class="pl-3">${list.map(item).join('')}</div></details>`;
+      }
+      return html || '<div class="px-2 py-1 text-slate-500 text-[11px]">No matching skills.</div>';
+    }
+
+    function skillFolderToggled(el) {
+      if (document.getElementById('skillFilterInput').value.trim()) return;  // the filter decides
+      const key = el.getAttribute('data-folder');
+      if (el.open) skillOpenFolders.add(key); else skillOpenFolders.delete(key);
+    }
+
+    function renderSkillTree() {
+      const words = (document.getElementById('skillFilterInput')?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = skillCatalog.filter(s => skillMatches(s, words));
+      const core = shown.filter(s => s.locked || s.source === 'core');
+      const repo = shown.filter(s => !s.locked && s.source !== 'core');
+      document.getElementById('coreSkillsPillList').innerHTML = skillTreeHtml(core, true, words);
+      document.getElementById('skillsPillList').innerHTML = repo.length || words.length
+        ? skillTreeHtml(repo, false, words)
+        : '<span class="text-slate-500 text-[11px] px-2">No custom repo skills yet — click + Add Repo Skill or let AI save one.</span>';
+    }
 
     async function loadSkillsAndReviews() {
-      const [sRes, rRes] = await Promise.all([fetch('/api/skills'), fetch('/api/reviews')]);
+      const [sRes, rRes, gRes] = await Promise.all([
+        fetch('/api/skills'), fetch('/api/reviews'),
+        fetch(`/api/skills/suggest?worktree=${encodeURIComponent(window.v17ActiveWorktree || '')}`).catch(() => null),
+      ]);
       if (sRes.ok) {
         const sd = await sRes.json();
-        const skills = sd.skills || [];
-        const coreSkills = skills.filter(s => s.locked || s.source === 'core');
-        const repoSkills = skills.filter(s => !s.locked && s.source !== 'core');
-        document.getElementById('skillsCountBadge').textContent = `${coreSkills.length} core · ${repoSkills.length} repo`;
-        document.getElementById('coreSkillsPillList').innerHTML = coreSkills.map(s =>
-          `<button onclick="openSkill(${jsArg(s.name)}, true)" class="px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-zinc-700 text-zinc-300 font-mono">🔒 ${escHtml(s.name)}</button>`
-        ).join('');
-        document.getElementById('skillsPillList').innerHTML = repoSkills.length
-          ? repoSkills.map(s =>
-              `<button onclick="openSkill(${jsArg(s.name)}, false)" class="px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-purple-700/70 text-purple-200 font-mono">${escHtml(s.name)}</button>`
-            ).join('')
-          : '<span class="text-slate-500 text-[11px]">No custom repo skills yet — click + Add Repo Skill or let AI save one.</span>';
-        if (!selectedSkillName && skills.length) {
-          const first = repoSkills[0] || coreSkills[0];
+        skillCatalog = sd.skills || [];
+        const coreCount = skillCatalog.filter(s => s.locked || s.source === 'core').length;
+        document.getElementById('skillsCountBadge').textContent = `${coreCount} core · ${skillCatalog.length - coreCount} repo`;
+        if (gRes && gRes.ok) {
+          const first = ((await gRes.json()).skills || [])[0];
+          const hit = skillCatalog.find(s => s.name === first || (s.aliases || []).includes(first));
+          skillStageFolder = hit ? hit.category : '';
+        }
+        renderSkillTree();
+        if (!selectedSkillName && skillCatalog.length) {
+          const repoFirst = skillCatalog.find(s => !s.locked && s.source !== 'core');
+          const first = repoFirst || skillCatalog[0];
           openSkill(first.name, Boolean(first.locked));
         }
       }
@@ -9216,14 +9304,57 @@
       const d = await res.json();
       selectedSkillName = name;
       selectedSkillLocked = Boolean(isLocked);
+      const info = skillCatalog.find(s => s.name === name) || {};
       const editor = document.getElementById('skillEditorText');
       editor.value = d.content;
       editor.readOnly = selectedSkillLocked;
+      document.getElementById('skillInspectorName').textContent = name;
+      document.getElementById('skillBreadcrumb').textContent = [selectedSkillLocked ? 'core' : 'repo', info.category].filter(Boolean).join(' / ');
+      const badge = document.getElementById('skillLockBadge');
+      badge.classList.remove('hidden');
+      badge.textContent = selectedSkillLocked ? 'LOCKED' : 'EDITABLE';
+      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-semibold ${selectedSkillLocked ? 'bg-zinc-800 text-zinc-300 border border-zinc-600' : 'bg-emerald-950 text-emerald-300 border border-emerald-700'}`;
       document.getElementById('skillLockNotice').textContent = selectedSkillLocked
         ? `🔒 Core MCP skill '${name}' is read-only (locked).`
-        : `🧩 Editing repo skill: skills/${name}.md`;
+        : `🧩 Editing repo skill: ${info.path || `skills/${name}.md`}`;
       document.getElementById('btnSaveRepoSkill').classList.toggle('hidden', selectedSkillLocked);
       document.getElementById('btnDeleteRepoSkill').classList.toggle('hidden', selectedSkillLocked);
+      document.getElementById('btnSkillPreviewToggle').classList.toggle('hidden', selectedSkillLocked);
+      skillPreviewMode = selectedSkillLocked;
+      showSkillBody();
+      renderSkillTree();
+    }
+
+    function showSkillBody() {
+      const editor = document.getElementById('skillEditorText');
+      const preview = document.getElementById('skillPreview');
+      const body = editor.value.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+      preview.innerHTML = renderChatMarkdown(body);
+      preview.classList.toggle('hidden', !skillPreviewMode);
+      editor.classList.toggle('hidden', skillPreviewMode);
+      document.getElementById('btnSkillPreviewToggle').textContent = skillPreviewMode ? '✏️ Edit' : '👁 Preview';
+    }
+
+    function toggleSkillPreview() {
+      skillPreviewMode = !skillPreviewMode;
+      showSkillBody();
+    }
+
+    async function copySkillRef() {
+      if (!selectedSkillName) return showToast('Select a skill first', true);
+      try {
+        await navigator.clipboard.writeText(`@${selectedSkillName}`);
+        showToast(`Copied @${selectedSkillName}`);
+      } catch (e) {
+        showToast(`Copy failed — type @${selectedSkillName} in the chat`, true);
+      }
+    }
+
+    function insertSkillRef() {
+      if (!selectedSkillName) return showToast('Select a skill first', true);
+      if (typeof attachSkillChip !== 'function') return copySkillRef();
+      switchTab('agents');
+      attachSkillChip(selectedSkillName, 'once');
     }
 
     async function saveSelectedSkill() {
@@ -9238,6 +9369,7 @@
         return showToast(err.detail || 'Save skill failed', true);
       }
       showToast(`Saved repo skill: ${selectedSkillName}`);
+      showSkillBody();
     }
 
     async function deleteSelectedSkill() {
@@ -9280,11 +9412,16 @@
       const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/matrix`).catch(() => null);
       const rows = res && res.ok ? (await res.json()).rows : [];
       const row = rows.find(r => r.item_id === itemId);
+      if (row && row.autofix && !row.autofix.allowed) {
+        await openReviewMatrix(activeReviewFile);
+        return showToast(row.autofix.reason, true);
+      }
       const comment = row ? Object.entries(row).filter(([k]) => /comment|concern|text|issue/i.test(k)).map(([, v]) => v).join(' ') : '';
       switchTab('agents');
       await loadAgentSessions();
       document.getElementById('chatComposerInput').value =
         `Revise the paper to address reviewer comment ${itemId || '(all)'} in .paper_materials/reviews/${activeReviewFile}` +
+        `${row && row.target_location ? ` (only inside ${row.target_location})` : ''}` +
         `${comment ? `: "${comment}"` : ''}. If it needs experiments or data the paper does not have, change nothing and say so.`;
       await sendChatMessage();
     }
@@ -9414,6 +9551,34 @@
       showToast(`Generated ${d.tex_path}`, 'success');
     }
 
+    function autoFixButton(cid, state) {
+      if (state && !state.allowed) {
+        const waiting = state.code === 'needs_experiment';
+        const label = waiting ? '⏳ Awaiting Logs' : '🤖 Auto-Fix';
+        return `<button type="button" disabled data-autofix="${escHtml(cid)}" data-autofix-state="${escHtml(state.code)}" title="${escHtml(state.reason)}" class="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-500 font-medium cursor-not-allowed">${label}</button>`;
+      }
+      return `<button type="button" data-autofix="${escHtml(cid)}" data-autofix-state="ok" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button>`;
+    }
+
+    async function setReviewSpan(itemId) {
+      const input = document.querySelector(`[data-span-input="${CSS.escape(itemId)}"]`);
+      const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/items/${encodeURIComponent(itemId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_location: input ? input.value : '' }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(typeof d.detail === 'string' ? d.detail : 'Target Span not found in the paper', true);
+      await openReviewMatrix(activeReviewFile);
+      showToast(`Target Span set for ${itemId}`, 'success');
+    }
+
+    // Logs can arrive from an upload, an agent or a file manager: look again while items wait for them.
+    setInterval(() => {
+      if (!activeReviewFile || document.hidden) return;
+      if (document.querySelector('[data-autofix-state="needs_experiment"]')) openReviewMatrix(activeReviewFile);
+    }, 8000);
+
     async function openReviewMatrix(reviewFile) {
       activeReviewFile = reviewFile;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
@@ -9435,10 +9600,13 @@
         return `<tr>
           <td class="p-2"><span class="font-mono text-[10px] text-amber-300">${escHtml(cid)}</span> ${escHtml(r.reviewer_comment)}</td>
           <td class="p-2 whitespace-nowrap">${tBadge}</td>
-          <td class="p-2 font-mono text-sky-300">${escHtml(r.target_location || 'TBD')}</td>
+          <td class="p-2 font-mono text-sky-300 space-y-1">
+            <div data-span-of="${escHtml(cid)}">${escHtml(r.target_location || 'TBD')}</div>
+            ${cid && (!r.autofix || r.autofix.code === 'target_unresolved') ? `<div class="flex items-center gap-1"><input data-span-input="${escHtml(cid)}" type="text" placeholder="main.tex:L10-L20" class="w-32 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100" /><button type="button" onclick="setReviewSpan(${jsArg(cid)})" class="px-1.5 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200">Set</button></div>` : ''}
+          </td>
           <td class="p-2 space-y-1">
             <div>${escHtml(r.response_plan || '')}</div>
-            ${cid ? `<div class="flex items-center gap-1.5 flex-wrap"><button type="button" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button><button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button></div>` : ''}
+            ${cid ? `<div class="flex items-center gap-1.5 flex-wrap">${autoFixButton(cid, r.autofix)}<button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button></div>` : ''}
             ${r.linked_diff_excerpt ? `<div class="text-[10px] text-emerald-300/90 font-mono truncate max-w-xs" title="${escHtml(r.linked_diff_excerpt)}">Diff: ${escHtml(r.linked_diff_excerpt)}</div>` : ''}
           </td>
         </tr>`;
@@ -12257,6 +12425,7 @@
         const ev = JSON.parse(msg.data);
         appendEvent(ev);
         if (ev.event_type === 'import_progress' && ev.payload) handleImportProgressEvent(ev.payload);
+        if (ev.event_type === 'materials_updated' && activeReviewFile) openReviewMatrix(activeReviewFile);
         if (ev.event_type === 'project_switched') { vscodeProjectChanged(); loadSubmissionState(); }
         if (ev.event_type === 'submission') loadSubmissionState();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();

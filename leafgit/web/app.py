@@ -1538,6 +1538,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             item = MaterialsManager(proj.path).import_bytes(kind, filename, data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await bus.publish(
+            SyncEvent(
+                event_type="materials_updated",
+                project=proj.name,
+                message=f"Uploaded {kind} material {item.name}",
+                payload={"kind": kind, "name": item.name},
+            )
+        )
         return item.model_dump()
 
     @fastapi_app.delete("/api/materials/{kind}/{name}")
@@ -1651,6 +1659,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         proj = _active_project()
         return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
+
+    @fastapi_app.get("/api/skills/suggest")
+    def suggest_skills_api(worktree: str = Query("")) -> dict[str, Any]:
+        from leafgit.orchestra import PaperOrchestra
+        from leafgit.skills_manager import suggest_skills
+
+        proj = _active_project()
+        stage = PaperOrchestra(proj.path).status().current_stage
+        return {"stage": stage, "worktree": worktree, "skills": suggest_skills(stage, worktree)}
 
     @fastapi_app.get("/api/skills/{skill_name}")
     def get_skill_api(skill_name: str) -> dict[str, str]:
@@ -1921,9 +1938,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 raise HTTPException(status_code=404, detail=f"No such review: {review_file}")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        shown: list[dict[str, Any]] = [
-            {**r, "autofix": autofix_state(proj.path, r)} for r in rows
-        ]
+        shown: list[dict[str, Any]] = [{**r, "autofix": autofix_state(proj.path, r)} for r in rows]
         return {"review_file": review_file, "rows": shown}
 
     @fastapi_app.post("/api/bib/search")

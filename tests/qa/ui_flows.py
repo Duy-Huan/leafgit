@@ -2768,12 +2768,51 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.toast("Saved repo skill")
         ui.click("#btnDeleteRepoSkill")
         ui.toast("Deleted repo skill")
-    with ui.case("Skills", "a core skill opens locked", NO):
-        ui.click('#coreSkillsPillList [onclick^="openSkill"]')
+    with ui.case("Skills", "the filter opens matching folders and marks the match"):
+        ui.fill("#skillFilterInput", "tikz")
+        ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.shown("#coreSkillsPillList mark")
+        ui.gone('#coreSkillsPillList [data-skill="ieee-abstract-craft"]')
+    with ui.case("Skills", "a filter with no match says so", NO):
+        ui.fill("#skillFilterInput", "zzzz-no-such-skill")
+        ui.has("#coreSkillsPillList", "No matching skills")
+        ui.fill("#skillFilterInput", "tikz")
+    with ui.case("Skills", "an old skill name finds its new skill"):
+        ui.fill("#skillFilterInput", "tikz_diagram")
+        ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.fill("#skillFilterInput", "tikz")
+    with ui.case("Skills", "a core skill opens locked, with its path and badge", NO):
+        ui.click('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.has("#skillLockBadge", "LOCKED")
+        ui.has("#skillBreadcrumb", "core / 03-visuals-tikz")
+        ui.shown("#skillPreview")
+        ui.has("#skillInspectorName", "ieee-tikz-design-system")
         ui.has("#skillLockNotice", "ock")
         ui.true(
             "document.getElementById('skillEditorText').readOnly || document.getElementById('btnSaveRepoSkill').disabled || document.getElementById('btnSaveRepoSkill').classList.contains('hidden')"
         )
+    with ui.case("Skills", "a folder opens and closes"):
+        ui.fill("#skillFilterInput", "")
+        ui.click("#coreSkillsPillList summary")
+        ui.click("#coreSkillsPillList summary")
+    with ui.case("Skills", "Copy @skill puts the name on the clipboard"):
+        ui.click("#btnCopySkillRef")
+        ui.toast("@ieee-tikz-design-system")
+    with ui.case("Skills", "a repository skill previews and edits"):
+        ui.click("#btnToggleAddSkill")
+        ui.fill("#newRepoSkillName", "preview_skill")
+        ui.fill("#newRepoSkillContent", "# Preview Skill\n- keep it short\n")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created repo custom skill")
+        ui.click('#skillsPillList [data-skill="preview_skill"]')
+        ui.shown("#skillEditorText")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillPreview")
+        ui.has("#skillPreview", "keep it short")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillEditorText")
+        ui.click("#btnDeleteRepoSkill")
+        ui.toast("Deleted repo skill")
 
     with ui.case("Reviews", "parse without a file is refused", NO):
         ui.click("#btnParseActiveReview")
@@ -2803,6 +2842,21 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click("#btnExportRebuttal")
         ui.toast("Exported")
         ui.shown("#rebuttalExportPreview")
+    with ui.case("Reviews", "Auto-Fix stays off without a Target Span", NO):
+        ui.shown('#revisionMatrixBody [data-autofix-state="target_unresolved"][disabled]')
+    with ui.case("Reviews", "a Needs Exp item shows Awaiting Logs", NO):
+        ui.shown('#revisionMatrixBody [data-autofix-state="needs_experiment"][disabled]')
+        ui.has("#revisionMatrixBody", "Awaiting Logs")
+    with ui.case("Reviews", "a Target Span that is not in the paper is refused", NO):
+        ui.fill("#revisionMatrixBody [data-span-input]", "nowhere.tex:L9")
+        ui.click("#revisionMatrixBody [data-span-input] + button")
+        ui.api("PATCH", "/api/reviews/round1.md/items/ROUND1-C1", 400)
+        ui.toast("Target Span")
+    with ui.case("Reviews", "setting a Target Span turns Auto-Fix on"):
+        ui.fill("#revisionMatrixBody [data-span-input]", "main.tex:L1")
+        ui.click("#revisionMatrixBody [data-span-input] + button")
+        ui.api("PATCH", "/api/reviews/round1.md/items/ROUND1-C1", 200)
+        ui.shown('#revisionMatrixBody [data-autofix-state="ok"]')
     with ui.case("Reviews", "Auto-Fix sends a revision request to the chat"):
         ui.click('#revisionMatrixBody [onclick^="autoFixReviewItem"]')
         ui.shown("#tabAgents")
