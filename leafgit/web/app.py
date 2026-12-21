@@ -42,6 +42,7 @@ from leafgit.registry import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+logger = logging.getLogger(__name__)
 
 
 class AddProjectRequest(BaseModel):
@@ -549,6 +550,39 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         task = asyncio.create_task(turn)
         agent_tasks.add(task)  # the loop keeps only a weak reference
         task.add_done_callback(agent_tasks.discard)
+
+    def _unexpected_error(provider: str, exc: BaseException) -> str:
+        """What the author reads when LeafGit itself, not the agent, failed."""
+        detail = " ".join(str(exc).split())[:300]
+        what = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+        return f"{provider} turn could not finish ({what}). Send the message again."
+
+    async def _guarded_chat_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, turn: Coroutine[Any, Any, None]
+    ) -> None:
+        """Every started turn ends with a message in the chat: the page polls until it sees one."""
+        try:
+            await turn
+        except Exception as exc:
+            logger.exception("Chat turn for session %s failed", sid)
+            with contextlib.suppress(Exception):
+                session_store.add_message(
+                    sid,
+                    "assistant",
+                    f"⚠️ {_unexpected_error(req.provider, exc)}",
+                    repo_path=proj.path,
+                    provider=req.provider,
+                    model_name=req.model_name or "",
+                )
+            with contextlib.suppress(Exception):
+                await bus.publish(
+                    SyncEvent(
+                        event_type="remote_sync_turn",
+                        project=proj.name,
+                        message=f"[{req.provider}] failed",
+                        payload={"session_id": sid, "session_uid": req.session_uid, "failed": True},
+                    )
+                )
 
     fastapi_app = FastAPI(
         title="LeafGit Web IDE & Sync Dashboard", version="1.19.0", lifespan=lifespan
@@ -2878,6 +2912,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 except (AgentError, ValueError, OSError) as exc:
                     turn_failed = True
                     reply = f"⚠️ {exc}"
+                except Exception as exc:  # a bug must still end the turn with a message
+                    logger.exception("Chat turn %s failed", run_id)
+                    turn_failed = True
+                    reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
@@ -3007,8 +3045,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp"
             _start_agent_turn(
-                _chat_turn(
-                    proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
+                _guarded_chat_turn(
+                    proj,
+                    req,
+                    req.session_id,
+                    _chat_turn(
+                        proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
+                    ),
                 )
             )
             await _announce_skills(proj, skill_ctx)
@@ -3089,12 +3132,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             else:
                 task = store.submit_proposal(edit_id, replacement, note)
             said = note or "Proposed a change."
-        except (AgentError, OSError, KeyError, ValueError) as exc:
+        except Exception as exc:  # an edit never stays "pending" for good
+            known = isinstance(exc, AgentError | OSError | KeyError | ValueError)
+            if not known:
+                logger.exception("Scoped edit %s failed", edit_id)
+            problem = str(exc) if known else _unexpected_error("The editing agent", exc)
             try:
-                task = store.record_reply(edit_id, error=str(exc))
+                task = store.record_reply(edit_id, error=problem)
             except KeyError:
                 return
-            event, said = "scoped_edit_failed", f"⚠️ {exc}"
+            event, said = "scoped_edit_failed", f"⚠️ {problem}"
         session_store.add_message(session_id, "assistant", said, repo_path=proj.path)
         await bus.publish(
             SyncEvent(
