@@ -27,6 +27,8 @@ class ScopedEditTask(BaseModel):
     instruction: str
     provider: str = "claude"
     session_uid: str = ""
+    model: str = ""
+    workspace: str = ""  # worktree folder relative to the repo; "" is the repo itself
     auto_apply: bool = False
     status: Literal["pending", "ready", "accepted", "rejected"] = "pending"
     proposed_latex: str | None = None
@@ -74,9 +76,16 @@ class ScopedEditStore:
             raise KeyError(f"Scoped edit task '{edit_id}' not found.")
         return tasks, task
 
-    def _resolve_target(self, file_path: str) -> Path:
-        target = (self.repo_path / file_path).resolve()
-        if not target.is_relative_to(self.repo_path):
+    def _base(self, workspace: str) -> Path:
+        base = (self.repo_path / workspace).resolve()
+        if not base.is_relative_to(self.repo_path):
+            raise ValueError("Workspace escapes repository directory.")
+        return base
+
+    def _resolve_target(self, file_path: str, workspace: str = "") -> Path:
+        base = self._base(workspace)
+        target = (base / file_path).resolve()
+        if not target.is_relative_to(base):
             raise ValueError("Target file escapes repository directory.")
         if not target.is_file():
             raise FileNotFoundError(f"Target file not found: {file_path}")
@@ -93,9 +102,11 @@ class ScopedEditStore:
         session_uid: str = "",
         auto_apply: bool = False,
         previous_edit_id: str = "",
+        model: str = "",
+        workspace: str = "",
     ) -> ScopedEditTask:
         """Create and lock a scoped edit task for exact 1-indexed lines [start_line..end_line]."""
-        target = self._resolve_target(file_path)
+        target = self._resolve_target(file_path, workspace)
         lines = target.read_text(encoding="utf-8").splitlines()
         if start_line < 1 or end_line < start_line or end_line > len(lines):
             raise ValueError(
@@ -105,7 +116,9 @@ class ScopedEditStore:
         task = ScopedEditTask(
             edit_id=f"edit_{uuid.uuid4().hex[:10]}",
             project=project,
-            file_path=target.relative_to(self.repo_path).as_posix(),
+            file_path=target.relative_to(self._base(workspace)).as_posix(),
+            model=model,
+            workspace=workspace,
             start_line=start_line,
             end_line=end_line,
             original_latex=original,
@@ -141,7 +154,7 @@ class ScopedEditStore:
         task = self.get_task(edit_id)
         if task is None:
             raise KeyError(f"Scoped edit task '{edit_id}' not found.")
-        target = self._resolve_target(task.file_path)
+        target = self._resolve_target(task.file_path, task.workspace)
         lines = target.read_text(encoding="utf-8").splitlines()
         before = lines[max(0, task.start_line - 1 - context_lines) : task.start_line - 1]
         after = lines[task.end_line : min(len(lines), task.end_line + context_lines)]
@@ -197,7 +210,7 @@ class ScopedEditStore:
         if task.status != "ready":
             # Re-applying an insertion would duplicate it; a rejected proposal must stay rejected.
             raise ValueError(f"Scoped edit task '{edit_id}' is already {task.status}.")
-        target = self._resolve_target(task.file_path)
+        target = self._resolve_target(task.file_path, task.workspace)
         raw_text = target.read_text(encoding="utf-8")
         had_trailing_nl = raw_text.endswith("\n")
         lines = raw_text.splitlines()

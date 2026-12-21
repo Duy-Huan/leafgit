@@ -351,3 +351,33 @@ def test_build_folder_ignores_itself_in_git(
         check=True,
     ).stdout
     assert "build" not in status
+
+
+def test_compile_auto_cleans_stale_aux_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "paper_stale"
+    repo.mkdir()
+    (repo / "main.tex").write_text("\\documentclass{article}\n\\begin{document}Hi\\end{document}\n")
+    (repo / "build").mkdir()
+    (repo / "build" / "main.aux").write_text("corrupt aux\n", encoding="utf-8")
+
+    calls = {"n": 0}
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[object]:
+        if cmd and cmd[0] == "git":
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=b"", stderr=b"")
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=1,
+                stdout="(build/main.aux:1: Undefined control sequence.)",
+                stderr="",
+            )
+        (repo / "build" / "main.pdf").write_bytes(b"%PDF-1.4\n")
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    res = LatexCompiler().compile(repo, engine="pdflatex", clean=False)
+    assert res.success is True and calls["n"] == 2

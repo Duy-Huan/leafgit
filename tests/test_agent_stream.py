@@ -24,6 +24,7 @@ from leafgit.agent_stream import (
     AgentEvent,
     RunRegistry,
     StreamParser,
+    StreamResult,
     extract_tokens,
     load_ai_settings,
     run_streaming_process,
@@ -48,6 +49,7 @@ def test_ai_settings_load_save_and_edge_cases(tmp_path: Path) -> None:
         "idle_timeout_seconds": DEFAULT_IDLE_TIMEOUT,
         "max_wall_seconds": DEFAULT_MAX_WALL,
         "ollama_url": "",
+        "ollama_num_ctx": 0,
     }
 
     saved = save_ai_settings(
@@ -57,6 +59,7 @@ def test_ai_settings_load_save_and_edge_cases(tmp_path: Path) -> None:
         "idle_timeout_seconds": 900,
         "max_wall_seconds": 7200,
         "ollama_url": "http://10.0.0.5:11434",
+        "ollama_num_ctx": 0,
     }
     assert load_ai_settings(cfg) == saved
 
@@ -1592,3 +1595,178 @@ def test_raw_file_preview_endpoint_inline_mimes_and_guards(
 
         assert client.get("/api/files/raw?path=images/missing.png").status_code == 404
         assert client.get("/api/files/raw?path=../../etc/passwd").status_code == 400
+
+
+def test_universal_empty_reply_resilience_across_cli_providers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty final envelopes, thinking/tool-only exit-0 turns, stale resumes, and JSON errors."""
+    # 1. Claude: empty result string does NOT wipe streamed text; is_error does not set reply
+    cp = StreamParser("claude")
+    cp.feed_line(
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": "Streamed answer"}]},
+            }
+        )
+    )
+    cp.feed_line(json.dumps({"type": "result", "result": ""}))
+    assert cp.final_reply() == "Streamed answer"
+
+    cp_err = StreamParser("claude")
+    cp_err.feed_line(json.dumps({"type": "result", "is_error": True, "result": "API overloaded"}))
+    assert cp_err.final_reply() == ""
+    assert "API overloaded" in cp_err.errors
+
+    # 2. Agy: step_update non-delta text & flat empty response preserve reply
+    ap = StreamParser("agy")
+    ap.feed_line(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "tool", "tool_name": "read", "text": "ignored"},
+            }
+        )
+    )
+    ap.feed_line(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "agent_response", "text": "Agy step reply"},
+            }
+        )
+    )
+    ap.feed_line(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "agent_response", "text": ""},
+            }
+        )
+    )
+    ap.feed_line(json.dumps({"response": ""}))
+    assert ap.final_reply() == "Agy step reply"
+
+    # When text_delta was already streamed, non-delta step text does not duplicate
+    ap2 = StreamParser("agy")
+    ap2.feed_line(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "agent_response", "text_delta": "Delta reply"},
+            }
+        )
+    )
+    ap2.feed_line(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"step_type": "agent_response", "text": "Delta reply"},
+            }
+        )
+    )
+    assert ap2.final_reply() == "Delta reply"
+
+    # 3. Gemini: model role + list-format content blocks
+    gp = StreamParser("gemini")
+    gp.feed_line(
+        json.dumps(
+            {
+                "type": "message",
+                "role": "model",
+                "content": [{"type": "text", "text": "Hello "}, "Gemini"],
+            }
+        )
+    )
+    assert gp.final_reply() == "Hello Gemini"
+
+    # 4. Stale resumed session exits 0 with completely empty output -> retries fresh command
+    calls: list[list[str]] = []
+
+    def fake_run_stream_resume(argv: list[str], *_a: Any, **_kw: Any) -> StreamResult:
+        calls.append(list(argv))
+        if len(calls) == 1:
+            return StreamResult(returncode=0, stdout="", stderr="", reply="")
+        return StreamResult(returncode=0, stdout="ok", stderr="", reply="Fresh reply")
+
+    monkeypatch.setattr(agent_runner, "_run_stream", fake_run_stream_resume)
+    res_fresh = agent_runner.run_agent(
+        "agy", "hi", tmp_path, session_uid="s1", conversations={"s1": "old-cid"}
+    )
+    assert res_fresh == "Fresh reply" and len(calls) == 2
+
+    # 5. Exit 0 with empty reply + rate limit in stderr -> surfaces Quota error + callback
+    rl_notes: list[str] = []
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: StreamResult(
+            returncode=0,
+            stdout="",
+            stderr="RESOURCE_EXHAUSTED (code 429): quota reached",
+            reply="",
+            events=[AgentEvent(kind="error", text="quota reached")],
+        ),
+    )
+    with pytest.raises(agent_runner.AgentError, match="Quota limit reached for agy · m1"):
+        agent_runner.run_agent("agy", "hi", tmp_path, model="m1", on_rate_limit=rl_notes.append)
+    assert rl_notes
+    with pytest.raises(agent_runner.AgentError, match="Quota limit reached for agy"):
+        agent_runner.run_agent("agy", "hi", tmp_path)
+
+    # 6. Exit 0 with empty reply + structured JSON error event -> raises provider error
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: StreamResult(
+            returncode=0,
+            stdout="",
+            stderr="invalid model configuration",
+            reply="",
+            events=[AgentEvent(kind="error", text="invalid model configuration")],
+        ),
+    )
+    with pytest.raises(agent_runner.AgentError, match="claude error: invalid model configuration"):
+        agent_runner.run_agent("claude", "hi", tmp_path)
+
+    # 7. Exit 0 with empty reply + captured thinking -> returns thinking (with/without on_event)
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: StreamResult(
+            returncode=0,
+            stdout="",
+            stderr="",
+            reply="",
+            thinking="Reasoned answer in thought block",
+        ),
+    )
+    ev_t: list[AgentEvent] = []
+    assert (
+        agent_runner.run_agent("claude", "hi", tmp_path, on_event=ev_t.append)
+        == "Reasoned answer in thought block"
+    )
+    assert any(e.kind == "text" and "Reasoned answer" in e.text for e in ev_t)
+    assert agent_runner.run_agent("claude", "hi", tmp_path) == "Reasoned answer in thought block"
+
+    # 8. Exit 0 with empty reply + tool calls -> returns completed-actions summary
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: StreamResult(
+            returncode=0,
+            stdout="",
+            stderr="",
+            reply="",
+            events=[
+                AgentEvent(kind="tool_use", text="Edit main.tex"),
+                AgentEvent(kind="tool_use", text="Compile PDF"),
+            ],
+        ),
+    )
+    ev_tool: list[AgentEvent] = []
+    summary = agent_runner.run_agent("agy", "fix", tmp_path, on_event=ev_tool.append)
+    assert summary == "Completed actions: Edit main.tex, Compile PDF"
+    assert any(e.kind == "text" and e.text == summary for e in ev_tool)
+    assert agent_runner.run_agent("agy", "fix", tmp_path) == summary

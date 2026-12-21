@@ -483,6 +483,20 @@ class TestOcrPresentationRebuttalAndSynctex:
             },
         )
         assert r_inv3.status_code == 200
+        # Clean-PDF synctex_inverse refines anchor line using selected_text when matched.
+        monkeypatch.setattr(
+            synctex_mapper,
+            "_run_synctex_edit",
+            lambda root, pdf, page, x, y: (proj.path / "main.tex", 1),
+        )
+        r_ref = synctex_mapper.synctex_inverse(
+            proj.path, "main.tex", 1, 10, 10, selected_text="Added ablation study paragraph"
+        )
+        assert r_ref["file"] == "main.tex" and r_ref["method"] == "synctex"
+        r_unmatched = synctex_mapper.synctex_inverse(
+            proj.path, "main.tex", 1, 10, 10, selected_text="zzz_nomatch_token_999"
+        )
+        assert r_unmatched["file"] == "main.tex" and r_unmatched["line"] == 1
         assert r_inv3.json()["file"] == "main.tex"
 
         # Also test auto_link_revise_diff when no submission is locked & with comment line

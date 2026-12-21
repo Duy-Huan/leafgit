@@ -411,3 +411,16 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
     - Confirmed removed sidebar 5-button provider switcher (`#btnProviderTab*`), removed `Active AI Processes` 5-card block (`#liveAgentProcessesList`), removed manual `Handoff` buttons (`#btnCopyHandoff`, `#btnTriggerHandoff`, `#handoffPendingBadge`), and minimalist `⚡ Usage & Activity` drawer.
     - Turn 1 (`agy` `claude-opus-5-5-low` → real `exit 3` `RESOURCE_EXHAUSTED 429`): inline **`Switch Model`** button rendered, per-model cooldown marked `claude-opus-5-5-low` as `rate_limited` while `agy` stayed `available`.
     - Switched to `agy` `gemini-4-neon-medium` → Turn 2 (`TURN2_GEMINI_OK`) and Turn 3 (`TURN3_GEMINI_OK`) both succeeded live on `gemini-4-neon-medium` with **zero revert to Claude** and **zero bogus `agy → agy · handoff`**.
+
+## 1.27.5 Hotfix: Headless Tool Permissions (`agy`/`claude`/`codex`/`gemini`), Inline IDE Asset Preview & Chat Header Flex — 100% CERTIFIED (2026-12-21)
+
+- **Release & CI**: PR #41 (`85c7ac8` → `main @ c98a3e1`) passed **36/36 CI checks**, main release run `50768984677` passed **19/19 jobs**; GitHub Release `v1.27.5` (5 assets) and npm `@winxkin/leafgit@1.27.5` live.
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.27.5-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.27.5`)**: **60 PASSED, 0 FAILED (60) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED** (`P01` `1,444ms`, `P02` Web IDE load **`611ms`**, `P03` tab switch avg **`23.0ms`**, `P04` file `7ms` / scanner `3ms`, `[V27-06]` chat header rename non-overlapping at 1440px & Remote/MCP drawer collapsed, Zero Errors Gate `0`/`0`/`0`).
+  - **Pillar 8 Stress, Concurrency & Soak QA (`qa/run_stress_qa.py`)**: **8 PASSED, 0 FAILED (8) | VERDICT: CERTIFIED** (`[S01]` `500/500`, `[S02]` `20/20`, `[S03]` `10/10` / `0` zombies, `[S04]` `10/10` / `0` leftover, `[S05]` `179` files + dual-PDF + ZIP, `[S06]` lifecycle/chaos, `[S08]` multi-turn quota recovery & rename, `[S07]` RSS `109.7 -> 125.1 MiB` `+15.4 MiB`, FDs `7 -> 7` `+0`).
+
+## 1.28.0: chat/AI-edit failure sweep, Ollama context length, live model list for Edit with AI (2026-12-22)
+
+- **Automated**: `tests/test_v128_chat_errors.py` (agy JSON envelope, Claude failure reasons, no re-run of a resumed Claude session, text turns without reasoning fallbacks, Ollama host fallback and `num_ctx`, memory report, any chat failure still answers, Edit with AI in a worktree with its model, projects without Git); coverage of `leafgit/` stays at 100%.
+- **Matrix** (`tests/qa/run_matrix.py`): new cases for `GET /api/agent/ollama/context`, the context field and model estimate in Settings -> Agents, and the live model list in Edit with AI. The Worktrees flow no longer races the Merge Center after a delete (`v17ActiveWorktree` is reset at once, and only the newest worktree list is applied).
+- **Not verified here**: a real Ollama daemon (none in this toolbox), so the memory estimate was only run against faked `/api/show` data; NVIDIA/AMD VRAM reading was not run on a machine with a GPU.

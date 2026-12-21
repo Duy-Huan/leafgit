@@ -1330,6 +1330,20 @@
               </div>
               <div id="ollamaDiagnoseOutput" class="hidden p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-zinc-300 whitespace-pre-wrap"></div>
             </div>
+            <div class="space-y-1.5 text-xs">
+              <label for="aiOllamaCtxInput" class="block text-zinc-400">Ollama context length in tokens (0 = the model's own default)</label>
+              <div class="flex items-center gap-2 flex-wrap">
+                <input id="aiOllamaCtxInput" type="number" min="0" max="1048576" step="1024" value="0" list="aiOllamaCtxPresets" oninput="checkOllamaContext()" class="w-36 bg-[#16161b] border border-zinc-700 rounded-lg px-2.5 py-1.5 text-zinc-100 font-mono" />
+                <datalist id="aiOllamaCtxPresets">
+                  <option value="0"></option><option value="4096"></option><option value="8192"></option><option value="16384"></option>
+                  <option value="32768"></option><option value="65536"></option><option value="131072"></option>
+                </datalist>
+                <label for="aiOllamaCtxModel" class="text-zinc-500">estimate for</label>
+                <select id="aiOllamaCtxModel" onchange="checkOllamaContext()" class="bg-[#16161b] border border-zinc-700 rounded-lg px-2 py-1.5 text-zinc-200 max-w-[16rem]"></select>
+              </div>
+              <div class="text-[11px] text-amber-300/90">⚠️ A longer context needs more VRAM and RAM. Beyond the GPU memory Ollama slows down a lot; beyond RAM it can fail or freeze the machine.</div>
+              <div id="ollamaContextReport" class="hidden p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-zinc-300 whitespace-pre-wrap"></div>
+            </div>
           </div>
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <span class="font-semibold text-zinc-200">This machine</span>
@@ -1746,11 +1760,7 @@
           <span id="inlineAiScopeBadge" class="px-2 py-0.5 rounded-lg bg-zinc-800 font-mono text-[10px] text-zinc-300 truncate" title="Only these lines can change"></span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <select id="inlineAiProvider" class="bg-[#101014] border border-zinc-700 rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-200 focus:outline-none">
-            <option value="claude">✦ Claude</option>
-            <option value="agy">◈ Agy</option>
-            <option value="codex">⬡ Codex</option>
-          </select>
+          <select id="inlineAiModel" title="Model that rewrites the selection" class="bg-[#101014] border border-zinc-700 rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-200 focus:outline-none max-w-[13rem]"></select>
           <label class="flex items-center gap-1 text-[10px] text-zinc-500 cursor-pointer" title="Apply and recompile without asking">
             <input id="inlineAiAutoApply" type="checkbox" class="accent-emerald-500" />
             <span>Auto</span>
@@ -2032,15 +2042,36 @@
           <button id="btnWtTabOpenIde" type="button" onclick="openSelectedWorktreeInIde()" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium transition">Open in IDE</button>
           <button id="btnWtTabSync" type="button" onclick="wtTabSyncFromMain()" class="px-2.5 py-1.5 rounded-lg bg-sky-900/70 hover:bg-sky-800 border border-sky-700/60 text-sky-100 font-medium transition">↻ Update from main</button>
           <button id="btnWtTabValidate" type="button" onclick="wtTabValidate()" class="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-medium transition">✓ Validate</button>
+          <label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer" title="Automatically commit uncommitted worktree edits before merging into main">
+            <input id="chkWtTabAutoCommit" type="checkbox" class="accent-emerald-500" checked />
+            <span>Auto-commit</span>
+          </label>
           <label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#0e0e12] border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer">
             <input id="chkWtTabCompileGate" type="checkbox" class="accent-emerald-500" />
             <span>pdflatex gate</span>
           </label>
           <button id="btnWtTabAiResolve" type="button" onclick="wtTabAiResolve()" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-900/80 hover:bg-amber-800 border border-amber-700 text-amber-100 font-semibold transition">✦ AI Resolve</button>
+          <button id="btnWtTabAbortMerge" type="button" onclick="wtTabAbortMerge()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 border border-rose-700 text-rose-100 font-medium transition">✕ Abort Merge</button>
           <button id="btnWtTabMerge" type="button" onclick="wtTabMergeIntoMain()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-sm transition">Merge into main</button>
           <button id="btnWtTabDelete" type="button" onclick="wtTabDeleteSelected()" class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-800/70 text-rose-200 font-medium transition">Delete</button>
         </div>
       </header>
+
+      <!-- Uncommitted Worktree Changes Quick-Commit Bar -->
+      <div id="wtTabDirtyBar" class="hidden px-4 py-2 border-b border-amber-800/50 bg-amber-950/30 flex flex-wrap items-center gap-2 text-[11px]">
+        <span id="wtTabDirtyLabel" class="text-amber-200 font-medium"></span>
+        <input id="wtTabCommitInput" type="text" onkeydown="if(event.key==='Enter') wtTabCommitChanges()" placeholder="Commit message for worktree..." class="flex-1 min-w-[200px] bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-emerald-500" />
+        <button id="btnWtTabCommit" type="button" onclick="wtTabCommitChanges()" class="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold transition">Commit Worktree</button>
+      </div>
+
+      <!-- AI Conflict Resolution Proposals Panel -->
+      <div id="wtTabConflictBox" class="hidden px-4 py-2.5 border-b border-amber-700/60 bg-zinc-950 space-y-2 text-[11px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-semibold text-amber-300">✦ AI 3-Way Conflict Resolution Proposals</span>
+          <button id="btnWtTabApplyResolutions" type="button" onclick="wtTabApplyResolutions()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition">✓ Apply Resolutions &amp; Commit</button>
+        </div>
+        <pre id="wtTabConflictPreview" class="max-h-48 overflow-auto bg-zinc-900 border border-zinc-800 rounded-lg p-2.5 font-mono text-[11px] text-zinc-200 whitespace-pre-wrap"></pre>
+      </div>
 
       <!-- Diff Split Body: Changed Files Sidebar + Per-File Visual Diff Cards -->
       <div class="flex-1 flex min-h-0 overflow-hidden">
@@ -2223,11 +2254,16 @@
           <select id="bibFileSelect" onchange="loadBibEntries()" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs font-mono text-slate-200">
             <option value="refs.bib">refs.bib</option>
           </select>
+          <span id="bibWorkspaceBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300" title="Active IDE workspace (worktree or branch) that BibTeX and \\cite{} sync targets">🌿 main</span>
           <span id="bibCountBadge" class="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">0 entries</span>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-300 cursor-pointer" title="When a BibTeX @key changes during Sync or Save, automatically update all \\cite{...} in .tex files of the active worktree/branch">
+            <input id="chkBibSyncCiteKeys" type="checkbox" class="accent-emerald-500" checked />
+            <span>Sync @key → \cite{}</span>
+          </label>
           <button id="btnBibEnrich" onclick="enrichBibScholar()" class="px-3 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 text-xs font-semibold text-white">
-            🔬 Enrich (Semantic Scholar)
+            🔬 Enrich (OpenAlex / S2)
           </button>
           <button id="btnBibVerify" onclick="verifyCitationsUi()" class="px-3 py-1.5 rounded bg-teal-700 hover:bg-teal-600 text-xs font-semibold text-white">
             ✓ Verify Citations
@@ -2236,17 +2272,17 @@
             🧹 Format Local
           </button>
           <button id="btnBibNormalizeScholar" onclick="normalizeBib(true)" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
-            ✨ Sync All (Scholar)
+            ✨ Sync All (Official / Scholar)
           </button>
         </div>
       </div>
 
-      <!-- Google Scholar Quick Search & Import -->
+      <!-- Academic Quick Search & Import (Crossref / OpenAlex / arXiv / Google Scholar) -->
       <div class="flex items-center gap-2 flex-wrap">
-        <input id="scholarQueryInput" type="text" placeholder="Search Google Scholar (paper title, author, or DOI) to fetch official BibTeX..." class="flex-1 min-w-[260px] bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500" />
-        <input id="scholarProxyInput" type="text" placeholder="Optional proxy (http://...)" class="w-48 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500" />
+        <input id="scholarQueryInput" type="text" onkeydown="if(event.key==='Enter') fetchScholarBibtex()" placeholder="Search by paper title, author, DOI, or arXiv ID (Crossref · OpenAlex · arXiv · Scholar)..." class="flex-1 min-w-[260px] bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500" />
+        <input id="scholarProxyInput" type="text" placeholder="Optional Scholar proxy (http://...)" class="w-48 bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500" />
         <button id="btnScholarFetch" onclick="fetchScholarBibtex()" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">
-          🎓 Fetch Scholar BibTeX
+          🎓 Fetch Official BibTeX
         </button>
       </div>
       <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono"></div>
@@ -2286,7 +2322,7 @@
               📖 Read Paper
             </button>
             <button id="btnBibSyncOne" onclick="normalizeSelectedBib()" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">
-              ✨ Sync Scholar
+              ✨ Sync Official
             </button>
           </div>
           <button id="btnBibDelete" onclick="deleteSelectedBib()" class="px-3 py-1.5 rounded bg-rose-900/70 hover:bg-rose-800 border border-rose-700/60 text-xs font-semibold text-rose-200">
@@ -2676,28 +2712,6 @@
       </div>
     </aside>
 
-    <!-- Modal: Worktree Merge Center (v1.17.0) -->
-    <div id="mergeCenterModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="w-full max-w-3xl max-h-[85vh] bg-[#141418] border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
-        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
-          <div class="font-semibold text-zinc-100">Worktree Merge Center · <span id="mergeCenterTitle" class="font-mono text-emerald-300"></span></div>
-          <button id="btnCloseMergeCenter" type="button" onclick="closeMergeCenter()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
-        </div>
-        <div class="p-4 flex-1 overflow-y-auto space-y-3">
-          <div class="flex items-center gap-2 flex-wrap">
-            <button id="btnSyncFromMain" type="button" onclick="syncMergeCenterFromMain()" class="px-2.5 py-1 rounded-lg bg-sky-900/70 hover:bg-sky-800 text-sky-200 font-medium">↻ Update from main</button>
-            <button id="btnAiResolveConflicts" type="button" onclick="resolveMergeCenterConflicts()" class="hidden px-2.5 py-1 rounded-lg bg-amber-900/70 hover:bg-amber-800 text-amber-200 font-medium">✦ AI Resolve Conflicts</button>
-            <button id="btnValidateMerge" type="button" onclick="validateMergeCenter()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">✓ Validate</button>
-            <label class="inline-flex items-center gap-1.5 text-zinc-400"><input id="chkMergeCompileGate" type="checkbox" class="accent-emerald-500" /> pdflatex gate</label>
-            <button id="btnMergeIntoMain" type="button" onclick="executeWorktreeMerge()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Merge into main</button>
-            <button id="btnDeleteWorktreeCenter" type="button" onclick="deleteWorktreeInCenter()" class="ml-auto px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200">Delete Worktree</button>
-          </div>
-          <div id="mergeCenterStatus" class="text-[11px] text-zinc-400"></div>
-          <pre id="mergeCenterDiff" class="max-h-96 overflow-auto bg-[#0b0b0e] border border-zinc-800 rounded-xl p-3 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap"></pre>
-        </div>
-      </div>
-    </div>
-
     <!-- Modal: Connect Remote Session (Claude Web, Antigravity Web & Codex Web) -->
     <div id="remoteConnectModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
       <div class="w-full max-w-md bg-[#18181b] border border-zinc-700 rounded-2xl p-5 space-y-4 shadow-2xl">
@@ -2735,6 +2749,29 @@
       <img id="imageLightboxImg" src="" alt="Preview" class="max-w-full max-h-full rounded-xl shadow-2xl border border-zinc-700" />
     </div>
   </main>
+
+  <!-- Global Modal: Worktree Merge Center (accessible from header popover on EVERY tab) -->
+  <div id="mergeCenterModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[85vh] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <div class="font-semibold text-zinc-100">Worktree Merge Center · <span id="mergeCenterTitle" class="font-mono text-emerald-300"></span></div>
+        <button id="btnCloseMergeCenter" type="button" onclick="closeMergeCenter()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto space-y-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="btnSyncFromMain" type="button" onclick="syncMergeCenterFromMain()" class="px-2.5 py-1 rounded-lg bg-sky-900/70 hover:bg-sky-800 text-sky-200 font-medium">↻ Update from main</button>
+          <button id="btnAiResolveConflicts" type="button" onclick="resolveMergeCenterConflicts()" class="hidden px-2.5 py-1 rounded-lg bg-amber-900/70 hover:bg-amber-800 text-amber-200 font-medium">✦ AI Resolve Conflicts</button>
+          <button id="btnValidateMerge" type="button" onclick="validateMergeCenter()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">✓ Validate</button>
+          <label class="inline-flex items-center gap-1.5 text-zinc-300"><input id="chkMergeAutoCommit" type="checkbox" class="accent-emerald-500" checked /> Auto-commit</label>
+          <label class="inline-flex items-center gap-1.5 text-zinc-400"><input id="chkMergeCompileGate" type="checkbox" class="accent-emerald-500" /> pdflatex gate</label>
+          <button id="btnMergeIntoMain" type="button" onclick="executeWorktreeMerge()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Merge into main</button>
+          <button id="btnDeleteWorktreeCenter" type="button" onclick="deleteWorktreeInCenter()" class="ml-auto px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200">Delete Worktree</button>
+        </div>
+        <div id="mergeCenterStatus" class="text-[11px] text-zinc-400"></div>
+        <pre id="mergeCenterDiff" class="max-h-96 overflow-auto bg-zinc-950 border border-zinc-800 rounded-xl p-3 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap"></pre>
+      </div>
+    </div>
+  </div>
 
   <!-- TAB 6: PaperOrchestra 5-Stage Workflow & .paper_materials/ Importer -->
   <main id="tabOrchestra" class="hidden flex-1 overflow-y-auto p-6 space-y-5 bg-slate-950">
@@ -4800,14 +4837,19 @@
 
     async function saveAndCompile(fromScratch = false, explicitMode = null) {
       if (currentFile) {
+        const curVal = window.getEditorValue();
+        const isDirty = curVal !== window.ideBaseline;
         const saveRes = await fetch('/api/files/content', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: currentFile, content: window.getEditorValue() }),
+          body: JSON.stringify({ path: currentFile, content: curVal }),
         });
-        if (!saveRes.ok) return showToast('Failed to save file', true);
-        window.ideBaseline = window.getEditorValue();
-        loadIdeLiveDiff();
+        if (!saveRes.ok) {
+          if (isDirty) return showToast('Failed to save file', true);
+        } else {
+          window.ideBaseline = curVal;
+          loadIdeLiveDiff();
+        }
       }
       const mode = explicitMode || (submissionState?.revise?.enabled ? (pdfPreviewMode === 'clean' ? 'clean' : 'revise') : 'auto');
       document.getElementById('compileStatusLabel').textContent = fromScratch
@@ -5005,6 +5047,8 @@
         pageWrap.className = 'pdf-page-wrap';
         pageWrap.dataset.pageNum = String(pageNum);
         pageWrap.dataset.fitScale = String(fitScale);
+        pageWrap.dataset.ptWidth = String(baseViewport.width);
+        pageWrap.dataset.ptHeight = String(baseViewport.height);
         pageWrap.style.width = `${Math.floor(cssViewport.width)}px`;
         pageWrap.style.height = `${Math.floor(cssViewport.height)}px`;
 
@@ -5140,9 +5184,21 @@
         const doc = window.cmView.state.doc;
         const s = Math.min(Math.max(1, startLine), doc.lines);
         const e = Math.min(Math.max(s, endLine), doc.lines);
+        const lineInfo = doc.line(s);
         window.cmView.dispatch({
-          selection: { anchor: doc.line(s).from, head: doc.line(e).to },
+          selection: { anchor: lineInfo.from, head: doc.line(e).to },
           scrollIntoView: true,
+        });
+        window.cmView.focus();
+        // Center jumped line vertically inside the CodeMirror scroller for immediate visibility
+        requestAnimationFrame(() => {
+          const scroller = window.cmView?.scrollDOM;
+          const coords = window.cmView?.coordsAtPos(lineInfo.from);
+          if (scroller && coords) {
+            const sr = scroller.getBoundingClientRect();
+            const delta = coords.top - (sr.top + sr.height * 0.42);
+            if (Math.abs(delta) > 24) scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+          }
         });
       }
     }
@@ -5158,8 +5214,9 @@
         `${sel.file_path} L${sel.start_line}-L${sel.end_line}`;
       document.getElementById('inlineAiOriginalPreview').textContent = sel.exact_latex || '';
       document.getElementById('inlineAiOriginalPreview').classList.remove('hidden');
-      document.getElementById('inlineAiProvider').value =
-        document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      const chatProvider = document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      renderInlineAiModels(`${chatProvider}|${document.getElementById('activeChatModelId')?.value || ''}`);
+      scanAgentModels(false);
       document.getElementById('inlineAiPromptInput').value = '';
       document.getElementById('inlineAiPromptInput').placeholder = 'How should this change?';
       document.getElementById('inlineAiLog').innerHTML = '';
@@ -5169,6 +5226,30 @@
       document.getElementById('inlineAiPopup').classList.remove('hidden');
       placeInlineAiPopup(sel);
       document.getElementById('inlineAiPromptInput').focus();
+    }
+
+    // The same live list as the chat's model picker: every provider the machine offers now.
+    function renderInlineAiModels(wanted) {
+      const sel = document.getElementById('inlineAiModel');
+      if (!sel) return;
+      const value = wanted || sel.value || 'claude|';
+      const found = Object.values(window.v17ScannerData?.providers || {});
+      const providers = found.length ? found : ['claude', 'agy', 'codex'].map(provider => ({ provider, models: [] }));
+      sel.replaceChildren(...providers.filter(p => p.status !== 'missing_cli').map(p => {
+        const group = document.createElement('optgroup');
+        group.label = `${providerMeta(p.provider).name}${p.status && p.status !== 'available' ? ` (${p.status})` : ''}`;
+        if (p.provider !== 'ollama') group.append(new Option(`${p.provider} · default`, `${p.provider}|`));
+        for (const m of p.models || []) {
+          const limited = m.status === 'rate_limited' ? ' [0% quota]' : '';
+          group.append(new Option(`${m.label || m.id}${limited}`, `${p.provider}|${m.id}`));
+        }
+        return group;
+      }).filter(group => group.children.length));
+      if (![...sel.options].some(o => o.value === value)) {
+        const provider = value.split('|')[0];
+        sel.append(new Option(value.replace('|', ' · '), value.endsWith('|') ? `${provider}|` : value));
+      }
+      sel.value = value;
     }
 
     // Beside the selected lines when they are on screen, always inside the window.
@@ -5274,7 +5355,7 @@
       const input = document.getElementById('inlineAiPromptInput');
       const instruction = input.value.trim();
       if (!instruction) return showToast('Enter an edit instruction first', true);
-      const provider = document.getElementById('inlineAiProvider').value || 'claude';
+      const [provider, model = ''] = (document.getElementById('inlineAiModel').value || 'claude|').split('|');
       const previous = activeScopedEditId || '';
       setInlineAiBusy(true);
       if (!await saveBeforeScopedEdit(activeInlineSelection.file_path)) return setInlineAiBusy(false);
@@ -5288,6 +5369,7 @@
           end_line: activeInlineSelection.end_line,
           instruction,
           provider,
+          model,
           session_id: selectedAgentSessionId,
           auto_apply: document.getElementById('inlineAiAutoApply').checked,
           run_agent: true,
@@ -5448,16 +5530,32 @@
     (function initInlineAiListeners() {
       const pdfBox = document.getElementById('pdfCanvasContainer');
       if (pdfBox) {
+        const _pdfClickPt = (wrap, clientX, clientY) => {
+          const rect = wrap.getBoundingClientRect();
+          const scale = parseFloat(wrap.dataset.fitScale || '1') || 1;
+          const ptW = parseFloat(wrap.dataset.ptWidth || '0');
+          const ptH = parseFloat(wrap.dataset.ptHeight || '0');
+          const x_pt = ptW && rect.width > 0
+            ? Math.max(0, (clientX - rect.left) * (ptW / rect.width))
+            : Math.max(0, (clientX - rect.left) / scale);
+          const y_pt = ptH && rect.height > 0
+            ? Math.max(0, (clientY - rect.top) * (ptH / rect.height))
+            : Math.max(0, (clientY - rect.top) / scale);
+          return {
+            page: parseInt(wrap.dataset.pageNum || '1', 10),
+            x_pt,
+            y_pt,
+          };
+        };
+
         pdfBox.addEventListener('mouseup', async (e) => {
+          // Ignore the mouseup from a double-click so dblclick handles jumping cleanly once.
+          if (e.detail >= 2) return;
           const selText = (window.getSelection()?.toString() || '').trim();
           if (selText.length < 3) return;
           const wrap = e.target.closest?.('.pdf-page-wrap');
           if (!wrap) return;
-          const rect = wrap.getBoundingClientRect();
-          const scale = parseFloat(wrap.dataset.fitScale || '1') || 1;
-          const page = parseInt(wrap.dataset.pageNum || '1', 10);
-          const x_pt = Math.max(0, (e.clientX - rect.left) / scale);
-          const y_pt = Math.max(0, (e.clientY - rect.top) / scale);
+          const { page, x_pt, y_pt } = _pdfClickPt(wrap, e.clientX, e.clientY);
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -5473,27 +5571,30 @@
         pdfBox.addEventListener('dblclick', async (e) => {
           const wrap = e.target.closest?.('.pdf-page-wrap');
           if (!wrap) return;
-          const rect = wrap.getBoundingClientRect();
-          const scale = parseFloat(wrap.dataset.fitScale || '1') || 1;
-          const page = parseInt(wrap.dataset.pageNum || '1', 10);
-          const x_pt = Math.max(0, (e.clientX - rect.left) / scale);
-          const y_pt = Math.max(0, (e.clientY - rect.top) / scale);
-          if (typeof pdfPreviewMode !== 'undefined' && pdfPreviewMode === 'revise') {
+          const { page, x_pt, y_pt } = _pdfClickPt(wrap, e.clientX, e.clientY);
+          const spanText = e.target?.closest?.('.pdf-text-layer span')?.textContent || '';
+          const selText = ((window.getSelection()?.toString() || '').trim() || spanText.trim()).slice(0, 200);
+          const showingRevise = (typeof pdfPreviewMode !== 'undefined')
+            && (pdfPreviewMode === 'revise' || (pdfPreviewMode === 'auto' && Boolean(submissionState?.revise?.enabled)));
+          if (showingRevise) {
             const inv = await fetch('/api/latex/synctex-inverse', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ page, x_pt, y_pt, mode: 'revise' }),
+              body: JSON.stringify({ page, x_pt, y_pt, mode: 'revise', selected_text: selText }),
             });
             if (inv.ok) {
               const d = await inv.json();
-              if (d.file) await selectLinesInEditor(d.file, d.line || 1, d.line || 1);
+              if (d.file) {
+                await selectLinesInEditor(d.file, d.line || 1, d.line || 1);
+                showToast(`Jumped to ${d.file}:L${d.line || 1}`);
+              }
               return;
             }
           }
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ page, x_pt, y_pt, selected_text: '' }),
+            body: JSON.stringify({ page, x_pt, y_pt, selected_text: selText }),
           });
           if (!res.ok) return;
           const resolved = await res.json();
@@ -5851,25 +5952,31 @@
 
     function renderGitCard(data) {
       const st = data.status, remote = data.remote || {};
+      const isMainWs = data.is_main !== false;
+      const widLabel = data.worktree_id && data.worktree_id !== 'main'
+        ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-sky-950 border border-sky-700/60 text-sky-300 font-mono text-[10px]">worktree: ${escHtml(data.worktree_id)}</span>`
+        : '';
       const files = [...st.staged, ...st.modified, ...st.untracked].filter((f, i, all) => all.indexOf(f) === i);
       const ahead = Number(remote.ahead || 0), behind = Number(remote.behind || 0);
       document.getElementById('gitSummary').innerHTML =
-        `<div>Branch: <strong class="text-slate-100">${escHtml(st.branch)}</strong> (${st.clean ? 'clean' : files.length + ' changed'})</div>`;
+        `<div>Branch: <strong class="text-slate-100">${escHtml(st.branch)}</strong> (${st.clean ? 'clean' : files.length + ' changed'})${widLabel}</div>`;
       document.getElementById('gitFiles').innerHTML = files.length
         ? files.map(f => `<label class="flex items-center gap-2"><input type="checkbox" class="git-file accent-emerald-500" value="${escHtml(f)}" checked /> <span class="truncate">${escHtml(f)}</span></label>`).join('')
         : '<div class="text-slate-500">Nothing to commit</div>';
       let note = 'No remote: add an origin to push.';
-      if (remote.remote) {
+      if (!isMainWs) {
+        note = 'Local worktree branch — commit here, then merge into main to push.';
+      } else if (remote.remote) {
         note = ahead ? `${ahead} commit(s) not pushed` : 'Everything is pushed';
         if (behind) note += `; GitHub has ${behind} new commit(s) (Pull from GitHub)`;
       }
       document.getElementById('gitPushNote').textContent = note;
       const push = document.getElementById('btnGitPush');
       push.textContent = ahead ? `Push (${ahead})` : 'Push';
-      push.disabled = !remote.remote || !ahead;
+      push.disabled = !isMainWs || !remote.remote || !ahead;
       const pull = document.getElementById('btnGitPull');
       pull.textContent = behind ? `Pull from GitHub (${behind})` : 'Pull from GitHub';
-      pull.disabled = !remote.remote;
+      pull.disabled = !isMainWs || !remote.remote;
     }
 
     function gitError(detail) {
@@ -6878,6 +6985,12 @@
       if (!res.ok) return;
       const data = await res.json();
       bibEntriesCache = data.entries || [];
+      const wsBadge = document.getElementById('bibWorkspaceBadge');
+      if (wsBadge) {
+        const wid = data.worktree_id || 'main';
+        const br = data.branch || 'main';
+        wsBadge.textContent = wid === 'main' ? `🌿 ${br}` : `🌿 ${wid} (${br})`;
+      }
       sel.innerHTML = (data.bib_files || ['refs.bib'])
         .map(f => `<option value="${escHtml(f)}" ${f === data.bib_file ? 'selected' : ''}>${escHtml(f)}</option>`)
         .join('');
@@ -6893,6 +7006,8 @@
         document.getElementById('bibDetailMeta').textContent = '';
         document.getElementById('bibDetailLinks').innerHTML = '';
         document.getElementById('bibRawEditor').value = '';
+        const rbox = document.getElementById('bibReaderBox');
+        if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
       }
     }
 
@@ -6918,10 +7033,11 @@
             : 'bg-slate-950 border-slate-800 hover:border-slate-700'
         }">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700/60 text-emerald-300 font-mono text-[11px] font-semibold">\\cite{${escHtml(e.cite_key)}}</span>
               <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">@${escHtml(e.entry_type)}</span>
               ${e.year ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 text-[10px]">${escHtml(e.year)}</span>` : ''}
+              ${e.verified ? `<span class="px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-700/60 text-indigo-300 text-[10px]" title="Metadata verified via official academic API">✓ verified${e.citation_count ? ` · ${Number(e.citation_count).toLocaleString()} cites` : ''}</span>` : ''}
             </div>
             <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
               <button onclick="copyCiteKey(${jsArg(e.cite_key)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">📋 Copy</button>
@@ -6940,8 +7056,16 @@
       if (found) selectBibEntry(found);
     }
 
+    let bibEditorFromSearch = false;
+
     function selectBibEntry(entry) {
+      const prevKey = selectedBibEntry ? selectedBibEntry.cite_key : null;
       selectedBibEntry = entry;
+      bibEditorFromSearch = false;
+      if (prevKey !== entry.cite_key) {
+        const rbox = document.getElementById('bibReaderBox');
+        if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
+      }
       const cleanTitle = (entry.title || entry.cite_key).replace(/[{}]/g, '');
       document.getElementById('bibDetailTitle').textContent = cleanTitle;
       document.getElementById('bibDetailMeta').textContent = `${entry.author || 'Unknown author'} (${entry.year || 'n.d.'}) • ${entry.venue || entry.entry_type}`;
@@ -6969,36 +7093,56 @@
     async function fetchScholarBibtex() {
       const query = document.getElementById('scholarQueryInput').value.trim();
       const proxy = document.getElementById('scholarProxyInput').value.trim() || null;
-      if (!query) return showToast('Enter a paper title or DOI first', true);
-      showToast('Querying Google Scholar (Cite -> BibTeX)...');
-      const res = await fetch('/api/bib/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, proxy }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showToast(data.detail || 'Google Scholar lookup failed', true);
-      document.getElementById('bibDetailTitle').textContent = data.title || query;
-      document.getElementById('bibDetailMeta').textContent = 'Fetched from Google Scholar — click Save / Add Entry to store in .bib';
-      document.getElementById('bibDetailLinks').innerHTML =
-        `<a href="${safeUrl(data.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>` +
-        (data.paper_url ? `<a href="${safeUrl(data.paper_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-xs font-semibold text-white">🔗 Open Paper ↗</a>` : '');
-      document.getElementById('bibRawEditor').value = data.bibtex;
-      showToast('Fetched official Google Scholar BibTeX!');
+      if (!query) return showToast('Enter a paper title, DOI, or arXiv ID first', true);
+      const btn = document.getElementById('btnScholarFetch');
+      if (btn) btn.disabled = true;
+      showToast('Resolving official BibTeX (Crossref / OpenAlex / arXiv / Scholar)...');
+      try {
+        const res = await fetch('/api/bib/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, proxy }),
+        });
+        const data = await res.json();
+        if (!res.ok) return showToast(data.detail || 'Reference lookup failed', true);
+        const srcName = (data.source || 'google_scholar').replace(/_/g, ' ');
+        document.getElementById('bibDetailTitle').textContent = data.title || query;
+        document.getElementById('bibDetailMeta').textContent = `Fetched via ${srcName} — click Save to store in .bib`;
+        document.getElementById('bibDetailLinks').innerHTML =
+          `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-[11px] font-mono text-emerald-300">✓ ${escHtml(srcName)}</span>` +
+          `<a href="${safeUrl(data.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>` +
+          (data.paper_url ? `<a href="${safeUrl(data.paper_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-xs font-semibold text-white">🔗 Open Paper ↗</a>` : '');
+        document.getElementById('bibRawEditor').value = data.bibtex;
+        bibEditorFromSearch = true;
+        const rbox = document.getElementById('bibReaderBox');
+        if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
+        showToast(`Fetched official BibTeX via ${srcName}!`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function saveBibEntry() {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
       const raw_bibtex = document.getElementById('bibRawEditor').value.trim();
       if (!raw_bibtex) return showToast('BibTeX editor is empty', true);
+      const sync_tex = Boolean(document.getElementById('chkBibSyncCiteKeys')?.checked);
+      const replace_cite_key = (!bibEditorFromSearch && selectedBibEntry) ? selectedBibEntry.cite_key : null;
       const res = await fetch('/api/bib/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bib_file, raw_bibtex }),
+        body: JSON.stringify({ bib_file, raw_bibtex, replace_cite_key, sync_tex }),
       });
       const data = await res.json();
       if (!res.ok) return showToast(data.detail || 'Invalid BibTeX', true);
-      showToast(`Saved reference '${data.cite_key}'`);
+      bibEditorFromSearch = false;
+      const renEntries = Object.entries(data.renamed_keys || {});
+      const texFiles = Object.keys(data.tex_updates || {});
+      const texHits = Object.values(data.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
+      const syncNote = renEntries.length
+        ? ` (renamed ${renEntries[0][0]} → ${renEntries[0][1]}${texHits ? `, synced ${texHits} \\cite{} in ${texFiles.join(', ')}` : ''})`
+        : '';
+      showToast(`Saved reference '${data.cite_key}'${syncNote}`);
       await loadBibEntries();
       selectBibByKey(data.cite_key);
     }
@@ -7006,16 +7150,34 @@
     async function normalizeBib(syncScholar, citeKey = null) {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
       const proxy = document.getElementById('scholarProxyInput').value.trim() || null;
-      showToast(syncScholar ? 'Syncing & normalizing with Google Scholar...' : 'Formatting .bib locally...');
-      const res = await fetch('/api/bib/normalize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bib_file, sync_scholar: syncScholar, cite_key: citeKey, proxy }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showToast(data.detail || 'Normalize failed', true);
-      showToast(`Normalized ${data.total} reference(s) (Scholar-synced: ${(data.updated || []).length})`);
-      await loadBibEntries();
+      const sync_cite_keys = Boolean(document.getElementById('chkBibSyncCiteKeys')?.checked);
+      const btnId = !syncScholar ? 'btnBibFormatLocal' : (citeKey ? 'btnBibSyncOne' : 'btnBibNormalizeScholar');
+      const btn = document.getElementById(btnId);
+      if (btn) btn.disabled = true;
+      showToast(syncScholar ? 'Syncing & normalizing via Crossref / OpenAlex / arXiv / Scholar...' : 'Formatting .bib locally...');
+      try {
+        const res = await fetch('/api/bib/normalize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, sync_scholar: syncScholar, cite_key: citeKey, sync_cite_keys, proxy }),
+        });
+        const data = await res.json();
+        if (!res.ok) return showToast(data.detail || 'Normalize failed', true);
+        const srcSet = [...new Set(Object.values(data.sources || {}))].map(s => s.replace(/_/g, ' '));
+        const via = srcSet.length ? ` via ${srcSet.join(', ')}` : '';
+        const renMap = data.renamed_keys || {};
+        const texHits = Object.values(data.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const texFiles = Object.keys(data.tex_updates || {});
+        const citeNote = Object.keys(renMap).length
+          ? ` · renamed ${Object.keys(renMap).length} key(s)${texHits ? `, updated ${texHits} \\cite{} in ${texFiles.join(', ')}` : ''}`
+          : '';
+        showToast(`Normalized ${data.total} reference(s) (synced: ${(data.updated || []).length}${via}${citeNote})`);
+        await loadBibEntries();
+        const nextKey = citeKey ? (renMap[citeKey] || citeKey) : null;
+        if (nextKey) selectBibByKey(nextKey);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     function normalizeSelectedBib() {
@@ -7037,12 +7199,26 @@
 
     async function enrichBibScholar() {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
-      showToast('Enriching references via Semantic Scholar Graph API...');
-      const res = await fetch(`/api/bib/enrich?bib_file=${encodeURIComponent(bib_file)}`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) return showToast(data.detail || 'Enrich failed', true);
-      showToast(`Enriched ${(data.enriched || []).length}/${data.total} reference(s)`);
-      await loadBibEntries();
+      const btn = document.getElementById('btnBibEnrich');
+      if (btn) btn.disabled = true;
+      showToast('Enriching references via Semantic Scholar / OpenAlex / arXiv...');
+      try {
+        const res = await fetch(`/api/bib/enrich?bib_file=${encodeURIComponent(bib_file)}`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) return showToast(data.detail || 'Enrich failed', true);
+        const okCount = (data.enriched || []).length;
+        const failVals = Object.values(data.failed || {});
+        if (okCount === 0 && failVals.length > 0) {
+          showToast(`Enriched 0/${data.total} (${failVals[0]})`, true);
+        } else {
+          const srcSet = [...new Set(Object.values(data.sources || {}))].map(s => s.replace(/_/g, ' '));
+          const via = srcSet.length ? ` via ${srcSet.join(', ')}` : '';
+          showToast(`Enriched ${okCount}/${data.total} reference(s)${via}`);
+        }
+        await loadBibEntries();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function verifyCitationsUi() {
@@ -7052,9 +7228,11 @@
       const d = await res.json();
       const box = document.getElementById('bibVerifyBox');
       box.classList.remove('hidden');
+      const uncited = (d.uncited_in_tex || []).length;
+      const uncitedHtml = uncited ? ` | <span class="text-amber-300">Uncited in .tex: ${uncited}</span>` : '';
       box.innerHTML = d.all_valid
-        ? `<span class="text-emerald-400">✓ All ${d.valid_keys.length} cited keys verified in ${escHtml(bib_file)}</span> (metadata verified: ${d.verified_metadata.length})`
-        : `<span class="text-rose-400">✗ Missing in ${escHtml(bib_file)}: ${escHtml(d.missing_in_bib.join(', '))}</span> | Valid: ${d.valid_keys.length}`;
+        ? `<span class="text-emerald-400">✓ All ${d.valid_keys.length} cited keys verified in ${escHtml(bib_file)}</span> (metadata verified: ${d.verified_metadata.length})${uncitedHtml}`
+        : `<span class="text-rose-400">✗ ${d.bib_missing ? `${escHtml(bib_file)} missing` : `Missing in ${escHtml(bib_file)}: ${escHtml(d.missing_in_bib.join(', '))}`}</span> | Valid: ${d.valid_keys.length}${uncitedHtml}`;
     }
 
     async function readSelectedPaper() {
@@ -7065,13 +7243,20 @@
       box.innerHTML = '<div class="text-slate-400">Reading verified abstract &amp; open-access PDF...</div>';
       const res = await fetch(`/api/bib/${encodeURIComponent(selectedBibEntry.cite_key)}/read?bib_file=${encodeURIComponent(bib_file)}`);
       const d = await res.json();
+      if (!res.ok) {
+        box.innerHTML = `<div class="text-rose-400">✗ ${escHtml(d.detail || 'Failed to read paper')}</div>`;
+        return;
+      }
+      const errHtml = d.error ? `<div class="text-amber-300">⚠️ ${escHtml(d.error)}</div>` : '';
+      const pdfLinkHtml = d.pdf_url ? `<a href="${safeUrl(d.pdf_url)}" target="_blank" rel="noopener" class="text-sky-300 hover:underline ml-2">Open PDF ↗</a>` : '';
       box.innerHTML = `
         <div class="flex items-center justify-between text-indigo-300 font-semibold">
           <span>📖 ${escHtml(d.title || d.cite_key)}</span>
-          <span>Citations: ${d.citation_count || 0} ${d.pdf_cached ? '• PDF Cached ✓' : ''}</span>
+          <span>Citations: ${d.citation_count || 0} ${d.pdf_cached ? '• PDF Cached ✓' : ''}${pdfLinkHtml}</span>
         </div>
+        ${errHtml}
         ${d.tldr ? `<div class="text-emerald-300"><strong>TLDR:</strong> ${escHtml(d.tldr)}</div>` : ''}
-        ${d.abstract ? `<div class="text-slate-300"><strong>Abstract:</strong> ${escHtml(d.abstract)}</div>` : '<div class="text-slate-500">No abstract cached yet — click Enrich (Semantic Scholar).</div>'}
+        ${d.abstract ? `<div class="text-slate-300"><strong>Abstract:</strong> ${escHtml(d.abstract)}</div>` : (!d.error ? '<div class="text-slate-500">No abstract cached yet — click Enrich.</div>' : '')}
         ${d.pdf_text_excerpt ? `<pre class="text-[10px] text-slate-400 whitespace-pre-wrap mt-1">${escHtml(d.pdf_text_excerpt.slice(0, 800))}</pre>` : ''}
       `;
     }
@@ -8702,8 +8887,13 @@
           content: content || '(Attached files)',
           attachments: attachmentsToSend,
         }),
-      });
-      if (!res.ok) return showToast('Failed to send message', true);
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        input.value = rawText;
+        pendingAttachments = attachmentsToSend;
+        renderPendingAttachments();
+        return showToast(`Failed to send message: ${await apiError(res)}`, true);
+      }
       const userMsg = await res.json().catch(() => ({}));
       const userMsgId = Number(userMsg.id || 0);
 
@@ -8765,8 +8955,8 @@
         chatWaiting.delete(sessionId);
         chatStreamState.delete(sessionId);
         syncSendButtonState(sessionId);
-        const why = sent ? await sent.json().catch(() => ({})) : {};
-        return showToast(`Could not start ${agent}${typeof why.detail === 'string' ? `: ${why.detail}` : ''}`, true);
+        input.value = rawText;
+        return showToast(`Could not start ${agent}: ${await apiError(sent)}`, true);
       }
       const started = await sent.json().catch(() => ({}));
       if ((started.warnings || []).length) showToast(started.warnings[0], true);
@@ -8776,6 +8966,12 @@
       } finally {
         chatSending.delete(sendingKey);
       }
+    }
+
+    async function apiError(res) {
+      if (!res) return 'the LeafGit server did not answer';
+      const data = await res.json().catch(() => ({}));
+      return typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}`;
     }
 
     // --- Interactive commands: run in this chat's own CLI terminal (/api/chat-terminal) ---
@@ -10097,6 +10293,54 @@
       if (idleEl) idleEl.value = String(d.idle_timeout_seconds ?? 600);
       if (wallEl) wallEl.value = String(d.max_wall_seconds ?? 14400);
       if (urlEl) urlEl.value = d.ollama_url || '';
+      const ctxEl = document.getElementById('aiOllamaCtxInput');
+      if (ctxEl) ctxEl.value = String(d.ollama_num_ctx ?? 0);
+      if (!window.v17ScannerData) await scanAgentModels(false);
+      renderOllamaCtxModels();
+      checkOllamaContext();
+    }
+
+    function renderOllamaCtxModels() {
+      const sel = document.getElementById('aiOllamaCtxModel');
+      if (!sel) return;
+      const prev = sel.value;
+      const models = window.v17ScannerData?.providers?.ollama?.models || [];
+      sel.replaceChildren(...(models.length
+        ? models.map(m => new Option(m.label || m.id, m.id))
+        : [new Option('(no local model found)', '')]));
+      if (models.some(m => m.id === prev)) sel.value = prev;
+    }
+
+    let ollamaCtxTimer = 0;
+    let ollamaCtxAsked = 0;
+    function checkOllamaContext() {
+      clearTimeout(ollamaCtxTimer);
+      ollamaCtxTimer = setTimeout(async () => {
+        const box = document.getElementById('ollamaContextReport');
+        if (!box) return;
+        const asked = ++ollamaCtxAsked;
+        const query = new URLSearchParams({
+          model: document.getElementById('aiOllamaCtxModel')?.value || '',
+          num_ctx: String(Math.max(0, parseInt(document.getElementById('aiOllamaCtxInput')?.value || '0', 10) || 0)),
+          url: (document.getElementById('aiOllamaUrlInput')?.value || '').trim(),
+        });
+        const res = await fetch(`/api/agent/ollama/context?${query}`).catch(() => null);
+        if (asked !== ollamaCtxAsked) return;
+        box.classList.remove('hidden');
+        if (!res || !res.ok) {
+          box.textContent = 'Could not check the memory of this machine.';
+          return;
+        }
+        const d = await res.json();
+        const gb = n => (n == null ? 'unknown' : `${(n / 1073741824).toFixed(1)} GB`);
+        const lines = [
+          `RAM: ${gb(d.ram_total)} (free ${gb(d.ram_available)}) · VRAM: ${gb(d.vram_total)} (free ${gb(d.vram_free)})`,
+        ];
+        if (d.max_ctx) lines.push(`Model maximum: ${d.max_ctx} tokens`);
+        if (d.estimated_bytes) lines.push(`Estimated memory at this context: ${gb(d.estimated_bytes)}`);
+        lines.push(...(d.warnings || []).map(w => `⚠️ ${w}`));
+        box.textContent = lines.join('\n');
+      }, 300);
     }
 
     async function saveAiSettings() {
@@ -10110,6 +10354,7 @@
           idle_timeout_seconds: Number.isFinite(idleVal) ? idleVal : 600,
           max_wall_seconds: Number.isFinite(wallVal) ? wallVal : 14400,
           ollama_url: urlVal,
+          ollama_num_ctx: Math.max(0, parseInt(document.getElementById('aiOllamaCtxInput')?.value || '0', 10) || 0),
         }),
       }).catch(() => null);
       if (!res || !res.ok) return showToast('Could not save AI settings', true);
@@ -10118,8 +10363,12 @@
       const wallEl = document.getElementById('aiMaxWallInput');
       if (idleEl) idleEl.value = String(saved.idle_timeout_seconds);
       if (wallEl) wallEl.value = String(saved.max_wall_seconds);
+      const ctxEl = document.getElementById('aiOllamaCtxInput');
+      if (ctxEl) ctxEl.value = String(saved.ollama_num_ctx);
       showToast('AI runtime settings saved');
-      scanAgentModels(true);
+      await scanAgentModels(true);
+      renderOllamaCtxModels();
+      checkOllamaContext();
     }
 
     async function testOllamaConnection() {
@@ -11249,6 +11498,8 @@
       renderModelPicker();
       renderPopupModelSelect();
       renderTerminalPreModelOptions();
+      renderInlineAiModels();
+      window.lwAiRefreshModels?.();
     }
 
     function renderTerminalPreModelOptions() {
@@ -11622,10 +11873,13 @@
       if (currentFile) openFile(currentFile);
     }
 
+    let nativeWorktreesAsked = 0;
     async function loadNativeWorktrees() {
+      const asked = ++nativeWorktreesAsked;
       const res = await fetch('/api/worktrees').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
+      if (asked !== nativeWorktreesAsked) return;  // a newer list is on its way; this one may be stale
       const serverActive = d.active_worktree_id || 'main';
       const keepChatWt =
         serverActive === 'main' &&
@@ -11716,12 +11970,18 @@
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
-        if (typeof refreshAll === 'function') await refreshAll();
-        else {
-          if (typeof loadFiles === 'function') loadFiles();
-          if (typeof loadStatus === 'function') loadStatus();
-          if (typeof loadGitTree === 'function') loadGitTree();
+        const prevFile = currentFile;
+        currentFile = null;
+        currentAssetPath = null;
+        await loadNativeWorktrees();
+        if (typeof loadFiles === 'function') await loadFiles();
+        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
+          await openFile(prevFile);
         }
+        if (typeof refreshPdf === 'function') await refreshPdf();
+        if (typeof loadGitStatus === 'function') await loadGitStatus();
+        if (typeof loadBibEntries === 'function') loadBibEntries();
+        if (typeof lwRefresh === 'function') lwRefresh();
       } catch (err) {
         showToast(`Switch branch failed: ${err.message}`, 'error');
       }
@@ -12193,11 +12453,17 @@
       window.v17ActiveWorktree = wid;
       await loadNativeWorktrees();
       if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) loadPopupTranscript();
+      const prevFile = currentFile;
+      currentFile = null;
+      currentAssetPath = null;
       if (typeof loadFiles === 'function') await loadFiles();
-      if (typeof currentFile === 'string' && currentFile && typeof openFile === 'function') {
-        await openFile(currentFile);
+      if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
+        await openFile(prevFile);
       }
-      if (typeof refreshPdfPreview === 'function') refreshPdfPreview();
+      if (typeof refreshPdf === 'function') await refreshPdf();
+      if (typeof loadGitStatus === 'function') loadGitStatus();
+      if (typeof loadBibEntries === 'function') loadBibEntries();
+      if (typeof lwRefresh === 'function') lwRefresh();
       showToast(`Switched workspace to ${wid}`);
     }
 
@@ -12313,7 +12579,17 @@
       const bp = document.getElementById('wtTabBranchPill');
       if (bp) { bp.textContent = `${d.branch} → ${d.base || 'main'}`; bp.classList.remove('hidden'); }
       const sum = document.getElementById('wtTabSummary');
-      if (sum) sum.innerHTML = `${files.length} file(s) · <span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">-${d.deleted || 0}</span>`;
+      const dirtyCount = Number(d.dirty || 0);
+      if (sum) sum.innerHTML = `${files.length} file(s) · <span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">-${d.deleted || 0}</span>${dirtyCount ? ` · <span class="text-amber-300">${dirtyCount} uncommitted</span>` : ''}`;
+      const dirtyBar = document.getElementById('wtTabDirtyBar');
+      const dirtyLbl = document.getElementById('wtTabDirtyLabel');
+      if (dirtyBar && dirtyLbl) {
+        dirtyBar.classList.toggle('hidden', dirtyCount === 0);
+        if (dirtyCount > 0) {
+          const preview = (d.dirty_files || []).slice(0, 4).join(', ');
+          dirtyLbl.textContent = `● ${dirtyCount} uncommitted change(s)${preview ? `: ${preview}` : ''}`;
+        }
+      }
       document.getElementById('wtTabFileCount').textContent = String(files.length);
       renderWtTabFileList();
       renderWtTabDiffViewer();
@@ -12407,6 +12683,7 @@
             <div class="flex items-center gap-2 min-w-0">
               <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${stCls}">${escHtml(f.status || 'M')}</span>
               <span class="font-mono font-semibold text-zinc-100 truncate">${escHtml(f.path)}</span>
+              ${f.untracked ? '<span class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-[10px] text-amber-300">untracked</span>' : ''}
               <span class="font-mono text-[11px]"><span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span></span>
             </div>
             <button type="button" onclick="openFileInWorktreeIde(${jsArg(window.wtTabSelectedId)}, ${jsArg(f.path)})" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 shrink-0 transition">Edit in IDE ↗</button>
@@ -12457,15 +12734,57 @@
       if (path && typeof openFile === 'function') await openFile(path);
     }
 
+    window.wtTabConflictProposals = [];
+
+    async function wtTabCommitChanges() {
+      if (!window.wtTabSelectedId) return;
+      const inp = document.getElementById('wtTabCommitInput');
+      const message = (inp?.value || '').trim() || `Update worktree ${window.wtTabSelectedId.replace(/^wt-/, '')}`;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/commit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWtTabStatus(d.detail || 'Commit failed', true);
+        return showToast(d.detail || 'Commit failed', true);
+      }
+      if (inp) inp.value = '';
+      setWtTabStatus(d.committed ? `Committed ${d.commit} in ${d.branch}` : 'Worktree already clean');
+      showToast(d.committed ? `Committed ${d.commit}` : 'Nothing to commit');
+      await loadWorktreesTab(window.wtTabSelectedId);
+      if (typeof loadGitStatus === 'function') loadGitStatus();
+    }
+
     async function wtTabSyncFromMain() {
       if (!window.wtTabSelectedId) return;
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/sync-from-main`, { method: 'POST' });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Sync from main failed', true);
-      document.getElementById('btnWtTabAiResolve')?.classList.toggle('hidden', d.status !== 'conflicts');
-      setWtTabStatus(`Update from main: ${d.status}`, d.status === 'conflicts');
+      if (!res.ok) {
+        setWtTabStatus(d.detail || 'Sync from main failed', true);
+        return showToast(d.detail || 'Sync from main failed', true);
+      }
+      const hasConflicts = d.status === 'conflicts';
+      document.getElementById('btnWtTabAiResolve')?.classList.toggle('hidden', !hasConflicts);
+      document.getElementById('btnWtTabAbortMerge')?.classList.toggle('hidden', !hasConflicts);
+      setWtTabStatus(`Update from main: ${d.status}`, hasConflicts);
       await loadWorktreeTabDiff(window.wtTabSelectedId);
-      showToast(`Update from main: ${d.status}`);
+      showToast(`Update from main: ${d.status}`, hasConflicts);
+    }
+
+    async function wtTabAbortMerge() {
+      if (!window.wtTabSelectedId) return;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/abort-merge`, { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Abort merge failed', true);
+      window.wtTabConflictProposals = [];
+      document.getElementById('wtTabConflictBox')?.classList.add('hidden');
+      document.getElementById('btnWtTabAiResolve')?.classList.add('hidden');
+      document.getElementById('btnWtTabAbortMerge')?.classList.add('hidden');
+      setWtTabStatus(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
+      showToast(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
+      await loadWorktreesTab(window.wtTabSelectedId);
     }
 
     async function wtTabAiResolve() {
@@ -12476,18 +12795,54 @@
         body: JSON.stringify({ provider: document.getElementById('activeChatAgentSelect')?.value || 'claude' }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'AI conflict resolution failed', true);
-      setWtTabStatus(`AI proposed ${(d.proposals || []).length} conflict resolution(s)`);
+      if (!res.ok) {
+        setWtTabStatus(d.detail || 'AI conflict resolution failed', true);
+        return showToast(d.detail || 'AI conflict resolution failed', true);
+      }
+      window.wtTabConflictProposals = d.proposals || [];
+      const box = document.getElementById('wtTabConflictBox');
+      const pre = document.getElementById('wtTabConflictPreview');
+      if (box && pre) {
+        box.classList.toggle('hidden', window.wtTabConflictProposals.length === 0);
+        pre.textContent = window.wtTabConflictProposals.map(p => p.diff || p.content).join('\n\n');
+      }
+      setWtTabStatus(`AI proposed ${window.wtTabConflictProposals.length} conflict resolution(s)`);
       showToast('AI conflict proposals ready for review');
+    }
+
+    async function wtTabApplyResolutions() {
+      if (!window.wtTabSelectedId) return;
+      const resolutions = {};
+      for (const p of (window.wtTabConflictProposals || [])) {
+        if (p.path) resolutions[p.path] = p.content || '';
+      }
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/apply-resolutions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolutions, commit: Object.keys(resolutions).length > 0 }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWtTabStatus(d.detail || 'Apply resolutions failed', true);
+        return showToast(d.detail || 'Apply resolutions failed', true);
+      }
+      window.wtTabConflictProposals = [];
+      document.getElementById('wtTabConflictBox')?.classList.add('hidden');
+      document.getElementById('btnWtTabAiResolve')?.classList.add('hidden');
+      document.getElementById('btnWtTabAbortMerge')?.classList.add('hidden');
+      setWtTabStatus(`Applied ${(d.applied || []).length} resolution(s)`);
+      showToast(`Applied ${(d.applied || []).length} resolution(s)`);
+      await loadWorktreesTab(window.wtTabSelectedId);
     }
 
     async function wtTabValidate() {
       if (!window.wtTabSelectedId) return;
       const compile_check = Boolean(document.getElementById('chkWtTabCompileGate')?.checked);
+      const auto_commit = Boolean(document.getElementById('chkWtTabAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/validate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check }),
+        body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
       setWtTabStatus(d.ok ? '✓ Ready to merge into main' : (d.errors || [d.detail]).join(' · '), !d.ok);
@@ -12496,16 +12851,23 @@
     async function wtTabMergeIntoMain() {
       if (!window.wtTabSelectedId) return;
       const compile_check = Boolean(document.getElementById('chkWtTabCompileGate')?.checked);
+      const auto_commit = Boolean(document.getElementById('chkWtTabAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check }),
+        body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Merge failed', true);
-      setWtTabStatus(`Merged into ${d.into} (${d.commit})`);
+      if (!res.ok) {
+        setWtTabStatus(d.detail || 'Merge failed', true);
+        return showToast(d.detail || 'Merge failed', true);
+      }
+      setWtTabStatus(`✓ Merged into ${d.into} (${d.commit})${d.auto_committed ? ' · auto-committed' : ''}`);
       showToast(`Merged into ${d.into} (${d.commit})`);
       await loadWorktreesTab(window.wtTabSelectedId);
+      if (typeof loadGitStatus === 'function') loadGitStatus();
+      if (typeof loadFiles === 'function') loadFiles();
+      if (typeof refreshPdf === 'function') refreshPdf();
     }
 
     async function wtTabDeleteSelected() {
@@ -12573,10 +12935,11 @@
 
     async function validateMergeCenter() {
       const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
+      const auto_commit = Boolean(document.getElementById('chkMergeAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/validate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check }),
+        body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
       document.getElementById('mergeCenterStatus').textContent = d.ok ? '✓ Ready to merge into main' : (d.errors || [d.detail]).join(' · ');
@@ -12584,16 +12947,24 @@
 
     async function executeWorktreeMerge() {
       const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
+      const auto_commit = Boolean(document.getElementById('chkMergeAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check }),
+        body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Merge failed', true);
+      if (!res.ok) {
+        const st = document.getElementById('mergeCenterStatus');
+        if (st) st.textContent = d.detail || 'Merge failed';
+        return showToast(d.detail || 'Merge failed', true);
+      }
       showToast(`Merged into ${d.into} (${d.commit})`);
       closeMergeCenter();
       await loadNativeWorktrees();
+      if (typeof loadGitStatus === 'function') loadGitStatus();
+      if (typeof loadFiles === 'function') loadFiles();
+      if (typeof refreshPdf === 'function') refreshPdf();
     }
 
     async function deleteWorktreeInCenter() {
@@ -12601,6 +12972,7 @@
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}?force=true`, { method: 'DELETE' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Could not delete worktree', true);
+      window.v17ActiveWorktree = 'main';  // the deleted one must not be offered again while the list reloads
       closeMergeCenter();
       await loadNativeWorktrees();
       showToast('Worktree deleted');
@@ -12631,6 +13003,16 @@
         : '<div class="text-zinc-500 text-center py-6">Separate Popup Chat history for this workspace.</div>';
     }
 
+    // A failed turn is not kept in the transcript, so it is shown here.
+    function showPopupError(payload) {
+      const box = document.getElementById('popupChatTimeline');
+      if (!box || !payload.popup || !payload.error) return;
+      const bubble = document.createElement('div');
+      bubble.className = 'p-2 rounded-xl bg-rose-950/60 text-rose-200 whitespace-pre-wrap';
+      bubble.textContent = payload.error;
+      box.appendChild(bubble);
+    }
+
     async function sendPopupChatMessage() {
       const inp = document.getElementById('popupChatInput');
       const text = (inp?.value || '').trim();
@@ -12642,10 +13024,13 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent_name: agent, session_title: `Popup: ${text.slice(0, 40)}`, user_intent: text, agent_response_summary: '' }),
       });
-      if (!createRes.ok) return showToast('Could not start popup turn', true);
+      if (!createRes.ok) {
+        inp.value = text;
+        return showToast(`Could not start popup turn: ${await apiError(createRes)}`, true);
+      }
       const sess = await createRes.json();
       const ctxPrefix = currentFile ? `[File: ${currentFile}]\n` : '';
-      await fetch('/api/remote-sync/dispatch', {
+      const sent = await fetch('/api/remote-sync/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -12660,7 +13045,11 @@
           worktree_id: window.v17ActiveWorktree || 'main',
           popup: true,
         }),
-      });
+      }).catch(() => null);
+      if (!sent || !sent.ok) {
+        inp.value = text;
+        return showToast(`Could not start ${agent}: ${await apiError(sent)}`, true);
+      }
       setTimeout(loadPopupTranscript, 600);
     }
 
@@ -12690,6 +13079,18 @@
         if (ev.event_type === 'skill_injected' && document.getElementById('liveProcessFeed')?.offsetParent) loadAgentProcesses();
         if (ev.event_type === 'project_switched') { vscodeProjectChanged(); loadSubmissionState(); }
         if (ev.event_type === 'submission') loadSubmissionState();
+        if (ev.event_type === 'bib_updated' && ev.payload) {
+          const touched = new Set([ev.payload.bib_file, ...Object.keys(ev.payload.tex_updates || {})]);
+          if (currentFile && touched.has(currentFile) && window.getEditorValue() === window.ideBaseline) {
+            openFile(currentFile);
+          }
+          if (typeof lwRefresh === 'function') lwRefresh();
+        }
+        if (ev.event_type === 'worktree_merged') {
+          loadNativeWorktrees();
+          if (currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+          if (typeof loadGitStatus === 'function') loadGitStatus();
+        }
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
         if (ev.event_type === 'agent_stream' && ev.payload) {
           handleAgentStreamEvent(ev.payload);
@@ -12712,7 +13113,9 @@
             chatStreamState.delete(ev.payload.session_id);
             syncSendButtonState(ev.payload.session_id);
             if (!document.getElementById('popupChatPanel')?.classList.contains('hidden')) {
-              loadPopupTranscript();
+              loadPopupTranscript().then(() => showPopupError(ev.payload));
+            } else if (ev.payload.popup && ev.payload.error) {
+              showToast(ev.payload.error, true);
             }
             if (ev.payload.branch || ev.payload.worktree_name) {
               updateChatWorktreeBadge(ev.payload.branch, ev.payload.worktree_name || ev.payload.worktree_id);
@@ -13182,7 +13585,11 @@
       mark.style.height = `${Math.max(14, data.height * scale + 4)}px`;
       wrap.appendChild(mark);
       const viewport = document.getElementById('pdfViewport');
-      viewport.scrollTop = Math.max(0, wrap.offsetTop + parseFloat(mark.style.top) - 90);
+      const vpRect = viewport.getBoundingClientRect();
+      const wRect = wrap.getBoundingClientRect();
+      viewport.scrollTop = Math.max(0, viewport.scrollTop + (wRect.top - vpRect.top) + parseFloat(mark.style.top) - 90);
+      pdfPage = data.page;
+      showPdfPage();
       setTimeout(() => mark.remove(), 3500);
       showToast(`PDF page ${data.page}`);
     }
@@ -13621,9 +14028,10 @@
 
     async function lwAiLoadModels() {
       const models = [['claude|haiku', 'Claude · haiku (fast)'], ['agy|', 'Antigravity · default'], ['codex|', 'Codex · default']];
-      const res = await fetch('/api/agent/models').catch(() => null);
-      if (res && res.ok) {
-        for (const m of (await res.json()).models) models.push([`${m.provider}|${m.id}`, `${m.provider} · ${m.label}`]);
+      if (!window.v17ScannerData) await scanAgentModels(false);
+      for (const p of Object.values(window.v17ScannerData?.providers || {})) {
+        if (p.status === 'missing_cli') continue;
+        for (const m of p.models || []) models.push([`${p.provider}|${m.id}`, `${p.provider} · ${m.label || m.id}`]);
       }
       const saved = lwAiModel();
       if (!models.some(([value]) => value === saved)) models.push([saved, saved.replace('|', ' · ')]);
@@ -13678,6 +14086,7 @@
       }
     }
 
+    window.lwAiRefreshModels = () => { if (lwAiOn && window.v17ScannerData) lwAiLoadModels(); };
     lwAiOn = lwSafeStorage('lwAiSuggest') === '1';
     lwAiShowState();
     if (lwAiOn) lwAiLoadModels();

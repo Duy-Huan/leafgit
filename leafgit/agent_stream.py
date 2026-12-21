@@ -30,6 +30,8 @@ MIN_IDLE_TIMEOUT = 10
 MAX_IDLE_TIMEOUT = 86_400
 MIN_MAX_WALL = 60
 MAX_MAX_WALL = 86_400
+MIN_NUM_CTX = 1024
+MAX_NUM_CTX = 1_048_576
 STOP_GRACE_SECONDS = 3.0
 _POLL_INTERVAL = 0.05
 
@@ -42,6 +44,12 @@ def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, parsed))
 
 
+def _clamp_num_ctx(value: Any) -> int:
+    """Ollama context length in tokens; 0 keeps the model's own default."""
+    parsed = _clamp_int(value, 0, 0, MAX_NUM_CTX)
+    return max(MIN_NUM_CTX, parsed) if parsed else 0
+
+
 def ai_settings_path(config_dir: Path) -> Path:
     return config_dir / "ai_settings.json"
 
@@ -52,6 +60,7 @@ def load_ai_settings(config_dir: Path) -> dict[str, Any]:
         "idle_timeout_seconds": DEFAULT_IDLE_TIMEOUT,
         "max_wall_seconds": DEFAULT_MAX_WALL,
         "ollama_url": "",
+        "ollama_num_ctx": 0,
     }
     path = ai_settings_path(config_dir)
     if not path.is_file():
@@ -76,6 +85,7 @@ def load_ai_settings(config_dir: Path) -> dict[str, Any]:
             MAX_MAX_WALL,
         ),
         "ollama_url": str(raw.get("ollama_url") or "").strip(),
+        "ollama_num_ctx": _clamp_num_ctx(raw.get("ollama_num_ctx")),
     }
 
 
@@ -85,6 +95,7 @@ def save_ai_settings(
     idle_timeout_seconds: int | None = None,
     max_wall_seconds: int | None = None,
     ollama_url: str | None = None,
+    ollama_num_ctx: int | None = None,
 ) -> dict[str, Any]:
     """Update and persist AI chat runtime and Ollama settings."""
     current = load_ai_settings(config_dir)
@@ -98,6 +109,8 @@ def save_ai_settings(
         )
     if ollama_url is not None:
         current["ollama_url"] = ollama_url.strip()
+    if ollama_num_ctx is not None:
+        current["ollama_num_ctx"] = _clamp_num_ctx(ollama_num_ctx)
     config_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
         ai_settings_path(config_dir), json.dumps(current, indent=2, sort_keys=True) + "\n"
@@ -477,11 +490,21 @@ class StreamParser:
             return emitted or self._emit("heartbeat")
 
         if etype == "result":
+            subtype = str(obj.get("subtype") or "")
+            failed = bool(obj.get("is_error")) or subtype.startswith("error")
+            if failed and not str(obj.get("result") or "").strip():
+                raw_errors = obj.get("errors")
+                listed = raw_errors if isinstance(raw_errors, list) else []
+                reason = "; ".join(str(e) for e in listed if e) or subtype or "unknown error"
+                self.errors.append(reason)
+                emitted.extend(self._emit("error", reason))
             if isinstance(obj.get("result"), str):
-                self.result_text = obj["result"].strip()
-                if obj.get("is_error") and self.result_text:
-                    self.errors.append(self.result_text)
-                    emitted.extend(self._emit("error", self.result_text))
+                res_str = obj["result"].strip()
+                if obj.get("is_error") and res_str:
+                    self.errors.append(res_str)
+                    emitted.extend(self._emit("error", res_str))
+                elif res_str:
+                    self.result_text = res_str
             emitted.extend(self._record_tokens(obj.get("usage")))
             return emitted or self._emit("heartbeat")
 
@@ -583,7 +606,13 @@ class StreamParser:
                     emitted.extend(self._emit("thinking", note))
                 delta = str(step.get("text_delta") or "")
                 if delta:
+                    self._saw_text_delta = True
                     emitted.extend(self._emit("text", delta))
+                elif step.get("step_type") != "tool":
+                    step_text = str(step.get("text") or step.get("response") or "").strip()
+                    if step_text and not self._saw_text_delta:
+                        self.assistant_messages.append(step_text)
+                        emitted.extend(self._emit("text", step_text))
                 if step.get("step_type") == "tool":
                     tname = str(step.get("tool_name") or "tool")
                     label = _agy_tool_label(tname, step.get("tool_info"))
@@ -668,9 +697,10 @@ class StreamParser:
             emitted.extend(self._emit("thinking", obj["thinking"]))
         if isinstance(obj.get("response"), str):
             resp = obj["response"].strip()
-            self.result_text = resp
-            if resp and not self.text_chunks:
-                emitted.extend(self._emit("text", resp))
+            if resp:
+                self.result_text = resp
+                if not self.text_chunks:
+                    emitted.extend(self._emit("text", resp))
         return emitted or self._emit("heartbeat")
 
     def _parse_gemini(self, obj: dict[str, Any]) -> list[AgentEvent]:
@@ -695,8 +725,15 @@ class StreamParser:
             if msg:
                 self.errors.append(msg)
                 emitted.extend(self._emit("error", msg))
-        elif etype == "message" and obj.get("role") == "assistant":
-            text = str(obj.get("content") or "")
+        elif etype == "message" and obj.get("role") in ("assistant", "model"):
+            raw_content = obj.get("content")
+            if isinstance(raw_content, list):
+                text = "".join(
+                    str(part.get("text") or "") if isinstance(part, dict) else str(part or "")
+                    for part in raw_content
+                )
+            else:
+                text = str(raw_content or "")
             if text:
                 if obj.get("delta"):
                     emitted.extend(self._emit("text", text))
@@ -713,7 +750,7 @@ class StreamParser:
 
     def final_reply(self, fallback_stdout: str = "") -> str:
         """Return the best assembled reply text (including partial streamed text)."""
-        if self.result_text is not None:
+        if self.result_text:
             return self.result_text
         if self.provider == "codex" and self.assistant_messages:
             return self.assistant_messages[-1]
@@ -728,6 +765,22 @@ class StreamParser:
     def final_thinking(self) -> str:
         """Return accumulated thinking text emitted by the CLI (empty when none emitted)."""
         return "".join(self.thinking_chunks).strip()
+
+
+def _agy_envelope(stdout: str) -> tuple[str, str]:
+    """(reply, error) of ``agy --output-format json``; other output is returned as it is."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return stdout, ""
+    if not isinstance(data, dict) or not ("response" in data or "error" in data):
+        return stdout, ""
+    error = str(data.get("error") or "").strip()
+    denied = data.get("denied_actions")
+    reply = str(data.get("response") or "").strip()
+    if not reply and not error and denied:
+        error = "agy blocked tool permission in headless mode."
+    return reply, error
 
 
 def run_streaming_process(
@@ -861,6 +914,10 @@ def run_streaming_process(
     raw_stderr = "".join(err_lines).strip()
     combined_err = "\n".join([*parser.errors, raw_stderr]).strip() if parser.errors else raw_stderr
     reply = parser.final_reply(raw_stdout) if parse_structured else raw_stdout
+    if provider == "agy" and not parse_structured:
+        reply, envelope_error = _agy_envelope(raw_stdout)
+        if envelope_error:
+            combined_err = f"{envelope_error}\n{combined_err}".strip()
     returncode = proc.returncode if proc.returncode is not None else -1
     return StreamResult(
         returncode=returncode,

@@ -246,6 +246,10 @@ def synctex_inverse(
                 if best is not None:
                     return {"file": best[1], "line": best[2], "method": "revise_mapped"}
         else:
+            if selected_text.strip():
+                aligned = _align_snippet_in_file(tex_path, selected_text, anchor_line=anchor)
+                if aligned is not None:
+                    return {"file": rel, "line": max(1, aligned[0]), "method": "synctex"}
             return {"file": rel, "line": max(1, anchor), "method": "synctex"}
 
     fallback = resolve_pdf_selection(root, main_tex, page, x_pt, y_pt, selected_text)

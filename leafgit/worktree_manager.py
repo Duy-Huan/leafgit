@@ -166,25 +166,58 @@ def resolve_workspace_path(
     return wt_path, False, record
 
 
+def _parse_porcelain_paths(output: str) -> list[str]:
+    files: list[str] = []
+    for raw in output.splitlines():
+        if len(raw) < 4:
+            continue
+        path_part = raw[3:].strip()
+        if " -> " in path_part:
+            path_part = path_part.split(" -> ", 1)[1].strip()
+        files.append(path_part.strip('"'))
+    return files
+
+
+def _untracked_line_count(path: Path) -> int:
+    try:
+        if not path.is_file() or path.stat().st_size > 512_000:
+            return 0
+        raw = path.read_bytes()
+    except OSError:
+        return 0
+    if b"\0" in raw:
+        return 0
+    return len(raw.decode("utf-8", errors="replace").splitlines())
+
+
 def worktree_diff_stats(workspace_path: Path, *, base_ref: str = "main") -> dict[str, Any]:
-    """Return added/deleted line counts against `base_ref` plus uncommitted dirty count."""
+    """Return added/deleted line counts against `base_ref` (incl. live edits) + dirty count."""
     added = deleted = files = 0
-    diff = _git(workspace_path, "diff", "--numstat", f"{base_ref}...HEAD", check=False)
+    mb = _git(workspace_path, "merge-base", base_ref, "HEAD", check=False)
+    diff_base = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_ref
+    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", diff_base, check=False)
+    seen: set[str] = set()
     if diff.returncode == 0:
         for line in diff.stdout.splitlines():
             parts = line.split("\t")
+            seen.add(parts[2])
             files += 1
             if parts[0].isdigit():
                 added += int(parts[0])
             if parts[1].isdigit():
                 deleted += int(parts[1])
+    untracked = _git(workspace_path, "ls-files", "--others", "--exclude-standard", check=False)
+    for rel in sorted({r.strip() for r in untracked.stdout.splitlines() if r.strip()} - seen):
+        files += 1
+        added += _untracked_line_count(workspace_path / rel)
     status = _git(workspace_path, "status", "--porcelain", check=False)
-    dirty_lines = [line for line in status.stdout.splitlines() if line.strip()]
+    dirty_files = _parse_porcelain_paths(status.stdout)
     return {
         "added": added,
         "deleted": deleted,
         "files": files,
-        "dirty": len(dirty_lines),
+        "dirty": len(dirty_files),
+        "dirty_files": dirty_files,
     }
 
 
@@ -223,6 +256,7 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
                 "deleted": 0,
                 "files": 0,
                 "dirty": 0,
+                "dirty_files": [],
             }
         )
         entries.append(

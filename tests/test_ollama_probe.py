@@ -424,6 +424,120 @@ def test_ollama_streaming_thinking_retry_stop_and_timeout(
     assert ollama_client.run_ollama_turn("hi", tmp_path, model="qwen2.5:0.5b") == "clean"
 
 
+def test_ollama_empty_reply_recovery_stream_error_and_response_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. NDJSON HTTP 200 stream error surfaces explicit AgentError instead of "empty reply"
+    monkeypatch.setattr(
+        ollama_client.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _StreamResponse([{"error": "model requires more system memory"}]),
+    )
+    with pytest.raises(AgentError, match="model requires more system memory"):
+        ollama_client.run_ollama_turn("hi", tmp_path, model="qwen3:8b", mode="ask")
+
+    # 2. Thinking-only pass on think=True automatically retries with think=False and succeeds
+    seen_think: list[Any] = []
+
+    def think_only_then_answer(req: Any, timeout: float = 0) -> _StreamResponse:
+        body = json.loads(req.data.decode("utf-8"))
+        seen_think.append(body.get("think"))
+        if len(seen_think) == 1:
+            return _StreamResponse(
+                [
+                    {"message": {"role": "assistant", "thinking": "Reasoning..."}, "done": False},
+                    {"message": {"role": "assistant", "content": ""}, "done": True},
+                ]
+            )
+        return _StreamResponse(
+            [
+                {
+                    "message": {"role": "assistant", "content": "Final answer"},
+                    "done": True,
+                    "prompt_eval_count": 10,
+                    "eval_count": 5,
+                }
+            ]
+        )
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", think_only_then_answer)
+    ev_retry: list[AgentEvent] = []
+    assert (
+        ollama_client.run_ollama_turn(
+            "Explain", tmp_path, model="qwen3:8b", mode="ask", on_event=ev_retry.append
+        )
+        == "Final answer"
+    )
+    assert seen_think == [True, False]
+    assert any(e.kind == "thinking" and "Reasoning" in e.text for e in ev_retry)
+    assert any(e.kind == "text" and "Final answer" in e.text for e in ev_retry)
+
+    # 3. Both passes return empty content, but thinking was captured -> falls back to thinking
+    monkeypatch.setattr(
+        ollama_client.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _StreamResponse(
+            [{"message": {"role": "assistant", "thinking": "Direct thought reply"}, "done": True}]
+        ),
+    )
+    ev_fb: list[AgentEvent] = []
+    assert (
+        ollama_client.run_ollama_turn(
+            "Explain", tmp_path, model="deepseek-r1:7b", mode="ask", on_event=ev_fb.append
+        )
+        == "Direct thought reply"
+    )
+    assert any(e.kind == "text" and e.text == "Direct thought reply" for e in ev_fb)
+    # Same fallback with on_event=None (exercises non-event branch)
+    assert (
+        ollama_client.run_ollama_turn("Explain", tmp_path, model="deepseek-r1:7b", mode="ask")
+        == "Direct thought reply"
+    )
+
+    # 4. Retry pass raises AgentError after thinking was captured -> preserves thinking fallback
+    attempt = {"n": 0}
+
+    def think_then_retry_err(req: Any, timeout: float = 0) -> _StreamResponse:
+        attempt["n"] += 1
+        if attempt["n"] == 1:
+            return _StreamResponse(
+                [{"message": {"role": "assistant", "thinking": "Saved thought"}, "done": True}]
+            )
+        raise urllib.error.URLError("retry dropped")
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", think_then_retry_err)
+    assert (
+        ollama_client.run_ollama_turn("Explain", tmp_path, model="deepseek-r1:7b", mode="ask")
+        == "Saved thought"
+    )
+
+    # 5. Retry pass raises AgentError when NO thinking was captured -> re-raises error
+    attempt["n"] = 0
+
+    def empty_then_retry_err(req: Any, timeout: float = 0) -> _StreamResponse:
+        attempt["n"] += 1
+        if attempt["n"] == 1:
+            return _StreamResponse(
+                [{"message": {"role": "assistant", "content": ""}, "done": True}]
+            )
+        raise urllib.error.URLError("retry dropped")
+
+    monkeypatch.setattr(ollama_client.urllib.request, "urlopen", empty_then_retry_err)
+    with pytest.raises(AgentError, match="request failed"):
+        ollama_client.run_ollama_turn("Explain", tmp_path, model="qwen3:8b", mode="ask")
+
+    # 6. Top-level `response` field fallback when `message` is absent
+    monkeypatch.setattr(
+        ollama_client.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _StreamResponse([{"response": "Proxy answer", "done": True}]),
+    )
+    assert (
+        ollama_client.run_ollama_turn("hi", tmp_path, model="qwen2.5:0.5b", mode="ask")
+        == "Proxy answer"
+    )
+
+
 def test_ollama_diagnose_endpoint_and_cli_liveness_probe(
     config_dir: Path, sample_git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

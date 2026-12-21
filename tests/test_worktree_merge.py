@@ -108,9 +108,13 @@ def test_worktree_diff_sync_ai_resolve_validate_and_merge(
     d = worktree_diff(repo, rec.worktree_id)
     assert any(f["path"] == "main.tex" for f in d["files"])
 
-    # Dirty worktree / dirty main / compile gate failure checks
+    # Dirty worktree / tracked dirty main / compile gate failure checks
     (wt / "scratch.txt").write_text("dirty\n", encoding="utf-8")
-    (repo / "main_dirty.txt").write_text("dirty\n", encoding="utf-8")
+    orig_extra = (repo / "extra.tex").read_text(encoding="utf-8")
+    (repo / "extra.tex").write_text("dirty on main\n", encoding="utf-8")
+    # Non-colliding untracked metadata on main (e.g. .agents/issues) must NOT block merge!
+    (repo / ".agents" / "issues").mkdir(parents=True, exist_ok=True)
+    (repo / ".agents" / "issues" / "note.md").write_text("issue\n", encoding="utf-8")
     monkeypatch.setattr(
         worktree_merge.LatexCompiler,
         "compile",
@@ -118,8 +122,9 @@ def test_worktree_diff_sync_ai_resolve_validate_and_merge(
     )
     dirty_val = validate_merge(repo, rec.worktree_id, compile_check=True)
     assert not dirty_val["ok"] and dirty_val["checks"]["compile_ok"] is False
+    assert dirty_val["main_dirty_files"] == ["extra.tex"]
     (wt / "scratch.txt").unlink()
-    (repo / "main_dirty.txt").unlink()
+    (repo / "extra.tex").write_text(orig_extra, encoding="utf-8")
 
     # Passing compile gate + exclusive merge into main (worktree NOT auto-deleted)
     monkeypatch.setattr(
@@ -226,3 +231,155 @@ def test_ide_workspace_routes_follow_active_worktree_and_per_file_diff(
         assert client.post("/api/worktrees/main/activate").status_code == 200
         main_content = client.get("/api/files/content", params={"path": "main.tex"}).json()
         assert "% wt-only line" not in main_content["content"]
+
+
+def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit.worktree_manager import _parse_porcelain_paths, _untracked_line_count
+    from leafgit.worktree_merge import (
+        _format_dirty_preview,
+        _identity_args,
+        _untracked_file_diff,
+        abort_worktree_merge,
+        commit_worktree,
+    )
+
+    repo = sample_git_repo
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper_wt2", local_path=repo, overleaf_id="local_only")
+    reg.set_active("paper_wt2")
+
+    # Helper edge cases: porcelain rename & short line, untracked binary/missing/OSError, preview >5
+    assert _parse_porcelain_paths("x\nR  old.tex -> new.tex\n?? a.tex") == ["new.tex", "a.tex"]
+    assert _format_dirty_preview(["a", "b", "c", "d", "e", "f"]) == "a, b, c, d, e (+1 more)"
+    bin_f = repo / "bin.dat"
+    bin_f.write_bytes(b"\x00\x01\x02")
+    assert _untracked_line_count(bin_f) == 0
+    assert _untracked_line_count(repo / "missing.txt") == 0
+    assert _untracked_file_diff(repo, "bin.dat") == (0, "")
+    assert _untracked_file_diff(repo, "missing.txt") == (0, "")
+    empty_f = repo / "empty.txt"
+    empty_f.write_text("", encoding="utf-8")
+    assert _untracked_file_diff(repo, "empty.txt")[0] == 0
+    bin_f.unlink()
+    empty_f.unlink()
+
+    orig_read = Path.read_bytes
+    monkeypatch.setattr(
+        Path,
+        "read_bytes",
+        lambda self: (
+            (_ for _ in ()).throw(OSError("io")) if self.name == "io.txt" else orig_read(self)
+        ),
+    )
+    io_f = repo / "io.txt"
+    io_f.write_text("hi\n", encoding="utf-8")
+    assert _untracked_line_count(io_f) == 0
+    assert _untracked_file_diff(repo, "io.txt") == (0, "")
+    monkeypatch.setattr(Path, "read_bytes", orig_read)
+    io_f.unlink()
+
+    # _identity_args fallback when git config user.name/user.email are unset
+    orig_git = worktree_merge._git
+    monkeypatch.setattr(
+        worktree_merge,
+        "_git",
+        lambda cwd, *a, check=True: SimpleNamespace(returncode=1, stdout="", stderr=""),
+    )
+    assert _identity_args(repo) == ["-c", "user.name=LeafGit", "-c", "user.email=leafgit@local"]
+    monkeypatch.setattr(worktree_merge, "_git", orig_git)
+
+    # Create worktree with untracked text + binary files -> visible in worktree_diff & API
+    rec = create_worktree(repo, "auto-merge")
+    wt = repo / rec.rel_path
+    (wt / "new_section.tex").write_text("\\section{New}\nLine 2\n", encoding="utf-8")
+    (wt / "img.bin").write_bytes(b"\x00PNG")
+    # Also exercise dedup when an untracked path already appears in seen
+    d = worktree_diff(repo, rec.worktree_id)
+    assert any(
+        f["path"] == "new_section.tex" and f["untracked"] and f["added"] == 2 for f in d["files"]
+    )
+    assert any(f["path"] == "img.bin" and f["untracked"] and f["added"] == 0 for f in d["files"])
+    assert "+\\section{New}" in d["diff"]
+
+    # Error guards on commit_worktree & abort_worktree_merge
+    with pytest.raises(WorktreeError):
+        commit_worktree(repo, "main", "msg")
+    with pytest.raises(WorktreeError):
+        commit_worktree(repo, rec.worktree_id, "   ")
+    with pytest.raises(WorktreeError):
+        abort_worktree_merge(repo, "main")
+    assert abort_worktree_merge(repo, rec.worktree_id)["aborted"] is False
+
+    # Web routes: commit, abort-merge, git/status, git/commit (with push guard), git/worktree-diff,
+    # merge_to_main(auto_commit=True), and git/merge-branch auto-snapshot
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        wid = rec.worktree_id
+        client.post(f"/api/worktrees/{wid}/activate")
+        gs = client.get("/api/git/status").json()
+        assert gs["worktree_id"] == wid and gs["is_main"] is False
+        assert "new_section.tex" in gs["status"]["untracked"]
+
+        # Live git/worktree-diff includes uncommitted/untracked edits (with and without path)
+        gd_all = client.get("/api/git/worktree-diff", params={"branch": rec.branch}).json()
+        assert "+\\section{New}" in gd_all["diff"]
+        gd_one = client.get(
+            "/api/git/worktree-diff", params={"branch": rec.branch, "path": "new_section.tex"}
+        ).json()
+        assert "+\\section{New}" in gd_one["diff"]
+        # Non-worktree branch falls through to GitManager.worktree_diff
+        assert client.get("/api/git/worktree-diff", params={"branch": "HEAD"}).status_code == 200
+
+        # Committing inside active worktree with push=True commits locally and explains why no push
+        gc = client.post("/api/git/commit", json={"message": "wt commit", "push": True}).json()
+        assert gc["commit"] and gc["pushed"] is False and "stay local" in gc["push_error"]
+        assert (
+            client.post(f"/api/worktrees/{wid}/commit", json={"message": "noop"}).json()[
+                "committed"
+            ]
+            is False
+        )
+        assert client.post("/api/worktrees/main/commit", json={"message": "bad"}).status_code == 400
+        assert client.post(f"/api/worktrees/{wid}/abort-merge").json()["aborted"] is False
+        assert client.post("/api/worktrees/main/abort-merge").status_code == 400
+
+        # Uncommitted edit -> validate(auto_commit=True) passes & merge(auto_commit=True) merges!
+        (wt / "draft2.tex").write_text("auto committed\n", encoding="utf-8")
+        val = client.post(f"/api/worktrees/{wid}/validate", json={"auto_commit": True}).json()
+        assert val["ok"] is True
+        mrg = client.post(f"/api/worktrees/{wid}/merge", json={"auto_commit": True}).json()
+        assert mrg["merged"] is True and mrg["auto_committed"] is True
+        assert (repo / "draft2.tex").read_text(encoding="utf-8") == "auto committed\n"
+
+        # Colliding untracked file on main blocks merge; non-colliding untracked file does not!
+        (wt / "collide.tex").write_text("from wt\n", encoding="utf-8")
+        commit_worktree(repo, wid, "add collide")
+        (repo / "collide.tex").write_text("untracked on main\n", encoding="utf-8")
+        (repo / "harmless_note.txt").write_text("ok\n", encoding="utf-8")
+        col_val = validate_merge(repo, wid)
+        assert not col_val["ok"] and col_val["main_dirty_files"] == ["collide.tex"]
+        (repo / "collide.tex").unlink()
+        # Exercise short-line and rename parsing inside _blocking_main_dirty
+        _git(repo, "mv", "draft2.tex", "draft2_moved.tex")
+        ren_val = validate_merge(repo, wid)
+        assert "draft2_moved.tex" in ren_val["main_dirty_files"]
+        _git(repo, "reset", "--hard", "HEAD")
+
+        # Abort-merge on an actual conflict inside worktree
+        (repo / "main.tex").write_text("main conflict v2\n", encoding="utf-8")
+        _git(repo, "add", "main.tex")
+        _git(repo, "commit", "-m", "main v2")
+        (wt / "main.tex").write_text("wt conflict v2\n", encoding="utf-8")
+        _git(wt, "add", "main.tex")
+        _git(wt, "commit", "-m", "wt v2")
+        assert sync_from_main(repo, wid)["status"] == "conflicts"
+        assert client.post(f"/api/worktrees/{wid}/abort-merge").json()["aborted"] is True
+
+        # POST /api/git/merge-branch auto-snapshots dirty worktree edits before merging
+        rec2 = create_worktree(repo, "git-tab-merge")
+        wt2 = repo / rec2.rel_path
+        (wt2 / "from_git_tab.tex").write_text("live edit\n", encoding="utf-8")
+        mb = client.post("/api/git/merge-branch", json={"branch": rec2.branch})
+        assert mb.status_code == 200
+        assert (repo / "from_git_tab.tex").read_text(encoding="utf-8") == "live edit\n"

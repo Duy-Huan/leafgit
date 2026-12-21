@@ -234,6 +234,8 @@ Laptop: `browser → relay 127.0.0.1:880x → ssh -L → LeafGit on the PC`. The
 
 ### 4.8. Chat and CLI Terminal
 
+A chat turn always ends in a stored answer: a failure anywhere in the turn becomes a `⚠️` reply and a `remote_sync_turn` event with `error`, never a silent task. Non-streaming turns (`mode` `text`/`suggest`: editing a selection, ghost text, merge proposals) return only what the model wrote, so `agy`'s JSON envelope is unwrapped and a reasoning or tool summary is never used as their answer. Ollama turns send `options.num_ctx` from `ai_settings.json` (`ollama_num_ctx`, 0 = model default); `GET /api/agent/ollama/context` estimates memory against RAM/VRAM from `platforms.py`.
+
 Each chat keeps a native session per provider (`native_sessions` in `agent_sessions.db`). An interactive command, `/remote-control` or Connect Remote opens the terminal `native_<provider>_<uid>` on that session (`POST /api/chat-terminal/run`); text is typed only when the input box is visibly empty. One writer per session: the chat answers 409 while that terminal is alive, and the terminal is refused while a chat turn runs. `/leafgit-remote` (Claude) asks before installing its command and hooks.
 
 ### 4.9. AI suggest

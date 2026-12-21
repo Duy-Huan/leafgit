@@ -381,10 +381,11 @@ def synctex_forward(
         )
     except subprocess.TimeoutExpired:
         return {"available": False, "reason": "synctex timed out."}
-    fields = {
-        k: float(v)
-        for k, v in _SYNCTEX_FIELD_RE.findall(proc.stdout.split("SyncTeX result end")[0])
-    }
+    fields: dict[str, float] = {}
+    for k, v in _SYNCTEX_FIELD_RE.findall(proc.stdout.split("SyncTeX result end")[0]):
+        if k == "Page" and "Page" in fields:
+            break
+        fields.setdefault(k, float(v))
     if "Page" not in fields:
         return {"available": False, "reason": "No PDF position for this line (compile again?)."}
     return {
