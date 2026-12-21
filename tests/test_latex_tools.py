@@ -206,6 +206,14 @@ def test_synctex_forward_degrades_and_parses(paper: Path, monkeypatch: pytest.Mo
     only_page = "SyncTeX result begin\nPage:1\nSyncTeX result end\n"
     monkeypatch.setattr(latex_tools.subprocess, "run", _fake_run(only_page))
     assert forward(paper, "main.tex", "main.tex", 1)["x"] == 0.0
+    # Multi-box output across pages MUST keep the FIRST Page block, not the trailing one
+    multi_page = (
+        "SyncTeX result begin\nPage:1\nx:50.0\ny:120.0\nh:48.0\nv:121.0\nW:200.0\nH:10.0\n"
+        "Page:2\nx:99.0\ny:300.0\nh:90.0\nv:301.0\nW:100.0\nH:10.0\nSyncTeX result end\n"
+    )
+    monkeypatch.setattr(latex_tools.subprocess, "run", _fake_run(multi_page))
+    first_box = forward(paper, "main.tex", "main.tex", 1)
+    assert first_box["page"] == 1 and first_box["h"] == 48.0 and first_box["v"] == 121.0
 
 
 def test_front_ends(config_dir: Path, paper: Path, monkeypatch: pytest.MonkeyPatch) -> None:

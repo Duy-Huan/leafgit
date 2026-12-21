@@ -20,10 +20,12 @@ from leafgit.agent_stream import (
     StreamParser,
     StreamResult,
     extract_tokens,
+    load_ai_settings,
     run_streaming_process,
 )
 from leafgit.chat_terminal import COMMANDS
 from leafgit.language import writing_rule
+from leafgit.registry import get_default_config_dir
 
 TIMEOUT = DEFAULT_IDLE_TIMEOUT  # idle timeout default (600s), no fixed 300s wall clock
 _ALIASES = {
@@ -413,6 +415,7 @@ def run_agent(
     mcp_url: str = "",
     worktree_id: str = "",
     ollama_url: str = "",
+    ollama_num_ctx: int = 0,
     on_start: Callable[[subprocess.Popen[str]], None] | None = None,
     on_event: Callable[[AgentEvent], object] | None = None,
     on_usage: Callable[[list[dict[str, Any]]], object] | None = None,
@@ -428,6 +431,9 @@ def run_agent(
     if name == "ollama":
         from leafgit.ollama_client import run_ollama_turn
 
+        if not ollama_url and not ollama_num_ctx:  # callers without settings of their own
+            saved = load_ai_settings(get_default_config_dir())
+            ollama_url, ollama_num_ctx = saved["ollama_url"], saved["ollama_num_ctx"]
         return run_ollama_turn(
             prompt,
             cwd,
@@ -438,6 +444,7 @@ def run_agent(
             max_wall=max_wall,
             system_prompt=system_prompt,
             configured_url=ollama_url,
+            num_ctx=ollama_num_ctx,
             on_tokens=on_tokens,
             on_event=on_event,
             cancel_event=cancel_event,
@@ -481,7 +488,18 @@ def run_agent(
         )
         if result.stopped or result.timed_out:
             break
-        if result.returncode == 0 or not _is_missing_conversation(result.stdout + result.stderr):
+        if result.returncode == 0:
+            has_activity = bool(
+                result.reply
+                or result.thinking
+                or result.stderr
+                or any(ev.kind in ("tool_use", "tool_result", "error") for ev in result.events)
+            )
+            # Claude's next command reuses the same session id, which it would refuse.
+            if has_activity or name == "claude":
+                break
+            continue
+        if not _is_missing_conversation(result.stdout + result.stderr):
             break
 
     if result.stopped:
@@ -511,6 +529,30 @@ def run_agent(
         err_tail = _format_cli_error(name, result.stderr[-1500:]).strip()
         if _HEADLESS_PERM_RE.search(err_tail):
             raise AgentError(err_tail)
+        if _RATE_LIMIT_RE.search(err_tail):
+            if on_rate_limit is not None:
+                on_rate_limit(err_tail[:300])
+            clean = re.sub(
+                r"^RESOURCE_EXHAUSTED\s*\(code\s*429\)\s*:\s*",
+                "",
+                err_tail,
+                flags=re.IGNORECASE,
+            ).strip()
+            target = f"{name} · {model}" if model else name
+            raise AgentError(f"Quota limit reached for {target}: {clean or err_tail}")
+        if any(ev.kind == "error" for ev in result.events) and err_tail:
+            raise AgentError(f"{name} error: {err_tail}")
+        is_chat = mode not in ("text", "suggest")
+        if is_chat and result.thinking:
+            if on_event is not None:
+                on_event(AgentEvent(kind="text", text=result.thinking))
+            return result.thinking
+        tool_labels = [ev.text for ev in result.events if ev.kind == "tool_use" and ev.text]
+        if is_chat and tool_labels:
+            summary = "Completed actions: " + ", ".join(dict.fromkeys(tool_labels[-5:]))
+            if on_event is not None:
+                on_event(AgentEvent(kind="text", text=summary))
+            return summary
         raise AgentError(f"{name} returned an empty reply. {err_tail}".strip())
     return result.reply
 

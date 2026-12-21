@@ -143,12 +143,15 @@ class BibSearchRequest(BaseModel):
 class BibAddRequest(BaseModel):
     bib_file: str = "refs.bib"
     raw_bibtex: str
+    replace_cite_key: str | None = None
+    sync_tex: bool = True
 
 
 class BibNormalizeRequest(BaseModel):
     bib_file: str = "refs.bib"
     sync_scholar: bool = True
     cite_key: str | None = None
+    sync_cite_keys: bool = False
     proxy: str | None = None
 
 
@@ -229,6 +232,7 @@ class AiSettingsUpdateRequest(BaseModel):
     idle_timeout_seconds: int | None = None
     max_wall_seconds: int | None = None
     ollama_url: str | None = None
+    ollama_num_ctx: int | None = None
 
 
 class ResolveSelectionRequest(BaseModel):
@@ -265,6 +269,7 @@ class ScopedEditCreateRequest(BaseModel):
     end_line: int
     instruction: str
     provider: str = "claude"
+    model: str = Field("", max_length=200)
     session_id: int | None = None
     auto_apply: bool = False
     pty_session_id: str | None = None
@@ -496,6 +501,9 @@ def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     return files
 
 
+_log = logging.getLogger(__name__)
+
+
 def create_app(config_dir: Path | None = None, auth_token: str | None = None) -> FastAPI:
     """Application factory for the LeafGit FastAPI Web IDE server."""
     from fastapi.responses import JSONResponse
@@ -541,7 +549,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         task.add_done_callback(agent_tasks.discard)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.19.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.28.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -621,14 +629,32 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _active_worktree(proj: Any) -> tuple[Path, bool, Any]:
+        """(folder, is_main, worktree record) of the IDE workspace; main if the worktree is gone."""
+        root = Path(proj.path)
+        if not (root / ".leafgit" / "registry" / "worktrees.json").exists():
+            return root, True, None
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+
+        try:
+            return resolve_workspace_path(root)
+        except WorktreeError:
+            return root, True, None
+
     def _workspace_root(proj: Any) -> Path:
         """Return the active worktree directory (or primary repo root when on main)."""
-        if not (proj.path / ".leafgit" / "registry" / "worktrees.json").exists():
-            return Path(proj.path)
-        from leafgit.worktree_manager import resolve_workspace_path
+        return _active_worktree(proj)[0]
 
-        wt_path, _, _ = resolve_workspace_path(proj.path)
-        return wt_path
+    def _workspace_info(proj: Any) -> tuple[Path, str, str, bool]:
+        """(workspace_path, worktree_id, branch, is_main); branch is "" outside a Git repo."""
+        wt_path, is_main, rec = _active_worktree(proj)
+        if rec is not None:
+            return wt_path, rec.worktree_id, rec.branch, is_main
+        try:
+            branch = GitManager(wt_path).current_branch()
+        except GitError:
+            branch = ""
+        return wt_path, "main", branch, is_main
 
     @fastapi_app.get("/", response_class=HTMLResponse)
     def index(request: Request, token: str | None = Query(None)) -> Response:
@@ -1034,7 +1060,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.compiler import clean_build_files
 
         proj = _active_project()
-        done = clean_build_files(proj.path)
+        done = clean_build_files(_workspace_root(proj))
         bus.publish_sync(
             SyncEvent(
                 event_type="build_cleaned",
@@ -1062,21 +1088,21 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit import latex_tools
 
         proj = _active_project()
-        return {"outline": latex_tools.outline(proj.path, proj.main_tex)}
+        return {"outline": latex_tools.outline(_workspace_root(proj), proj.main_tex)}
 
     @fastapi_app.get("/api/latex/problems")
     def latex_problems() -> dict[str, Any]:
         from leafgit import latex_tools
 
         proj = _active_project()
-        return latex_tools.problems(proj.path, proj.main_tex)
+        return latex_tools.problems(_workspace_root(proj), proj.main_tex)
 
     @fastapi_app.post("/api/latex/lint")
     def latex_lint_api(req: LatexLintRequest) -> dict[str, Any]:
         from leafgit.latex_lint import lint
 
         proj = _active_project()
-        return {"problems": lint(proj.path, proj.main_tex, req.file, req.text)}
+        return {"problems": lint(_workspace_root(proj), proj.main_tex, req.file, req.text)}
 
     @fastapi_app.post("/api/spelling")
     def spelling_check(req: LatexLintRequest) -> dict[str, Any]:
@@ -1122,21 +1148,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit import latex_tools
 
         proj = _active_project()
-        return latex_tools.word_count(proj.path, proj.main_tex)
+        return latex_tools.word_count(_workspace_root(proj), proj.main_tex)
 
     @fastapi_app.get("/api/latex/completions")
     def latex_completions() -> dict[str, Any]:
         from leafgit import latex_tools
 
         proj = _active_project()
-        return latex_tools.completions(proj.path, proj.main_tex)
+        return latex_tools.completions(_workspace_root(proj), proj.main_tex)
 
     @fastapi_app.post("/api/latex/synctex-forward")
     def latex_synctex_forward(req: SynctexForwardRequest) -> dict[str, Any]:
         from leafgit import latex_tools
 
         proj = _active_project()
-        return latex_tools.synctex_forward(proj.path, proj.main_tex, req.file, req.line, req.column)
+        return latex_tools.synctex_forward(
+            _workspace_root(proj), proj.main_tex, req.file, req.line, req.column
+        )
 
     @fastapi_app.post("/api/latex/synctex-inverse")
     def latex_synctex_inverse(req: SynctexInverseRequest) -> dict[str, Any]:
@@ -1246,9 +1274,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/git/status")
     def git_status() -> dict[str, Any]:
         proj = _active_project()
-        gm = GitManager(proj.path)
+        ws, wid, _branch, is_main = _workspace_info(proj)
+        gm = GitManager(ws)
         return {
             "project": proj.name,
+            "worktree_id": wid,
+            "is_main": is_main,
             "status": gm.status().model_dump(),
             "remote": gm.remote_state(),
             "diff": gm.diff(),
@@ -1258,7 +1289,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/git/tree")
     def git_tree(limit: int = Query(150, ge=1, le=2000)) -> dict[str, Any]:
         proj = _active_project()
-        gm = GitManager(proj.path)
+        ws = _workspace_root(proj)
+        gm = GitManager(ws)
         bt = gm.branches_and_tags()
         return {
             "project": proj.name,
@@ -1270,7 +1302,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.post("/api/git/commit")
     def git_commit(req: GitCommitRequest) -> dict[str, Any]:
         proj = _active_project()
-        gm = GitManager(proj.path)
+        ws, wid, _branch, is_main = _workspace_info(proj)
+        gm = GitManager(ws)
         if not req.message.strip():
             raise HTTPException(status_code=400, detail="Write a commit message.")
         if req.paths is not None and not req.paths:
@@ -1278,20 +1311,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         sha = gm.commit(req.message, add_all=True, paths=req.paths)
         pushed, push_error = False, ""
         if req.push:
-            try:
-                gm.publish()
-                pushed = True
-            except GitError as exc:  # the commit stands; say why it stayed here
-                push_error = str(exc)
+            if not is_main:
+                push_error = "Worktree branches stay local; merge into main before pushing."
+            else:
+                try:
+                    gm.publish()
+                    pushed = True
+                except GitError as exc:  # the commit stands; say why it stayed here
+                    push_error = str(exc)
         bus.publish_sync(
             SyncEvent(
                 event_type="git_commit",
                 project=proj.name,
                 message=f"Committed {sha or 'clean'}",
-                payload={"commit": sha, "pushed": pushed},
+                payload={"commit": sha, "pushed": pushed, "worktree_id": wid},
             )
         )
-        return {"commit": sha, "pushed": pushed, "push_error": push_error}
+        return {"commit": sha, "pushed": pushed, "push_error": push_error, "worktree_id": wid}
 
     @fastapi_app.post("/api/git/push")
     def git_push() -> dict[str, Any]:
@@ -1429,14 +1465,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.bib_manager import BibManager, PaperReader
 
         proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
         bib_files = [
-            p.relative_to(proj.path).as_posix()
-            for p in sorted(proj.path.rglob("*.bib"))
-            if not any(part in IGNORED_DIRS for part in p.relative_to(proj.path).parts)
+            p.relative_to(ws).as_posix()
+            for p in sorted(ws.rglob("*.bib"))
+            if not any(part in IGNORED_DIRS for part in p.relative_to(ws).parts)
         ]
-        target = _safe_path(proj.path, bib_file)
+        target = _safe_path(ws, bib_file)
         entries = BibManager().list_entries(target)
-        knowledge = PaperReader(proj.path).load_knowledge()
+        knowledge = PaperReader(ws).load_knowledge()
         enriched_entries = []
         for e in entries:
             d = e.model_dump()
@@ -1448,6 +1485,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             enriched_entries.append(d)
         return {
             "project": proj.name,
+            "worktree_id": wid,
+            "branch": branch,
             "bib_file": bib_file,
             "bib_files": bib_files or [bib_file],
             "entries": enriched_entries,
@@ -1460,8 +1499,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.bib_manager import PaperReader
 
         proj = _active_project()
-        target = _safe_path(proj.path, bib_file)
-        return PaperReader(proj.path).enrich_bib(target, cite_key=cite_key)
+        ws = _workspace_root(proj)
+        target = _safe_path(ws, bib_file)
+        return PaperReader(ws).enrich_bib(target, cite_key=cite_key)
 
     @fastapi_app.get("/api/bib/{cite_key}/read")
     def bib_read_paper_api(
@@ -1470,16 +1510,18 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.bib_manager import PaperReader
 
         proj = _active_project()
-        target = _safe_path(proj.path, bib_file)
-        return PaperReader(proj.path).read_paper(cite_key, target, max_chars=max_chars)
+        ws = _workspace_root(proj)
+        target = _safe_path(ws, bib_file)
+        return PaperReader(ws).read_paper(cite_key, target, max_chars=max_chars)
 
     @fastapi_app.get("/api/bib/verify")
     def bib_verify_api(bib_file: str = Query("refs.bib")) -> dict[str, Any]:
         from leafgit.bib_manager import verify_citations
 
         proj = _active_project()
-        target = _safe_path(proj.path, bib_file)
-        return verify_citations(proj.path, target)
+        ws = _workspace_root(proj)
+        target = _safe_path(ws, bib_file)
+        return verify_citations(ws, target)
 
     @fastapi_app.get("/api/materials")
     def list_materials_api(kind: str | None = Query(None)) -> dict[str, Any]:
@@ -1898,7 +1940,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         if res is None:
             raise HTTPException(
-                status_code=404, detail="No matching paper found on Google Scholar."
+                status_code=404,
+                detail="No matching paper found (Crossref, OpenAlex, arXiv, Google Scholar).",
             )
         return res.model_dump()
 
@@ -1907,9 +1950,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.bib_manager import BibManager
 
         proj = _active_project()
-        target = _safe_path(proj.path, req.bib_file)
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
         try:
-            entry = BibManager().add_entry(target, req.raw_bibtex)
+            entry, renamed_keys, tex_updates = BibManager().add_or_rename_entry(
+                target,
+                req.raw_bibtex,
+                replace_cite_key=req.replace_cite_key,
+                repo_path=ws if req.sync_tex else None,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         bus.publish_sync(
@@ -1917,10 +1966,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 event_type="bib_updated",
                 project=proj.name,
                 message=f"Added reference '{entry.cite_key}' to {req.bib_file}",
-                payload={"cite_key": entry.cite_key},
+                payload={
+                    "cite_key": entry.cite_key,
+                    "bib_file": req.bib_file,
+                    "worktree_id": wid,
+                    "branch": branch,
+                    "renamed_keys": renamed_keys,
+                    "tex_updates": tex_updates,
+                },
             )
         )
-        return entry.model_dump()
+        return {
+            **entry.model_dump(),
+            "worktree_id": wid,
+            "branch": branch,
+            "renamed_keys": renamed_keys,
+            "tex_updates": tex_updates,
+        }
 
     @fastapi_app.post("/api/bib/normalize")
     def bib_normalize_api(req: BibNormalizeRequest) -> dict[str, Any]:
@@ -1932,32 +1994,44 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
 
         proj = _active_project()
-        target = _safe_path(proj.path, req.bib_file)
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
         mgr = BibManager(scholar_client=ScholarBibClient(proxy=req.proxy))
         try:
             report = mgr.normalize_file(
-                target, sync_scholar=req.sync_scholar, cite_key=req.cite_key
+                target,
+                sync_scholar=req.sync_scholar,
+                cite_key=req.cite_key,
+                sync_cite_keys=req.sync_cite_keys,
+                repo_path=ws,
             )
         except ScholarRateLimitError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except ScholarError as exc:  # no network, or Scholar answered with an error
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+        enriched_report = {
+            **report,
+            "bib_file": req.bib_file,
+            "worktree_id": wid,
+            "branch": branch,
+        }
         bus.publish_sync(
             SyncEvent(
                 event_type="bib_updated",
                 project=proj.name,
                 message=f"Normalized {report['total']} reference(s) in {req.bib_file}",
-                payload=report,
+                payload=enriched_report,
             )
         )
-        return report
+        return enriched_report
 
     @fastapi_app.delete("/api/bib/{cite_key}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:
         from leafgit.bib_manager import BibManager
 
         proj = _active_project()
-        target = _safe_path(proj.path, bib_file)
+        ws = _workspace_root(proj)
+        target = _safe_path(ws, bib_file)
         if not BibManager().delete_entry(target, cite_key):
             raise HTTPException(status_code=404, detail=f"Reference '{cite_key}' not found.")
         return {"deleted": cite_key}
@@ -2123,6 +2197,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             idle_timeout_seconds=req.idle_timeout_seconds,
             max_wall_seconds=req.max_wall_seconds,
             ollama_url=req.ollama_url,
+            ollama_num_ctx=req.ollama_num_ctx,
         )
         model_scanner._cached_at = 0.0
         return updated
@@ -2138,6 +2213,19 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             else str(load_ai_settings(effective_cfg_dir).get("ollama_url") or "")
         )
         return diagnose_ollama(configured_url=target_url)
+
+    @fastapi_app.get("/api/agent/ollama/context")
+    def ollama_context_endpoint(
+        model: str = Query("", max_length=200),
+        num_ctx: int = Query(0, ge=0),
+        url: str | None = Query(None),
+    ) -> dict[str, Any]:
+        """Memory estimate for an Ollama context length, with RAM and VRAM warnings."""
+        from leafgit.ollama_client import context_report
+
+        saved = load_ai_settings(effective_cfg_dir)
+        target_url = url.strip() if url is not None else str(saved["ollama_url"])
+        return context_report(configured_url=target_url, model=model.strip(), num_ctx=num_ctx)
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/stop")
     def stop_agent_session_turn(session_id: int) -> dict[str, Any]:
@@ -2690,6 +2778,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
                         def _record_tokens(tok: dict[str, int]) -> None:
                             max_tok = context_window_for(provider, req.model_name)
+                            if provider == "ollama" and ai_cfg["ollama_num_ctx"]:
+                                max_tok = int(ai_cfg["ollama_num_ctx"])
                             ctx = tok.get("context_tokens", 0)
                             pct = round(min(100.0, (ctx / max_tok) * 100.0), 1) if max_tok else None
                             session_context_tokens[sid] = {
@@ -2776,6 +2866,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 mcp_url=turn_mcp_url,
                                 worktree_id=wid,
                                 ollama_url=str(ai_cfg["ollama_url"]),
+                                ollama_num_ctx=int(ai_cfg["ollama_num_ctx"]),
                                 on_start=lambda proc: run_registry.attach_proc(sid, proc),
                                 on_event=_on_stream_event,
                                 on_usage=usage_tracker.record_claude,
@@ -2868,11 +2959,39 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     "provider": req.provider,
                     "model_name": req.model_name or "",
                     "stopped": active_run.stopped,
+                    "popup": req.popup,
+                    "error": reply if turn_failed else "",
                     "leaked_main_reverted": leaked_main,
                     "changed": [f["path"] for c in changes for f in c["files"]],
                 },
             )
         )
+
+    async def _guarded_chat_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, *, mcp_url: str
+    ) -> None:
+        try:
+            await _chat_turn(proj, req, sid, mcp_url=mcp_url)
+        except Exception as exc:  # otherwise the chat would wait forever for a reply
+            _log.exception("Chat turn failed")
+            reply = f"⚠️ LeafGit could not finish this turn: {type(exc).__name__}: {exc}"
+            session_store.add_message(
+                sid, "assistant", reply, repo_path=proj.path, provider=req.provider
+            )
+            await bus.publish(
+                SyncEvent(
+                    event_type="remote_sync_turn",
+                    project=proj.name,
+                    message=f"[{req.provider}] failed",
+                    payload={
+                        "session_id": sid,
+                        "session_uid": req.session_uid,
+                        "provider": req.provider,
+                        "popup": req.popup,
+                        "error": reply,
+                    },
+                )
+            )
 
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
@@ -2897,7 +3016,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
             port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp"
-            _start_agent_turn(_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))
+            _start_agent_turn(_guarded_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))
             return {"project": proj.name, "running": True}
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
@@ -2930,7 +3049,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         proj = _active_project()
         resolved = resolve_pdf_selection(
-            project_dir=proj.path,
+            project_dir=_workspace_root(proj),
             main_tex=proj.main_tex,
             page=req.page,
             x_pt=req.x_pt,
@@ -2947,12 +3066,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         event = "scoped_edit_ready"
         try:
             context = store.get_task_with_context(edit_id, context_lines=20)
+            ai_cfg = load_ai_settings(effective_cfg_dir)
             reply = await asyncio.to_thread(
                 run_agent,
                 context["provider"],
                 edit_prompt(context, proj.language),
-                proj.path,
+                proj.path / context["workspace"],
+                model=context["model"] or None,
                 mode="text",
+                ollama_url=str(ai_cfg["ollama_url"]),
+                ollama_num_ctx=int(ai_cfg["ollama_num_ctx"]),
             )
             replacement, note = parse_edit_reply(reply)
             current = store.get_task(edit_id)
@@ -2964,7 +3087,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             else:
                 task = store.submit_proposal(edit_id, replacement, note)
             said = note or "Proposed a change."
-        except (AgentError, OSError, KeyError, ValueError) as exc:
+        except Exception as exc:  # otherwise the popup would wait forever
+            if not isinstance(exc, (AgentError, OSError, KeyError, ValueError)):
+                _log.exception("Scoped edit failed")
             try:
                 task = store.record_reply(edit_id, error=str(exc))
             except KeyError:
@@ -3043,8 +3168,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 target_sid = created.id
                 session_uid = created.session_uid
 
+        workspace = _workspace_root(proj)
         try:
             task = store.create_task(
+                workspace="" if workspace == proj.path else str(workspace.relative_to(proj.path)),
+                model=req.model,
                 project=proj.name,
                 file_path=req.file_path,
                 start_line=req.start_line,
@@ -3147,7 +3275,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         proj = _active_project()
         try:
             task = ScopedEditStore(proj.path).accept_task(edit_id)
-        except KeyError as exc:
+        except (KeyError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3155,7 +3283,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         compile_res: dict[str, Any] | None = None
         if req.recompile:
             comp = LatexCompiler().compile(
-                proj.path,
+                proj.path / task.workspace,
                 main_tex=proj.main_tex,
                 engine=proj.engine,
                 highlight=proj.highlight_links,
@@ -3196,7 +3324,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         proj = _active_project()
         try:
-            res = compute_minor_hunks(proj.path, path)
+            res = compute_minor_hunks(_workspace_root(proj), path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"project": proj.name, **res}
@@ -3207,7 +3335,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         proj = _active_project()
         try:
-            res = revert_single_hunk(proj.path, req.path, req.hunk_id)
+            res = revert_single_hunk(_workspace_root(proj), req.path, req.hunk_id)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
@@ -3514,7 +3642,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/git/worktrees")
     def git_worktrees_api() -> dict[str, Any]:
         proj = _active_project()
-        gm = GitManager(proj.path)
+        gm = GitManager(_workspace_root(proj))
         wts = gm.list_worktrees()
         attention = sum(1 for w in wts if not w["is_current"] and w["freshness"] != "synced")
         return {"project": proj.name, "worktrees": wts, "attention_count": attention}
@@ -3522,23 +3650,56 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/git/file-freshness")
     def git_file_freshness_api(path: str = Query(..., min_length=1)) -> dict[str, Any]:
         proj = _active_project()
-        return {"project": proj.name, **GitManager(proj.path).file_freshness(path)}
+        return {"project": proj.name, **GitManager(_workspace_root(proj)).file_freshness(path)}
 
     @fastapi_app.get("/api/git/worktree-diff")
     def git_worktree_diff_api(
         branch: str = Query(..., min_length=1),
         path: str | None = Query(None),
     ) -> dict[str, Any]:
+        from leafgit.worktree_merge import worktree_diff as live_wt_diff
+        from leafgit.worktree_registry import WorktreeRegistry
+
         proj = _active_project()
+        # If targeting a registered LeafGit worktree branch, include uncommitted + untracked edits!
+        for rec in WorktreeRegistry(proj.path).list_records():
+            if rec.branch == branch:
+                live = live_wt_diff(proj.path, rec.worktree_id)
+                if path:
+                    diff_text = "\n".join(
+                        f["patch"] for f in live["files"] if f["path"] == path and f["patch"]
+                    )
+                else:
+                    diff_text = live["diff"]
+                return {
+                    "project": proj.name,
+                    "branch": branch,
+                    "path": path,
+                    "diff": diff_text,
+                }
         try:
-            diff_text = GitManager(proj.path).worktree_diff(target_branch=branch, file_path=path)
+            diff_text = GitManager(_workspace_root(proj)).worktree_diff(
+                target_branch=branch, file_path=path
+            )
         except GitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"project": proj.name, "branch": branch, "path": path, "diff": diff_text}
 
     @fastapi_app.post("/api/git/merge-branch")
     async def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+        from leafgit.worktree_merge import commit_worktree
+        from leafgit.worktree_registry import WorktreeRegistry
+
         proj = _active_project()
+        # Auto-snapshot uncommitted edits inside a registered LeafGit worktree before merging.
+        for rec in WorktreeRegistry(proj.path).list_records():
+            if rec.branch == req.branch:
+                commit_worktree(
+                    proj.path,
+                    rec.worktree_id,
+                    f"Worktree {rec.name}: commit changes before merge",
+                )
+                break
         try:
             res = GitManager(proj.path).merge_branch(req.branch)
         except GitError as exc:

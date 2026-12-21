@@ -7,7 +7,9 @@ excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignor
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -130,6 +132,22 @@ def create_worktree(
     return registry.register(record, activate=activate)
 
 
+def _remove_with_retry(root: Path, args: list[str], wt_path: Path, *, force: bool) -> None:
+    """`git worktree remove`; a file written into the folder meanwhile makes it fail briefly."""
+    for attempt in range(5):
+        proc = _git(root, *args, check=False)
+        if proc.returncode == 0:
+            return
+        detail = (proc.stderr or proc.stdout).strip()
+        if "not empty" not in detail.lower():
+            raise WorktreeError(detail or "git worktree remove failed")
+        time.sleep(0.2 * (attempt + 1))
+    if not force:
+        raise WorktreeError(detail)
+    shutil.rmtree(wt_path, ignore_errors=True)
+    shutil.rmtree(git_common_dir(root) / "worktrees" / wt_path.name, ignore_errors=True)
+
+
 def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -> WorktreeRecord:
     """Remove a registered Git worktree and its local branch."""
     root = repo_path.resolve()
@@ -141,7 +159,7 @@ def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -
     wt_path = root / record.rel_path
     if wt_path.exists():
         args = ["worktree", "remove", *(["--force"] if force else []), str(wt_path)]
-        _git(root, *args)
+        _remove_with_retry(root, args, wt_path, force=force)
     _git(root, "worktree", "prune", check=False)
     _git(root, "branch", "-D", record.branch, check=False)
     return registry.remove(worktree_id)
@@ -166,25 +184,58 @@ def resolve_workspace_path(
     return wt_path, False, record
 
 
+def _parse_porcelain_paths(output: str) -> list[str]:
+    files: list[str] = []
+    for raw in output.splitlines():
+        if len(raw) < 4:
+            continue
+        path_part = raw[3:].strip()
+        if " -> " in path_part:
+            path_part = path_part.split(" -> ", 1)[1].strip()
+        files.append(path_part.strip('"'))
+    return files
+
+
+def _untracked_line_count(path: Path) -> int:
+    try:
+        if not path.is_file() or path.stat().st_size > 512_000:
+            return 0
+        raw = path.read_bytes()
+    except OSError:
+        return 0
+    if b"\0" in raw:
+        return 0
+    return len(raw.decode("utf-8", errors="replace").splitlines())
+
+
 def worktree_diff_stats(workspace_path: Path, *, base_ref: str = "main") -> dict[str, Any]:
-    """Return added/deleted line counts against `base_ref` plus uncommitted dirty count."""
+    """Return added/deleted line counts against `base_ref` (incl. live edits) + dirty count."""
     added = deleted = files = 0
-    diff = _git(workspace_path, "diff", "--numstat", f"{base_ref}...HEAD", check=False)
+    mb = _git(workspace_path, "merge-base", base_ref, "HEAD", check=False)
+    diff_base = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_ref
+    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", diff_base, check=False)
+    seen: set[str] = set()
     if diff.returncode == 0:
         for line in diff.stdout.splitlines():
             parts = line.split("\t")
+            seen.add(parts[2])
             files += 1
             if parts[0].isdigit():
                 added += int(parts[0])
             if parts[1].isdigit():
                 deleted += int(parts[1])
+    untracked = _git(workspace_path, "ls-files", "--others", "--exclude-standard", check=False)
+    for rel in sorted({r.strip() for r in untracked.stdout.splitlines() if r.strip()} - seen):
+        files += 1
+        added += _untracked_line_count(workspace_path / rel)
     status = _git(workspace_path, "status", "--porcelain", check=False)
-    dirty_lines = [line for line in status.stdout.splitlines() if line.strip()]
+    dirty_files = _parse_porcelain_paths(status.stdout)
     return {
         "added": added,
         "deleted": deleted,
         "files": files,
-        "dirty": len(dirty_lines),
+        "dirty": len(dirty_files),
+        "dirty_files": dirty_files,
     }
 
 
@@ -223,6 +274,7 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
                 "deleted": 0,
                 "files": 0,
                 "dirty": 0,
+                "dirty_files": [],
             }
         )
         entries.append(

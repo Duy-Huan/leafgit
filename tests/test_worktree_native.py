@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -149,7 +150,12 @@ def test_worktree_lifecycle_and_git_operations(sample_git_repo: Path) -> None:
         check=True,
     ).stdout.strip()
     stats = worktree_diff_stats(wt_path, base_ref=main_branch)
-    assert stats["files"] == 1 and stats["added"] >= 1 and stats["dirty"] == 1
+    assert (
+        stats["files"] == 2
+        and stats["added"] >= 2
+        and stats["dirty"] == 1
+        and stats["dirty_files"] == ["untracked.txt"]
+    )
     assert "documentclass" in read_main_file(repo, "main.tex", ref=main_branch)
     with pytest.raises(WorktreeError, match="Invalid repository path"):
         read_main_file(repo, "../secret", ref=main_branch)
@@ -372,3 +378,58 @@ def test_cli_worktrees_and_git_ops_branches(config_dir: Path, sample_git_repo: P
         cwd=sample_git_repo,
         check=True,
     )
+
+
+def test_workspace_info_falls_back_to_main_when_active_worktree_dir_missing(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    """Deleting an active worktree directory mid-request never causes HTTP 500."""
+    import shutil
+
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="wt-fallback", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("wt-fallback")
+    rec = create_worktree(sample_git_repo, "vanish-wt")
+    WorktreeRegistry(sample_git_repo).set_active(rec.worktree_id)
+    shutil.rmtree(sample_git_repo / rec.rel_path)
+
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        r = client.get("/api/files/content?path=main.tex")
+        assert r.status_code == 200
+        assert "content" in r.json()
+
+
+def test_remove_retries_when_the_folder_is_busy(
+    sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit import worktree_manager as wm
+
+    monkeypatch.setattr(wm.time, "sleep", lambda _s: None)
+    real = wm._git
+    busy = subprocess.CompletedProcess([], 1, "", "error: failed to delete: Directory not empty")
+
+    def flaky(cwd: Path, *args: str, check: bool = True) -> Any:
+        if args[:2] == ("worktree", "remove") and flaky.left:
+            flaky.left -= 1
+            return busy
+        return real(cwd, *args, check=check)
+
+    flaky.left = 2  # type: ignore[attr-defined]
+    monkeypatch.setattr(wm, "_git", flaky)
+    rec = create_worktree(sample_git_repo, "busy-one")
+    remove_worktree(sample_git_repo, rec.worktree_id)
+    assert not (sample_git_repo / rec.rel_path).exists()
+
+    # Always busy: refused without force, cleared by hand with force, other errors pass through.
+    rec = create_worktree(sample_git_repo, "busy-two")
+    flaky.left = 99  # type: ignore[attr-defined]
+    with pytest.raises(WorktreeError, match="not empty"):
+        remove_worktree(sample_git_repo, rec.worktree_id)
+    remove_worktree(sample_git_repo, rec.worktree_id, force=True)
+    assert not (sample_git_repo / rec.rel_path).exists()
+
+    rec = create_worktree(sample_git_repo, "other-err")
+    busy.stderr = ""
+    flaky.left = 1  # type: ignore[attr-defined]
+    with pytest.raises(WorktreeError, match="remove failed"):
+        remove_worktree(sample_git_repo, rec.worktree_id)

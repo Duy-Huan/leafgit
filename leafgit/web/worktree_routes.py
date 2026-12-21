@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from leafgit.agent_runner import AgentError
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.worktree_lifecycle import WorkspacePinRegistry, cleanup_worktree
 from leafgit.worktree_manager import (
@@ -16,8 +17,10 @@ from leafgit.worktree_manager import (
     worktree_status_summary,
 )
 from leafgit.worktree_merge import (
+    abort_worktree_merge,
     ai_resolve_conflicts,
     apply_conflict_resolutions,
+    commit_worktree,
     merge_to_main,
     sync_from_main,
     validate_merge,
@@ -44,6 +47,11 @@ class ApplyResolutionsRequest(BaseModel):
 
 class MergeWorktreeRequest(BaseModel):
     compile_check: bool = False
+    auto_commit: bool = False
+
+
+class CommitWorktreeRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=300)
 
 
 def worktree_router(
@@ -150,6 +158,8 @@ def worktree_router(
             )
         except WorktreeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except AgentError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"project": proj.name, **res}
 
     @router.post("/api/worktrees/{worktree_id}/apply-resolutions")
@@ -165,6 +175,32 @@ def worktree_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"project": proj.name, **res}
 
+    @router.post("/api/worktrees/{worktree_id}/commit")
+    async def commit_worktree_api(worktree_id: str, req: CommitWorktreeRequest) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = commit_worktree(proj.path, worktree_id, req.message)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await bus.publish(
+            SyncEvent(
+                event_type="git_commit",
+                project=proj.name,
+                message=f"Committed {res['commit'] or 'clean'} in {worktree_id}",
+                payload=res,
+            )
+        )
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/abort-merge")
+    def abort_worktree_merge_api(worktree_id: str) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = abort_worktree_merge(proj.path, worktree_id)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
     @router.post("/api/worktrees/{worktree_id}/validate")
     def validate_worktree_api(worktree_id: str, req: MergeWorktreeRequest) -> dict[str, Any]:
         proj = active_project()
@@ -173,6 +209,7 @@ def worktree_router(
                 proj.path,
                 worktree_id,
                 compile_check=req.compile_check,
+                auto_commit=req.auto_commit,
                 main_tex=proj.main_tex,
                 engine=proj.engine,
             )
@@ -188,6 +225,7 @@ def worktree_router(
                 proj.path,
                 worktree_id,
                 compile_check=req.compile_check,
+                auto_commit=req.auto_commit,
                 main_tex=proj.main_tex,
                 engine=proj.engine,
             )

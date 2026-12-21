@@ -417,10 +417,14 @@ def bib_search(
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     if res is None:
-        console.print("[yellow]No matching paper found on Google Scholar.[/yellow]")
+        console.print(
+            "[yellow]No matching paper found (Crossref, OpenAlex, arXiv, Scholar).[/yellow]"
+        )
         raise typer.Exit(code=1)
     console.print(res.bibtex)
-    console.print(f"[cyan]Scholar URL:[/cyan] {res.scholar_url}")
+    console.print(
+        f"[cyan]Source:[/cyan] {res.source} | [cyan]Scholar URL:[/cyan] {res.scholar_url}"
+    )
     if add:
         proj = _get_project(project)
         bib_path = _safe_repo_path(proj.path, bib_file)
@@ -452,9 +456,11 @@ def bib_normalize(
     except ScholarError as exc:
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
+    src_list = sorted(set((report.get("sources") or {}).values()))
+    via = f" via {', '.join(src_list)}" if src_list else ""
     console.print(
         f"[green]Normalized {report['total']} reference(s)[/green] "
-        f"(Scholar-synced: {len(report['updated'])})"
+        f"(synced: {len(report['updated'])}{via})"
     )
 
 
@@ -464,7 +470,7 @@ def bib_enrich(
     cite_key: str | None = typer.Option(None, "--key", "-k", help="Only enrich this cite key."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
-    """Enrich .bib entries via Official Semantic Scholar Graph API."""
+    """Enrich .bib entries via Official Academic APIs (Semantic Scholar / OpenAlex / arXiv)."""
     from leafgit.bib_manager import PaperReader
 
     proj = _get_project(project)
