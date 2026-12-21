@@ -579,6 +579,31 @@ class AgentSessionStore:
         if repo_path is not None:
             self.export_session_record(session_id, repo_path)
 
+    def update_session_title(
+        self,
+        session_id: int,
+        session_title: str,
+        repo_path: Path | None = None,
+    ) -> AgentSession | None:
+        """Rename a chat session and refresh its portable repo record."""
+        cleaned = " ".join(session_title.strip().split())[:160]
+        if not cleaned:
+            raise ValueError("Session title must not be empty.")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE agent_sessions SET session_title = ? WHERE id = ?",
+                (cleaned, session_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM agent_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        session = _row_to_session(row)
+        if repo_path is not None:
+            self.export_session_record(session_id, repo_path)
+        return session
+
     def update_remote_url(
         self, session_id: int, remote_url: str, repo_path: Path | None = None
     ) -> AgentSession | None:

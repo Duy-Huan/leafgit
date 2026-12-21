@@ -730,6 +730,22 @@ class AgentUsageTracker:
             self._cache[provider] = (time.monotonic(), snap)
         return snap
 
+    def peek_for_scanner(self, provider: str) -> dict[str, Any] | None:
+        """Fast usage snapshot for proactive ModelScanner quota tagging."""
+        if provider == "claude":
+            return read_claude_usage(self.config_dir)
+        now = time.monotonic()
+        with self._lock:
+            cached = self._cache.get(provider)
+            if cached is not None and (now - cached[0]) < self.ttl:
+                return cached[1]
+        if provider != "agy":
+            return None
+        snap = read_agy_usage(timeout=4.0)
+        with self._lock:
+            self._cache[provider] = (time.monotonic(), snap)
+        return snap
+
     def snapshot(
         self, *, providers: tuple[str, ...] = PROVIDERS, refresh: bool = False
     ) -> dict[str, Any]:

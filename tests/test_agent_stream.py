@@ -1110,3 +1110,333 @@ def test_session_model_persists_across_mid_chat_model_and_provider_switches(
     scanner.record_rate_limit("agy", model="claude-sonnet-5-5-medium", reason="Third-party quota")
     scanner.clear_rate_limit("agy", model="claude-sonnet-5-5-medium")
     assert scanner.model_cooldown_info("agy", "claude-sonnet-5-5-medium") == (None, "")
+
+
+def test_proactive_usage_quota_guard_and_friendly_quota_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Proactive usage->scanner quota tagging, peek_for_scanner, and friendly 429 messages."""
+    from leafgit import agent_usage, model_scanner
+
+    now = int(time.time())
+    # _format_reset_hint edge cases
+    assert model_scanner._format_reset_hint(None) == ""
+    assert model_scanner._format_reset_hint(now + 10) == "resets soon"
+    assert model_scanner._format_reset_hint(now + 15 * 60 + 30) == "resets in 15m"
+    assert model_scanner._format_reset_hint(now + 3 * 3600 + 30) == "resets in 3h"
+    assert model_scanner._format_reset_hint(now + 3 * 3600 + 20 * 60 + 30) == "resets in 3h 20m"
+    assert model_scanner._format_reset_hint(now + 2 * 86400 + 30) == "resets in 2d"
+    assert model_scanner._format_reset_hint(now + 2 * 86400 + 5 * 3600 + 30) == "resets in 2d 5h"
+
+    models_agy = [
+        {"id": "claude-sonnet-5-5-medium", "label": "Claude Sonnet 5.5 (Medium)"},
+        {"id": "gemini-4-neon-medium", "label": "Gemini Neon (Medium)"},
+    ]
+    assert model_scanner._quota_limits_from_usage("agy", None, models_agy) == ({}, None)
+    assert model_scanner._quota_limits_from_usage("agy", {"windows": "bad"}, models_agy) == (
+        {},
+        None,
+    )
+    usage_agy = {
+        "windows": [
+            "skip-non-dict",
+            {"id": "3p-5h", "disabled": True, "used_percent": 100.0},
+            {"id": "gemini-weekly", "disabled": False, "used_percent": 60.0},
+            {"id": "bad-bool", "disabled": False, "used_percent": True},
+            {
+                "id": "3p-weekly",
+                "label": "Claude and GPT models · Weekly",
+                "used_percent": 100.0,
+                "resets_at": now + 90_000,
+                "disabled": False,
+            },
+        ]
+    }
+    m_lim, p_lim = model_scanner._quota_limits_from_usage("agy", usage_agy, models_agy)
+    assert "claude-sonnet-5-5-medium" in m_lim and "gemini-4-neon-medium" not in m_lim
+    assert p_lim is None
+    assert "100% used" in m_lim["claude-sonnet-5-5-medium"][1]
+
+    # Gemini exhausted window on agy without reset timestamp
+    m_gem, _ = model_scanner._quota_limits_from_usage(
+        "agy",
+        {"windows": [{"id": "gemini-weekly", "label": "Gemini Models", "used_percent": 100.0}]},
+        models_agy,
+    )
+    assert "gemini-4-neon-medium" in m_gem and "claude-sonnet-5-5-medium" not in m_gem
+
+    # Claude per-tier (sonnet / opus) and provider-wide exhausted windows
+    models_cl = [
+        {"id": "claude-sonnet-4-6", "label": "Sonnet"},
+        {"id": "claude-opus-4-6", "label": "Opus"},
+    ]
+    cl_m, cl_p = model_scanner._quota_limits_from_usage(
+        "claude",
+        {
+            "windows": [
+                {"id": "seven_day_sonnet", "label": "7-day (Sonnet)", "used_percent": 100.0},
+                {"id": "seven_day_opus", "label": "7-day (Opus)", "used_percent": 100.0},
+                {"id": "five_hour", "label": "5-hour", "used_percent": 100.0},
+            ]
+        },
+        models_cl,
+    )
+    assert "claude-sonnet-4-6" in cl_m and "claude-opus-4-6" in cl_m
+    assert cl_p is not None and "5-hour" in cl_p[1]
+
+    # ModelScanner.scan_provider with usage_getter: agy stays available while Claude model is tagged
+    monkeypatch.setattr(model_scanner.shutil, "which", lambda _n: "/usr/bin/agy")
+    monkeypatch.setattr(model_scanner, "_models_for", lambda _p, _b: (models_agy, "agy_cli"))
+    monkeypatch.setattr(model_scanner, "probe_cli_binary", lambda _b, ttl=0: (True, "1.5.32"))
+    monkeypatch.setattr(model_scanner, "_auth_present", lambda _p: True)
+    scanner_agy = model_scanner.ModelScanner(ttl=0.0, usage_getter=lambda _p: usage_agy)
+    snap_agy = scanner_agy.scan_provider("agy")
+    assert snap_agy["status"] == "available"
+    by_id = {m["id"]: m for m in snap_agy["models"]}
+    assert by_id["claude-sonnet-5-5-medium"]["status"] == "rate_limited"
+    assert "status" not in by_id["gemini-4-neon-medium"]
+
+    # Provider-wide usage limit marks provider rate_limited when no explicit cooldown
+    scanner_cl = model_scanner.ModelScanner(
+        ttl=0.0,
+        usage_getter=lambda _p: {
+            "windows": [{"id": "five_hour", "label": "5-hour", "used_percent": 100.0}]
+        },
+    )
+    snap_cl = scanner_cl.scan_provider("claude")
+    assert snap_cl["status"] == "rate_limited" and "5-hour" in snap_cl["cooldown_reason"]
+
+    # AgentUsageTracker.peek_for_scanner: claude local file, codex uncached/cached, agy fetch+cache
+    tracker = agent_usage.AgentUsageTracker(tmp_path, ttl=60.0)
+    monkeypatch.setattr(
+        agent_usage, "read_claude_usage", lambda _d: {"provider": "claude", "windows": []}
+    )
+    assert tracker.peek_for_scanner("claude") == {"provider": "claude", "windows": []}
+    assert tracker.peek_for_scanner("codex") is None
+    tracker._cache["codex"] = (time.monotonic(), {"provider": "codex", "windows": []})
+    assert tracker.peek_for_scanner("codex") == {"provider": "codex", "windows": []}
+    agy_calls: list[float] = []
+
+    def fake_agy_usage(timeout: float = 15.0) -> dict[str, Any]:
+        agy_calls.append(timeout)
+        return {"provider": "agy", "windows": []}
+
+    monkeypatch.setattr(agent_usage, "read_agy_usage", fake_agy_usage)
+    assert tracker.peek_for_scanner("agy") == {"provider": "agy", "windows": []}
+    assert tracker.peek_for_scanner("agy") == {"provider": "agy", "windows": []}
+    assert agy_calls == [4.0]
+
+    # Friendly quota error formatting in agent_runner.run_agent (with & without on_rate_limit/model)
+    seen_rl: list[str] = []
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: agent_stream.StreamResult(
+            returncode=3,
+            stdout="",
+            stderr=(
+                'AGY_ERROR: {"short_error": '
+                '"RESOURCE_EXHAUSTED (code 429): Third-party quota reached."}'
+            ),
+        ),
+    )
+    with pytest.raises(agent_runner.AgentError, match="Quota limit reached for agy · claude-opus"):
+        agent_runner.run_agent(
+            "agy",
+            "hello",
+            tmp_path,
+            model="claude-opus",
+            on_rate_limit=seen_rl.append,
+        )
+    assert seen_rl and "Third-party quota reached" in seen_rl[0]
+    with pytest.raises(agent_runner.AgentError, match="Quota limit reached for agy:"):
+        agent_runner.run_agent("agy", "hello", tmp_path, model=None, on_rate_limit=None)
+
+
+def test_agy_process_steps_parsing_and_persistence(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enriched agy tool/thinking parsing and persisted process_steps attachments."""
+    # Helper unit coverage
+    assert agent_stream._agy_tool_label("read_file", None) == "read_file"
+    assert agent_stream._agy_tool_label("read_file", {"parameters": "bad"}) == "read_file"
+    assert agent_stream._agy_tool_label("read_file", {"parameters": {"other": 1}}) == "read_file"
+    long_cmd = "python -c " + "x" * 80
+    lbl_long = agent_stream._agy_tool_label(
+        "run_command", {"parameters": {"CommandLine": long_cmd}}
+    )
+    assert lbl_long.startswith("run_command · ") and lbl_long.endswith("…")
+    assert (
+        agent_stream._agy_tool_label("read_file", {"parameters": {"Path": "/tmp/paper/README.md"}})
+        == "read_file · README.md"
+    )
+    assert agent_stream._format_duration_short(None) == ""
+    assert agent_stream._format_duration_short(True) == ""
+    assert agent_stream._format_duration_short(0.64) == "0.6s"
+    assert agent_stream._format_duration_short(12.4) == "12s"
+
+    # StreamParser._parse_agy with real agy step_update payloads
+    events: list[agent_stream.AgentEvent] = []
+    parser = agent_stream.StreamParser("agy", on_event=events.append)
+    lines = [
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 1,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "duration_seconds": 4.08,
+                    "usage": {"input_tokens": 100, "output_tokens": 20, "thinking_tokens": 73},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 2,
+                    "state": "DONE",
+                    "step_type": "agent_response",
+                    "usage": {"thinking_tokens": 12},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 3,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "run_command",
+                    "tool_info": {"parameters": {"CommandLine": "ls -la"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 3,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "run_command",
+                    "duration_seconds": 0.51,
+                    "tool_info": {"parameters": {"CommandLine": "ls -la"}},
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {
+                    "step_index": 4,
+                    "state": "ERROR",
+                    "step_type": "tool",
+                    "tool_name": "read_file",
+                    "tool_info": {"parameters": {"Path": "/repo/missing.tex"}},
+                },
+            }
+        ),
+    ]
+    for ln in lines:
+        parser.feed_line(ln)
+    kinds = [(e.kind, e.text) for e in events]
+    assert any(k == "thinking" and "73 thinking tokens · 4.1s" in t for k, t in kinds)
+    assert any(k == "thinking" and "12 thinking tokens)" in t for k, t in kinds)
+    assert ("tool_use", "run_command · ls -la") in kinds
+    assert ("tool_result", "run_command · ls -la (0.5s)") in kinds
+    assert ("tool_result", "read_file · missing.tex: error") in kinds
+
+    # Persist process_steps via /api/remote-sync/dispatch
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="proc-paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("proc-paper")
+
+    def fake_agent_steps(_provider: str, _prompt: str, _cwd: Path, **kw: Any) -> str:
+        cb = kw["on_event"]
+        cb(agent_stream.AgentEvent(kind="thinking", text="Reasoned (42 thinking tokens · 1.2s)\n"))
+        cb(
+            agent_stream.AgentEvent(
+                kind="tool_use",
+                text="read_file · main.tex",
+                meta={"tool": "read_file", "step_index": 2},
+            )
+        )
+        cb(
+            agent_stream.AgentEvent(
+                kind="tool_result",
+                text="read_file · main.tex (0.3s)",
+                meta={"tool": "read_file", "step_index": 2, "is_error": False},
+            )
+        )
+        cb(
+            agent_stream.AgentEvent(
+                kind="tool_result",
+                text="grep_search · error",
+                meta={"tool": "grep_search", "step_index": 9, "is_error": True},
+            )
+        )
+        return "Done inspecting main.tex."
+
+    monkeypatch.setattr(agent_runner, "run_agent", fake_agent_steps)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        sess = client.post(
+            "/api/agent/sessions",
+            json={
+                "agent_name": "agy",
+                "model_name": "gemini-4-neon-medium",
+                "session_title": "ProcessStepsTest",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()
+        sid = sess["id"]
+        client.post(
+            "/api/remote-sync/dispatch",
+            json={
+                "provider": "agy",
+                "model_name": "gemini-4-neon-medium",
+                "prompt": "Inspect main.tex",
+                "run": True,
+                "session_id": sid,
+            },
+        )
+        detail: dict[str, Any] = {}
+        for _ in range(100):
+            detail = client.get(f"/api/agent/sessions/{sid}").json()
+            if detail["messages"]:
+                break
+            time.sleep(0.02)
+        atts = detail["messages"][-1]["attachments"]
+        proc_att = next(a for a in atts if a.get("kind") == "process_steps")
+        assert proc_att["steps"] == [
+            {"label": "read_file · main.tex (0.3s)", "status": "done"},
+            {"label": "grep_search · error", "status": "error"},
+        ]
+        think_att = next(a for a in atts if a.get("kind") == "thinking")
+        assert "42 thinking tokens" in think_att["text"]
+
+        # Rename session API: 200, 400 blank, 404 missing, plus repo_path=None branch
+        r_ok = client.patch(
+            f"/api/agent/sessions/{sid}/title", json={"session_title": "  Intro  Revision  "}
+        )
+        assert r_ok.status_code == 200 and r_ok.json()["session_title"] == "Intro Revision"
+        assert (
+            client.patch(
+                f"/api/agent/sessions/{sid}/title", json={"session_title": "   "}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.patch(
+                "/api/agent/sessions/999999/title", json={"session_title": "Ghost"}
+            ).status_code
+            == 404
+        )
+        from leafgit.agent_sessions import AgentSessionStore
+
+        store = AgentSessionStore(config_dir=config_dir)
+        renamed = store.update_session_title(sid, "Direct Rename", repo_path=None)
+        assert renamed is not None and renamed.session_title == "Direct Rename"

@@ -2429,6 +2429,49 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.gone("#agentSidebarPanel")
         ui.click("#btnToggleChatSidebar")
         ui.shown("#agentSidebarPanel")
+    with ui.case("Sessions", "rename active chat session inline from header and sidebar"):
+        ui.click("#btnRenameChatSession")
+        ui.shown("#agentDetailTitleInput")
+        ui.fill("#agentDetailTitleInput", "IEEE Draft Review")
+        ui.page.keyboard.press("Enter")
+        ui.gone("#agentDetailTitleInput")
+        ui.has("#agentDetailTitle", "IEEE Draft Review")
+        ui.page.locator("#agentSessionList [data-session-id]").first.hover()
+        ui.click('#agentSessionList button[title="Rename session"]')
+        ui.shown("#agentDetailTitleInput")
+        ui.page.keyboard.press("Escape")
+        ui.gone("#agentDetailTitleInput")
+    with ui.case("Sessions", "1-click Retry with available fallback model after quota error"):
+        sid = ui.js("selectedAgentSessionId")
+        ui.page.evaluate(
+            """async (sid) => {
+                if (!window.v17ScannerData) await scanAgentModels(false);
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({role: 'user', content: 'Summarize abstract'}),
+                });
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        role: 'assistant',
+                        content: '⚠️ Quota limit reached for agy · claude-opus-5-5-low: Third-party quota reached.',
+                    }),
+                });
+                await selectAgentSession(sid);
+            }""",
+            sid,
+        )
+        ui.shown('#agentChatTimeline button[onclick^="retryWithSuggestedModel("]')
+        ui.click('#agentChatTimeline button[onclick^="retryWithSuggestedModel("]')
+        ui.until(
+            lambda: (
+                ui.js("document.getElementById('btnSendChatMessage')?.dataset?.state") == "idle"
+            ),
+            "retry turn settled",
+        )
+    ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
     for provider in ("claude", "agy", "codex"):
         with ui.case("Remote web", f"{provider}: open the connect window, launch, close"):
             ui.click(f"#btnRemote{provider.capitalize()}")
@@ -2460,6 +2503,7 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click("#btnInstallRemoteHooks")
         ui.toast("Installed /leafgit-remote")
         ui.until(lambda: (paper / ".claude").is_dir(), "hooks written")
+    ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
     for provider in ("claude", "agy", "codex"):
         with ui.case("Sessions", f"copy the MCP address for {provider}"):
             ui.click(ui.on(f"copyMcpSseUrl('{provider}')"))
@@ -3268,6 +3312,7 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("selectScannerModel('ollama', 'qwen2.5:0.5b', 'qwen2.5:0.5b')")
         ui.has("#activeModelLabel", "Ollama")
         ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.has("#mcpSsePortLabel", "/mcp/sse")
         ui.click('button[title="Copy Gemini MCP SSE URL"]')
         ui.click("#btnSessionViewTerminal")

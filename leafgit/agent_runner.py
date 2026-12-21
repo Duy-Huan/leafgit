@@ -472,8 +472,17 @@ def run_agent(
 
     if result.returncode != 0:
         detail = _format_cli_error(name, (result.stderr or result.stdout)[-1500:])
-        if on_rate_limit is not None and _RATE_LIMIT_RE.search(detail):
-            on_rate_limit(detail[:300])
+        if _RATE_LIMIT_RE.search(detail):
+            if on_rate_limit is not None:
+                on_rate_limit(detail[:300])
+            clean = re.sub(
+                r"^RESOURCE_EXHAUSTED\s*\(code\s*429\)\s*:\s*",
+                "",
+                detail,
+                flags=re.IGNORECASE,
+            ).strip()
+            target = f"{name} · {model}" if model else name
+            raise AgentError(f"Quota limit reached for {target}: {clean or detail}")
         raise AgentError(f"{name} failed (exit {result.returncode}): {detail}")
 
     if not result.reply:

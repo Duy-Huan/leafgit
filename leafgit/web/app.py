@@ -177,6 +177,10 @@ class SessionModelUpdateRequest(BaseModel):
     model_name: str | None = Field(default=None, max_length=200)
 
 
+class SessionTitleUpdateRequest(BaseModel):
+    session_title: str = Field(..., max_length=200)
+
+
 class RemoteSyncEventRequest(BaseModel):
     provider: str = "claude"
     native_session_id: str | None = None
@@ -2038,7 +2042,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     effective_cfg_dir = config_dir or get_default_config_dir()
     usage_tracker = AgentUsageTracker(effective_cfg_dir)
     model_scanner = ModelScanner(
-        ollama_url_getter=lambda: str(load_ai_settings(effective_cfg_dir).get("ollama_url") or "")
+        ollama_url_getter=lambda: str(load_ai_settings(effective_cfg_dir).get("ollama_url") or ""),
+        usage_getter=usage_tracker.peek_for_scanner,
     )
     run_registry = RunRegistry()
     session_context_tokens: dict[int, dict[str, Any]] = {}
@@ -2341,6 +2346,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         assert detail is not None
         return dict(detail["session"])
 
+    @fastapi_app.patch("/api/agent/sessions/{session_id}/title")
+    def update_agent_session_title(
+        session_id: int, req: SessionTitleUpdateRequest
+    ) -> dict[str, Any]:
+        active = _registry().get_active()
+        try:
+            updated = session_store.update_session_title(
+                session_id,
+                req.session_title,
+                repo_path=active.path if active else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        return updated.model_dump()
+
     @fastapi_app.post("/api/agent/attachments", status_code=201)
     async def upload_agent_attachment(file: UploadFile = File(...)) -> dict[str, Any]:  # noqa: B008
         import uuid
@@ -2538,6 +2560,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
         thinking_parts: list[str] = []
+        process_steps: list[dict[str, Any]] = []
         turn_failed = False
         mode_preview = (
             "ask" if req.prompt.strip().lower().startswith(("/leafgit-ask", "/ask")) else "agent"
@@ -2640,6 +2663,33 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         def _on_stream_event(ev: AgentEvent) -> None:
                             if ev.kind == "thinking" and ev.text:
                                 thinking_parts.append(ev.text)
+                            elif ev.kind == "tool_use" and ev.text:
+                                process_steps.append(
+                                    {
+                                        "label": ev.text,
+                                        "status": "running",
+                                        "step_index": ev.meta.get("step_index"),
+                                    }
+                                )
+                            elif ev.kind == "tool_result" and ev.text:
+                                st_done = "error" if ev.meta.get("is_error") else "done"
+                                sidx = ev.meta.get("step_index")
+                                target = next(
+                                    (
+                                        s
+                                        for s in reversed(process_steps)
+                                        if s["status"] == "running"
+                                        and (sidx is None or s["step_index"] == sidx)
+                                    ),
+                                    None,
+                                )
+                                if target is not None:
+                                    target["status"] = st_done
+                                    target["label"] = ev.text
+                                else:
+                                    process_steps.append(
+                                        {"label": ev.text, "status": st_done, "step_index": sidx}
+                                    )
                             if ev.kind in ("thinking", "text", "tool_use", "tool_result", "error"):
                                 bus.publish_sync(
                                     SyncEvent(
@@ -2743,6 +2793,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     popup=req.popup,
                 )
         stored_attachments: list[dict[str, Any]] = list(changes)
+        if process_steps:
+            stored_attachments.append(
+                {
+                    "kind": "process_steps",
+                    "steps": [
+                        {"label": s["label"], "status": s["status"]} for s in process_steps[:40]
+                    ],
+                }
+            )
         full_thinking = "".join(thinking_parts).strip()
         if full_thinking:
             stored_attachments.append({"kind": "thinking", "text": full_thinking[:12_000]})
