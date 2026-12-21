@@ -486,11 +486,10 @@ def run_e2e(screenshots_dir: Path) -> None:
                 page.screenshot(path=str(shot_agents), full_page=False)
                 print(f"[PASS] Tab 5 Thin CLI Chat + Image Attachment + PTY -> {shot_agents}")
 
-                # 9b. Switch right inspector back to Live Agent Processes (Claude / Agy / Codex)
+                # 9b. Switch right inspector back to Usage & Activity Stream
                 page.click("#btnInspectorProcesses")
                 page.wait_for_function(
-                    "document.getElementById('liveAgentProcessesList')"
-                    ".textContent.includes('Claude')",
+                    "document.getElementById('agentUsageList').textContent.includes('Claude')",
                     timeout=10000,
                 )
                 page.wait_for_function(

@@ -100,9 +100,9 @@ class StressRunner:
             return exc.code, parsed, dt
 
 
-def _install_fake_slow_claude(bin_dir: Path, marker: str) -> None:
-    """Create a deterministic streaming `claude` stub that spawns a grandchild sleep process."""
-    script = bin_dir / "claude"
+def _install_fake_all_clis(bin_dir: Path, marker: str) -> None:
+    """Install deterministic stubs for claude (slow stop test), agy, codex, and gemini."""
+    claude = bin_dir / "claude"
     lines = [
         "#!/usr/bin/env python3",
         "import json, subprocess, sys, time",
@@ -122,8 +122,53 @@ def _install_fake_slow_claude(bin_dir: Path, marker: str) -> None:
         "finally:",
         "    child.terminate()",
     ]
-    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    script.chmod(0o755)
+    claude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    claude.chmod(0o755)
+
+    agy = bin_dir / "agy"
+    agy_lines = [
+        "#!/usr/bin/env python3",
+        "import json, sys",
+        'if "-p" not in sys.argv:',
+        '    print("1.5.32", flush=True); sys.exit(0)',
+        'model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else ""',
+        'if model == "claude-sonnet-5-5-medium":',
+        '    err = {"short_error": "RESOURCE_EXHAUSTED (code 429): Third-party quota reached."}',
+        '    print(f"AGY_ERROR: {json.dumps(err)}", file=sys.stderr, flush=True)',
+        "    sys.exit(3)",
+        'cid = "stress-agy-conv-1"',
+        'print(json.dumps({"event": "init", "conversation_id": cid}), flush=True)',
+        'print(json.dumps({"event": "result", "result": {"conversation_id": cid,',
+        '      "status": "SUCCESS", "response": f"agy-ok:{model}"}}), flush=True)',
+    ]
+    agy.write_text("\n".join(agy_lines) + "\n", encoding="utf-8")
+    agy.chmod(0o755)
+
+    codex = bin_dir / "codex"
+    codex_lines = [
+        "#!/usr/bin/env python3",
+        "import json, sys",
+        'if "exec" not in sys.argv:',
+        '    print("0.172.0", flush=True); sys.exit(0)',
+        'model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else ""',
+        'print(json.dumps({"type": "thread.started", "thread_id": "stress-cx-1"}), flush=True)',
+        'print(json.dumps({"type": "item.completed", "item": {"id": "m1",',
+        '      "type": "agent_message", "text": f"codex-ok:{model}"}}), flush=True)',
+    ]
+    codex.write_text("\n".join(codex_lines) + "\n", encoding="utf-8")
+    codex.chmod(0o755)
+
+    gemini = bin_dir / "gemini"
+    gem_lines = [
+        "#!/usr/bin/env python3",
+        "import json, sys",
+        'if "-p" not in sys.argv:',
+        '    print("0.30.0", flush=True); sys.exit(0)',
+        'model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else ""',
+        'print(json.dumps({"session_id": "stress-gm-1", "response": f"gemini-ok:{model}"}))',
+    ]
+    gemini.write_text("\n".join(gem_lines) + "\n", encoding="utf-8")
+    gemini.chmod(0o755)
 
 
 def _count_marker_processes(marker: str) -> int:
@@ -242,7 +287,7 @@ def main() -> int:
     papers.mkdir(parents=True)
     fake_bin.mkdir(parents=True)
     marker = f"lgit_stress_{os.getpid()}"
-    _install_fake_slow_claude(fake_bin, marker)
+    _install_fake_all_clis(fake_bin, marker)
 
     env = {
         **os.environ,
@@ -600,6 +645,92 @@ def main() -> int:
             f"trash={tr_code}, recovery={p_code}/{s_code}",
         )
 
+        # ── S08: Multi-Turn Model-Switch, Exit-3 Recovery & CLI Smoke Stress ──
+        _, mt_sess, _ = qa.http(
+            "/api/agent/sessions",
+            method="POST",
+            body={
+                "agent_name": "agy",
+                "model_name": "claude-sonnet-5-5-medium",
+                "session_title": "S08 Multi-Turn Switch",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        )
+        mt_sid = mt_sess["id"]
+        mt_uid = mt_sess["session_uid"]
+
+        def _mt_turn(prov: str, model: str, want_len: int) -> dict[str, Any]:
+            qa.http(
+                "/api/remote-sync/dispatch",
+                method="POST",
+                body={
+                    "provider": prov,
+                    "session_uid": mt_uid,
+                    "model_name": model,
+                    "prompt": f"turn-{want_len}",
+                    "run": True,
+                    "session_id": mt_sid,
+                    "effort": "medium",
+                    "permission": "full",
+                    "worktree_id": "main",
+                },
+            )
+            detail: dict[str, Any] = {}
+            for _ in range(80):
+                _, detail, _ = qa.http(f"/api/agent/sessions/{mt_sid}")
+                if isinstance(detail, dict) and len(detail.get("messages", [])) >= want_len:
+                    break
+                time.sleep(0.05)
+            return detail
+
+        d1 = _mt_turn("agy", "claude-sonnet-5-5-medium", 1)
+        p_code, _, _ = qa.http(
+            f"/api/agent/sessions/{mt_sid}/model",
+            method="PATCH",
+            body={"agent_name": "agy", "model_name": "gemini-4-neon-medium"},
+        )
+        d2 = _mt_turn("agy", "gemini-4-neon-medium", 2)
+        d3 = _mt_turn("agy", "gemini-4-neon-medium", 3)
+        d4 = _mt_turn("codex", "gpt-5.4", 4)
+        d5 = _mt_turn("gemini", "gemini-2.5-pro", 5)
+        cli_ver = subprocess.run(
+            [lgit_bin, "--version"], env=env, capture_output=True, text=True, check=False
+        )
+        cli_ps = subprocess.run(
+            [lgit_bin, "ps"], env=env, capture_output=True, text=True, check=False
+        )
+        cli_status = subprocess.run(
+            [lgit_bin, "status"], env=env, capture_output=True, text=True, check=False
+        )
+        cli_share = subprocess.run(
+            [lgit_bin, "serve", "share"], env=env, capture_output=True, text=True, check=False
+        )
+        s08_ok = (
+            "exit 3" in d1["messages"][-1]["content"]
+            and p_code == 200
+            and d2["session"]["model_name"] == "gemini-4-neon-medium"
+            and d2["messages"][-1]["content"] == "agy-ok:gemini-4-neon-medium"
+            and d3["messages"][-1]["content"] == "agy-ok:gemini-4-neon-medium"
+            and d4["session"]["agent_name"] == "codex"
+            and d4["messages"][-1]["content"] == "codex-ok:gpt-5.4"
+            and d5["session"]["agent_name"] == "gemini"
+            and d5["messages"][-1]["content"] == "gemini-ok:gemini-2.5-pro"
+            and cli_ver.returncode == 0
+            and cli_ps.returncode == 0
+            and cli_status.returncode == 0
+            and cli_share.returncode == 0
+        )
+        qa.record(
+            "S08",
+            "Multi-Turn Model-Switch, Post-Exit-3 Recovery (agy/codex/gemini) & CLI Stress",
+            s08_ok,
+            f"t1_err={'exit 3' in d1['messages'][-1]['content']}, patch={p_code}, "
+            f"t2={d2['messages'][-1]['content']}, t3={d3['messages'][-1]['content']}, "
+            f"t4={d4['messages'][-1]['content']}, t5={d5['messages'][-1]['content']}, "
+            f"cli_rc={cli_ver.returncode}/{cli_ps.returncode}/{cli_status.returncode}/{cli_share.returncode}",
+        )
+
         # ── S07: Resource Soak Gate (RSS Memory & Open FDs) ──
         time.sleep(2.0)
         end_rss = _proc_rss_mib(srv.pid)
@@ -625,7 +756,7 @@ def main() -> int:
 
     passed = sum(1 for r in qa.results if r["passed"])
     total = len(qa.results)
-    verdict = "CERTIFIED" if passed == total and total == 7 else "BLOCKED"
+    verdict = "CERTIFIED" if passed == total and total == 8 else "BLOCKED"
     print(
         f"\n=== STRESS QA SUMMARY: {passed} PASSED, {total - passed} FAILED ({total}) "
         f"| VERDICT: {verdict} ==="

@@ -968,3 +968,145 @@ def test_agy_real_event_envelope_effort_and_error_formatting(tmp_path: Path) -> 
     gem_cmds = agent_runner._commands("gemini", "hi", "s1", None, "agent", "old-gid")
     assert len(gem_cmds) == 2 and "--resume" in gem_cmds[0] and "--resume" not in gem_cmds[1]
     assert tmp_path.is_dir()
+
+
+def test_session_model_persists_across_mid_chat_model_and_provider_switches(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mid-chat model/provider switches must persist on the session and never revert on Turn 2+."""
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("paper")
+
+    seen_calls: list[tuple[str, str | None, str]] = []
+
+    def fake_agent(provider: str, prompt: str, _cwd: Path, **kw: Any) -> str:
+        seen_calls.append((provider, kw.get("model"), prompt))
+        if kw.get("model") == "claude-sonnet-5-5-medium":
+            raise agent_runner.AgentError(
+                "agy failed (exit 3): RESOURCE_EXHAUSTED (code 429): Third-party quota reached."
+            )
+        return f"ok:{provider}:{kw.get('model')}"
+
+    monkeypatch.setattr(agent_runner, "run_agent", fake_agent)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        # Turn 1: agy with quota-exhausted third-party model
+        sess = client.post(
+            "/api/agent/sessions",
+            json={
+                "agent_name": "agy",
+                "model_name": "claude-sonnet-5-5-medium",
+                "session_title": "SwitchTest",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()
+        sid = sess["id"]
+
+        # PATCH /api/agent/sessions/{id}/model works (200) and rejects missing session (404)
+        assert (
+            client.patch(
+                "/api/agent/sessions/999999/model",
+                json={"agent_name": "agy", "model_name": "gemini-4-neon-medium"},
+            ).status_code
+            == 404
+        )
+        p_ok = client.patch(
+            f"/api/agent/sessions/{sid}/model",
+            json={"agent_name": "antigravity", "model_name": "claude-sonnet-5-5-medium"},
+        )
+        assert p_ok.status_code == 200 and p_ok.json()["agent_name"] == "agy"
+
+        def _turn(prov: str, model: str, expected_len: int) -> dict[str, Any]:
+            client.post(
+                "/api/remote-sync/dispatch",
+                json={
+                    "provider": prov,
+                    "model_name": model,
+                    "prompt": f"turn for {prov}/{model}",
+                    "run": True,
+                    "session_id": sid,
+                },
+            )
+            detail: dict[str, Any] = {}
+            for _ in range(100):
+                detail = client.get(f"/api/agent/sessions/{sid}").json()
+                if len(detail["messages"]) >= expected_len:
+                    break
+                time.sleep(0.02)
+            return detail
+
+        d1 = _turn("agy", "claude-sonnet-5-5-medium", 1)
+        assert "exit 3" in d1["messages"][-1]["content"]
+
+        # Turn 2: switch to Gemini Neon (Medium) within SAME provider agy -> NO handoff XML!
+        d2 = _turn("agy", "gemini-4-neon-medium", 2)
+        assert d2["session"]["agent_name"] == "agy"
+        assert d2["session"]["model_name"] == "gemini-4-neon-medium"
+        assert d2["messages"][-1]["content"] == "ok:agy:gemini-4-neon-medium"
+        assert "<session_handoff" not in seen_calls[-1][2]
+
+        # Turn 3..6: cross-provider switches across claude, codex, gemini, ollama -> DO handoff!
+        for idx, (prov, mod) in enumerate(
+            [
+                ("claude", "claude-sonnet-4-6"),
+                ("codex", "gpt-5.4"),
+                ("gemini", "gemini-2.5-pro"),
+                ("ollama", "qwen2.5:0.5b"),
+            ],
+            start=3,
+        ):
+            dn = _turn(prov, mod, idx)
+            assert dn["session"]["agent_name"] == prov
+            assert dn["session"]["model_name"] == mod
+            assert dn["messages"][-1]["content"] == f"ok:{prov}:{mod}"
+            assert "<session_handoff" in seen_calls[-1][2]
+
+        # Also cover update_session_model with repo_path=None directly and gemini missing session
+        from leafgit.agent_sessions import AgentSessionStore
+
+        store = AgentSessionStore(config_dir=config_dir)
+        store.update_session_model(sid, "agy", None, repo_path=None)
+        reloaded = store.get_session_detail(sid)
+        assert reloaded is not None and reloaded["session"]["model_name"] is None
+        assert agent_runner._is_missing_conversation("Error: session 'xyz' not found")
+        assert agent_runner._is_missing_conversation("No session found")
+
+    # Per-model rate-limit cooldown: agy third-party model quota keeps provider available
+    from leafgit import model_scanner
+
+    scanner = model_scanner.ModelScanner(ttl=0.0)
+    scanner.record_rate_limit(
+        "agy",
+        model="claude-sonnet-5-5-medium",
+        cooldown_seconds=60.0,
+        reason="Third-party quota reached. Please switch to Gemini models",
+    )
+    assert scanner.cooldown_info("agy")[0] is None
+    assert scanner.model_cooldown_info("agy", "claude-sonnet-5-5-medium")[0] is not None
+    monkeypatch.setattr(model_scanner.shutil, "which", lambda _n: "/usr/bin/agy")
+    monkeypatch.setattr(
+        model_scanner,
+        "_models_for",
+        lambda _p, _b: (
+            [
+                {"id": "claude-sonnet-5-5-medium", "label": "Claude Sonnet 5.5 (Medium)"},
+                {"id": "gemini-4-neon-medium", "label": "Gemini Neon (Medium)"},
+            ],
+            "agy_cli",
+        ),
+    )
+    monkeypatch.setattr(model_scanner, "probe_cli_binary", lambda _b, ttl=0: (True, "1.5.32"))
+    monkeypatch.setattr(model_scanner, "_auth_present", lambda _p: True)
+    snap = scanner.scan_provider("agy")
+    assert snap["status"] == "available"
+    by_id = {m["id"]: m for m in snap["models"]}
+    assert by_id["claude-sonnet-5-5-medium"]["status"] == "rate_limited"
+    assert "status" not in by_id["gemini-4-neon-medium"]
+
+    # Expired model cooldown auto-cleans; clear_rate_limit clears model & provider cooldown
+    scanner._model_cooldowns[("agy", "claude-sonnet-5-5-medium")] = (0.0, "old")
+    assert scanner.model_cooldown_info("agy", "claude-sonnet-5-5-medium") == (None, "")
+    scanner.record_rate_limit("agy", model="claude-sonnet-5-5-medium", reason="Third-party quota")
+    scanner.clear_rate_limit("agy", model="claude-sonnet-5-5-medium")
+    assert scanner.model_cooldown_info("agy", "claude-sonnet-5-5-medium") == (None, "")

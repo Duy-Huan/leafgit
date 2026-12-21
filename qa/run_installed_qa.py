@@ -716,7 +716,7 @@ def main() -> int:
                 f"agy={agy_models}/{agy_pts}p, codex={codex_pts}p({codex_lbl}), gem={gemini_dis}",
             )
 
-            # Orca claude -> agy handoff on an active session
+            # Orca-native silent claude -> agy handoff on an active session (zero manual buttons)
             if page.locator("#modelPickerPopover").is_visible():
                 page.locator("#btnModelPicker").click()
                 page.wait_for_timeout(200)
@@ -735,28 +735,38 @@ def main() -> int:
                 sid = (s_res.get("session") or {}).get("id") or s_res.get("id")
             if sid:
                 page.evaluate(f"selectAgentSession({int(sid)})")
-                page.wait_for_timeout(600)
+                page.wait_for_timeout(400)
             page.locator("#btnModelPicker").click()
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(200)
             page.locator("#modelPickerProviders button:has-text('claude')").first.click()
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(150)
             page.locator("#modelPickerModels button").first.click()
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(200)
             page.locator("#btnModelPicker").click()
-            page.wait_for_timeout(250)
-            page.locator("#modelPickerProviders button:has-text('agy')").first.click()
             page.wait_for_timeout(200)
+            page.locator("#modelPickerProviders button:has-text('agy')").first.click()
+            page.wait_for_timeout(150)
             page.locator("#modelPickerModels button").first.click()
-            page.wait_for_timeout(400)
-            hb_vis = page.locator("#handoffPendingBadge").is_visible()
-            hb_txt = page.locator("#handoffPendingBadge").inner_text().strip() if hb_vis else ""
-            tl_html = page.locator("#agentChatTimeline").inner_html()
+            page.wait_for_timeout(300)
+            handoff_state = page.evaluate(
+                """() => ({
+                armed: Boolean(window.v17PendingHandoff),
+                from: window.v17HandoffFrom?.provider || '',
+                to: document.getElementById('activeChatAgentSelect')?.value || '',
+                noManualBtn: !document.getElementById('btnCopyHandoff')
+                  && !document.getElementById('btnTriggerHandoff')
+                  && !document.getElementById('handoffPendingBadge'),
+            })"""
+            )
             qa.shot(page, "05_orca_handoff_status.png")
             qa.record(
                 "U05",
-                "Orca Handoff claude → agy badge & timeline divider",
-                hb_vis and "claude" in hb_txt and "agy" in hb_txt and "handoff" in tl_html.lower(),
-                f"badge={hb_txt!r}",
+                "Orca-native silent cross-provider handoff claude → agy (zero manual buttons)",
+                handoff_state["armed"]
+                and handoff_state["from"] == "claude"
+                and handoff_state["to"] == "agy"
+                and handoff_state["noManualBtn"],
+                f"state={handoff_state}",
             )
 
             # U04: Full-width Linux Terminal + PTY real echo (0 WebSocket 403!) + keyboard isolation

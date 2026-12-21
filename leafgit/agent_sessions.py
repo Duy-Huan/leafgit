@@ -563,6 +563,22 @@ class AgentSessionStore:
                 (json.dumps(ids), session_id),
             )
 
+    def update_session_model(
+        self,
+        session_id: int,
+        agent_name: str,
+        model_name: str | None,
+        repo_path: Path | None = None,
+    ) -> None:
+        """Persist the active provider and model on a session after a mid-chat switch."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE agent_sessions SET agent_name = ?, model_name = ? WHERE id = ?",
+                (agent_name, model_name or None, session_id),
+            )
+        if repo_path is not None:
+            self.export_session_record(session_id, repo_path)
+
     def update_remote_url(
         self, session_id: int, remote_url: str, repo_path: Path | None = None
     ) -> AgentSession | None:
