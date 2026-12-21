@@ -2329,23 +2329,23 @@
         <div class="text-xs text-zinc-400">Saved cleanly to .paper_materials/chat_attachments/ (excluded from Overleaf)</div>
       </div>
 
-      <!-- Minimal Chatbot Top Bar: Sidebar Focus Toggle + Native Provider Badge + Session Title + Pop-out Native + CLI Terminal -->
-      <header class="h-13 shrink-0 px-4 py-2.5 border-b border-zinc-800/70 flex items-center justify-between gap-3 bg-[#111113]/95 backdrop-blur relative z-20">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <!-- Minimal Chatbot Top Bar: Sidebar Focus Toggle + Session Title + Compact Badges + CLI Terminal -->
+      <header class="h-13 shrink-0 px-4 py-2.5 border-b border-zinc-800/70 flex items-center justify-between gap-2 bg-[#111113]/95 backdrop-blur relative z-20">
+        <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           <button id="btnToggleChatSidebar" type="button" onclick="toggleChatSidebar()" class="w-8 h-8 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-800 text-zinc-300 flex items-center justify-center text-xs shrink-0 transition" title="Toggle Single-Session Focus Mode (hide/show sidebar)">☰</button>
-          <span id="activeProviderBadge" class="inline-flex items-center gap-1.5 bg-[#1c1c21] border border-zinc-800 rounded-xl px-2.5 py-1 text-xs font-semibold text-zinc-200 shrink-0">
-            <span id="activeModelIcon" class="text-[#f2a68d]">✦</span>
-            <span id="activeModelLabel">Claude CLI</span>
+          <span id="activeProviderBadge" class="inline-flex items-center gap-1.5 bg-[#1c1c21] border border-zinc-800 rounded-xl px-2 py-1 text-xs font-semibold text-zinc-200 min-w-0 max-w-[140px] shrink overflow-hidden" title="Active AI model">
+            <span id="activeModelIcon" class="text-[#f2a68d] shrink-0">✦</span>
+            <span id="activeModelLabel" class="truncate">Claude CLI</span>
           </span>
-          <span id="chatWorktreeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-emerald-300 shrink-0" title="Active Git branch and worktree for this chat">main · main</span>
+          <span id="chatWorktreeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-emerald-300 max-w-[110px] truncate shrink overflow-hidden" title="Active Git branch and worktree for this chat">main · main</span>
           <input id="activeChatAgentSelect" type="hidden" value="claude" />
           <input id="activeChatModelId" type="hidden" value="" />
 
-          <h2 id="agentDetailTitle" ondblclick="startRenameActiveSession()" class="text-sm font-medium text-zinc-200 truncate cursor-pointer hover:text-white transition" title="Double-click to rename session">New Research Chat</h2>
-          <input id="agentDetailTitleInput" type="text" maxlength="160" placeholder="Name this session…" onkeydown="handleSessionTitleKeydown(event)" onblur="commitRenameActiveSession()" class="hidden w-56 max-w-[40vw] bg-[#0e0e12] border border-sky-500/70 rounded-lg px-2 py-0.5 text-sm text-zinc-100 focus:outline-none" aria-label="Session title" />
+          <h2 id="agentDetailTitle" ondblclick="startRenameActiveSession()" class="text-sm font-medium text-zinc-200 truncate min-w-[60px] flex-1 cursor-pointer hover:text-white transition" title="Double-click to rename session">New Research Chat</h2>
+          <input id="agentDetailTitleInput" type="text" maxlength="160" placeholder="Name this session…" onkeydown="handleSessionTitleKeydown(event)" onblur="commitRenameActiveSession()" class="hidden w-48 max-w-[35vw] bg-[#0e0e12] border border-sky-500/70 rounded-lg px-2 py-0.5 text-sm text-zinc-100 focus:outline-none shrink-0" aria-label="Session title" />
           <button id="btnRenameChatSession" type="button" onclick="startRenameActiveSession()" class="px-1.5 py-0.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs shrink-0 transition" title="Rename session" aria-label="Rename session">✎</button>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0">
           <div id="agentDetailLinks" class="flex items-center gap-1.5"></div>
           <div class="inline-flex items-center gap-0.5 bg-[#0e0e11] rounded-xl p-0.5 border border-zinc-800/90">
             <button id="btnSessionViewChat" type="button" onclick="switchSessionView('chat')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-100 transition"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></button>

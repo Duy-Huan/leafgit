@@ -1437,6 +1437,29 @@ def main() -> int:
                 f"stop={code_stop}, ui={stream_check}",
             )
 
+            # V27-06: Chat header rename button has zero overlap & Remote drawer collapsed
+            hdr_check = page.evaluate(
+                """() => {
+                const byId = id => document.getElementById(id)?.getBoundingClientRect();
+                const btn = byId('btnRenameChatSession');
+                const links = byId('agentDetailLinks');
+                const chatBtn = byId('btnSessionViewChat');
+                const drawer = document.getElementById('sidebarRemoteToolsDetails');
+                return {
+                  hasBtn: Boolean(btn && btn.width > 0),
+                  noOverlapLinks: Boolean(btn && links && btn.right <= links.left + 1),
+                  noOverlapChat: Boolean(btn && chatBtn && btn.right <= chatBtn.left + 1),
+                  drawerCollapsed: Boolean(drawer && drawer.open === false),
+                };
+                }"""
+            )
+            qa.record(
+                "V27-06",
+                "Chat header rename button non-overlapping at 1440px & Remote/MCP drawer collapsed",
+                all(hdr_check.values()),
+                str(hdr_check),
+            )
+
             # V27-04: Pre-terminal settings launcher & worktree cwd
             code_tl, tl_data = qa.http_json(
                 "/api/chat-terminal/launch",
