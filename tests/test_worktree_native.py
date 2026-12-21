@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -396,3 +397,39 @@ def test_workspace_info_falls_back_to_main_when_active_worktree_dir_missing(
         r = client.get("/api/files/content?path=main.tex")
         assert r.status_code == 200
         assert "content" in r.json()
+
+
+def test_remove_retries_when_the_folder_is_busy(
+    sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit import worktree_manager as wm
+
+    monkeypatch.setattr(wm.time, "sleep", lambda _s: None)
+    real = wm._git
+    busy = subprocess.CompletedProcess([], 1, "", "error: failed to delete: Directory not empty")
+
+    def flaky(cwd: Path, *args: str, check: bool = True) -> Any:
+        if args[:2] == ("worktree", "remove") and flaky.left:
+            flaky.left -= 1
+            return busy
+        return real(cwd, *args, check=check)
+
+    flaky.left = 2  # type: ignore[attr-defined]
+    monkeypatch.setattr(wm, "_git", flaky)
+    rec = create_worktree(sample_git_repo, "busy-one")
+    remove_worktree(sample_git_repo, rec.worktree_id)
+    assert not (sample_git_repo / rec.rel_path).exists()
+
+    # Always busy: refused without force, cleared by hand with force, other errors pass through.
+    rec = create_worktree(sample_git_repo, "busy-two")
+    flaky.left = 99  # type: ignore[attr-defined]
+    with pytest.raises(WorktreeError, match="not empty"):
+        remove_worktree(sample_git_repo, rec.worktree_id)
+    remove_worktree(sample_git_repo, rec.worktree_id, force=True)
+    assert not (sample_git_repo / rec.rel_path).exists()
+
+    rec = create_worktree(sample_git_repo, "other-err")
+    busy.stderr = ""
+    flaky.left = 1  # type: ignore[attr-defined]
+    with pytest.raises(WorktreeError, match="remove failed"):
+        remove_worktree(sample_git_repo, rec.worktree_id)

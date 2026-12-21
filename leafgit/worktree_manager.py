@@ -7,7 +7,9 @@ excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignor
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -130,6 +132,22 @@ def create_worktree(
     return registry.register(record, activate=activate)
 
 
+def _remove_with_retry(root: Path, args: list[str], wt_path: Path, *, force: bool) -> None:
+    """`git worktree remove`; a file written into the folder meanwhile makes it fail briefly."""
+    for attempt in range(5):
+        proc = _git(root, *args, check=False)
+        if proc.returncode == 0:
+            return
+        detail = (proc.stderr or proc.stdout).strip()
+        if "not empty" not in detail.lower():
+            raise WorktreeError(detail or "git worktree remove failed")
+        time.sleep(0.2 * (attempt + 1))
+    if not force:
+        raise WorktreeError(detail)
+    shutil.rmtree(wt_path, ignore_errors=True)
+    shutil.rmtree(git_common_dir(root) / "worktrees" / wt_path.name, ignore_errors=True)
+
+
 def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -> WorktreeRecord:
     """Remove a registered Git worktree and its local branch."""
     root = repo_path.resolve()
@@ -141,7 +159,7 @@ def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -
     wt_path = root / record.rel_path
     if wt_path.exists():
         args = ["worktree", "remove", *(["--force"] if force else []), str(wt_path)]
-        _git(root, *args)
+        _remove_with_retry(root, args, wt_path, force=force)
     _git(root, "worktree", "prune", check=False)
     _git(root, "branch", "-D", record.branch, check=False)
     return registry.remove(worktree_id)
