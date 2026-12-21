@@ -111,8 +111,8 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `latex_lint.py` | Checks of the unsaved editor buffer (braces, environments, `$`, unknown references, `chktex`) with fixes |
 | | `ai_suggest.py` | Ghost-text suggestions while typing |
 | | `bib_manager.py` | BibTeX, Scholar lookup |
-| | `skills_manager.py` | Per-repo writing rules, TikZ figures |
-| | `reviews_manager.py` | Reviewer comments, response table |
+| | `skills_manager.py`, `core_skills/` | Locked Core skills (`core_skills/<category>/<id>/SKILL.md`, read recursively with their YAML frontmatter, old names kept as aliases), the paper's own `skills/` at any depth, the skill block of one chat turn, TikZ figures |
+| | `reviews_manager.py`, `revision_guard.py` | Reviewer comments, response table; whether an item may be auto-fixed |
 | | `orchestra.py`, `materials.py` | PaperOrchestra workflow, material store |
 | | `notebooklm_bridge.py` | Cited question answering, source sync |
 | | `plugins.py` | Choose the plugin version in use, update from PyPI / GitHub |
@@ -261,6 +261,12 @@ Each chat keeps a native session per provider (`native_sessions` in `agent_sessi
 No tool creates, links or unlocks an Overleaf project or notebook, approves a ticket or resolves a conflict.
 
 Prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`.
+
+### Core skills, `@skill` and Auto-Fix guardrails
+
+- **Core skills** ship in `leafgit/core_skills/` as `<category>/<id>/SKILL.md` (`00-grounding` to `07-system-tools`). `skills_manager.load_core_skills()` reads them once, with `name` and `description` from the frontmatter and the category from the folder. A `LEAFGIT.md` beside a skill is appended to it: LeafGit's own rules (never create a notebook, figures in `images/`) kept apart from the skill text. `SKILL_ALIASES` keeps the names used before 1.29 (`ieee_conference`, `notebooklm_research`, `tikz_diagram`). Core skills are locked: the Web API, CLI and MCP refuse to save or delete them. `GET /api/skills` returns `id`, `name`, `description`, `scope`, `locked`, `category`, `path`.
+- **`@skill`**: `POST /api/remote-sync/dispatch` takes `skills: [{id, mode: once|pinned}]`. Unknown names are refused with 404 before anything starts; more than 12 give 400. `SkillsManager.turn_context()` builds one block, put in front of the prompt for every provider (`_chat_turn`, after `split_command`, so `/` commands route as before) and never saved as the author's message. The server publishes `skill_injected` (skills, modes, `estimated_tokens`), shown in the Execution Stream, and warns when a local model (`ollama`) gets more than 2. Pinned skills live in the browser, per chat and worktree. `GET /api/skills/suggest` gives one to three skills for the PaperOrchestra stage or the worktree's name.
+- **Auto-Fix** (`revision_guard.check_autofix`): refused for a Needs Exp item until a new or changed non-empty file appears in `.paper_materials/02_experimental_logs/` (the matrix keeps a signature of the logs from when the item was flagged, so setting the status back by hand does not unlock it), for a Target Span that is empty, `TBD` or not in the paper (`file:Lstart-Lend`, `\section{..}`, `\label{..}`), for rebuttal-only items and for items not open. The same check runs in `POST /api/reviews/{file}/auto-fix` (409 with `code`) and in the MCP tool `create_review_scoped_edit`. `GET .../matrix` returns the verdict of each row for the button; `PATCH .../items/{id}` sets a Target Span. No MCP tool may skip it.
 
 ### Global skills (`global-skills/`)
 

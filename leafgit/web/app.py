@@ -199,6 +199,11 @@ class RemoteSyncInstallRequest(BaseModel):
     leafgit_url: str = "http://localhost:8765"
 
 
+class SkillRef(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    mode: Literal["once", "pinned"] = "once"
+
+
 class RemoteDispatchRequest(BaseModel):
     provider: str = "claude"
     session_uid: str = ""
@@ -211,6 +216,7 @@ class RemoteDispatchRequest(BaseModel):
     worktree_id: str | None = None
     popup: bool = False
     pending_handoff: bool = False
+    skills: list[SkillRef] = Field(default_factory=list, max_length=24)
 
 
 class ProtectMainRequest(BaseModel):
@@ -2638,7 +2644,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"project": proj.name, **result}
 
     async def _chat_turn(
-        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, *, mcp_url: str = ""
+        proj: ProjectConfig,
+        req: RemoteDispatchRequest,
+        sid: int,
+        *,
+        mcp_url: str = "",
+        skill_block: str = "",
     ) -> None:
         import time
 
@@ -2691,6 +2702,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt)
+                    if skill_block:
+                        prompt = f"{skill_block}\n\n{prompt}"
                     if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
@@ -2930,11 +2943,51 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
 
+    def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
+        """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
+        from leafgit.skills_manager import SkillsManager
+
+        try:
+            ctx = SkillsManager(proj.path).turn_context([(s.id, s.mode) for s in req.skills])
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Unknown skill: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        local = req.provider.strip().lower() == "ollama"
+        ctx["warnings"] = (
+            [
+                f"{len(ctx['skills'])} skills attached to a local model: expect a slower first "
+                "token and less room for the paper. Keep it to 2."
+            ]
+            if local and len(ctx["skills"]) > 2
+            else []
+        )
+        return ctx
+
+    async def _announce_skills(proj: ProjectConfig, ctx: dict[str, Any]) -> None:
+        if not ctx["skills"]:
+            return
+        payload = {
+            "event": "skill_injected",
+            "skills": ctx["skills"],
+            "modes": ctx["modes"],
+            "estimated_tokens": ctx["estimated_tokens"],
+        }
+        await bus.publish(
+            SyncEvent(
+                event_type="skill_injected",
+                project=proj.name,
+                message=f"Injected {len(ctx['skills'])} skill(s): {', '.join(ctx['skills'])}",
+                payload=payload,
+            )
+        )
+
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
 
         proj = _active_project()
+        skill_ctx = _skill_context(proj, req)
         if req.run:
             detail = None
             if req.session_id is not None:
@@ -2953,12 +3006,22 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
             port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp"
-            _start_agent_turn(_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))
-            return {"project": proj.name, "running": True}
+            _start_agent_turn(
+                _chat_turn(
+                    proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
+                )
+            )
+            await _announce_skills(proj, skill_ctx)
+            return {
+                "project": proj.name,
+                "running": True,
+                "skills": skill_ctx["skills"],
+                "warnings": skill_ctx["warnings"],
+            }
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
             provider=req.provider,
-            prompt=req.prompt,
+            prompt=f"{skill_ctx['block']}\n\n{req.prompt}" if skill_ctx["block"] else req.prompt,
             session_uid=req.session_uid,
             model_name=req.model_name,
         )
@@ -2970,7 +3033,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 payload=entry,
             )
         )
-        return {"project": proj.name, "queued": entry}
+        await _announce_skills(proj, skill_ctx)
+        return {
+            "project": proj.name,
+            "queued": entry,
+            "skills": skill_ctx["skills"],
+            "warnings": skill_ctx["warnings"],
+        }
 
     @fastapi_app.get("/api/remote-sync/pending")
     def remote_sync_pending(provider: str | None = Query(None)) -> dict[str, Any]:

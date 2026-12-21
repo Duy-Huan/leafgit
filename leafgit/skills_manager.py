@@ -315,26 +315,35 @@ class SkillsManager:
         target.unlink()
         return True
 
-    def turn_context(self, skill_names: list[str]) -> dict[str, Any]:
-        """The instruction block for the skills attached to one chat turn.
+    def turn_context(self, skills: list[tuple[str, str]]) -> dict[str, Any]:
+        """The instruction block for the (name, mode) skills attached to one chat turn.
 
         Unknown names raise FileNotFoundError: a turn never silently loses a skill.
+        A skill attached twice counts once; the pinned mode wins over once.
         """
         chosen: dict[str, Skill] = {}
-        for name in skill_names:
+        modes: dict[str, str] = {}
+        for name, mode in skills:
             skill = self.find_skill(name)
             chosen[skill.id] = skill
+            if modes.get(skill.id) != "pinned":
+                modes[skill.id] = mode
         if len(chosen) > MAX_TURN_SKILLS:
             raise ValueError(f"Attach at most {MAX_TURN_SKILLS} skills to one message.")
         if not chosen:
-            return {"block": "", "skills": [], "estimated_tokens": 0}
+            return {"block": "", "skills": [], "modes": {}, "estimated_tokens": 0}
         parts = [f"### Skill: {s.id}\n\n{s.content.strip()}" for s in chosen.values()]
         block = (
             "[Attached skills: follow these instructions for this message]\n\n"
             + "\n\n".join(parts)
             + "\n\n[End of attached skills]"
         )
-        return {"block": block, "skills": list(chosen), "estimated_tokens": len(block) // 4}
+        return {
+            "block": block,
+            "skills": list(chosen),
+            "modes": modes,
+            "estimated_tokens": len(block) // 4,
+        }
 
 
 def create_and_compile_tikz_figure(

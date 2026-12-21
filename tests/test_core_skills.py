@@ -104,12 +104,101 @@ def test_repo_skills_are_found_at_any_depth(tmp_path: Path) -> None:
 
 def test_turn_block(tmp_path: Path) -> None:
     manager = SkillsManager(tmp_path)
-    assert manager.turn_context([]) == {"block": "", "skills": [], "estimated_tokens": 0}
-    result = manager.turn_context(["tikz_diagram", "ieee-tikz-design-system", "acm_sigconf"])
+    assert manager.turn_context([]) == {
+        "block": "",
+        "skills": [],
+        "modes": {},
+        "estimated_tokens": 0,
+    }
+    result = manager.turn_context(
+        [
+            ("tikz_diagram", "pinned"),
+            ("ieee-tikz-design-system", "once"),
+            ("acm_sigconf", "once"),
+            ("acm_sigconf", "once"),
+        ]
+    )
     assert result["skills"] == ["ieee-tikz-design-system", "acm_sigconf"]
+    assert result["modes"] == {"ieee-tikz-design-system": "pinned", "acm_sigconf": "once"}
     assert "### Skill: acm_sigconf" in result["block"]
     assert result["estimated_tokens"] == len(result["block"]) // 4
     with pytest.raises(FileNotFoundError):
-        manager.turn_context(["nope"])
+        manager.turn_context([("nope", "once")])
     with pytest.raises(ValueError, match="at most"):
-        manager.turn_context(list(load_core_skills())[: MAX_TURN_SKILLS + 1])
+        manager.turn_context([(n, "once") for n in list(load_core_skills())[: MAX_TURN_SKILLS + 1]])
+
+
+def test_skills_reach_every_provider_and_are_logged(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from typing import Any
+
+    from fastapi.testclient import TestClient
+
+    from leafgit import agent_runner
+    from leafgit.registry import ProjectRegistry
+    from leafgit.web.app import create_app
+
+    registry = ProjectRegistry(config_dir=config_dir)
+    registry.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    registry.set_active("paper")
+    prompts: list[tuple[str, str]] = []
+
+    def fake_agent(provider: str, prompt: str, _cwd: Path, **_kw: Any) -> str:
+        prompts.append((provider, prompt))
+        return "done"
+
+    monkeypatch.setattr(agent_runner, "run_agent", fake_agent)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        sid = client.post(
+            "/api/agent/sessions",
+            json={
+                "agent_name": "claude",
+                "session_title": "Skills",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()["id"]
+
+        def send(provider: str, skills: list[dict[str, str]], run: bool = True) -> Any:
+            return client.post(
+                "/api/remote-sync/dispatch",
+                json={
+                    "provider": provider,
+                    "prompt": "polish the abstract",
+                    "run": run,
+                    "session_id": sid,
+                    "skills": skills,
+                },
+            )
+
+        assert send("claude", [{"id": "no-such-skill"}]).status_code == 404
+        too_many = [{"id": name} for name in list(load_core_skills())[: MAX_TURN_SKILLS + 1]]
+        assert send("claude", too_many).status_code == 400
+        assert send("claude", [{"id": "x", "mode": "forever"}]).status_code == 422
+        assert not prompts
+
+        three = [{"id": "ieee-academic-style"}, {"id": "tikz_diagram"}, {"id": "acm_sigconf"}]
+        for provider in ("claude", "codex", "agy", "gemini"):
+            reply = send(provider, three)
+            assert reply.status_code == 200 and reply.json()["warnings"] == []
+        local = send("ollama", three).json()
+        assert "local model" in local["warnings"][0]
+        assert send("ollama", three[:2]).json()["warnings"] == []
+        for _ in range(200):
+            if len(prompts) == 6:
+                break
+            time.sleep(0.02)
+        assert len(prompts) == 6
+        for _provider, prompt in prompts:
+            assert "### Skill: ieee-academic-style" in prompt
+            assert "### Skill: ieee-tikz-design-system" in prompt
+            assert prompt.rstrip().endswith("polish the abstract")
+        shown = client.get(f"/api/agent/sessions/{sid}").json()["messages"]
+        assert not any("### Skill:" in m["content"] for m in shown)
+
+        queued = send("claude", three[:1], run=False).json()
+        assert queued["skills"] == ["ieee-academic-style"]
+        none = send("claude", [], run=False).json()
+        assert none["skills"] == [] and none["warnings"] == []

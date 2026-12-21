@@ -2272,6 +2272,87 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.shown("#slashCommandMenu")
         ui.page.locator(composer).press("Escape")
         ui.gone("#slashCommandMenu")
+    with ui.case("Chat", "@ lists Core and Repo skills and filters as you type"):
+        ui.fill(composer, "polish this @ieee-acad")
+        ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+        ui.has("#skillMenu", "CORE")
+        ui.gone('#skillMenu [data-skill-pick="acm_sigconf"]')
+    with ui.case("Chat", "arrow keys move and Enter turns the match into a chip"):
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("ArrowUp")
+        ui.page.locator(composer).press("Enter")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"][data-mode="once"]')
+        ui.gone("#skillMenu")
+        ui.true("document.getElementById('chatComposerInput').value === 'polish this '")
+    with ui.case("Chat", "a skill is attached once; Escape closes the menu and typing stays"):
+        ui.fill(composer, "@tikz")
+        ui.shown("#skillMenu")
+        ui.page.locator(composer).press("Escape")
+        ui.gone("#skillMenu")
+        ui.true("document.getElementById('chatComposerInput').value === '@tikz'")
+        ui.fill(composer, "")
+    with ui.case("Chat", "an @ that matches no skill opens nothing", NO):
+        ui.fill(composer, "mail me @zzzzqq")
+        ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "an old skill name finds its new skill"):
+        ui.fill(composer, "@tikz_diagram")
+        ui.shown('#skillMenu [data-skill-pick="ieee-tikz-design-system"]')
+        ui.click('#skillMenu [data-skill-pick="ieee-tikz-design-system"]')
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+    with ui.case("Chat", "a chip can be pinned and removed"):
+        ui.click('#skillChipStrip [data-skill-pin="ieee-tikz-design-system"]')
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"][data-mode="pinned"]')
+        ui.click('#skillChipStrip [data-skill-remove="ieee-tikz-design-system"]')
+        ui.gone('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+    with ui.case("Chat", "the stage suggests skills; one click attaches one"):
+        ui.shown("#skillSuggestStrip [data-skill-suggest]", 15)
+        ui.click("#skillSuggestStrip [data-skill-suggest]")
+        ui.shown("#skillChipStrip [data-skill-chip]")
+        ui.gone("#skillSuggestStrip")
+        ui.click("#skillChipStrip [data-skill-remove]")
+    with ui.case("Chat", "more than two skills on a local model warn without blocking"):
+        ui.js("selectScannerModel('ollama', '', 'Auto')")
+        for name in ("ieee-academic-style", "ieee-math-notation", "ieee-abstract-craft"):
+            ui.js(f"attachSkillChip('{name}', 'once')")
+        ui.shown("#skillWarning", 10)
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.gone("#skillWarning", 10)
+        for name in ("ieee-academic-style", "ieee-math-notation", "ieee-abstract-craft"):
+            ui.js(f"removeSkillChip('{name}')")
+    with ui.case("Chat", "a skill deleted since it was pinned is dropped before sending", NO):
+        ui.js("composerSkills = [{ id: 'ghost-skill', mode: 'pinned' }]; renderSkillChips()")
+        before = len(ui.responses)
+        send("/leafgit-ask what is this?")
+        ui.toast("no longer exists")
+        assert not [
+            r for r in ui.responses[before:] if r[:2] == ("POST", "/api/remote-sync/dispatch")
+        ]
+        ui.until(lambda: not ui.js("composerSkills.length"), "chip dropped")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a skill is sent once and logged in the Execution Stream"):
+        ui.js("attachSkillChip('ieee-academic-style', 'once')")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.mark = len(ui.responses)
+        send("/leafgit-ask what is the title?")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.gone("#skillChipStrip [data-skill-chip]", 15)
+        ui.until(
+            lambda: ui.js(
+                "(async () => { await loadAgentProcesses(); return document.getElementById('liveProcessFeed').textContent.includes('skill_injected'); })()"
+            ),
+            "logged",
+            20,
+        )
+        ui.has("#liveProcessFeed", "ieee-academic-style (once)")
+    with ui.case("Chat", "a pinned skill stays for the next message"):
+        ui.js("attachSkillChip('ieee-math-notation', 'pinned')")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"][data-mode="pinned"]')
+        send("/leafgit-ask and the abstract?")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"]')
+        ui.click('#skillChipStrip [data-skill-remove="ieee-math-notation"]')
+        ui.fill(composer, "")
     with ui.case("Chat", "an empty message does nothing", NO):
         before = len(ui.responses)
         send("")
@@ -2798,6 +2879,12 @@ def orchestra(ui: UI, paths: Paths) -> None:
     with ui.case("Skills", "Copy @skill puts the name on the clipboard"):
         ui.click("#btnCopySkillRef")
         ui.toast("@ieee-tikz-design-system")
+    with ui.case("Skills", "Insert @skill attaches the skill to the chat"):
+        ui.click("#btnInsertSkillRef")
+        ui.shown("#tabAgents")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+        ui.js("removeSkillChip('ieee-tikz-design-system')")
+        tab(ui, "Orchestra")
     with ui.case("Skills", "a repository skill previews and edits"):
         ui.click("#btnToggleAddSkill")
         ui.fill("#newRepoSkillName", "preview_skill")

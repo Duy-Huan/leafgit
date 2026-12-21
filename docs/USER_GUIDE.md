@@ -451,7 +451,11 @@ A paper with memory has `AGENTS.md` and `.agents/` (decisions, handoff, pitfalls
 
 Skills are written rules that agents follow.
 
-**Paper skills** are Markdown files in the paper's `skills/` folder, such as `ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram`. `lgit skills init` creates the 9 defaults; `lgit skills list`, `show`, `add` and `remove` manage them. The built-in core skills cannot be overwritten or deleted.
+**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, venues, system tools. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
+
+**Using a skill in the chat:** type `@` anywhere in the message and pick a skill (`@ieee`, `@tikz`, `@orchestra`). It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit puts the skill's text in front of your message for any agent (Claude, Codex, Antigravity, Gemini, Ollama) and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
+
+**Reviewer revisions:** *Auto-Fix* stays off ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
 
 **Global skills** are for the agent CLIs on your machine and are installed once:
 
