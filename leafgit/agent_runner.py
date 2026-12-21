@@ -171,6 +171,17 @@ def _is_missing_conversation(text: str) -> bool:
     return any(m in text for m in _NO_CONVERSATION) or bool(_AGY_MISSING_CONV_RE.search(text))
 
 
+MAX_ARG_BYTES = 120_000  # Linux refuses a single argument over 128 KiB
+
+
+def _plain_tail(stdout: str) -> str:
+    """The non-JSON lines of stdout, for an error message; never the raw event stream."""
+    lines = [
+        ln for ln in stdout.splitlines() if ln.strip() and not ln.lstrip().startswith(("{", "["))
+    ]
+    return "\n".join(lines)
+
+
 def _format_cli_error(provider: str, detail: str) -> str:
     """Turn raw CLI stderr/JSON (``AGY_ERROR: {...}`` or jetski boilerplate) into clean text."""
     if provider == "agy":
@@ -450,6 +461,12 @@ def run_agent(
             cancel_event=cancel_event,
             clock=clock,
         )
+    for label, text in (("message", prompt), ("instructions", system_prompt)):
+        if len(text.encode("utf-8", "replace")) > MAX_ARG_BYTES:
+            raise AgentError(
+                f"The {label} is too long for {name}'s command line "
+                f"(over {MAX_ARG_BYTES // 1000} KB). Shorten it or attach fewer skills."
+            )
     known = (conversations or {}).get(session_uid, "")
     commands = _commands(
         name,
@@ -510,8 +527,18 @@ def run_agent(
             return f"{result.reply}\n\n_(stopped: {result.timeout_reason})_"
         raise AgentError(f"'{last_argv[0]}' did not answer ({result.timeout_reason}).")
 
+    streamed = any(ln.lstrip().startswith("{") for ln in result.stdout.splitlines())
+    if (
+        result.returncode != 0
+        and result.reply
+        and streamed
+        and not any(ev.kind == "error" for ev in result.events)
+    ):
+        return result.reply  # the CLI answered, then exited badly: keep the answer
     if result.returncode != 0:
-        detail = _format_cli_error(name, (result.stderr or result.stdout)[-1500:])
+        errors = "\n".join(ev.text for ev in result.events if ev.kind == "error" and ev.text)
+        raw = result.stderr.strip() or errors or _plain_tail(result.stdout)
+        detail = _format_cli_error(name, raw[-1500:]) or "no details were given"
         if _RATE_LIMIT_RE.search(detail):
             if on_rate_limit is not None:
                 on_rate_limit(detail[:300])

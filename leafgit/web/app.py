@@ -512,8 +512,6 @@ def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     return files
 
 
-
-
 def create_app(config_dir: Path | None = None, auth_token: str | None = None) -> FastAPI:
     """Application factory for the LeafGit FastAPI Web IDE server."""
     from fastapi.responses import JSONResponse
@@ -3009,6 +3007,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         finally:
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
+        if not turn_failed and not str(reply or "").strip():
+            turn_failed = True
+            reply = f"⚠️ {req.provider} returned an empty reply. Send the message again."
         if not turn_failed:
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
