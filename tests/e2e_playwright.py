@@ -502,6 +502,7 @@ def run_e2e(screenshots_dir: Path) -> None:
                 print(f"[PASS] Live Agent Processes Monitor verified -> {shot_proc}")
 
                 # 9d. Test /leafgit-remote 1-click Hook Setup + Live Real-Time WebSocket Sync
+                page.evaluate("document.getElementById('sidebarRemoteToolsDetails').open = true;")
                 page.click("#btnInstallRemoteHooks")
                 page.wait_for_timeout(400)
                 assert (repo_dir / ".claude" / "commands" / "leafgit-remote.md").is_file()

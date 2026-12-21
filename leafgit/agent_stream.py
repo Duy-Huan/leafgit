@@ -265,6 +265,36 @@ def _suffix_delta(prev: str, full: str) -> str:
     return full
 
 
+def _agy_tool_label(tool_name: str, tool_info: Any) -> str:
+    """Build a concise Orca-style tool step label from agy's ``tool_info`` payload."""
+    if not isinstance(tool_info, dict):
+        return tool_name
+    params = tool_info.get("parameters")
+    if not isinstance(params, dict):
+        return tool_name
+    for key in ("CommandLine", "command", "Query", "query", "Pattern", "pattern", "Url", "url"):
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            short = " ".join(val.strip().split())
+            if len(short) > 64:
+                short = short[:61] + "…"
+            return f"{tool_name} · {short}"
+    for key in ("Path", "TargetFile", "AbsolutePath", "SearchPath", "path", "file_path"):
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            tail = Path(val.strip()).name or val.strip()
+            return f"{tool_name} · {tail}"
+    return tool_name
+
+
+def _format_duration_short(raw: Any) -> str:
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool) or raw <= 0:
+        return ""
+    if raw < 10.0:
+        return f"{raw:.1f}s"
+    return f"{int(round(raw))}s"
+
+
 class StreamParser:
     """Incremental line-by-line JSON event parser for Claude, Codex, Agy, and Gemini."""
 
@@ -526,7 +556,8 @@ class StreamParser:
                 scid = str(step.get("conversation_id") or "")
                 if scid:
                     self._record_conversation(scid)
-                emitted.extend(self._record_tokens(step.get("usage")))
+                step_usage = step.get("usage")
+                emitted.extend(self._record_tokens(step_usage))
                 thought = str(
                     step.get("thinking_delta")
                     or step.get("thought_delta")
@@ -536,20 +567,44 @@ class StreamParser:
                 )
                 if thought:
                     emitted.extend(self._emit("thinking", thought))
+                elif (
+                    step.get("step_type") == "agent_response"
+                    and str(step.get("state") or "").upper() == "DONE"
+                    and isinstance(step_usage, dict)
+                    and int(step_usage.get("thinking_tokens") or 0) > 0
+                ):
+                    ttok = int(step_usage["thinking_tokens"])
+                    dur = _format_duration_short(step.get("duration_seconds"))
+                    note = (
+                        f"Reasoned ({ttok} thinking tokens · {dur})\n"
+                        if dur
+                        else f"Reasoned ({ttok} thinking tokens)\n"
+                    )
+                    emitted.extend(self._emit("thinking", note))
                 delta = str(step.get("text_delta") or "")
                 if delta:
                     emitted.extend(self._emit("text", delta))
                 if step.get("step_type") == "tool":
                     tname = str(step.get("tool_name") or "tool")
+                    label = _agy_tool_label(tname, step.get("tool_info"))
+                    sidx = step.get("step_index")
                     state = str(step.get("state") or "").upper()
                     if state == "ACTIVE":
-                        emitted.extend(self._emit("tool_use", tname))
+                        emitted.extend(
+                            self._emit("tool_use", label, {"tool": tname, "step_index": sidx})
+                        )
                     elif state in ("DONE", "ERROR"):
+                        dur = _format_duration_short(step.get("duration_seconds"))
+                        done_label = f"{label} ({dur})" if dur else f"{label}: {state.lower()}"
                         emitted.extend(
                             self._emit(
                                 "tool_result",
-                                f"{tname}: {state.lower()}",
-                                {"tool": tname, "is_error": state == "ERROR"},
+                                done_label,
+                                {
+                                    "tool": tname,
+                                    "step_index": sidx,
+                                    "is_error": state == "ERROR",
+                                },
                             )
                         )
             return emitted or self._emit("heartbeat")

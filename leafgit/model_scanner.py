@@ -296,6 +296,69 @@ def _models_for(provider: str, bin_path: str | None = None) -> tuple[list[dict[s
     return [dict(m) for m in OFFLINE_FALLBACK_MODELS.get(provider, [])], "fallback"
 
 
+def _format_reset_hint(resets_at: int | None) -> str:
+    if not resets_at:
+        return ""
+    rem = int(resets_at - time.time())
+    if rem <= 60:
+        return "resets soon"
+    mins = rem // 60
+    if mins < 60:
+        return f"resets in {mins}m"
+    hours = mins // 60
+    rem_mins = mins % 60
+    if hours < 24:
+        return f"resets in {hours}h {rem_mins}m" if rem_mins else f"resets in {hours}h"
+    days = hours // 24
+    rem_hours = hours % 24
+    return f"resets in {days}d {rem_hours}h" if rem_hours else f"resets in {days}d"
+
+
+def _quota_limits_from_usage(
+    provider: str,
+    usage: dict[str, Any] | None,
+    models: list[dict[str, Any]],
+) -> tuple[dict[str, tuple[int | None, str]], tuple[int | None, str] | None]:
+    """Derive proactive per-model or provider quota cooldowns from a usage snapshot."""
+    if not isinstance(usage, dict):
+        return {}, None
+    windows = usage.get("windows")
+    if not isinstance(windows, list):
+        return {}, None
+    model_limits: dict[str, tuple[int | None, str]] = {}
+    provider_limit: tuple[int | None, str] | None = None
+    for win in windows:
+        if not isinstance(win, dict) or win.get("disabled"):
+            continue
+        used = win.get("used_percent")
+        if not isinstance(used, (int, float)) or isinstance(used, bool) or float(used) < 100.0:
+            continue
+        wid = str(win.get("id") or "").lower()
+        wlabel = str(win.get("label") or wid or "Quota").strip()
+        raw_reset = win.get("resets_at")
+        resets_at = int(raw_reset) if isinstance(raw_reset, (int, float)) else None
+        hint = _format_reset_hint(resets_at)
+        reason = f"{wlabel}: 100% used ({hint})" if hint else f"{wlabel}: 100% used"
+        low = f"{wid} {wlabel.lower()}"
+        if provider == "agy":
+            is_third_party = any(k in low for k in ("3p", "claude", "gpt", "third-party"))
+            is_gemini = "gemini" in low
+            for m in models:
+                mid = str(m.get("id") or "")
+                is_gem_model = mid.lower().startswith("gemini")
+                if (is_third_party and not is_gem_model) or (is_gemini and is_gem_model):
+                    model_limits[mid] = (resets_at, reason)
+        elif "sonnet" in low or "opus" in low:
+            needle = "sonnet" if "sonnet" in low else "opus"
+            for m in models:
+                mid = str(m.get("id") or "")
+                if needle in mid.lower():
+                    model_limits[mid] = (resets_at, reason)
+        else:
+            provider_limit = (resets_at, reason)
+    return model_limits, provider_limit
+
+
 class ModelScanner:
     """Scans installed agent CLIs, auth readiness, and 429 cooldowns with TTL caching."""
 
@@ -304,9 +367,11 @@ class ModelScanner:
         *,
         ttl: float = DEFAULT_SCAN_TTL,
         ollama_url_getter: Callable[[], str] | None = None,
+        usage_getter: Callable[[str], dict[str, Any] | None] | None = None,
     ) -> None:
         self.ttl = ttl
         self._ollama_url_getter = ollama_url_getter
+        self._usage_getter = usage_getter
         self._lock = threading.Lock()
         self._cached_at: float = 0.0
         self._cache: dict[str, dict[str, Any]] = {}
@@ -411,11 +476,19 @@ class ModelScanner:
             runnable = True
         auth_ok = _auth_present(provider) if installed else False
         until, reason = self.cooldown_info(provider)
+        usage_model_limits: dict[str, tuple[int | None, str]] = {}
+        usage_provider_limit: tuple[int | None, str] | None = None
+        if self._usage_getter is not None and installed and provider in ("agy", "claude", "codex"):
+            usage_model_limits, usage_provider_limit = _quota_limits_from_usage(
+                provider, self._usage_getter(provider), models
+            )
+        if until is None and usage_provider_limit is not None:
+            until, reason = usage_provider_limit
         if not installed:
             status = "missing_cli"
         elif not runnable:
             status = "broken_cli"
-        elif until is not None:
+        elif until is not None or reason:
             status = "rate_limited"
         elif not auth_ok:
             status = "not_logged_in"
@@ -429,12 +502,14 @@ class ModelScanner:
         for m in models:
             mid = str(m.get("id") or "")
             m_until, m_reason = self.model_cooldown_info(provider, mid)
-            if m_until is not None:
+            if m_until is None and mid in usage_model_limits:
+                m_until, m_reason = usage_model_limits[mid]
+            if m_until is not None or m_reason:
                 annotated_models.append(
                     {
                         **m,
                         "status": "rate_limited",
-                        "cooldown_until": int(m_until),
+                        "cooldown_until": int(m_until) if m_until is not None else None,
                         "cooldown_reason": m_reason,
                     }
                 )

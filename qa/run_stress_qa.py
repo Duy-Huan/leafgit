@@ -706,9 +706,21 @@ def main() -> int:
         cli_share = subprocess.run(
             [lgit_bin, "serve", "share"], env=env, capture_output=True, text=True, check=False
         )
+        t1_msg = str(d1["messages"][-1]["content"])
+        t1_quota_err = "⚠️" in t1_msg and (
+            "Quota limit reached" in t1_msg or "Third-party quota reached" in t1_msg
+        )
+        t_code, t_data, _ = qa.http(
+            f"/api/agent/sessions/{mt_sid}/title",
+            method="PATCH",
+            body={"session_title": "S08 Renamed Session"},
+        )
         s08_ok = (
-            "exit 3" in d1["messages"][-1]["content"]
+            t1_quota_err
             and p_code == 200
+            and t_code == 200
+            and isinstance(t_data, dict)
+            and t_data.get("session_title") == "S08 Renamed Session"
             and d2["session"]["model_name"] == "gemini-4-neon-medium"
             and d2["messages"][-1]["content"] == "agy-ok:gemini-4-neon-medium"
             and d3["messages"][-1]["content"] == "agy-ok:gemini-4-neon-medium"
@@ -723,9 +735,9 @@ def main() -> int:
         )
         qa.record(
             "S08",
-            "Multi-Turn Model-Switch, Post-Exit-3 Recovery (agy/codex/gemini) & CLI Stress",
+            "Multi-Turn Model-Switch, Post-Quota Recovery (agy/codex/gemini), Rename & CLI Stress",
             s08_ok,
-            f"t1_err={'exit 3' in d1['messages'][-1]['content']}, patch={p_code}, "
+            f"t1_quota={t1_quota_err}, patch={p_code}, rename={t_code}, "
             f"t2={d2['messages'][-1]['content']}, t3={d3['messages'][-1]['content']}, "
             f"t4={d4['messages'][-1]['content']}, t5={d5['messages'][-1]['content']}, "
             f"cli_rc={cli_ver.returncode}/{cli_ps.returncode}/{cli_status.returncode}/{cli_share.returncode}",

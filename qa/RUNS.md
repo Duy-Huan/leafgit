@@ -392,3 +392,22 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - `qa/podman_deb_qa.sh` (`leafgit_1.27.2_amd64.deb` on Ubuntu): **ALL PASSED**.
   - `qa/podman_remote_qa.sh` (2-container Host↔Client over isolated bridge network): **ALL PASSED**.
 - **CI/CD Integration**: Added `stress-qa` job to `.github/workflows/ci-cd.yml` (gated in `release.needs`) and Pillar 8 to `qa/STANDARD.md`. Zero product bugs found in `v1.27.2` — no code patch release required.
+
+## 1.27.3 Hotfix: Multi-Turn Model Persistence, Orca-Native Silent Handoff, Per-Model 429 Cooldown, Minimalist Chat UI & Pillar 8 Stress QA — 100% CERTIFIED (2026-12-21)
+
+- **Release & CI**: PR #39 (`29f1f9c` → `main @ 7da4568`) passed **36/36 CI checks** on first try (including new `stress-qa` gate), main release run `50722431569` passed **19/19 jobs**; GitHub Release `v1.27.3` (5 assets) and npm `@winxkin/leafgit@1.27.3` live.
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.27.3-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.27.3`)**: **59 PASSED, 0 FAILED (59) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED** (`P01` `1,512ms`, `P02` Web IDE load **`632ms`**, `P03` tab switch avg **`19.2ms`**, `P04` file `6ms` / scanner `2ms`, 4-Viewport Matrix `1440`/`1280`/`768`/`393` zero overflow, WCAG AA Dark & Light, `[U05]` Orca-native silent cross-provider handoff `noManualBtn=True`, Zero Errors Gate `0`/`0`/`0`).
+  - **Pillar 8 Stress, Concurrency & Soak QA (`qa/run_stress_qa.py --expected-version 1.27.3`)**: **8 PASSED, 0 FAILED (8) | VERDICT: CERTIFIED**:
+    - `[S01]` 500/500 mixed R/W 32-thread storm (`0` errors, P95 `770.0ms`).
+    - `[S02]` 20/20 concurrent `/ws/events` fan-out (`0` errors).
+    - `[S03]` 10/10 rapid Send/Stop cycles (`0` zombie grandchildren).
+    - `[S04]` 10/10 PTY churn cycles (`LEAFGIT_WORKTREE_ID` verified, `0` leftover PTYs).
+    - `[S05]` 200-file LaTeX paper (`179` files listed in `30ms`, `pdflatex` + `latexdiff` Revise PDF + Advisor ZIP).
+    - `[S06]` Project lifecycle & vanished-directory chaos recovery.
+    - `[S08]` Multi-turn model persistence & post-exit-3 recovery (`agy`/`codex`/`gemini`) + CLI smoke (`lgit --version`, `lgit ps`, `lgit status`, `lgit serve share` all `rc=0`).
+    - `[S07]` Resource soak gate: RSS `109.5 -> 126.1 MiB` (`+16.7 MiB`), Open FDs `7 -> 7` (`+0`, zero leak), post-stress health `12.3ms`.
+  - **Real Browser + Real `agy` 3-Turn Live Repro (`/usr/bin/lgit ui` `1.27.3`)**:
+    - Confirmed removed sidebar 5-button provider switcher (`#btnProviderTab*`), removed `Active AI Processes` 5-card block (`#liveAgentProcessesList`), removed manual `Handoff` buttons (`#btnCopyHandoff`, `#btnTriggerHandoff`, `#handoffPendingBadge`), and minimalist `⚡ Usage & Activity` drawer.
+    - Turn 1 (`agy` `claude-opus-5-5-low` → real `exit 3` `RESOURCE_EXHAUSTED 429`): inline **`Switch Model`** button rendered, per-model cooldown marked `claude-opus-5-5-low` as `rate_limited` while `agy` stayed `available`.
+    - Switched to `agy` `gemini-4-neon-medium` → Turn 2 (`TURN2_GEMINI_OK`) and Turn 3 (`TURN3_GEMINI_OK`) both succeeded live on `gemini-4-neon-medium` with **zero revert to Claude** and **zero bogus `agy → agy · handoff`**.
