@@ -3745,6 +3745,8 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportGithubSubmit")
         ui.api("POST", "/api/projects/import/github", 202)
         ui.gone("#importProjectModal")
+        ui.toast("Imported ui-gh-cloned", 30)
+        ui.has("#projectPickerName", "ui-gh-cloned", 20)
 
         # Exercise Cancel button, Local tab switch, and Close button deterministically
         ui.click("#btnProjectPicker")
@@ -3758,8 +3760,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.gone("#importProjectModal")
 
         # 3. Danger Zone: Remove (cancel then confirm), Re-attach, Delete Local (name gate + trash)
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.click("#btnDangerRemoveProject")
         ui.shown("#deleteProjectModal")
         ui.click("#btnCancelDeleteProject")
@@ -3783,8 +3788,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportLocalSubmit")
         ui.api("POST", "/api/projects/import/local", 201)
 
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.mark = len(ui.responses)
         ui.click("#btnDangerDeleteProject")
         ui.api("GET", "/api/projects/ui-imp-local/delete-check")
