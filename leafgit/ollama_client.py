@@ -7,6 +7,7 @@ streaming with `think: true` reasoning events, idle-timeout, and Stop cancellati
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -16,14 +17,23 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from leafgit import platforms
 from leafgit.agent_stream import DEFAULT_IDLE_TIMEOUT, DEFAULT_MAX_WALL, AgentEvent
 
 DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
+_REQUEST_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    ValueError,
+    http.client.HTTPException,
+)
 _TAG_TIMEOUT = 4.0
 _SECONDARY_TIMEOUT = 1.5
 _DEFAULT_CANDIDATES: tuple[str, ...] = (
@@ -169,7 +179,7 @@ def _query_tags_url(url: str, *, timeout: float) -> tuple[bool, list[dict[str, s
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except _REQUEST_ERRORS as exc:
         return False, [], _format_url_error(exc)
     return True, _parse_tags_payload(payload), ""
 
@@ -388,6 +398,109 @@ def _post_chat(
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+def _open_chat_stream(
+    base_url: str,
+    chosen: str,
+    payload: dict[str, Any],
+    *,
+    timeout: float,
+) -> Any:
+    """POST ``/api/chat``; on HTTP 400 rejecting ``think``, retry once without ``think``."""
+    from leafgit.agent_runner import AgentError
+
+    try:
+        return _post_chat(base_url, payload, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:400]
+        if exc.code == 400 and "think" in detail.lower() and "think" in payload:
+            fallback_payload = {k: v for k, v in payload.items() if k != "think"}
+            try:
+                return _post_chat(base_url, fallback_payload, timeout=timeout)
+            except urllib.error.HTTPError as retry_exc:
+                retry_detail = retry_exc.read().decode("utf-8", errors="replace")[:400]
+                raise AgentError(
+                    f"Ollama HTTP {retry_exc.code} ({chosen}): {retry_detail}"
+                ) from retry_exc
+            except _REQUEST_ERRORS as retry_exc:
+                raise AgentError(f"Ollama request failed ({base_url}): {retry_exc}") from retry_exc
+        raise AgentError(f"Ollama HTTP {exc.code} ({chosen}): {detail}") from exc
+    except _REQUEST_ERRORS as exc:
+        raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
+
+
+def _consume_chat_stream(
+    resp_cm: Any,
+    *,
+    base_url: str,
+    chosen: str,
+    started_at: float,
+    max_wall: float,
+    on_event: Callable[[AgentEvent], object] | None,
+    cancel_event: threading.Event | None,
+    clock: Callable[[], float],
+) -> tuple[str, str, int, int, bool, bool]:
+    """Read an Ollama NDJSON stream and return reply, thinking, tokens, and stop flags."""
+    from leafgit.agent_runner import AgentError
+
+    content_parts: list[str] = []
+    thinking_parts: list[str] = []
+    in_tok = 0
+    out_tok = 0
+    stopped = False
+    timed_out = False
+
+    try:
+        with resp_cm as resp:
+            for raw_line in _iter_json_lines(resp):
+                if cancel_event is not None and cancel_event.is_set():
+                    stopped = True
+                    break
+                if (clock() - started_at) >= max_wall:
+                    timed_out = True
+                    break
+                try:
+                    data = json.loads(raw_line)
+                except ValueError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                if stream_err := str(data.get("error") or "").strip():
+                    raise AgentError(f"Ollama ({chosen}) error: {stream_err}")
+                msg = data.get("message")
+                if isinstance(msg, dict):
+                    thought = str(msg.get("thinking") or "")
+                    if thought:
+                        thinking_parts.append(thought)
+                        if on_event is not None:
+                            on_event(AgentEvent(kind="thinking", text=thought))
+                    chunk = str(msg.get("content") or data.get("response") or "")
+                else:
+                    chunk = str(data.get("response") or "")
+                if chunk:
+                    content_parts.append(chunk)
+                    if on_event is not None:
+                        on_event(AgentEvent(kind="text", text=chunk))
+                if data.get("prompt_eval_count"):
+                    in_tok = int(data["prompt_eval_count"])
+                if data.get("eval_count"):
+                    out_tok = int(data["eval_count"])
+                if data.get("done"):
+                    break
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        if not content_parts:
+            raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
+        timed_out = True
+
+    return (
+        "".join(content_parts).strip(),
+        "".join(thinking_parts).strip(),
+        in_tok,
+        out_tok,
+        stopped,
+        timed_out,
+    )
+
+
 def run_ollama_turn(
     prompt: str,
     cwd: Path,
@@ -399,6 +512,7 @@ def run_ollama_turn(
     max_wall: float = DEFAULT_MAX_WALL,
     system_prompt: str = "",
     configured_url: str = "",
+    num_ctx: int = 0,
     on_tokens: Callable[[dict[str, int]], object] | None = None,
     on_event: Callable[[AgentEvent], object] | None = None,
     cancel_event: threading.Event | None = None,
@@ -455,70 +569,73 @@ def run_ollama_turn(
         "stream": True,
         "think": True,
     }
+    options: dict[str, Any] = {"options": {"num_ctx": num_ctx}} if num_ctx > 0 else {}
+    req_payload.update(options)
     try:
-        resp_cm = _post_chat(base_url, req_payload, timeout=timeout)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:400]
-        if exc.code == 400 and "think" in detail.lower():
-            req_payload.pop("think", None)
-            try:
-                resp_cm = _post_chat(base_url, req_payload, timeout=timeout)
-            except urllib.error.HTTPError as retry_exc:
-                retry_detail = retry_exc.read().decode("utf-8", errors="replace")[:400]
-                raise AgentError(
-                    f"Ollama HTTP {retry_exc.code} ({chosen}): {retry_detail}"
-                ) from retry_exc
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as retry_exc:
-                raise AgentError(f"Ollama request failed ({base_url}): {retry_exc}") from retry_exc
-        else:
-            raise AgentError(f"Ollama HTTP {exc.code} ({chosen}): {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
-
+        resp_cm = _open_chat_stream(base_url, chosen, req_payload, timeout=timeout)
+    except AgentError as exc:
+        # The model list may come from another candidate host than the default one.
+        cause = exc.__cause__
+        if not isinstance(cause, urllib.error.URLError) or isinstance(
+            cause, urllib.error.HTTPError
+        ):
+            raise
+        other = str(probe_hosts(configured_url=configured_url, retries=0)["active_host"])
+        if not other or other == base_url:
+            raise
+        base_url = other
+        resp_cm = _open_chat_stream(base_url, chosen, req_payload, timeout=timeout)
     started_at = clock()
-    content_parts: list[str] = []
-    in_tok = 0
-    out_tok = 0
-    stopped = False
-    timed_out = False
+    reply, thinking, in_tok, out_tok, stopped, timed_out = _consume_chat_stream(
+        resp_cm,
+        base_url=base_url,
+        chosen=chosen,
+        started_at=started_at,
+        max_wall=max_wall,
+        on_event=on_event,
+        cancel_event=cancel_event,
+        clock=clock,
+    )
 
-    try:
-        with resp_cm as resp:
-            for raw_line in _iter_json_lines(resp):
-                if cancel_event is not None and cancel_event.is_set():
-                    stopped = True
-                    break
-                if (clock() - started_at) >= max_wall:
-                    timed_out = True
-                    break
-                try:
-                    data = json.loads(raw_line)
-                except ValueError:
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                msg = data.get("message")
-                if isinstance(msg, dict):
-                    thought = str(msg.get("thinking") or "")
-                    if thought and on_event is not None:
-                        on_event(AgentEvent(kind="thinking", text=thought))
-                    chunk = str(msg.get("content") or "")
-                    if chunk:
-                        content_parts.append(chunk)
-                        if on_event is not None:
-                            on_event(AgentEvent(kind="text", text=chunk))
-                if data.get("prompt_eval_count"):
-                    in_tok = int(data["prompt_eval_count"])
-                if data.get("eval_count"):
-                    out_tok = int(data["eval_count"])
-                if data.get("done"):
-                    break
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        if not content_parts:
-            raise AgentError(f"Ollama request failed ({base_url}): {exc}") from exc
-        timed_out = True
+    # Reasoning or cold-loaded models may return empty `content` on `think: true`
+    # (e.g., exhausting budget inside `thinking` or returning `done_reason: "load"`).
+    # Retry once with `think: false`, and fall back to captured `thinking` if still empty.
+    if not reply and not stopped and not timed_out:
+        retry_payload: dict[str, Any] = {
+            "model": chosen,
+            "messages": messages,
+            "stream": True,
+            "think": False,
+            **options,
+        }
+        try:
+            retry_cm = _open_chat_stream(base_url, chosen, retry_payload, timeout=timeout)
+            r_reply, r_thinking, r_in, r_out, stopped, timed_out = _consume_chat_stream(
+                retry_cm,
+                base_url=base_url,
+                chosen=chosen,
+                started_at=started_at,
+                max_wall=max_wall,
+                on_event=on_event,
+                cancel_event=cancel_event,
+                clock=clock,
+            )
+            reply = r_reply
+            thinking = thinking or r_thinking
+            in_tok += r_in
+            out_tok += r_out
+        except AgentError:
+            if not thinking:
+                raise
 
-    reply = "".join(content_parts).strip()
+    from_thinking = False
+    is_chat = mode not in ("text", "suggest")
+    if is_chat and not reply and not stopped and not timed_out and thinking:
+        from_thinking = True
+        reply = thinking
+        if on_event is not None:
+            on_event(AgentEvent(kind="text", text=reply))
+
     if in_tok + out_tok > 0:
         tok_dict = {
             "input_tokens": in_tok,
@@ -540,9 +657,112 @@ def run_ollama_turn(
         )
     if not reply:
         raise AgentError(f"Ollama ({chosen}) returned an empty reply.")
-    if mode == "agent":
+    if mode == "agent" and not from_thinking:  # a draft inside reasoning is not an edit
         reply, _ = _apply_safe_edits(cwd, reply)
     return reply
+
+
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "host.containers.internal", "host.docker.internal")
+_GIB = 1024**3
+_OVERHEAD = _GIB // 2  # compute buffers next to the weights and the context
+
+
+def _get_json(url: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=_TAG_TIMEOUT) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except _REQUEST_ERRORS:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _model_facts(base_url: str, model: str) -> dict[str, int]:
+    """Weights size, trained context length and context bytes per token, as far as known."""
+    facts: dict[str, int] = {}
+    listed = _get_json(f"{base_url}/api/tags").get("models")
+    for item in listed if isinstance(listed, list) else []:
+        if isinstance(item, dict) and model in (item.get("name"), item.get("model")):
+            facts["size"] = int(item.get("size") or 0)
+    info = _get_json(f"{base_url}/api/show", {"model": model}).get("model_info")
+    if not isinstance(info, dict):
+        return facts
+    arch = str(info.get("general.architecture") or "")
+
+    def number(key: str) -> int:
+        value = info.get(f"{arch}.{key}")
+        return value if isinstance(value, int) else 0
+
+    if number("context_length"):
+        facts["max_ctx"] = number("context_length")
+    heads = number("attention.head_count")
+    head_kv = number("attention.head_count_kv") or heads
+    per_head = number("embedding_length") // heads if heads else 0
+    key = number("attention.key_length") or per_head
+    value = number("attention.value_length") or per_head
+    per_token = number("block_count") * head_kv * (key + value) * 2  # 16-bit cache
+    if per_token:
+        facts["bytes_per_token"] = per_token
+    return facts
+
+
+def _gb(num: int) -> str:
+    return f"{num / _GIB:.1f} GB"
+
+
+def context_report(
+    *, configured_url: str = "", model: str = "", num_ctx: int = 0
+) -> dict[str, Any]:
+    """What ``num_ctx`` would cost in memory on this machine, and what to watch out for."""
+    base_url = ollama_host(configured_url)
+    local = urllib.parse.urlsplit(base_url).hostname in _LOCAL_HOSTS
+    ram_total, ram_free = platforms.memory_bytes() if local else (None, None)
+    vram_total, vram_free = platforms.gpu_memory_bytes() if local else (None, None)
+    facts = _model_facts(base_url, model) if model else {}
+    need = None
+    if num_ctx and facts.get("size") and facts.get("bytes_per_token"):
+        need = facts["size"] + num_ctx * facts["bytes_per_token"] + _OVERHEAD
+
+    warnings: list[str] = []
+    if not local:
+        warnings.append(
+            f"Ollama runs on another machine ({base_url}); its RAM and VRAM cannot be checked."
+        )
+    elif vram_total is None:
+        warnings.append("No NVIDIA or AMD video memory was detected; the model may run on CPU.")
+    if num_ctx > facts.get("max_ctx", num_ctx):
+        warnings.append(f"{model} was trained for at most {facts['max_ctx']} tokens.")
+    if need is not None:
+        if vram_total is not None and need > vram_total:
+            warnings.append(
+                f"About {_gb(need)} is needed but the GPU has {_gb(vram_total)}: "
+                "part of the model will run on CPU and answers will be much slower."
+            )
+        if ram_total is not None and need > ram_total + (vram_total or 0):
+            warnings.append(
+                f"About {_gb(need)} is needed, more than this machine has: "
+                "Ollama may fail to load the model or freeze the system."
+            )
+        elif vram_total is None and ram_free is not None and need > ram_free:
+            warnings.append(
+                f"About {_gb(need)} is needed but only {_gb(ram_free)} of RAM is free now."
+            )
+    elif num_ctx:
+        warnings.append(
+            "The memory need of this model is unknown; a larger context uses more RAM and VRAM."
+        )
+    return {
+        "model": model,
+        "num_ctx": num_ctx,
+        "max_ctx": facts.get("max_ctx"),
+        "estimated_bytes": need,
+        "ram_total": ram_total,
+        "ram_available": ram_free,
+        "vram_total": vram_total,
+        "vram_free": vram_free,
+        "warnings": warnings,
+    }
 
 
 def diagnose_ollama(*, configured_url: str = "", timeout: float = _TAG_TIMEOUT) -> dict[str, Any]:

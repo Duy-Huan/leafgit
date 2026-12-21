@@ -393,6 +393,16 @@ def clean_build_files(project_dir: Path) -> dict[str, object]:
     return {"removed": sorted(removed), "count": len(removed), "bytes": freed}
 
 
+_STALE_AUX_RE = re.compile(
+    r"(?:build/[^\s:]+\.(?:aux|bbl|toc|out|nav)|File ended while scanning use of)",
+    re.IGNORECASE,
+)
+
+
+def _has_stale_aux_error(text: str) -> bool:
+    return bool(_STALE_AUX_RE.search(text))
+
+
 class LatexCompiler:
     """Executes TeX Live engines (pdflatex, xelatex, lualatex, latexmk) locally."""
 
@@ -557,4 +567,8 @@ class LatexCompiler:
             )
             return fallback
 
-        return self._run_compile(root, main_tex, engine, timeout, highlight, "clean", start)
+        res = self._run_compile(root, main_tex, engine, timeout, highlight, "clean", start)
+        if not res.success and not clean and _has_stale_aux_error(res.raw_log_excerpt):
+            clean_build_files(root)
+            res = self._run_compile(root, main_tex, engine, timeout, highlight, "clean", start)
+        return res

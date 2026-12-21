@@ -257,3 +257,34 @@ def test_vsix_without_sources(
     assert client.get("/api/vscode/extension.vsix").status_code == 404
     with pytest.raises(vsix.VsixError):
         vsix.build()
+
+
+def test_branch_switch_interops_with_worktrees_and_cleans_build(
+    client: TestClient, sample_git_repo: Path
+) -> None:
+    from leafgit.worktree_manager import create_worktree
+    from leafgit.worktree_registry import WorktreeRegistry
+
+    git(sample_git_repo, "branch", "feature-tex")
+    rec = create_worktree(sample_git_repo, "wt-side", activate=True)
+    # Create stale build/.aux on primary repo before switching branches
+    build = sample_git_repo / "build"
+    build.mkdir(exist_ok=True)
+    (build / "main.aux").write_text("\\brokenaux\n", encoding="utf-8")
+
+    # Switching to a regular branch deactivates the worktree & cleans stale build/
+    res = client.post("/api/scm/branches/switch", json={"name": "feature-tex"})
+    assert res.status_code == 200 and res.json() == {"current": "feature-tex"}
+    assert WorktreeRegistry(sample_git_repo).active() is None
+    assert not (build / "main.aux").exists()
+
+    # Switching again when worktree is already inactive (active() is None) works cleanly
+    assert client.post("/api/scm/branches/switch", json={"name": "main"}).json() == {
+        "current": "main"
+    }
+
+    # Switching to a worktree's branch activates that worktree instead of failing git checkout
+    res_wt = client.post("/api/scm/branches/switch", json={"name": rec.branch})
+    assert res_wt.status_code == 200 and res_wt.json() == {"current": rec.branch}
+    active = WorktreeRegistry(sample_git_repo).active()
+    assert active is not None and active.worktree_id == rec.worktree_id

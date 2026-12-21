@@ -21,6 +21,8 @@ WINDOWS_FIREFOX = (
     Path("/mnt/c/Program Files (x86)/Mozilla Firefox/firefox.exe"),
 )
 MAC_FIREFOX = Path("Applications/Firefox.app/Contents/MacOS/firefox")
+MEMINFO = Path("/proc/meminfo")
+DRM = Path("/sys/class/drm")
 MAC_PATHS = ("/opt/homebrew/bin", "/usr/local/bin", "/Library/TeX/texbin")
 
 
@@ -33,6 +35,53 @@ def is_wsl() -> bool:
         return "microsoft" in OSRELEASE.read_text(encoding="utf-8").lower()
     except OSError:
         return False
+
+
+def _printed(argv: list[str]) -> str:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def memory_bytes() -> tuple[int | None, int | None]:
+    """(installed, available) RAM; None for what the system does not tell."""
+    if is_macos():
+        total = _printed(["sysctl", "-n", "hw.memsize"]).strip()
+        return (int(total) if total.isdigit() else None), None
+    try:
+        lines = MEMINFO.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None, None
+    kib = {name: int(rest.split()[0]) for name, _, rest in (ln.partition(":") for ln in lines)}
+    found = (kib.get("MemTotal"), kib.get("MemAvailable"))
+    return (
+        found[0] * 1024 if found[0] is not None else None,
+        found[1] * 1024 if found[1] is not None else None,
+    )
+
+
+def gpu_memory_bytes() -> tuple[int | None, int | None]:
+    """(total, free) video memory of NVIDIA or AMD cards; None when it cannot be read."""
+    query = ["nvidia-smi", "--query-gpu=memory.total,memory.free", "--format=csv,noheader,nounits"]
+    total = free = 0
+    for line in _printed(query).splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) == 2 and all(p.isdigit() for p in parts):
+            total += int(parts[0]) * 1024**2
+            free += int(parts[1]) * 1024**2
+    if total:
+        return total, free
+    for card in DRM.glob("card*/device"):
+        try:
+            size = int((card / "mem_info_vram_total").read_text(encoding="utf-8"))
+            used = int((card / "mem_info_vram_used").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        total += size
+        free += size - used
+    return (total, free) if total else (None, None)
 
 
 def package_kind() -> str:

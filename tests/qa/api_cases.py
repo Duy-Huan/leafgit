@@ -911,9 +911,13 @@ def cases(api: Api, paper: Path) -> None:
         NO,
         json={"resolutions": {}, "commit": False},
     )
+    g("POST", "/api/worktrees/wt-qa-api-wt/commit", json={"message": "qa wt commit"})
+    g("POST", "/api/worktrees/main/commit", NO, json={"message": "qa main commit"})
+    g("POST", "/api/worktrees/wt-qa-api-wt/abort-merge")
+    g("POST", "/api/worktrees/main/abort-merge", NO)
     g("POST", "/api/worktrees/wt-qa-api-wt/validate", json={"compile_check": False})
     g("POST", "/api/worktrees/main/validate", NO, json={"compile_check": False})
-    g("POST", "/api/worktrees/wt-qa-api-wt/merge", NO, json={"compile_check": False})
+    g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
     g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
     g("POST", "/api/worktrees/main/activate")
     g("POST", "/api/worktrees/wt-nope/activate", NO)
@@ -996,6 +1000,8 @@ def cases(api: Api, paper: Path) -> None:
         json={"idle_timeout_seconds": 600, "max_wall_seconds": 14400, "ollama_url": ""},
     )
     g("GET", "/api/agent/ollama/diagnose")
+    g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
+    g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)
     g("POST", "/api/agent/sessions/999/stop")
     g("POST", "/api/chat-terminal/launch", json={"provider": "sh", "worktree_id": "main"})
     g("POST", "/api/chat-terminal/launch", NO, json={"provider": "rm"})

@@ -85,7 +85,25 @@ def scm_router(active_project: Callable[[], Any]) -> APIRouter:
 
     @router.post("/api/scm/branches/switch")
     def scm_switch(req: BranchRequest) -> Any:
-        return _guard(lambda: {"current": _scm().switch_branch(_gm(), req.name, stash=req.stash)})
+        def _do_switch() -> dict[str, str]:
+            from leafgit.compiler import clean_build_files
+            from leafgit.worktree_registry import WorktreeRegistry
+
+            proj = active_project()
+            reg = WorktreeRegistry(proj.path)
+            if reg.registry_file.exists():
+                for rec in reg.list_records():
+                    if rec.branch == req.name:
+                        reg.set_active(rec.worktree_id)
+                        return {"current": req.name}
+                if reg.active() is not None:
+                    reg.set_active("main")
+            current = _scm().switch_branch(_gm(), req.name, stash=req.stash)
+            # Clear stale .aux/.bbl/.toc from the previous branch so compile never fails on switch.
+            clean_build_files(proj.path)
+            return {"current": current}
+
+        return _guard(_do_switch)
 
     @router.post("/api/scm/branches", status_code=201)
     def scm_new_branch(req: BranchRequest) -> Any:

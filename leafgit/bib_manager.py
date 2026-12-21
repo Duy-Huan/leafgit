@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import html
 import json
@@ -10,13 +11,17 @@ import random
 import re
 import time
 import urllib.parse
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field
 
+from leafgit import __version__
 from leafgit.fsutil import atomic_write_bytes, atomic_write_text
+
+_POLITE_UA = f"LeafGit/{__version__} (https://github.com/Duy-Huan/leafgit)"
 
 USER_AGENTS = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -46,6 +51,81 @@ _ENTRY_START_RE = re.compile(r"@([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,")
 _CID_RE = re.compile(r'data-cid="([^"]+)"')
 _PAPER_LINK_RE = re.compile(r'<h3[^>]*class="gs_rt"[^>]*>.*?<a[^>]*href="([^"]+)"', re.DOTALL)
 _BIB_LINK_RE = re.compile(r'href="(https://scholar\.googleusercontent\.com/scholar\.bib[^"]+)"')
+_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>}{\\^`]+)")
+_ARXIV_PREFIX_RE = re.compile(
+    r"(?:arxiv\.org/(?:abs|pdf)/|arxiv:\s*)(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE
+)
+_ARXIV_BARE_RE = re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _extract_doi(text: str) -> str:
+    m = _DOI_RE.search(text.strip())
+    return m.group(1).rstrip(".,;:)") if m else ""
+
+
+def _extract_arxiv_id(text: str) -> str:
+    cleaned = text.strip()
+    m = _ARXIV_PREFIX_RE.search(cleaned)
+    if m:
+        return m.group(1)
+    if _ARXIV_BARE_RE.match(cleaned):
+        return cleaned
+    return ""
+
+
+def _norm_title_words(text: str) -> list[str]:
+    clean = text.replace("{", "").replace("}", "").lower()
+    return [w for w in _NON_ALNUM_RE.split(clean) if w]
+
+
+def _title_similarity(query: str, candidate: str) -> float:
+    q_words = _norm_title_words(query)
+    c_words = _norm_title_words(candidate)
+    if not q_words or not c_words:
+        return 0.0
+    q_set, c_set = set(q_words), set(c_words)
+    jaccard = len(q_set & c_set) / len(q_set | c_set)
+    contain = len(q_set & c_set) / min(len(q_set), len(c_set))
+    seq = difflib.SequenceMatcher(None, " ".join(q_words), " ".join(c_words)).ratio()
+    return max(seq, 0.5 * jaccard + 0.5 * contain)
+
+
+def _make_cite_key(first_author: str, year: str, title: str) -> str:
+    tokens = first_author.split(",")[0].split() if first_author.strip() else []
+    surname = _NON_ALNUM_RE.sub("", tokens[-1].lower()) if tokens else "ref"
+    stop = {"a", "an", "the", "of", "for", "on", "in", "to"}
+    words = [w for w in _norm_title_words(title) if w not in stop]
+    head = words[0] if words else "paper"
+    return f"{surname or 'ref'}{year or 'nd'}{head}"
+
+
+def _reconstruct_openalex_abstract(inv_index: Any) -> str:
+    if not isinstance(inv_index, dict) or not inv_index:
+        return ""
+    pairs: list[tuple[int, str]] = []
+    for word, positions in inv_index.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                if isinstance(pos, int):
+                    pairs.append((pos, str(word)))
+    pairs.sort(key=lambda item: item[0])
+    return " ".join(w for _, w in pairs)
+
+
+def _normalize_fetched_bibtex(raw: str) -> str:
+    parsed = parse_bibtex(raw)
+    if not parsed:
+        return raw.strip()
+    entry = parsed[0]
+    cleaned: dict[str, str] = {}
+    for k, v in entry.fields.items():
+        val = html.unescape(v)
+        if k == "pages":
+            val = val.replace("\u2013", "--").replace("\u2014", "--")
+        cleaned[k] = val
+    entry.fields = cleaned
+    return format_bibtex_entry(entry)
 
 
 class ScholarError(Exception):
@@ -57,12 +137,13 @@ class ScholarRateLimitError(ScholarError):
 
 
 class ScholarResult(BaseModel):
-    """Official BibTeX and metadata fetched from Google Scholar Cite -> BibTeX."""
+    """Official BibTeX and metadata fetched from academic registries / Google Scholar."""
 
     title: str = ""
     bibtex: str
     scholar_url: str
     paper_url: str = ""
+    source: str = "google_scholar"
 
 
 class BibEntry(BaseModel):
@@ -214,7 +295,7 @@ def serialize_bibtex(entries: list[BibEntry]) -> str:
 
 
 class ScholarBibClient:
-    """Fetches official BibTeX from Google Scholar (Cite -> BibTeX) with polite rate-limiting."""
+    """Fetches canonical BibTeX via official academic APIs (Crossref, OpenAlex, arXiv) + Scholar."""
 
     def __init__(
         self,
@@ -225,6 +306,7 @@ class ScholarBibClient:
         self.delay_range = delay_range
         self.proxy = proxy if proxy is not None else os.environ.get("LEAFGIT_SCHOLAR_PROXY")
         self.timeout = timeout
+        self._scholar_cooldown_until: float = 0.0
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -255,35 +337,147 @@ class ScholarBibClient:
             )
         return text
 
-    def search_and_fetch_bibtex(self, query: str) -> ScholarResult | None:
-        """Query Google Scholar and fetch the official Cite -> BibTeX string."""
+    def _fallback_official_apis(
+        self, query: str, *, doi: str = "", arxiv_id: str = ""
+    ) -> ScholarResult | None:
+        """Resolve canonical BibTeX via zero-CAPTCHA official APIs (Crossref/OpenAlex/arXiv/S2)."""
         scholar_url = _scholar_search_url(query)
+        crossref = CrossrefClient(timeout=min(self.timeout, 15.0))
+        openalex = OpenAlexClient(timeout=min(self.timeout, 15.0))
+        arxiv = ArxivClient(timeout=min(self.timeout, 15.0))
+
+        if doi:
+            bib = crossref.fetch_bibtex_by_doi(doi)
+            if bib:
+                norm = _normalize_fetched_bibtex(bib)
+                parsed = parse_bibtex(norm)
+                return ScholarResult(
+                    title=parsed[0].title if parsed else query,
+                    bibtex=norm,
+                    scholar_url=scholar_url,
+                    paper_url=f"https://doi.org/{doi}",
+                    source="crossref",
+                )
+            oa = openalex.search_paper(query, doi=doi)
+            if oa and oa.bibtex:
+                return ScholarResult(
+                    title=oa.title or query,
+                    bibtex=oa.bibtex,
+                    scholar_url=scholar_url,
+                    paper_url=oa.open_access_pdf or f"https://doi.org/{doi}",
+                    source="openalex",
+                )
+
+        if arxiv_id:
+            ax = arxiv.fetch_by_id(arxiv_id)
+            if ax and ax.bibtex:
+                return ScholarResult(
+                    title=ax.title or query,
+                    bibtex=ax.bibtex,
+                    scholar_url=scholar_url,
+                    paper_url=ax.open_access_pdf or f"https://arxiv.org/abs/{arxiv_id}",
+                    source="arxiv",
+                )
+
+        oa = openalex.search_paper(query)
+        if oa and oa.bibtex:
+            if oa.doi and not oa.doi.lower().startswith("10.48550/"):
+                cr_bib = crossref.fetch_bibtex_by_doi(oa.doi)
+                if cr_bib:
+                    norm = _normalize_fetched_bibtex(cr_bib)
+                    parsed = parse_bibtex(norm)
+                    return ScholarResult(
+                        title=parsed[0].title if parsed else (oa.title or query),
+                        bibtex=norm,
+                        scholar_url=scholar_url,
+                        paper_url=oa.open_access_pdf or f"https://doi.org/{oa.doi}",
+                        source="crossref",
+                    )
+            return ScholarResult(
+                title=oa.title or query,
+                bibtex=oa.bibtex,
+                scholar_url=scholar_url,
+                paper_url=oa.open_access_pdf or (f"https://doi.org/{oa.doi}" if oa.doi else ""),
+                source="openalex",
+            )
+
+        cr = crossref.search_bibtex(query)
+        if cr is not None:
+            return cr
+
+        ax = arxiv.search_paper(query)
+        if ax and ax.bibtex:
+            return ScholarResult(
+                title=ax.title or query,
+                bibtex=ax.bibtex,
+                scholar_url=scholar_url,
+                paper_url=ax.open_access_pdf,
+                source="arxiv",
+            )
+
+        s2 = SemanticScholarClient(timeout=min(self.timeout, 15.0)).search_paper(query)
+        if s2 and s2.bibtex:
+            norm = _normalize_fetched_bibtex(s2.bibtex)
+            return ScholarResult(
+                title=s2.title or query,
+                bibtex=norm,
+                scholar_url=scholar_url,
+                paper_url=s2.open_access_pdf or (f"https://doi.org/{s2.doi}" if s2.doi else ""),
+                source="semantic_scholar",
+            )
+        return None
+
+    def search_and_fetch_bibtex(self, query: str) -> ScholarResult | None:
+        """Fetch official BibTeX, using DOI/arXiv directly and falling back automatically on 429."""
+        doi = _extract_doi(query)
+        arxiv_id = _extract_arxiv_id(query)
+        if doi or arxiv_id:
+            direct = self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
+            if direct is not None:
+                return direct
+
+        scholar_url = _scholar_search_url(query)
+        if time.monotonic() < self._scholar_cooldown_until:
+            return self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
+
         client_kwargs: dict[str, Any] = {"timeout": self.timeout}
         if self.proxy:
             client_kwargs["proxy"] = self.proxy
 
-        with httpx.Client(**client_kwargs) as client:
-            search_html = self._get_checked(client, scholar_url)
-            cid_match = _CID_RE.search(search_html)
-            if not cid_match:
-                return None
-            cid = cid_match.group(1)
-            link_match = _PAPER_LINK_RE.search(search_html)
-            paper_url = html.unescape(link_match.group(1)) if link_match else ""
+        try:
+            with httpx.Client(**client_kwargs) as client:
+                search_html = self._get_checked(client, scholar_url)
+                cid_match = _CID_RE.search(search_html)
+                if not cid_match:
+                    return self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
+                cid = cid_match.group(1)
+                link_match = _PAPER_LINK_RE.search(search_html)
+                paper_url = html.unescape(link_match.group(1)) if link_match else ""
 
-            self._polite_sleep()
-            cite_url = (
-                f"https://scholar.google.com/scholar?q=info:{cid}:scholar.google.com/"
-                "&output=cite&scirp=0&hl=en"
-            )
-            cite_html = self._get_checked(client, cite_url)
-            bib_match = _BIB_LINK_RE.search(cite_html)
-            if not bib_match:
-                return None
+                self._polite_sleep()
+                cite_url = (
+                    f"https://scholar.google.com/scholar?q=info:{cid}:scholar.google.com/"
+                    "&output=cite&scirp=0&hl=en"
+                )
+                cite_html = self._get_checked(client, cite_url)
+                bib_match = _BIB_LINK_RE.search(cite_html)
+                if not bib_match:
+                    return self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
 
-            self._polite_sleep()
-            bib_url = html.unescape(bib_match.group(1))
-            bibtex = self._get_checked(client, bib_url).strip()
+                self._polite_sleep()
+                bib_url = html.unescape(bib_match.group(1))
+                bibtex = self._get_checked(client, bib_url).strip()
+        except ScholarRateLimitError:
+            fallback = self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
+            if fallback is not None:
+                self._scholar_cooldown_until = time.monotonic() + 300.0
+                return fallback
+            raise
+        except ScholarError:
+            fallback = self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
+            if fallback is not None:
+                return fallback
+            raise
 
         parsed = parse_bibtex(bibtex)
         title = parsed[0].title if parsed else query
@@ -292,6 +486,7 @@ class ScholarBibClient:
             bibtex=bibtex,
             scholar_url=scholar_url,
             paper_url=paper_url,
+            source="google_scholar",
         )
 
 
@@ -309,16 +504,54 @@ class BibManager:
 
     def add_entry(self, bib_path: Path, raw_bibtex: str) -> BibEntry:
         """Parse and add (or update by cite_key) a BibTeX entry in bib_path."""
+        entry, _, _ = self.add_or_rename_entry(bib_path, raw_bibtex)
+        return entry
+
+    def add_or_rename_entry(
+        self,
+        bib_path: Path,
+        raw_bibtex: str,
+        *,
+        replace_cite_key: str | None = None,
+        repo_path: Path | None = None,
+    ) -> tuple[BibEntry, dict[str, str], dict[str, int]]:
+        """Add/update a BibTeX entry; if `replace_cite_key` changed, rewrite `\\cite{}` in .tex."""
         parsed = parse_bibtex(raw_bibtex)
         if not parsed:
             raise ValueError("No valid BibTeX entry found.")
         new_entry = parsed[0]
         existing = self.list_entries(bib_path)
-        by_key = {e.cite_key: e for e in existing}
-        by_key[new_entry.cite_key] = new_entry
+        renamed_keys: dict[str, str] = {}
+        tex_updates: dict[str, int] = {}
+
+        old_key = (replace_cite_key or "").strip()
+        if (
+            old_key
+            and old_key != new_entry.cite_key
+            and any(e.cite_key == old_key for e in existing)
+        ):
+            updated_list: list[BibEntry] = []
+            replaced = False
+            for e in existing:
+                if e.cite_key == old_key:
+                    updated_list.append(new_entry)
+                    replaced = True
+                elif e.cite_key != new_entry.cite_key:
+                    updated_list.append(e)
+            if not replaced:  # pragma: no cover - guarded above
+                updated_list.append(new_entry)
+            renamed_keys[old_key] = new_entry.cite_key
+        else:
+            by_key = {e.cite_key: e for e in existing}
+            by_key[new_entry.cite_key] = new_entry
+            updated_list = list(by_key.values())
+
         bib_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(bib_path, serialize_bibtex(list(by_key.values())))
-        return new_entry
+        atomic_write_text(bib_path, serialize_bibtex(updated_list))
+        if renamed_keys and repo_path is not None:
+            tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
+            migrate_knowledge_keys(repo_path, renamed_keys)
+        return new_entry, renamed_keys, tex_updates
 
     def delete_entry(self, bib_path: Path, cite_key: str) -> bool:
         """Delete a BibTeX entry by cite_key; return True if removed."""
@@ -334,35 +567,86 @@ class BibManager:
         bib_path: Path,
         sync_scholar: bool = True,
         cite_key: str | None = None,
+        *,
+        sync_cite_keys: bool = False,
+        repo_path: Path | None = None,
     ) -> dict[str, Any]:
-        """Normalize formatting and optionally enrich entries from Google Scholar."""
+        """Normalize formatting and optionally enrich entries via official APIs + Scholar.
+
+        When `sync_cite_keys=True`, adopts the official cite key (collision-safe) and, if
+        `repo_path` is provided, automatically rewrites every `\\cite{old}` -> `\\cite{new}` across
+        all `.tex` files in that workspace (active worktree or branch).
+        """
         entries = self.list_entries(bib_path)
         updated: list[str] = []
+        sources: dict[str, str] = {}
+        renamed_keys: dict[str, str] = {}
+        rate_limited: list[str] = []
+        last_rate_exc: ScholarRateLimitError | None = None
+        attempted = 0
         new_list: list[BibEntry] = []
+        taken_keys: set[str] = {e.cite_key for e in entries}
 
         for entry in entries:
             if sync_scholar and (cite_key is None or entry.cite_key == cite_key):
-                query = entry.title.replace("{", "").replace("}", "") or entry.cite_key
-                res = self.scholar.search_and_fetch_bibtex(query)
+                attempted += 1
+                eprint = entry.fields.get("eprint", "").strip()
+                query = (
+                    entry.doi.strip()
+                    or (f"arXiv:{eprint}" if eprint else "")
+                    or entry.title.replace("{", "").replace("}", "").strip()
+                    or entry.cite_key
+                )
+                try:
+                    res = self.scholar.search_and_fetch_bibtex(query)
+                except ScholarRateLimitError as exc:
+                    rate_limited.append(entry.cite_key)
+                    last_rate_exc = exc
+                    new_list.append(entry)
+                    continue
                 if res:
                     fetched = parse_bibtex(res.bibtex)
                     if fetched:
                         enriched = fetched[0]
-                        # Always preserve original cite_key so \cite{...} in .tex never breaks
-                        enriched.cite_key = entry.cite_key
+                        if sync_cite_keys and enriched.cite_key != entry.cite_key:
+                            taken_keys.discard(entry.cite_key)
+                            new_key = _unique_cite_key(enriched.cite_key, taken_keys)
+                            taken_keys.add(new_key)
+                            enriched.cite_key = new_key
+                            if new_key != entry.cite_key:
+                                renamed_keys[entry.cite_key] = new_key
+                        else:
+                            # Preserve original cite_key when sync_cite_keys is disabled
+                            enriched.cite_key = entry.cite_key
+                        for keep_key in ("doi", "url", "eprint", "archiveprefix", "primaryclass"):
+                            if entry.fields.get(keep_key) and not enriched.fields.get(keep_key):
+                                enriched.fields[keep_key] = entry.fields[keep_key]
                         if res.paper_url and not enriched.fields.get("url"):
                             enriched.fields["url"] = res.paper_url
-                            enriched.url = res.paper_url
+                        enriched.url = enriched.fields.get("url", "")
+                        enriched.doi = enriched.fields.get("doi", "")
                         enriched.raw_bibtex = format_bibtex_entry(enriched)
                         new_list.append(enriched)
-                        updated.append(entry.cite_key)
+                        updated.append(enriched.cite_key)
+                        sources[enriched.cite_key] = getattr(res, "source", "google_scholar")
                         continue
             new_list.append(entry)
 
+        if last_rate_exc is not None and attempted > 0 and len(rate_limited) == attempted:
+            raise last_rate_exc
+
         atomic_write_text(bib_path, serialize_bibtex(new_list))
+        tex_updates: dict[str, int] = {}
+        if renamed_keys and repo_path is not None:
+            tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
+            migrate_knowledge_keys(repo_path, renamed_keys)
         return {
             "total": len(new_list),
             "updated": updated,
+            "sources": sources,
+            "renamed_keys": renamed_keys,
+            "tex_updates": tex_updates,
+            "skipped_rate_limit": rate_limited,
             "sync_scholar": sync_scholar,
         }
 
@@ -450,7 +734,9 @@ class SemanticScholarClient:
 
 
 class CrossrefClient:
-    """Official Crossref REST API client for DOI-exact BibTeX retrieval."""
+    """Official Crossref REST API client for DOI-exact and title-verified BibTeX retrieval."""
+
+    SEARCH_URL = "https://api.crossref.org/works"
 
     def __init__(self, timeout: float = 15.0) -> None:
         self.timeout = timeout
@@ -461,12 +747,287 @@ class CrossrefClient:
         url = f"https://api.crossref.org/works/{encoded}/transform/application/x-bibtex"
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                resp = client.get(url, follow_redirects=True)
+                resp = client.get(
+                    url,
+                    headers={"User-Agent": _POLITE_UA, "Accept": "application/x-bibtex"},
+                    follow_redirects=True,
+                )
         except httpx.HTTPError:
             return None
         if resp.status_code != 200:
             return None
         return resp.text.strip()
+
+    def search_bibtex(self, query: str) -> ScholarResult | None:
+        """Search Crossref bibliographic works, verify title match, and fetch DOI BibTeX."""
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                resp = client.get(
+                    self.SEARCH_URL,
+                    params={"query.bibliographic": query, "rows": "5"},
+                    headers={"User-Agent": _POLITE_UA, "Accept": "application/json"},
+                    follow_redirects=True,
+                )
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        items = (payload.get("message") or {}).get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return None
+        best_doi = ""
+        best_title = ""
+        best_score = 0.0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            doi = str(item.get("DOI") or "").strip()
+            titles = item.get("title") or []
+            title = str(titles[0]).strip() if isinstance(titles, list) and titles else ""
+            if not doi or not title:
+                continue
+            score = _title_similarity(query, title)
+            if score > best_score:
+                best_score = score
+                best_doi = doi
+                best_title = title
+        if not best_doi or best_score < 0.70:
+            return None
+        bib = self.fetch_bibtex_by_doi(best_doi)
+        if not bib:
+            return None
+        return ScholarResult(
+            title=best_title,
+            bibtex=_normalize_fetched_bibtex(bib),
+            scholar_url=_scholar_search_url(best_title),
+            paper_url=f"https://doi.org/{best_doi}",
+            source="crossref",
+        )
+
+
+class OpenAlexClient:
+    """Official OpenAlex REST API client (free, 100k req/day, zero CAPTCHA)."""
+
+    BASE_URL = "https://api.openalex.org/works"
+
+    def __init__(self, timeout: float = 15.0) -> None:
+        self.timeout = timeout
+
+    def _work_to_metadata(self, work: dict[str, Any]) -> PaperMetadata:
+        title = str(work.get("title") or "").strip()
+        year = str(work.get("publication_year") or "").strip()
+        authors = [
+            str((a.get("author") or {}).get("display_name") or "").strip()
+            for a in (work.get("authorships") or [])
+            if isinstance(a, dict) and (a.get("author") or {}).get("display_name")
+        ]
+        loc = work.get("primary_location") or {}
+        src = loc.get("source") or {} if isinstance(loc, dict) else {}
+        venue = str(src.get("display_name") or "").strip() if isinstance(src, dict) else ""
+        if venue and venue == venue.lower():
+            venue = venue.title()
+        raw_doi = str(work.get("doi") or "").strip()
+        doi = re.sub(r"^https?://doi\.org/", "", raw_doi, flags=re.IGNORECASE)
+        oa_info = work.get("open_access") or {}
+        oa_url = str(oa_info.get("oa_url") or "").strip() if isinstance(oa_info, dict) else ""
+        abstract = _reconstruct_openalex_abstract(work.get("abstract_inverted_index"))
+        biblio = work.get("biblio") or {}
+        volume = str(biblio.get("volume") or "").strip() if isinstance(biblio, dict) else ""
+        issue = str(biblio.get("issue") or "").strip() if isinstance(biblio, dict) else ""
+        first_p = str(biblio.get("first_page") or "").strip() if isinstance(biblio, dict) else ""
+        last_p = str(biblio.get("last_page") or "").strip() if isinstance(biblio, dict) else ""
+        pages = f"{first_p}--{last_p}" if first_p and last_p else first_p
+        wtype = str(work.get("type") or "").lower()
+        is_proc = "proceeding" in wtype or "conference" in venue.lower()
+        entry_type = "inproceedings" if is_proc else "article"
+        fields: dict[str, str] = {"title": title}
+        if authors:
+            fields["author"] = " and ".join(authors)
+        if venue:
+            fields["booktitle" if is_proc else "journal"] = venue
+        if volume:
+            fields["volume"] = volume
+        if issue:
+            fields["number"] = issue
+        if pages:
+            fields["pages"] = pages
+        if year:
+            fields["year"] = year
+        if doi:
+            fields["doi"] = doi
+        if oa_url:
+            fields["url"] = oa_url
+        cite_key = _make_cite_key(authors[0] if authors else "", year, title)
+        bibtex = format_bibtex_entry(
+            BibEntry(cite_key=cite_key, entry_type=entry_type, fields=fields)
+        )
+        return PaperMetadata(
+            paper_id=str(work.get("id") or ""),
+            title=title,
+            authors=authors,
+            year=year,
+            venue=venue,
+            citation_count=int(work.get("cited_by_count") or 0),
+            abstract=abstract,
+            open_access_pdf=oa_url,
+            doi=doi,
+            arxiv_id=_extract_arxiv_id(doi or oa_url),
+            bibtex=bibtex,
+            source="openalex",
+        )
+
+    def search_paper(
+        self, query: str, *, doi: str = "", arxiv_id: str = ""
+    ) -> PaperMetadata | None:
+        """Query OpenAlex by DOI or title search and return verified PaperMetadata + BibTeX."""
+        headers = {"User-Agent": _POLITE_UA, "Accept": "application/json"}
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                if doi:
+                    url = f"{self.BASE_URL}/https://doi.org/{urllib.parse.quote(doi, safe='/')}"
+                    resp = client.get(url, headers=headers, follow_redirects=True)
+                    if resp.status_code == 200:
+                        work = resp.json()
+                        if isinstance(work, dict) and work.get("title"):
+                            return self._work_to_metadata(work)
+                q = f"arXiv:{arxiv_id}" if arxiv_id and not query else query
+                resp = client.get(
+                    self.BASE_URL,
+                    params={"search": q, "per-page": "5"},
+                    headers=headers,
+                    follow_redirects=True,
+                )
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list) or not results:
+            return None
+        best_work: dict[str, Any] | None = None
+        best_rank = (-1.0, -1)
+        for work in results:
+            if not isinstance(work, dict) or not work.get("title"):
+                continue
+            sim = _title_similarity(query, str(work["title"]))
+            if sim < 0.65:
+                continue
+            rank = (round(sim, 2), int(work.get("cited_by_count") or 0))
+            if rank > best_rank:
+                best_rank = rank
+                best_work = work
+        return self._work_to_metadata(best_work) if best_work is not None else None
+
+
+class ArxivClient:
+    """Official arXiv Atom API client (zero CAPTCHA, direct canonical eprint BibTeX)."""
+
+    BASE_URL = "https://export.arxiv.org/api/query"
+    _NS = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "arxiv": "http://arxiv.org/schemas/atom",
+    }
+
+    def __init__(self, timeout: float = 15.0) -> None:
+        self.timeout = timeout
+
+    def _parse_atom(self, xml_text: str, *, query: str = "") -> PaperMetadata | None:
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            return None
+        entries = root.findall("atom:entry", self._NS)
+        best: tuple[float, ET.Element] | None = None
+        for el in entries:
+            title_el = el.find("atom:title", self._NS)
+            title = " ".join((title_el.text or "").split()) if title_el is not None else ""
+            if not title:
+                continue
+            sim = 1.0 if not query else _title_similarity(query, title)
+            if query and sim < 0.70:
+                continue
+            if best is None or sim > best[0]:
+                best = (sim, el)
+        if best is None:
+            return None
+        el = best[1]
+        title = " ".join((el.findtext("atom:title", "", self._NS) or "").split())
+        abstract = " ".join((el.findtext("atom:summary", "", self._NS) or "").split())
+        published = (el.findtext("atom:published", "", self._NS) or "").strip()
+        year = published[:4] if len(published) >= 4 else ""
+        raw_id = (el.findtext("atom:id", "", self._NS) or "").strip()
+        arxiv_id = _extract_arxiv_id(raw_id) or raw_id.rsplit("/", 1)[-1]
+        authors = [
+            " ".join((a.findtext("atom:name", "", self._NS) or "").split())
+            for a in el.findall("atom:author", self._NS)
+            if (a.findtext("atom:name", "", self._NS) or "").strip()
+        ]
+        prim_el = el.find("arxiv:primary_category", self._NS)
+        primary_class = str(prim_el.attrib.get("term", "")) if prim_el is not None else ""
+        pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else ""
+        fields: dict[str, str] = {"title": title}
+        if authors:
+            fields["author"] = " and ".join(authors)
+        if year:
+            fields["year"] = year
+        if arxiv_id:
+            fields["eprint"] = arxiv_id
+            fields["archiveprefix"] = "arXiv"
+        if primary_class:
+            fields["primaryclass"] = primary_class
+        if raw_id:
+            fields["url"] = raw_id
+        cite_key = _make_cite_key(authors[0] if authors else "", year, title)
+        bibtex = format_bibtex_entry(
+            BibEntry(cite_key=cite_key, entry_type="article", fields=fields)
+        )
+        return PaperMetadata(
+            paper_id=arxiv_id,
+            title=title,
+            authors=authors,
+            year=year,
+            venue=f"arXiv:{arxiv_id}" if arxiv_id else "arXiv",
+            abstract=abstract,
+            open_access_pdf=pdf_url,
+            arxiv_id=arxiv_id,
+            bibtex=bibtex,
+            source="arxiv",
+        )
+
+    def fetch_by_id(self, arxiv_id: str) -> PaperMetadata | None:
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                resp = client.get(
+                    self.BASE_URL,
+                    params={"id_list": arxiv_id},
+                    headers={"User-Agent": _POLITE_UA},
+                    follow_redirects=True,
+                )
+        except httpx.HTTPError:
+            return None
+        if resp.status_code != 200:
+            return None
+        return self._parse_atom(resp.text)
+
+    def search_paper(self, query: str) -> PaperMetadata | None:
+        clean = query.replace('"', "").strip()
+        if not clean:
+            return None
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                resp = client.get(
+                    self.BASE_URL,
+                    params={"search_query": f'ti:"{clean}"', "max_results": "3"},
+                    headers={"User-Agent": _POLITE_UA},
+                    follow_redirects=True,
+                )
+        except httpx.HTTPError:
+            return None
+        if resp.status_code != 200:
+            return None
+        return self._parse_atom(resp.text, query=clean)
 
 
 class PaperReader:
@@ -519,26 +1080,37 @@ class PaperReader:
         return cache_root / f"paper_{digest}.pdf"
 
     def enrich_bib(self, bib_path: Path, cite_key: str | None = None) -> dict[str, Any]:
-        """Enrich BibTeX entries using the official Semantic Scholar Graph API."""
+        """Enrich BibTeX entries via Semantic Scholar with automatic OpenAlex & arXiv fallback."""
         entries = BibManager().list_entries(bib_path)
         knowledge = self.load_knowledge()
         enriched: list[str] = []
         failed: dict[str, str] = {}
+        sources: dict[str, str] = {}
+        openalex = OpenAlexClient()
+        arxiv = ArxivClient()
 
         for entry in entries:
             if cite_key is not None and entry.cite_key != cite_key:
                 continue
             query = entry.title.replace("{", "").replace("}", "") or entry.cite_key
             meta = self.s2.search_paper(query)
+            if meta is None:
+                eprint = entry.fields.get("eprint", "").strip()
+                meta = openalex.search_paper(query, doi=entry.doi, arxiv_id=eprint)
+                if meta is None and eprint:
+                    meta = arxiv.fetch_by_id(eprint)
+                if meta is None:
+                    meta = arxiv.search_paper(query)
             if meta is not None:
                 knowledge[entry.cite_key] = meta.model_dump()
                 enriched.append(entry.cite_key)
+                sources[entry.cite_key] = meta.source
             else:
                 failed[entry.cite_key] = getattr(self.s2, "last_error", "") or "No metadata found."
 
         if enriched:
             self.save_knowledge(knowledge)
-        return {"total": len(entries), "enriched": enriched, "failed": failed}
+        return {"total": len(entries), "enriched": enriched, "failed": failed, "sources": sources}
 
     def read_paper(self, cite_key: str, bib_path: Path, max_chars: int = 8000) -> dict[str, Any]:
         """Return verified abstract, TLDR, and extracted open-access PDF text for a cited paper."""
@@ -564,7 +1136,11 @@ class PaperReader:
             if not pdf_file.exists():
                 try:
                     with httpx.Client(timeout=25.0) as client:
-                        resp = client.get(pdf_url, follow_redirects=True)
+                        resp = client.get(
+                            pdf_url,
+                            headers={"User-Agent": _POLITE_UA},
+                            follow_redirects=True,
+                        )
                     if resp.status_code == 200 and resp.content.startswith(b"%PDF"):
                         atomic_write_bytes(pdf_file, resp.content)
                 except httpx.HTTPError:
@@ -597,6 +1173,83 @@ class PaperReader:
 
 
 _CITE_CMD_RE = re.compile(r"\\cite[a-zA-Z*]*(?:\[[^\]]*\])*\{([^}]+)\}")
+_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*cite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+
+
+def _unique_cite_key(desired: str, taken: set[str]) -> str:
+    base = desired.strip() or "ref"
+    if base not in taken:
+        return base
+    for ch in "abcdefghijklmnopqrstuvwxyz":
+        cand = f"{base}{ch}"
+        if cand not in taken:
+            return cand
+    idx = 2
+    while f"{base}_{idx}" in taken:
+        idx += 1
+    return f"{base}_{idx}"
+
+
+def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[str, int]:
+    """Rewrite `\\cite{old}` (and natbib/biblatex variants) across all `.tex` files in workspace."""
+    from leafgit.overleaf_wrapper import IGNORED_DIRS
+
+    clean_map = {
+        k.strip(): v.strip()
+        for k, v in key_map.items()
+        if k.strip() and v.strip() and k.strip() != v.strip()
+    }
+    if not clean_map:
+        return {}
+    root = repo_path.resolve()
+    updates: dict[str, int] = {}
+
+    for tex_file in sorted(root.rglob("*.tex")):
+        rel = tex_file.relative_to(root)
+        if any(part in IGNORED_DIRS for part in rel.parts):
+            continue
+        original = tex_file.read_text(encoding="utf-8", errors="replace")
+        file_hits = 0
+
+        def _replace_match(m: re.Match[str]) -> str:
+            nonlocal file_hits
+            prefix, keys_raw, suffix = m.group(1), m.group(2), m.group(3)
+            parts = keys_raw.split(",")
+            changed = False
+            new_parts: list[str] = []
+            for part in parts:
+                stripped = part.strip()
+                mapped = clean_map.get(stripped)
+                if mapped is not None:
+                    lead = part[: len(part) - len(part.lstrip())]
+                    trail = part[len(part.rstrip()) :]
+                    new_parts.append(f"{lead}{mapped}{trail}")
+                    file_hits += 1
+                    changed = True
+                else:
+                    new_parts.append(part)
+            return f"{prefix}{','.join(new_parts)}{suffix}" if changed else m.group(0)
+
+        rewritten = _CITE_REWRITE_RE.sub(_replace_match, original)
+        if file_hits > 0 and rewritten != original:
+            atomic_write_text(tex_file, rewritten)
+            updates[rel.as_posix()] = file_hits
+    return updates
+
+
+def migrate_knowledge_keys(repo_path: Path, key_map: dict[str, str]) -> None:
+    """Migrate `.paper_materials/bib_knowledge.json` entries when cite keys are renamed."""
+    reader = PaperReader(repo_path)
+    knowledge = reader.load_knowledge()
+    if not knowledge:
+        return
+    changed = False
+    for old_key, new_key in key_map.items():
+        if old_key in knowledge and old_key != new_key:
+            knowledge[new_key] = knowledge.pop(old_key)
+            changed = True
+    if changed:
+        reader.save_knowledge(knowledge)
 
 
 def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:

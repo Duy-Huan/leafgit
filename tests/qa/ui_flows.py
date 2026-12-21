@@ -1422,6 +1422,7 @@ def ai_popup(ui: UI, paths: Paths) -> None:
         ui.click("#btnOpenInlineAi")
         ui.shown(popup)
         ui.has("#inlineAiOriginalPreview", "documentclass")
+        ui.until(lambda: ui.page.locator("#inlineAiModel option").count() > 1, "live model list")
         ui.click(ui.on("closeInlineAiPopup()"))
     with ui.case("AI edit", "the toolbar button opens the popup; ✕ closes it"):
         select_text(ui, "We study it here.")
@@ -2217,6 +2218,7 @@ def references(ui: UI, paths: Paths) -> None:
         ui.shown("#bibVerifyBox")
     with ui.case("References", "Scholar search needs a query", NO):
         ui.fill("#scholarQueryInput", "")
+        ui.page.locator("#scholarQueryInput").press("Enter")
         ui.click("#btnScholarFetch")
         ui.toast("Enter a paper title")
     with ui.case("References", "Scholar search without network", NO):
@@ -3299,7 +3301,10 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#btnValidateMerge")
         ui.api("POST", "/api/worktrees/wt-ui-wt/validate")
         ui.click("#btnMergeIntoMain")
-        ui.api("POST", "/api/worktrees/wt-ui-wt/merge", None)
+        ui.api("POST", "/api/worktrees/wt-ui-wt/merge")
+        ui.gone("#mergeCenterModal")
+        ui.click("#btnOpenMergeCenter")
+        ui.shown("#mergeCenterModal")
         ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
         ui.click("#btnDeleteWorktreeCenter")
         ui.js("window.confirm = window.__origConfirm;")
@@ -3395,19 +3400,37 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         tab(ui, "Worktrees")
         ui.shown("#tabWorktrees")
         ui.page.locator('#wtTabList > div:has-text("diff-tab")').first.click()
+        ui.shown("#wtTabDirtyBar")
+        ui.fill("#wtTabCommitInput", "commit diff-tab edit")
+        ui.page.locator("#wtTabCommitInput").press("Shift")
+        ui.mark = len(ui.responses)
+        ui.click("#btnWtTabCommit")
+        ui.api("POST", "/api/worktrees/wt-diff-tab/commit", 200)
+        ui.gone("#wtTabDirtyBar")
         ui.click("#btnWtTabSync")
         ui.api("POST", "/api/worktrees/wt-diff-tab/sync-from-main")
         ui.js("document.getElementById('btnWtTabAiResolve').classList.remove('hidden')")
         ui.click("#btnWtTabAiResolve")
         ui.api("POST", "/api/worktrees/wt-diff-tab/resolve-conflicts")
+        ui.js("document.getElementById('wtTabConflictBox').classList.remove('hidden')")
+        ui.click("#btnWtTabApplyResolutions")
+        ui.api("POST", "/api/worktrees/wt-diff-tab/apply-resolutions", 200)
+        ui.js("document.getElementById('btnWtTabAbortMerge').classList.remove('hidden')")
+        ui.click("#btnWtTabAbortMerge")
+        ui.api("POST", "/api/worktrees/wt-diff-tab/abort-merge", 200)
         ui.click("#btnWtTabValidate")
         ui.api("POST", "/api/worktrees/wt-diff-tab/validate")
         ui.click("#btnWtTabMerge")
-        ui.api("POST", "/api/worktrees/wt-diff-tab/merge", None)
+        ui.api("POST", "/api/worktrees/wt-diff-tab/merge", 200)
+        ui.until(
+            lambda: "% tab-diff-line" in (paths["paper"] / "main.tex").read_text("utf-8"),
+            "worktree edit merged into main.tex",
+        )
         ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
         ui.click("#btnWtTabDelete")
         ui.js("window.confirm = window.__origConfirm;")
         ui.api("DELETE", "/api/worktrees/wt-diff-tab")
+        git(paths["paper"], "checkout", "-q", "--", "main.tex")
     with ui.case(
         "Gemini, Ollama & MCP port",
         "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",
@@ -3745,6 +3768,8 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportGithubSubmit")
         ui.api("POST", "/api/projects/import/github", 202)
         ui.gone("#importProjectModal")
+        ui.toast("Imported ui-gh-cloned", 30)
+        ui.has("#projectPickerName", "ui-gh-cloned", 20)
 
         # Exercise Cancel button, Local tab switch, and Close button deterministically
         ui.click("#btnProjectPicker")
@@ -3758,8 +3783,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.gone("#importProjectModal")
 
         # 3. Danger Zone: Remove (cancel then confirm), Re-attach, Delete Local (name gate + trash)
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.click("#btnDangerRemoveProject")
         ui.shown("#deleteProjectModal")
         ui.click("#btnCancelDeleteProject")
@@ -3783,8 +3811,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportLocalSubmit")
         ui.api("POST", "/api/projects/import/local", 201)
 
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.mark = len(ui.responses)
         ui.click("#btnDangerDeleteProject")
         ui.api("GET", "/api/projects/ui-imp-local/delete-check")
@@ -3836,6 +3867,17 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         ui.click("#btnTestOllama")
         ui.api("GET", "/api/agent/ollama/diagnose")
         ui.shown("#ollamaDiagnoseOutput")
+        ui.mark = len(ui.responses)
+        ui.fill("#aiOllamaCtxInput", "16384")
+        ui.api("GET", "/api/agent/ollama/context")
+        ui.shown("#ollamaContextReport")
+        ui.has("#ollamaContextReport", "RAM:")
+        ui.mark = len(ui.responses)
+        ui.js(
+            "() => document.getElementById('aiOllamaCtxModel').dispatchEvent(new Event('change'))"
+        )
+        ui.api("GET", "/api/agent/ollama/context")
+        ui.fill("#aiOllamaCtxInput", "0")
         ui.click('#authModal button[onclick="closeAuthModal()"]')
 
         # Agents tab: branch · worktree badge, live Thinking stream, Send <-> Stop state
