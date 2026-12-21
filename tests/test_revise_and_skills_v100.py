@@ -179,7 +179,17 @@ def test_deep_reviewer_revision_engine_mcp_and_api(tmp_path: Path, monkeypatch: 
     # Auto-fix on unparsed review + specific item + 404 item
     mgr.save_review("unparsed.md", "1. Tighten abstract wording cleanly.\n")
     af_res = client.post("/api/reviews/unparsed.md/auto-fix", json={"provider": "claude"})
+    # A parsed item has no Target Span yet: refused until one that exists is set.
+    assert af_res.status_code == 409 and af_res.json()["detail"]["code"] == "target_unresolved"
+    item_url = "/api/reviews/unparsed.md/items/UNPARSED-C1"
+    assert client.patch(item_url, json={"target_location": "main.tex:L99"}).status_code == 400
+    missing = "/api/reviews/unparsed.md/items/NOPE"
+    assert client.patch(missing, json={"target_location": "main.tex:L3"}).status_code == 404
+    set_res = client.patch(item_url, json={"target_location": "main.tex:L3"})
+    assert set_res.json()["item"]["autofix"]["allowed"] is True
+    af_res = client.post("/api/reviews/unparsed.md/auto-fix", json={"provider": "claude"})
     assert af_res.status_code == 200 and af_res.json()["count"] == 1
+    assert af_res.json()["blocked"] == []
     assert (
         client.post(
             "/api/reviews/unparsed.md/auto-fix", json={"item_id": "NOPE", "provider": "claude"}

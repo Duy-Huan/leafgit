@@ -319,6 +319,10 @@ class ReviewAutoFixRequest(BaseModel):
     provider: str = "claude"
 
 
+class ReviewSpanRequest(BaseModel):
+    target_location: str
+
+
 class ExportRebuttalRequest(BaseModel):
     review_files: list[str] | None = None
     compile_pdf: bool = False
@@ -1743,6 +1747,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     async def review_auto_fix_api(review_file: str, req: ReviewAutoFixRequest) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
         from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import AutoFixBlocked, check_autofix
 
         proj = _active_project()
         mgr = ReviewsManager(proj.path)
@@ -1755,13 +1760,26 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             raise HTTPException(
                 status_code=404, detail=f"No matching review items in '{review_file}'."
             )
+        allowed, blocked = [], []
+        for row in targets:
+            try:
+                check_autofix(proj.path, row)
+                allowed.append(row)
+            except AutoFixBlocked as exc:
+                blocked.append(exc.to_dict())
+        if not allowed:
+            detail: dict[str, Any] = {**blocked[0], "blocked": blocked}
+            raise HTTPException(status_code=409, detail=detail)
 
+        spans = "; ".join(
+            f"{r.get('item_id', '?')} -> {r.get('target_location', '')}" for r in allowed
+        )
         prompt = (
             f"[/leafgit-revise | Review: {review_file} | Skill: core://leafgit_revise.md]\n"
-            f"Target item(s): {', '.join(r.get('item_id', '?') for r in targets)}\n"
+            f"Target item(s): {spans}\n"
             "Follow strict zero-hallucination protocol: use create_review_scoped_edit + "
-            "apply_scoped_edit for text_edit items; flag missing experimental data as "
-            "status='needs_experiment' without fabricating numbers."
+            "apply_scoped_edit for text_edit items, only inside the given Target Span; flag "
+            "missing experimental data as status='needs_experiment' without fabricating numbers."
         )
         entry = enqueue_outbound_prompt(repo_path=proj.path, provider=req.provider, prompt=prompt)
         await bus.publish(
@@ -1776,8 +1794,27 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "project": proj.name,
             "review_file": review_file,
             "dispatched": entry,
-            "count": len(targets),
+            "count": len(allowed),
+            "blocked": blocked,
         }
+
+    @fastapi_app.patch("/api/reviews/{review_file}/items/{item_id}")
+    def review_item_span_api(
+        review_file: str, item_id: str, req: ReviewSpanRequest
+    ) -> dict[str, Any]:
+        """Set an item's Target Span; refused unless it points at text that exists."""
+        from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import SPAN_HINT, autofix_state, span_resolves
+
+        proj = _active_project()
+        span = req.target_location.strip()
+        if not span_resolves(proj.path, span):
+            raise HTTPException(status_code=400, detail=SPAN_HINT)
+        try:
+            row = ReviewsManager(proj.path).update_item(review_file, item_id, target_location=span)
+        except (ValueError, FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"project": proj.name, "item": {**row, "autofix": autofix_state(proj.path, row)}}
 
     @fastapi_app.post("/api/reviews/link-diff")
     def link_review_diff_api(req: LinkReviewDiffRequest) -> dict[str, Any]:
@@ -1874,6 +1911,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import autofix_state
 
         proj = _active_project()
         try:
@@ -1883,7 +1921,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 raise HTTPException(status_code=404, detail=f"No such review: {review_file}")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"review_file": review_file, "rows": rows}
+        shown: list[dict[str, Any]] = [
+            {**r, "autofix": autofix_state(proj.path, r)} for r in rows
+        ]
+        return {"review_file": review_file, "rows": shown}
 
     @fastapi_app.post("/api/bib/search")
     def bib_search_api(req: BibSearchRequest) -> dict[str, Any]:

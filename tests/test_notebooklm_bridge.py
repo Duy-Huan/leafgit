@@ -24,7 +24,7 @@ from leafgit.mcp_server import (
 )
 from leafgit.notebooklm_bridge import NotebookLMBridge, _extract_bib_urls
 from leafgit.registry import ProjectRegistry
-from leafgit.skills_manager import CORE_MCP_SKILLS
+from leafgit.skills_manager import DEFAULT_SKILLS
 from leafgit.web.app import create_app
 
 runner = CliRunner()
@@ -64,7 +64,7 @@ def _init_paper_repo(tmp_path: Path, monkeypatch: Any) -> tuple[Path, Path]:
 
 def test_notebooklm_bridge_full_lifecycle(tmp_path: Path, monkeypatch: Any) -> None:
     _, repo_dir = _init_paper_repo(tmp_path, monkeypatch)
-    assert "notebooklm_research" in CORE_MCP_SKILLS
+    assert "Never create or choose a notebook" in DEFAULT_SKILLS["notebooklm_research"]
 
     urls = _extract_bib_urls(repo_dir)
     assert "https://arxiv.org/abs/1706.03762" in urls
