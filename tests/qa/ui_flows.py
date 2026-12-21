@@ -2554,11 +2554,34 @@ def session_list(ui: UI, paths: Paths) -> None:
     ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
     for provider in ("claude", "agy", "codex"):
         with ui.case("Remote web", f"{provider}: open the connect window, launch, close"):
+            ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
             ui.click(f"#btnRemote{provider.capitalize()}")
             ui.shown("#remoteConnectModal")
             ui.click(f"[onclick^=\"launchRemoteProvider('{provider}')\"]")
             ui.gone("#remoteConnectModal")
+            ui.api("POST", "/api/chat-terminal/run", 200, 20)
+    # Stop any background /remote-control terminal watcher launched above and switch to a clean
+    # unbound session so an async remote_session_bound event cannot race with Bind Remote below.
+    ui.js(
+        """async () => {
+            terminalWatch++;
+            const created = await fetch('/api/agent/sessions', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    agent_name: 'claude',
+                    session_title: 'Remote bind test',
+                    user_intent: 'bind',
+                    agent_response_summary: '',
+                }),
+            }).then(r => r.json());
+            await loadAgentSessions();
+            await selectAgentSession(created.id);
+            document.getElementById('sidebarRemoteToolsDetails').open = true;
+        }"""
+    )
     with ui.case("Remote web", "saving an empty address is refused; Cancel closes", NO):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#btnRemoteClaude")
         ui.fill("#remoteUrlInput", "")
         ui.click("#btnSaveRemoteUrl")
@@ -2566,6 +2589,7 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click('#remoteConnectModal button:has-text("Cancel")')
         ui.gone("#remoteConnectModal")
     with ui.case("Remote web", "save an address"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click('#agentDetailLinks [onclick^="openRemoteConnectModal"]')  # Bind Remote
         ui.shown("#remoteConnectModal")
         ui.click('#remoteConnectModal button:has-text("Cancel")')
@@ -2575,11 +2599,13 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click("#btnSaveRemoteUrl")
         ui.toast("connected")
     with ui.case("Remote web", "open it again from the header and the sidebar"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#activeRemoteWebLink")
         ui.click("#btnRemoteClaude")
         ui.shown("#remoteConnectModal")
         ui.click('#remoteConnectModal button:has-text("✕")')
     with ui.case("Remote web", "install the hooks"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#btnInstallRemoteHooks")
         ui.toast("Installed /leafgit-remote")
         ui.until(lambda: (paper / ".claude").is_dir(), "hooks written")
