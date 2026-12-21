@@ -387,6 +387,56 @@ def files(ui: UI, paths: Paths) -> None:
             files=[{"name": "p.png", "mimeType": "image/png", "buffer": b"\x89PNG"}]
         )
         ui.until(lambda: (paper / "images" / "p.png").is_file(), "images/p.png")
+    with ui.case(
+        "Files", "Overleaf-style inline preview for PNG, SVG (with source toggle) and PDF"
+    ):
+        import base64
+
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        (paper / "images" / "p.png").write_bytes(tiny_png)
+        (paper / "images" / "diag.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
+            '<rect width="80" height="40" fill="#10b981"/></svg>',
+            encoding="utf-8",
+        )
+        min_pdf = (
+            b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+            b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+            b"0000000054 00000 n \n0000000105 00000 n \n"
+            b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n"
+        )
+        (paper / "images" / "fig.pdf").write_bytes(min_pdf)
+        ui.js("loadFiles()")
+        ui.click('#fileList button[data-file="images/p.png"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#assetPreviewImg")
+        ui.click("#btnAssetZoomIn")
+        ui.click("#btnAssetZoomOut")
+        ui.click("#btnAssetZoomFit")
+        ui.click("#btnAssetBgWhite")
+        ui.click("#btnAssetBgDark")
+        ui.click("#btnAssetBgChecker")
+        ui.click("#btnCopyIncludeGraphics")
+        ui.toast("includegraphics")
+        ui.click('#fileList button[data-file="images/diag.svg"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#btnAssetSvgSource")
+        ui.click("#btnAssetSvgSource")
+        ui.gone("#ideAssetPreview")
+        ui.shown("#svgSourceBackBar")
+        ui.click("#btnBackToSvgPreview")
+        ui.shown("#ideAssetPreview")
+        ui.click('#fileList button[data-file="images/fig.pdf"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#assetPreviewPdfNav")
+        ui.click("#btnAssetPdfNext")
+        ui.click("#btnAssetPdfPrev")
+        ui.click('#fileList button[data-file="main.tex"]')
+        ui.gone("#ideAssetPreview")
     with ui.case("Files", "file menu: download", listener="file tree: context menu"):
         ui.page.locator('#fileList button[data-file="notes.tex"]').click(button="right")
         ui.shown("#entryMenu")

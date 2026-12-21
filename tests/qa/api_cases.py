@@ -305,6 +305,8 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/files/upload?folder=../..", NO, files={"file": ("p", b"x", "text/plain")})
     g("GET", "/api/files/download?path=images/p.png")
     g("GET", "/api/files/download?path=ghost", NO)
+    g("GET", "/api/files/raw?path=images/p.png")
+    g("GET", "/api/files/raw?path=ghost", NO)
     g("DELETE", "/api/files?path=sections/b.tex")
     g("DELETE", "/api/files?path=ghost", NO)
     g("POST", "/api/search/grep", json={"query": "Attention"})

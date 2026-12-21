@@ -8,6 +8,7 @@ import contextlib
 import hmac
 import ipaddress
 import logging
+import mimetypes
 import os
 import re
 import shutil
@@ -856,6 +857,37 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"File not found: {path}")
         return FileResponse(path=target, filename=target.name)
+
+    @fastapi_app.get("/api/files/raw")
+    def raw_entry(path: str = Query(...)) -> FileResponse:
+        proj = _active_project()
+        target = _safe_path(_workspace_root(proj), path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {path}")
+        inline_mimes = {
+            ".svg": "image/svg+xml",
+            ".webp": "image/webp",
+            ".avif": "image/avif",
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+            ".bmp": "image/bmp",
+            ".ico": "image/x-icon",
+        }
+        mime = (
+            inline_mimes.get(target.suffix.lower())
+            or mimetypes.guess_type(target.name)[0]
+            or "application/octet-stream"
+        )
+        return FileResponse(
+            path=target,
+            filename=target.name,
+            media_type=mime,
+            content_disposition_type="inline",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     @fastapi_app.get("/api/files/content")
     def read_file(path: str = Query(...)) -> dict[str, str]:

@@ -1554,3 +1554,41 @@ def test_headless_permission_flags_jetski_cleanup_and_auto_worktree_upgrade(
                 break
             time.sleep(0.02)
     assert seen_perms == ["accept_edits"]
+
+
+def test_raw_file_preview_endpoint_inline_mimes_and_guards(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    """GET /api/files/raw serves inline PNG/SVG/PDF/unknown files and blocks missing/traversal."""
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="asset-paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("asset-paper")
+    imgs = sample_git_repo / "images"
+    imgs.mkdir(exist_ok=True)
+    (imgs / "diagram.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', encoding="utf-8"
+    )
+    (imgs / "chart.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (imgs / "plot.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (imgs / "raw.unknownext").write_bytes(b"abc")
+
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        r_svg = client.get("/api/files/raw?path=images/diagram.svg")
+        assert r_svg.status_code == 200
+        assert "image/svg+xml" in r_svg.headers["content-type"]
+        assert "inline" in r_svg.headers.get("content-disposition", "")
+        assert r_svg.headers.get("x-content-type-options") == "nosniff"
+
+        r_png = client.get("/api/files/raw?path=images/chart.png")
+        assert r_png.status_code == 200 and "image/png" in r_png.headers["content-type"]
+
+        r_pdf = client.get("/api/files/raw?path=images/plot.pdf")
+        assert r_pdf.status_code == 200 and "application/pdf" in r_pdf.headers["content-type"]
+
+        r_unk = client.get("/api/files/raw?path=images/raw.unknownext")
+        assert (
+            r_unk.status_code == 200 and "application/octet-stream" in r_unk.headers["content-type"]
+        )
+
+        assert client.get("/api/files/raw?path=images/missing.png").status_code == 404
+        assert client.get("/api/files/raw?path=../../etc/passwd").status_code == 400
