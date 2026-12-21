@@ -305,6 +305,18 @@
       cursor: text;
       transform-origin: 0% 0%;
     }
+    .asset-bg-checker {
+      background-color: #18181b;
+      background-image:
+        linear-gradient(45deg, #27272a 25%, transparent 25%),
+        linear-gradient(-45deg, #27272a 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #27272a 75%),
+        linear-gradient(-45deg, transparent 75%, #27272a 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+    .asset-bg-white { background: #ffffff; }
+    .asset-bg-dark { background: #0b0b0e; }
     .pdf-text-layer ::selection {
       background: rgba(217, 119, 87, 0.38);
     }
@@ -1586,8 +1598,48 @@
         <div id="grepResultsBox" class="hidden max-h-36 overflow-y-auto bg-slate-950 border border-slate-800 rounded p-1.5 space-y-0.5 font-mono text-[11px]"></div>
       </div>
 
+      <div id="svgSourceBackBar" class="hidden bg-slate-900 border-b border-slate-800 px-3 py-1.5 flex items-center justify-between text-xs text-slate-300">
+        <span>Editing SVG XML source</span>
+        <button id="btnBackToSvgPreview" type="button" onclick="toggleSvgSourceMode(false)" class="px-2.5 py-0.5 rounded bg-emerald-800 hover:bg-emerald-700 text-white font-medium">👁 Preview SVG</button>
+      </div>
+
       <div id="editorHost" class="flex-1 min-h-0 relative">
         <textarea id="fallbackEditor" wrap="soft" class="w-full h-full bg-slate-950 text-slate-100 font-mono text-sm p-4 resize-none focus:outline-none whitespace-pre-wrap" spellcheck="false" placeholder="Select a .tex file from the sidebar..."></textarea>
+        <!-- Overleaf-style Rich Asset Preview Overlay (PNG, JPG, GIF, WebP, SVG, PDF) -->
+        <div id="ideAssetPreview" class="hidden absolute inset-0 z-10 flex flex-col bg-slate-950">
+          <div class="shrink-0 bg-slate-900 border-b border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="assetPreviewBadge" class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-sky-300 uppercase">IMG</span>
+              <span id="assetPreviewMeta" class="text-[11px] text-slate-400 truncate">Loading preview…</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <div id="assetPreviewPdfNav" class="hidden inline-flex items-center gap-1 mr-1">
+                <button id="btnAssetPdfPrev" type="button" onclick="stepAssetPdfPage(-1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200" title="Previous page">‹</button>
+                <span id="assetPreviewPdfPage" class="font-mono text-[11px] text-slate-300 px-1">1 / 1</span>
+                <button id="btnAssetPdfNext" type="button" onclick="stepAssetPdfPage(1)" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200" title="Next page">›</button>
+              </div>
+              <div class="inline-flex items-center gap-0.5 bg-slate-950 rounded-lg p-0.5 border border-slate-800">
+                <button id="btnAssetZoomOut" type="button" onclick="assetPreviewZoom(-0.2)" class="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200" title="Zoom out">−</button>
+                <button id="btnAssetZoomFit" type="button" onclick="assetPreviewZoom(0)" class="px-2 py-0.5 rounded hover:bg-slate-800 font-mono text-[10px] text-slate-200" title="Fit to view"><span id="assetPreviewZoomLabel">Fit</span></button>
+                <button id="btnAssetZoomIn" type="button" onclick="assetPreviewZoom(0.2)" class="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200" title="Zoom in">+</button>
+              </div>
+              <div id="assetBgControls" class="inline-flex items-center gap-0.5 bg-slate-950 rounded-lg p-0.5 border border-slate-800">
+                <button id="btnAssetBgChecker" type="button" onclick="setAssetPreviewBg('checker')" class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-100" title="Checkerboard background">▦</button>
+                <button id="btnAssetBgWhite" type="button" onclick="setAssetPreviewBg('white')" class="px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-100" title="White background">□</button>
+                <button id="btnAssetBgDark" type="button" onclick="setAssetPreviewBg('dark')" class="px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-100" title="Dark background">■</button>
+              </div>
+              <button id="btnAssetSvgSource" type="button" onclick="toggleSvgSourceMode(true)" class="hidden px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-amber-200" title="Edit SVG XML in CodeMirror">&lt;/&gt; Edit SVG</button>
+              <button id="btnCopyIncludeGraphics" type="button" onclick="copyAssetIncludeGraphics()" class="px-2 py-0.5 rounded bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-700/60 text-[11px] text-emerald-200 font-mono" title="Copy LaTeX \\includegraphics snippet">\includegraphics</button>
+              <a id="btnAssetDownload" href="#" target="_blank" rel="noopener" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200" title="Download file">↓ Download</a>
+            </div>
+          </div>
+          <div id="assetPreviewStage" class="flex-1 min-h-0 overflow-auto p-6 flex items-center justify-center asset-bg-checker">
+            <img id="assetPreviewImg" alt="Asset preview" class="hidden max-w-full max-h-full object-contain rounded shadow-2xl transition-transform" />
+            <canvas id="assetPreviewPdfCanvas" class="hidden rounded shadow-2xl bg-white"></canvas>
+            <iframe id="assetPreviewPdfFrame" title="PDF asset preview" class="hidden w-full h-full border-0 rounded bg-white"></iframe>
+            <div id="assetPreviewError" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-800/60 rounded-xl px-4 py-3"></div>
+          </div>
+        </div>
         <div id="lwOutlinePanel" class="hidden absolute right-0 top-0 bottom-0 w-72 z-20 bg-slate-900 border-l border-slate-700 flex flex-col text-xs">
           <div class="flex items-center gap-1.5 px-2 py-1.5 border-b border-slate-800">
             <span class="font-semibold text-slate-200 mr-1">Outline</span>
@@ -2329,23 +2381,23 @@
         <div class="text-xs text-zinc-400">Saved cleanly to .paper_materials/chat_attachments/ (excluded from Overleaf)</div>
       </div>
 
-      <!-- Minimal Chatbot Top Bar: Sidebar Focus Toggle + Native Provider Badge + Session Title + Pop-out Native + CLI Terminal -->
-      <header class="h-13 shrink-0 px-4 py-2.5 border-b border-zinc-800/70 flex items-center justify-between gap-3 bg-[#111113]/95 backdrop-blur relative z-20">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <!-- Minimal Chatbot Top Bar: Sidebar Focus Toggle + Session Title + Compact Badges + CLI Terminal -->
+      <header class="h-13 shrink-0 px-4 py-2.5 border-b border-zinc-800/70 flex items-center justify-between gap-2 bg-[#111113]/95 backdrop-blur relative z-20">
+        <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           <button id="btnToggleChatSidebar" type="button" onclick="toggleChatSidebar()" class="w-8 h-8 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-800 text-zinc-300 flex items-center justify-center text-xs shrink-0 transition" title="Toggle Single-Session Focus Mode (hide/show sidebar)">☰</button>
-          <span id="activeProviderBadge" class="inline-flex items-center gap-1.5 bg-[#1c1c21] border border-zinc-800 rounded-xl px-2.5 py-1 text-xs font-semibold text-zinc-200 shrink-0">
-            <span id="activeModelIcon" class="text-[#f2a68d]">✦</span>
-            <span id="activeModelLabel">Claude CLI</span>
+          <span id="activeProviderBadge" class="inline-flex items-center gap-1.5 bg-[#1c1c21] border border-zinc-800 rounded-xl px-2 py-1 text-xs font-semibold text-zinc-200 min-w-0 max-w-[140px] shrink overflow-hidden" title="Active AI model">
+            <span id="activeModelIcon" class="text-[#f2a68d] shrink-0">✦</span>
+            <span id="activeModelLabel" class="truncate">Claude CLI</span>
           </span>
-          <span id="chatWorktreeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-emerald-300 shrink-0" title="Active Git branch and worktree for this chat">main · main</span>
+          <span id="chatWorktreeBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-emerald-300 max-w-[110px] truncate shrink overflow-hidden" title="Active Git branch and worktree for this chat">main · main</span>
           <input id="activeChatAgentSelect" type="hidden" value="claude" />
           <input id="activeChatModelId" type="hidden" value="" />
 
-          <h2 id="agentDetailTitle" ondblclick="startRenameActiveSession()" class="text-sm font-medium text-zinc-200 truncate cursor-pointer hover:text-white transition" title="Double-click to rename session">New Research Chat</h2>
-          <input id="agentDetailTitleInput" type="text" maxlength="160" placeholder="Name this session…" onkeydown="handleSessionTitleKeydown(event)" onblur="commitRenameActiveSession()" class="hidden w-56 max-w-[40vw] bg-[#0e0e12] border border-sky-500/70 rounded-lg px-2 py-0.5 text-sm text-zinc-100 focus:outline-none" aria-label="Session title" />
+          <h2 id="agentDetailTitle" ondblclick="startRenameActiveSession()" class="text-sm font-medium text-zinc-200 truncate min-w-[60px] flex-1 cursor-pointer hover:text-white transition" title="Double-click to rename session">New Research Chat</h2>
+          <input id="agentDetailTitleInput" type="text" maxlength="160" placeholder="Name this session…" onkeydown="handleSessionTitleKeydown(event)" onblur="commitRenameActiveSession()" class="hidden w-48 max-w-[35vw] bg-[#0e0e12] border border-sky-500/70 rounded-lg px-2 py-0.5 text-sm text-zinc-100 focus:outline-none shrink-0" aria-label="Session title" />
           <button id="btnRenameChatSession" type="button" onclick="startRenameActiveSession()" class="px-1.5 py-0.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 text-xs shrink-0 transition" title="Rename session" aria-label="Rename session">✎</button>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0">
           <div id="agentDetailLinks" class="flex items-center gap-1.5"></div>
           <div class="inline-flex items-center gap-0.5 bg-[#0e0e11] rounded-xl p-0.5 border border-zinc-800/90">
             <button id="btnSessionViewChat" type="button" onclick="switchSessionView('chat')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-100 transition"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></button>
@@ -4171,7 +4223,16 @@
 
     // ── Project file tree (Overleaf-style) ──────────────────────────────────
     const BUILD_FILE_RE = /\.(aux|bbl|blg|fdb_latexmk|fls|log|out|toc|lof|lot|nav|snm|xdv|synctex\.gz)$/i;
-    const BINARY_FILE_RE = /\.(pdf|png|jpe?g|gif|webp|eps|zip|gz|docx?|xlsx?|pptx?)$/i;
+    const PREVIEW_IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|ico|avif)$/i;
+    const PREVIEW_SVG_RE = /\.svg$/i;
+    const PREVIEW_PDF_RE = /\.pdf$/i;
+    const BINARY_FILE_RE = /\.(eps|zip|gz|docx?|xlsx?|pptx?)$/i;
+    let currentAssetPath = null;
+    let assetPreviewKind = null;  // 'image' | 'svg' | 'pdf'
+    let assetPreviewScale = 0;    // 0 = Fit
+    let assetPreviewBg = 'checker';
+    let assetPdfDoc = null;
+    let assetPdfPageNum = 1;
     const openFolders = new Set();
     let selectedFolder = '';
     let treeData = { files: [], folders: [], main_tex: '' };
@@ -4191,7 +4252,7 @@
       }
       treeData = await res.json();
       renderTree();
-      if (!currentFile && treeData.main_tex && !vscodeShown()) openFile(treeData.main_tex);
+      if (!currentFile && !currentAssetPath && treeData.main_tex && !vscodeShown()) openFile(treeData.main_tex);
     }
 
     function renderTree() {
@@ -4222,13 +4283,14 @@
 
     function treeRow({ path, isFolder }, depth) {
       const li = document.createElement('li');
-      const active = path === currentFile || (isFolder && path === selectedFolder);
+      const activePath = currentAssetPath || currentFile;
+      const active = path === activePath || (isFolder && path === selectedFolder);
       const open = openFolders.has(path);
       li.className = `group flex items-center rounded hover:bg-slate-800 ${active ? 'bg-slate-800' : ''}`;
       li.draggable = true;
       li.innerHTML = `
         <button data-${isFolder ? 'folder' : 'file'}="${escHtml(path)}" title="${escHtml(path)}" style="padding-left:${6 + depth * 14}px"
-          class="flex-1 min-w-0 text-left py-1 pr-1 flex items-center gap-1.5 ${path === currentFile ? 'text-emerald-400 font-semibold' : 'text-slate-300'}">
+          class="flex-1 min-w-0 text-left py-1 pr-1 flex items-center gap-1.5 ${path === activePath ? 'text-emerald-400 font-semibold' : 'text-slate-300'}">
           <span class="w-3 text-[10px] text-slate-500">${isFolder ? (open ? '▼' : '▶') : ''}</span>
           ${isFolder ? folderIcon(open) : fileIcon(path)}
           <span class="truncate">${escHtml(nameOf(path))}</span>
@@ -4470,13 +4532,218 @@
       await loadFiles();
     }
 
+    function closeAssetPreview() {
+      currentAssetPath = null;
+      assetPreviewKind = null;
+      assetPdfDoc = null;
+      document.getElementById('ideAssetPreview')?.classList.add('hidden');
+      document.getElementById('svgSourceBackBar')?.classList.add('hidden');
+    }
+
+    function setAssetPreviewBg(mode) {
+      assetPreviewBg = mode;
+      const stage = document.getElementById('assetPreviewStage');
+      if (stage) {
+        stage.classList.remove('asset-bg-checker', 'asset-bg-white', 'asset-bg-dark');
+        stage.classList.add(`asset-bg-${mode}`);
+      }
+      for (const [id, key] of [
+        ['btnAssetBgChecker', 'checker'],
+        ['btnAssetBgWhite', 'white'],
+        ['btnAssetBgDark', 'dark'],
+      ]) {
+        const b = document.getElementById(id);
+        if (b) {
+          b.className = key === mode
+            ? 'px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-100'
+            : 'px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-100';
+        }
+      }
+    }
+
+    function applyAssetImageScale() {
+      const img = document.getElementById('assetPreviewImg');
+      const lbl = document.getElementById('assetPreviewZoomLabel');
+      if (!img) return;
+      if (assetPreviewScale <= 0) {
+        img.style.width = '';
+        img.style.height = '';
+        img.classList.add('max-w-full', 'max-h-full');
+        if (lbl) lbl.textContent = 'Fit';
+      } else {
+        img.classList.remove('max-w-full', 'max-h-full');
+        const natW = img.naturalWidth || 600;
+        img.style.width = `${Math.round(natW * assetPreviewScale)}px`;
+        img.style.height = 'auto';
+        if (lbl) lbl.textContent = `${Math.round(assetPreviewScale * 100)}%`;
+      }
+    }
+
+    async function renderAssetPdfPage() {
+      if (!assetPdfDoc) return;
+      const canvas = document.getElementById('assetPreviewPdfCanvas');
+      const pageLbl = document.getElementById('assetPreviewPdfPage');
+      const zoomLbl = document.getElementById('assetPreviewZoomLabel');
+      const stage = document.getElementById('assetPreviewStage');
+      if (!canvas) return;
+      const page = await assetPdfDoc.getPage(assetPdfPageNum);
+      const baseVp = page.getViewport({ scale: 1 });
+      const fitScale = stage
+        ? Math.max(0.4, Math.min(2.0, (stage.clientWidth - 48) / Math.max(1, baseVp.width)))
+        : 1.0;
+      const scale = assetPreviewScale <= 0 ? fitScale : assetPreviewScale;
+      const dpr = window.devicePixelRatio || 1;
+      const vp = page.getViewport({ scale });
+      canvas.width = Math.max(1, Math.floor(vp.width * dpr));
+      canvas.height = Math.max(1, Math.floor(vp.height * dpr));
+      canvas.style.width = `${Math.round(vp.width)}px`;
+      canvas.style.height = `${Math.round(vp.height)}px`;
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      if (pageLbl) pageLbl.textContent = `${assetPdfPageNum} / ${assetPdfDoc.numPages}`;
+      if (zoomLbl) zoomLbl.textContent = assetPreviewScale <= 0 ? 'Fit' : `${Math.round(scale * 100)}%`;
+    }
+
+    function stepAssetPdfPage(delta) {
+      if (!assetPdfDoc) return;
+      const next = Math.max(1, Math.min(assetPdfDoc.numPages, assetPdfPageNum + delta));
+      if (next === assetPdfPageNum) return;
+      assetPdfPageNum = next;
+      renderAssetPdfPage();
+    }
+
+    function assetPreviewZoom(delta) {
+      if (delta === 0) {
+        assetPreviewScale = 0;
+      } else {
+        const cur = assetPreviewScale <= 0 ? 1.0 : assetPreviewScale;
+        assetPreviewScale = Math.max(0.25, Math.min(4.0, Math.round((cur + delta) * 100) / 100));
+      }
+      if (assetPreviewKind === 'pdf') {
+        renderAssetPdfPage();
+      } else {
+        applyAssetImageScale();
+      }
+    }
+
+    function toggleSvgSourceMode(editSource) {
+      const panel = document.getElementById('ideAssetPreview');
+      const bar = document.getElementById('svgSourceBackBar');
+      if (!panel || !bar) return;
+      if (editSource) {
+        panel.classList.add('hidden');
+        bar.classList.remove('hidden');
+      } else {
+        bar.classList.add('hidden');
+        if (currentFile && PREVIEW_SVG_RE.test(currentFile)) {
+          openAssetPreview(currentFile, 'svg');
+        }
+      }
+    }
+
+    function copyAssetIncludeGraphics() {
+      const target = currentAssetPath || currentFile;
+      if (!target) return;
+      const snippet = `\\includegraphics[width=0.9\\linewidth]{${target}}`;
+      navigator.clipboard?.writeText(snippet);
+      showToast(`Copied ${snippet}`);
+    }
+
+    async function openAssetPreview(path, kind) {
+      currentAssetPath = path;
+      assetPreviewKind = kind;
+      assetPreviewScale = 0;
+      assetPdfDoc = null;
+      assetPdfPageNum = 1;
+      document.getElementById('currentFileLabel').textContent = path;
+      document.getElementById('svgSourceBackBar')?.classList.add('hidden');
+      const panel = document.getElementById('ideAssetPreview');
+      const img = document.getElementById('assetPreviewImg');
+      const canvas = document.getElementById('assetPreviewPdfCanvas');
+      const frame = document.getElementById('assetPreviewPdfFrame');
+      const errBox = document.getElementById('assetPreviewError');
+      const meta = document.getElementById('assetPreviewMeta');
+      const badge = document.getElementById('assetPreviewBadge');
+      const pdfNav = document.getElementById('assetPreviewPdfNav');
+      const svgBtn = document.getElementById('btnAssetSvgSource');
+      const bgCtrl = document.getElementById('assetBgControls');
+      const dl = document.getElementById('btnAssetDownload');
+      if (!panel) return;
+      panel.classList.remove('hidden');
+      img?.classList.add('hidden');
+      canvas?.classList.add('hidden');
+      frame?.classList.add('hidden');
+      errBox?.classList.add('hidden');
+      pdfNav?.classList.toggle('hidden', kind !== 'pdf');
+      svgBtn?.classList.toggle('hidden', kind !== 'svg');
+      bgCtrl?.classList.toggle('hidden', kind === 'pdf');
+      if (badge) badge.textContent = (path.split('.').pop() || kind).toUpperCase();
+      if (meta) meta.textContent = 'Loading preview…';
+      if (dl) dl.href = `/api/files/download?path=${encodeURIComponent(path)}`;
+      setAssetPreviewBg(kind === 'pdf' ? 'dark' : assetPreviewBg);
+      const rawUrl = `/api/files/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`;
+
+      if (kind === 'pdf') {
+        try {
+          const resp = await fetch(rawUrl);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const buf = await resp.arrayBuffer();
+          const kb = Math.max(1, Math.round(buf.byteLength / 1024));
+          if (window.pdfjsLib) {
+            assetPdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            canvas?.classList.remove('hidden');
+            if (meta) meta.textContent = `${assetPdfDoc.numPages} page${assetPdfDoc.numPages > 1 ? 's' : ''} · ${kb} KB`;
+            await renderAssetPdfPage();
+          } else if (frame) {
+            frame.src = rawUrl;
+            frame.classList.remove('hidden');
+            if (meta) meta.textContent = `PDF · ${kb} KB`;
+          }
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = `Could not preview PDF: ${err?.message || err}`;
+            errBox.classList.remove('hidden');
+          }
+          if (meta) meta.textContent = 'Preview failed';
+        }
+        return;
+      }
+
+      if (img) {
+        img.onload = () => {
+          img.classList.remove('hidden');
+          applyAssetImageScale();
+          const dims = img.naturalWidth && img.naturalHeight
+            ? `${img.naturalWidth} × ${img.naturalHeight} px`
+            : 'Vector graphic';
+          if (meta) meta.textContent = dims;
+        };
+        img.onerror = () => {
+          if (errBox) {
+            errBox.textContent = `Could not load image preview for ${path}.`;
+            errBox.classList.remove('hidden');
+          }
+          if (meta) meta.textContent = 'Preview failed';
+        };
+        img.src = rawUrl;
+      }
+    }
+
     async function openFile(path) {
-      // Loading a binary into the text editor and saving it back would corrupt it.
+      revealFolder(parentOf(path));
+      // Overleaf-style inline preview for images & PDFs (never load binary into CodeMirror).
+      if (PREVIEW_IMAGE_RE.test(path) || PREVIEW_PDF_RE.test(path)) {
+        currentFile = null;
+        await openAssetPreview(path, PREVIEW_PDF_RE.test(path) ? 'pdf' : 'image');
+        loadFiles();
+        return;
+      }
+      // Other non-previewable binaries still download cleanly.
       if (BINARY_FILE_RE.test(path)) {
         window.open(`/api/files/download?path=${encodeURIComponent(path)}`, '_blank');
         return;
       }
-      revealFolder(parentOf(path));
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`);
       if (!res.ok) return;
       const data = await res.json();
@@ -4484,6 +4751,11 @@
       document.getElementById('currentFileLabel').textContent = path;
       window.ideBaseline = data.content;
       window.setEditorValue(data.content);
+      if (PREVIEW_SVG_RE.test(path)) {
+        await openAssetPreview(path, 'svg');
+      } else {
+        closeAssetPreview();
+      }
       loadFiles();
       loadIdeLiveDiff();
       checkFileFreshness(path);
@@ -7648,12 +7920,16 @@
           const mAvatar = `<div class="w-7 h-7 rounded-xl border ${mpm.pill} flex items-center justify-center text-xs shrink-0">${mpm.icon}</div>`;
           const isErrReply = String(m.content || '').trim().startsWith('⚠️');
           const isQuotaErr = isErrReply && /quota|429|resource_exhausted|rate limit/i.test(m.content || '');
+          const isPermErr = isErrReply && /denied tool permission|blocked tool permission|headless mode|cannot prompt for|switch chat permission/i.test(m.content || '');
           const fb = isQuotaErr ? findAvailableFallbackModel(mProv, mModel) : null;
           const retryBtnHtml = (fb && lastUserPrompt)
             ? `<button type="button" onclick="retryWithSuggestedModel(${jsArg(fb.provider)}, ${jsArg(fb.id)}, ${jsArg(fb.label)}, ${jsArg(lastUserPrompt)})" class="px-2.5 py-0.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/60 text-[11px] text-emerald-200 font-medium transition">↻ Retry with ${escHtml(fb.label)}</button>`
             : '';
+          const permRetryBtnHtml = (isPermErr && lastUserPrompt)
+            ? `<button type="button" onclick="retryWithFullAccess(${jsArg(lastUserPrompt)})" class="px-2.5 py-0.5 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-600/60 text-[11px] text-amber-200 font-medium transition">🔓 Switch to Full Access &amp; Retry</button>`
+            : '';
           const errRecoveryHtml = isErrReply
-            ? `<div class="pt-1 flex items-center gap-2 flex-wrap">${retryBtnHtml}<button type="button" onclick="toggleModelPicker()" class="px-2 py-0.5 rounded-lg bg-[#1c1c21] hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 transition">Switch Model</button></div>`
+            ? `<div class="pt-1 flex items-center gap-2 flex-wrap">${permRetryBtnHtml}${retryBtnHtml}<button type="button" onclick="toggleModelPicker()" class="px-2 py-0.5 rounded-lg bg-[#1c1c21] hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 transition">Switch Model</button></div>`
             : '';
           turnsHtml += `
             <div class="flex items-start gap-3.5">
@@ -10508,8 +10784,18 @@
 
     // ── v1.17.0 Unified Chat Control Bar, Worktree Switcher, Merge Center & Popup Chat ──
     const V17_EFFORTS = ['low', 'medium', 'high', 'max'];
+    const V17_PERM_KEY = 'leafgit_worktree_permission';
+    function loadPreferredWorktreePermission() {
+      try {
+        const saved = localStorage.getItem(V17_PERM_KEY);
+        if (['ask', 'accept_edits', 'approve_safe', 'full'].includes(saved)) return saved;
+      } catch (_) {}
+      return 'accept_edits';
+    }
     window.v17Effort = 'medium';
-    window.v17Permission = 'ask';
+    window.v17PreferredPermission = loadPreferredWorktreePermission();
+    window.v17Permission = window.v17PreferredPermission;
+    window.v17WasLockedOnMain = false;
     window.v17ActiveWorktree = 'main';
     window.v17PendingHandoff = false;
     window.v17ProtectMain = true;
@@ -10712,6 +10998,22 @@
       }
     }
 
+    function retryWithFullAccess(promptText) {
+      window.v17PreferredPermission = 'full';
+      try { localStorage.setItem(V17_PERM_KEY, 'full'); } catch (_) {}
+      window.v17Permission = 'full';
+      const sel = document.getElementById('permissionSelect');
+      if (sel) {
+        [...sel.options].forEach(o => { o.disabled = false; });
+        sel.value = 'full';
+      }
+      const inp = document.getElementById('chatComposerInput');
+      if (inp && promptText) {
+        inp.value = promptText;
+        sendChatMessage();
+      }
+    }
+
     function renderEffortPoints(levels, activeIdx, disabled) {
       const box = document.getElementById('effortPoints');
       if (!box) return;
@@ -10833,6 +11135,11 @@
 
     function setChatPermission(level) {
       window.v17Permission = level;
+      const isMain = !window.v17ActiveWorktree || window.v17ActiveWorktree === 'main';
+      if (!(isMain && window.v17ProtectMain)) {
+        window.v17PreferredPermission = level;
+        try { localStorage.setItem(V17_PERM_KEY, level); } catch (_) {}
+      }
       syncPermissionUi();
     }
 
@@ -10841,7 +11148,20 @@
       const locked = isMain && window.v17ProtectMain;
       const sel = document.getElementById('permissionSelect');
       if (sel) {
-        if (locked) { sel.value = 'ask'; window.v17Permission = 'ask'; }
+        if (locked) {
+          window.v17WasLockedOnMain = true;
+          sel.value = 'ask';
+          window.v17Permission = 'ask';
+        } else {
+          if (window.v17WasLockedOnMain || window.v17Permission === 'ask') {
+            const pref = window.v17PreferredPermission || 'accept_edits';
+            if (window.v17WasLockedOnMain && pref !== 'ask') {
+              window.v17Permission = pref;
+            }
+          }
+          window.v17WasLockedOnMain = false;
+          sel.value = window.v17Permission || window.v17PreferredPermission || 'accept_edits';
+        }
         [...sel.options].forEach(o => { o.disabled = locked && o.value !== 'ask'; });
       }
       document.getElementById('directModeBadge')?.classList.toggle('hidden', !(isMain && !window.v17ProtectMain));
@@ -10877,7 +11197,13 @@
       const res = await fetch('/api/worktrees').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
-      window.v17ActiveWorktree = d.active_worktree_id || 'main';
+      const serverActive = d.active_worktree_id || 'main';
+      const keepChatWt =
+        serverActive === 'main' &&
+        window.v17ChatAutoWorktree &&
+        window.v17ActiveWorktree === window.v17ChatAutoWorktree &&
+        (d.worktrees || []).some(w => w.worktree_id === window.v17ChatAutoWorktree);
+      window.v17ActiveWorktree = keepChatWt ? window.v17ChatAutoWorktree : serverActive;
       const sel = document.getElementById('worktreeSelect');
       if (sel) {
         sel.innerHTML = `<option value="main">${escHtml(d.main_branch || 'main')} (base)</option>` +
@@ -11434,6 +11760,7 @@
     async function switchActiveWorktree(wid) {
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/activate`, { method: 'POST' });
       if (!res.ok) return showToast('Could not switch worktree', true);
+      window.v17ChatAutoWorktree = null;
       window.v17ActiveWorktree = wid;
       await loadNativeWorktrees();
       if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) loadPopupTranscript();
@@ -11981,7 +12308,19 @@
           ev.event_type === 'worktree_updated' ||
           ev.event_type === 'worktree_merged'
         ) {
+          if (
+            ev.event_type === 'worktree_updated' &&
+            ev.payload?.worktree_id &&
+            ev.payload?.session_id &&
+            ev.payload.session_id === selectedAgentSessionId
+          ) {
+            window.v17ChatAutoWorktree = ev.payload.worktree_id;
+            window.v17ActiveWorktree = ev.payload.worktree_id;
+            updateChatWorktreeBadge(ev.payload.branch || 'main', ev.payload.worktree_name || ev.payload.worktree_id);
+            syncPermissionUi();
+          }
           loadWorktreesMonitor();
+          loadNativeWorktrees();
 
           if (currentFile) checkFileFreshness(currentFile);
           loadAgentProcesses();

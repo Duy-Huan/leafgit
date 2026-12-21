@@ -387,6 +387,56 @@ def files(ui: UI, paths: Paths) -> None:
             files=[{"name": "p.png", "mimeType": "image/png", "buffer": b"\x89PNG"}]
         )
         ui.until(lambda: (paper / "images" / "p.png").is_file(), "images/p.png")
+    with ui.case(
+        "Files", "Overleaf-style inline preview for PNG, SVG (with source toggle) and PDF"
+    ):
+        import base64
+
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        (paper / "images" / "p.png").write_bytes(tiny_png)
+        (paper / "images" / "diag.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">'
+            '<rect width="80" height="40" fill="#10b981"/></svg>',
+            encoding="utf-8",
+        )
+        min_pdf = (
+            b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+            b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+            b"0000000054 00000 n \n0000000105 00000 n \n"
+            b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n"
+        )
+        (paper / "images" / "fig.pdf").write_bytes(min_pdf)
+        ui.js("loadFiles()")
+        ui.click('#fileList button[data-file="images/p.png"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#assetPreviewImg")
+        ui.click("#btnAssetZoomIn")
+        ui.click("#btnAssetZoomOut")
+        ui.click("#btnAssetZoomFit")
+        ui.click("#btnAssetBgWhite")
+        ui.click("#btnAssetBgDark")
+        ui.click("#btnAssetBgChecker")
+        ui.click("#btnCopyIncludeGraphics")
+        ui.toast("includegraphics")
+        ui.click('#fileList button[data-file="images/diag.svg"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#btnAssetSvgSource")
+        ui.click("#btnAssetSvgSource")
+        ui.gone("#ideAssetPreview")
+        ui.shown("#svgSourceBackBar")
+        ui.click("#btnBackToSvgPreview")
+        ui.shown("#ideAssetPreview")
+        ui.click('#fileList button[data-file="images/fig.pdf"]')
+        ui.shown("#ideAssetPreview")
+        ui.shown("#assetPreviewPdfNav")
+        ui.click("#btnAssetPdfNext")
+        ui.click("#btnAssetPdfPrev")
+        ui.click('#fileList button[data-file="main.tex"]')
+        ui.gone("#ideAssetPreview")
     with ui.case("Files", "file menu: download", listener="file tree: context menu"):
         ui.page.locator('#fileList button[data-file="notes.tex"]').click(button="right")
         ui.shown("#entryMenu")
@@ -2471,14 +2521,67 @@ def session_list(ui: UI, paths: Paths) -> None:
             ),
             "retry turn settled",
         )
+    with ui.case("Sessions", "1-click Switch to Full Access & Retry on headless permission denial"):
+        sid = ui.js("selectedAgentSessionId")
+        ui.page.evaluate(
+            """async (sid) => {
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({role: 'user', content: 'Write draft intro'}),
+                });
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        role: 'assistant',
+                        content: '⚠️ agy blocked tool permission (write_file) in headless mode. Switch chat permission to Full Access and retry.',
+                    }),
+                });
+                await selectAgentSession(sid);
+            }""",
+            sid,
+        )
+        ui.shown('#agentChatTimeline button[onclick^="retryWithFullAccess("]')
+        ui.click('#agentChatTimeline button[onclick^="retryWithFullAccess("]')
+        ui.until(
+            lambda: (
+                ui.js("document.getElementById('btnSendChatMessage')?.dataset?.state") == "idle"
+                and ui.js("window.v17Permission") == "full"
+            ),
+            "full-access retry settled",
+        )
     ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
     for provider in ("claude", "agy", "codex"):
         with ui.case("Remote web", f"{provider}: open the connect window, launch, close"):
+            ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
             ui.click(f"#btnRemote{provider.capitalize()}")
             ui.shown("#remoteConnectModal")
             ui.click(f"[onclick^=\"launchRemoteProvider('{provider}')\"]")
             ui.gone("#remoteConnectModal")
+            ui.api("POST", "/api/chat-terminal/run", 200, 20)
+    # Stop any background /remote-control terminal watcher launched above and switch to a clean
+    # unbound session so an async remote_session_bound event cannot race with Bind Remote below.
+    ui.js(
+        """async () => {
+            terminalWatch++;
+            const created = await fetch('/api/agent/sessions', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    agent_name: 'claude',
+                    session_title: 'Remote bind test',
+                    user_intent: 'bind',
+                    agent_response_summary: '',
+                }),
+            }).then(r => r.json());
+            await loadAgentSessions();
+            await selectAgentSession(created.id);
+            document.getElementById('sidebarRemoteToolsDetails').open = true;
+        }"""
+    )
     with ui.case("Remote web", "saving an empty address is refused; Cancel closes", NO):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#btnRemoteClaude")
         ui.fill("#remoteUrlInput", "")
         ui.click("#btnSaveRemoteUrl")
@@ -2486,6 +2589,7 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click('#remoteConnectModal button:has-text("Cancel")')
         ui.gone("#remoteConnectModal")
     with ui.case("Remote web", "save an address"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click('#agentDetailLinks [onclick^="openRemoteConnectModal"]')  # Bind Remote
         ui.shown("#remoteConnectModal")
         ui.click('#remoteConnectModal button:has-text("Cancel")')
@@ -2495,11 +2599,13 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click("#btnSaveRemoteUrl")
         ui.toast("connected")
     with ui.case("Remote web", "open it again from the header and the sidebar"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#activeRemoteWebLink")
         ui.click("#btnRemoteClaude")
         ui.shown("#remoteConnectModal")
         ui.click('#remoteConnectModal button:has-text("✕")')
     with ui.case("Remote web", "install the hooks"):
+        ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
         ui.click("#btnInstallRemoteHooks")
         ui.toast("Installed /leafgit-remote")
         ui.until(lambda: (paper / ".claude").is_dir(), "hooks written")
@@ -3639,6 +3745,8 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportGithubSubmit")
         ui.api("POST", "/api/projects/import/github", 202)
         ui.gone("#importProjectModal")
+        ui.toast("Imported ui-gh-cloned", 30)
+        ui.has("#projectPickerName", "ui-gh-cloned", 20)
 
         # Exercise Cancel button, Local tab switch, and Close button deterministically
         ui.click("#btnProjectPicker")
@@ -3652,8 +3760,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.gone("#importProjectModal")
 
         # 3. Danger Zone: Remove (cancel then confirm), Re-attach, Delete Local (name gate + trash)
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.click("#btnDangerRemoveProject")
         ui.shown("#deleteProjectModal")
         ui.click("#btnCancelDeleteProject")
@@ -3677,8 +3788,11 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportLocalSubmit")
         ui.api("POST", "/api/projects/import/local", 201)
 
+        ui.mark = len(ui.responses)
         settings(ui, "paper")
+        ui.api("GET", "/api/projects")
         ui.page.locator("#settingsProject").select_option("ui-imp-local")
+        ui.true("document.getElementById('settingsProject').value === 'ui-imp-local'")
         ui.mark = len(ui.responses)
         ui.click("#btnDangerDeleteProject")
         ui.api("GET", "/api/projects/ui-imp-local/delete-check")
