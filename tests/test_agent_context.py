@@ -54,6 +54,7 @@ VERIFIED_CLI_FLAGS: dict[str, set[str]] = {
     },
     "codex_exec_resume": {
         "--dangerously-bypass-approvals-and-sandbox",
+        "--skip-git-repo-check",
         "--model",
         "-c",
         "--json",

@@ -172,6 +172,11 @@ class RemoteSessionUpdateRequest(BaseModel):
     remote_url: str
 
 
+class SessionModelUpdateRequest(BaseModel):
+    agent_name: str = Field(..., min_length=1, max_length=60)
+    model_name: str | None = Field(default=None, max_length=200)
+
+
 class RemoteSyncEventRequest(BaseModel):
     provider: str = "claude"
     native_session_id: str | None = None
@@ -2318,6 +2323,24 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
         return updated.model_dump()
 
+    @fastapi_app.patch("/api/agent/sessions/{session_id}/model")
+    def update_agent_session_model(
+        session_id: int, req: SessionModelUpdateRequest
+    ) -> dict[str, Any]:
+        if session_store.get_session_detail(session_id) is None:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        provider = "agy" if req.agent_name == "antigravity" else req.agent_name.strip().lower()
+        active = _registry().get_active()
+        session_store.update_session_model(
+            session_id,
+            provider,
+            (req.model_name or "").strip() or None,
+            repo_path=active.path if active else None,
+        )
+        detail = session_store.get_session_detail(session_id)
+        assert detail is not None
+        return dict(detail["session"])
+
     @fastapi_app.post("/api/agent/attachments", status_code=201)
     async def upload_agent_attachment(file: UploadFile = File(...)) -> dict[str, Any]:  # noqa: B008
         import uuid
@@ -2515,6 +2538,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
         thinking_parts: list[str] = []
+        turn_failed = False
         mode_preview = (
             "ask" if req.prompt.strip().lower().startswith(("/leafgit-ask", "/ask")) else "agent"
         )
@@ -2551,14 +2575,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
                 try:
                     provider = "agy" if req.provider == "antigravity" else req.provider
-                    prev_prov, prev_model = session_store.last_assistant_model(sid)
-                    switched = bool(
-                        prev_prov
-                        and (
-                            prev_prov != provider
-                            or (req.model_name and prev_model and prev_model != req.model_name)
-                        )
-                    )
+                    prev_prov, _prev_model = session_store.last_assistant_model(sid)
+                    # Handoff only runs when switching across different AI providers
+                    # (e.g. agy -> claude), never when switching models within the same provider.
+                    switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt)
                     if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
@@ -2672,10 +2692,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 on_usage=usage_tracker.record_claude,
                                 on_tokens=_record_tokens,
                                 on_rate_limit=lambda msg: model_scanner.record_rate_limit(
-                                    provider, reason=msg
+                                    provider, model=req.model_name or "", reason=msg
                                 ),
                                 cancel_event=active_run.cancel_event,
                             )
+                            model_scanner.clear_rate_limit(provider, model=req.model_name or "")
                         finally:  # a turn that failed half way has still changed files
                             if (native := conversations.get(req.session_uid, "")) != known:
                                 session_store.set_native_session(sid, provider, native)
@@ -2697,28 +2718,30 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     if leaked_main:
                         reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
                 except (AgentError, ValueError, OSError) as exc:
+                    turn_failed = True
                     reply = f"⚠️ {exc}"
         finally:
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
-        with contextlib.suppress(OSError):
-            handoff_compiler.append_turn(
-                proj.path,
-                wid,
-                role="user",
-                content=req.prompt,
-                provider=req.provider,
-                popup=req.popup,
-            )
-            handoff_compiler.append_turn(
-                proj.path,
-                wid,
-                role="assistant",
-                content=reply,
-                provider=req.provider,
-                model=req.model_name or "",
-                popup=req.popup,
-            )
+        if not turn_failed:
+            with contextlib.suppress(OSError):
+                handoff_compiler.append_turn(
+                    proj.path,
+                    wid,
+                    role="user",
+                    content=req.prompt,
+                    provider=req.provider,
+                    popup=req.popup,
+                )
+                handoff_compiler.append_turn(
+                    proj.path,
+                    wid,
+                    role="assistant",
+                    content=reply,
+                    provider=req.provider,
+                    model=req.model_name or "",
+                    popup=req.popup,
+                )
         stored_attachments: list[dict[str, Any]] = list(changes)
         full_thinking = "".join(thinking_parts).strip()
         if full_thinking:
@@ -2769,6 +2792,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             provider = "agy" if req.provider == "antigravity" else req.provider
             if held := holds_session(pty_manager, provider, req.session_uid):
                 raise HTTPException(status_code=409, detail=held)
+            # Persist active provider/model synchronously before starting turn so UI refreshes
+            # never revert #activeChatModelId back to Turn 1's stale model.
+            session_store.update_session_model(
+                req.session_id, provider, req.model_name, repo_path=proj.path
+            )
             port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp"
             _start_agent_turn(_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))

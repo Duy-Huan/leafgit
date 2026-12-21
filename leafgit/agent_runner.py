@@ -35,7 +35,9 @@ _ALIASES = {
     "ollama": "ollama",
 }
 _NO_CONVERSATION = ("No conversation found", "no rollout found")  # claude, codex
-_AGY_MISSING_CONV_RE = re.compile(r'conversation\s+"?[^"\n]+"?\s+not found', re.IGNORECASE)
+_AGY_MISSING_CONV_RE = re.compile(
+    r'(?:conversation|session)\s+"?[^"\n]*"?\s*not found|no session found', re.IGNORECASE
+)
 _AGY_BAKED_EFFORT_RE = re.compile(
     r"(?:-(?:none|low|medium|high|xhigh|max)$|orchestrator)", re.IGNORECASE
 )
@@ -270,6 +272,7 @@ def _commands(
                 "codex",
                 "exec",
                 "resume",
+                "--skip-git-repo-check",
                 *resume_limits,
                 *pick,
                 *eff,

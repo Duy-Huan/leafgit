@@ -2249,15 +2249,8 @@
   <main id="tabAgents" class="hidden flex-1 flex overflow-hidden bg-[#111113] text-zinc-100">
     <!-- Left Sidebar: Collapsible History, MCP SSE & Remote Web Connectors -->
     <aside id="agentSidebarPanel" class="w-72 shrink-0 bg-[#17171a] border-r border-zinc-800/80 flex flex-col transition-all">
-      <!-- Top Action: Separate Native Provider Switcher + New Mapped Session -->
+      <!-- Top Action: New Mapped Session + Provider History Filter -->
       <div class="p-3.5 space-y-2.5 border-b border-zinc-800/70">
-        <div class="grid grid-cols-5 gap-1 bg-[#111113] p-1 rounded-xl border border-zinc-800/90 text-[10px] font-medium">
-          <button id="btnProviderTabClaude" type="button" onclick="selectProviderWorkspace('claude')" class="py-1 rounded-lg bg-[#2a1f1a] text-[#f2a68d] transition">✦ Claude</button>
-          <button id="btnProviderTabAgy" type="button" onclick="selectProviderWorkspace('agy')" class="py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition">◈ Agy</button>
-          <button id="btnProviderTabCodex" type="button" onclick="selectProviderWorkspace('codex')" class="py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition">⬡ Codex</button>
-          <button id="btnProviderTabGemini" type="button" onclick="selectProviderWorkspace('gemini')" class="py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition">✧ Gemini</button>
-          <button id="btnProviderTabOllama" type="button" onclick="selectProviderWorkspace('ollama')" class="py-1 rounded-lg text-zinc-400 hover:text-amber-300 transition">🦙 Local</button>
-        </div>
         <button id="btnNewAgentChat" onclick="startNewAgentChat()" class="w-full flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition shadow-sm">
           <span>＋</span>
           <span>New Mapped Session</span>
@@ -2354,8 +2347,8 @@
             <button id="btnSessionViewChat" type="button" onclick="switchSessionView('chat')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-zinc-800 text-zinc-100 transition"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></button>
             <button id="btnSessionViewTerminal" type="button" onclick="switchSessionView('terminal')" class="px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 transition">⌘ Terminal</button>
           </div>
-          <button id="btnTogglePtyDrawer" onclick="togglePtyDrawer()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-700/80 text-xs text-zinc-200 transition" title="Toggle Processes &amp; Usage monitor">
-            <span>⚡</span><span>Processes</span>
+          <button id="btnTogglePtyDrawer" onclick="togglePtyDrawer()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-700/80 text-xs text-zinc-200 transition" title="Toggle Usage &amp; Activity monitor">
+            <span>⚡</span><span>Usage</span>
           </button>
         </div>
       </header>
@@ -2399,7 +2392,6 @@
                   <span id="modelPickerLabel">✦ Claude · Auto</span>
                   <span class="text-zinc-500">▾</span>
                 </button>
-                <span id="handoffPendingBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-700/60 text-[10px] text-amber-300">0-token Handoff ready</span>
                 <!-- Usage Indicator Ring (Context Window % + Quota tooltip) -->
                 <button id="usageRingBtn" type="button" onclick="toggleUsagePopover()" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#121216] hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300" title="Context window &amp; quota usage">
                   <svg id="usageRingSvg" class="w-4 h-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
@@ -2433,7 +2425,6 @@
                 <div id="usageRingPopover" class="hidden absolute left-28 bottom-9 z-50 w-64 bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
                   <div class="font-semibold text-zinc-200">Context &amp; Quota Usage</div>
                   <div id="usagePopoverBody" class="text-zinc-400 space-y-1">Context: unknown</div>
-                  <button id="btnTriggerHandoff" type="button" onclick="triggerManualHandoff()" class="w-full px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">Compact / 0-token Handoff</button>
                 </div>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
@@ -2575,12 +2566,12 @@
       </div>
     </section>
 
-    <!-- Right Dockable Inspector: Live Agent Processes & Usage Limits -->
+    <!-- Right Dockable Inspector (Minimalist Orca-IDE style): Usage Limits & Execution Stream -->
     <aside id="ptyDrawerPanel" class="w-[340px] shrink-0 bg-[#141417] border-l border-zinc-800/80 flex flex-col p-3 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-1 bg-[#0e0e11] rounded-lg p-0.5 border border-zinc-800/80">
           <button id="btnInspectorProcesses" type="button" onclick="switchInspectorTab('processes')" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-zinc-800 text-zinc-100 transition">
-            ⚡ Live Processes
+            ⚡ Usage &amp; Activity
           </button>
           <button id="btnInspectorTerminal" type="button" onclick="switchInspectorTab('terminal')" class="hidden px-2.5 py-1 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-100 transition">
             ⌘ Terminal
@@ -2592,7 +2583,6 @@
         </div>
       </div>
 
-      <!-- Inspector Tab A: Live Agent Processes & Real-Time Execution Stream (Claude · Agy · Codex · Gemini) -->
       <div id="agentProcessesPanel" class="flex-1 overflow-y-auto space-y-3.5 pr-0.5 text-xs">
         <!-- Usage limits of each AI agent -->
         <div class="space-y-1.5">
@@ -2603,20 +2593,14 @@
           <div id="agentUsageList" class="space-y-1.5 text-[11px] text-zinc-500">Loading…</div>
         </div>
 
-        <!-- Active Native Agents -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Active AI Processes</span>
-            <button type="button" onclick="loadAgentProcesses()" class="text-[10px] text-zinc-400 hover:text-zinc-200">↻ Refresh</button>
-          </div>
-          <div id="liveAgentProcessesList" class="space-y-1.5"></div>
-        </div>
-
         <!-- Live Tool / Hook Execution Feed -->
         <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Execution Stream (MCP &amp; Hooks)</span>
-            <span id="liveProcessCount" class="text-[10px] font-mono text-zinc-500">0 steps</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="liveProcessCount" class="text-[10px] font-mono text-zinc-500">0 steps</span>
+              <button type="button" onclick="loadAgentProcesses()" class="text-[10px] text-zinc-400 hover:text-zinc-200">↻ Refresh</button>
+            </div>
           </div>
           <div id="liveProcessFeed" class="space-y-1.5"></div>
         </div>
@@ -7091,6 +7075,9 @@
     function startNewAgentChat() {
       selectedAgentSessionId = null;
       currentRemoteUrl = '';
+      window.v17PendingHandoff = false;
+      window.v17HandoffFrom = null;
+      window.v17ArmedSelection = null;
       pendingAttachments = [];
       renderPendingAttachments();
       renderWelcomeCanvas();
@@ -7418,8 +7405,38 @@
       return renderMdBlocks(src, codeBlocks);
     }
 
+    function syncModelPickerDisplay(agent, modelId) {
+      const prov = agent || 'claude';
+      const mid = modelId || '';
+      const sel = document.getElementById('activeChatAgentSelect');
+      const midEl = document.getElementById('activeChatModelId');
+      if (sel) sel.value = prov;
+      if (midEl) midEl.value = mid;
+      const pm = providerMeta(prov);
+      const pInfo = (window.v17ScannerData?.providers || {})[prov] || {};
+      const mObj = (pInfo.models || []).find(m => m.id === mid);
+      const human = mObj ? mObj.label : (mid || 'Auto');
+      const iconEl = document.getElementById('activeModelIcon');
+      const nameEl = document.getElementById('activeModelLabel');
+      if (iconEl) { iconEl.textContent = pm.icon; iconEl.className = pm.text; }
+      if (nameEl) nameEl.textContent = mid ? `${pm.name} · ${human}` : `${pm.name} CLI`;
+      const lbl = document.getElementById('modelPickerLabel');
+      if (lbl) lbl.textContent = `${pm.icon} ${pm.name} · ${human}`;
+      renderPopupModelSelect();
+    }
+
     async function selectAgentSession(id) {
+      const sameSession = selectedAgentSessionId === id;
+      const armed = window.v17ArmedSelection;
+      const keepArmedModel = sameSession && Boolean(
+        window.v17PendingHandoff || (armed && armed.sessionId === id)
+      );
       selectedAgentSessionId = id;
+      if (!sameSession) {
+        window.v17PendingHandoff = false;
+        window.v17HandoffFrom = null;
+        window.v17ArmedSelection = null;
+      }
       const res = await fetch(`/api/agent/sessions/${id}`);
       if (!res.ok) return;
       const data = await res.json();
@@ -7430,16 +7447,12 @@
       currentSessionUid = s.session_uid || '';
 
       const pm = providerMeta(s.agent_name);
-      document.getElementById('activeChatAgentSelect').value = s.agent_name;
-      document.getElementById('activeChatModelId').value = s.model_name || '';
-      document.getElementById('activeModelIcon').textContent = pm.icon;
-      document.getElementById('activeModelIcon').className = pm.text;
-      document.getElementById('activeModelLabel').textContent = `${pm.name} CLI`;
+      if (!keepArmedModel) {
+        syncModelPickerDisplay(s.agent_name, s.model_name || '');
+      }
       document.getElementById('agentDetailTitle').textContent = s.session_title;
 
-      const links = [
-        `<button id="btnCopyHandoff" onclick="copySessionHandoff(${s.id})" class="px-2.5 py-1 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-700/80 text-[11px] text-zinc-300" title="Copy cross-device resume context">📋 Handoff</button>`,
-      ];
+      const links = [];
       if (s.commit_sha) {
         links.push(`<button onclick="viewCommitDiff(${jsArg(s.commit_sha)})" class="px-2.5 py-1 rounded-xl bg-[#1c1c21] hover:bg-[#27272e] border border-zinc-700/80 text-[11px] font-mono text-amber-300">Diff ${escHtml(s.commit_sha.slice(0, 7))}</button>`);
       }
@@ -7522,15 +7535,12 @@
           const mpm = providerMeta(mProv);
           const mSpeaker = mModel ? `${mpm.name} · ${mModel}` : (m.provider ? mpm.name : speakerLabel);
           const prevProv = lastAsstProv || (m.provider && s.agent_name && m.provider !== s.agent_name ? s.agent_name : '');
-          const handedOff = Boolean(
-            prevProv && (mProv !== prevProv || (lastAsstModel && mModel && mModel !== lastAsstModel))
-          );
+          // Handoff badge/divider is strictly for cross-provider switches (e.g. claude -> agy), never same-provider model switches.
+          const handedOff = Boolean(prevProv && mProv !== prevProv);
           let handoffBadgeHtml = '';
           if (handedOff) {
             const prevPm = providerMeta(prevProv);
-            const transitionText = mProv !== prevProv
-              ? `${prevProv} → ${mProv}`
-              : `${lastAsstModel || prevProv} → ${mModel}`;
+            const transitionText = `${prevProv} → ${mProv}`;
             turnsHtml += `
               <div class="flex items-center gap-2 py-1 text-[10px] text-zinc-500">
                 <div class="flex-1 h-px bg-zinc-800/80"></div>
@@ -7552,6 +7562,10 @@
           lastAsstProv = mProv;
           lastAsstModel = mModel;
           const mAvatar = `<div class="w-7 h-7 rounded-xl border ${mpm.pill} flex items-center justify-center text-xs shrink-0">${mpm.icon}</div>`;
+          const isErrReply = String(m.content || '').trim().startsWith('⚠️');
+          const errRecoveryHtml = isErrReply
+            ? `<div class="pt-1 flex items-center gap-2"><button type="button" onclick="toggleModelPicker()" class="px-2 py-0.5 rounded-lg bg-[#1c1c21] hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 transition">Switch Model</button></div>`
+            : '';
           turnsHtml += `
             <div class="flex items-start gap-3.5">
               ${mAvatar}
@@ -7562,7 +7576,8 @@
                   ${m.provider ? `<span class="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400">${escHtml(mProv)}</span>` : ''}
                 </div>
                 ${attHtml}
-                <div class="text-sm text-zinc-200 leading-relaxed">${renderChatMarkdown(m.content)}</div>
+                <div class="text-sm ${isErrReply ? 'text-amber-200/95' : 'text-zinc-200'} leading-relaxed">${renderChatMarkdown(m.content)}</div>
+                ${errRecoveryHtml}
               </div>
             </div>`;
         }
@@ -7651,29 +7666,6 @@
       if (isProc) loadAgentProcesses();
     }
 
-    function selectProviderWorkspace(provider) {
-      const styles = {
-        claude: { id: 'btnProviderTabClaude', active: 'py-1 rounded-lg bg-[#2a1f1a] text-[#f2a68d] transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-[#f2a68d] transition' },
-        agy: { id: 'btnProviderTabAgy', active: 'py-1 rounded-lg bg-[#132430] text-sky-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-sky-300 transition' },
-        codex: { id: 'btnProviderTabCodex', active: 'py-1 rounded-lg bg-[#122620] text-emerald-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-emerald-300 transition' },
-        gemini: { id: 'btnProviderTabGemini', active: 'py-1 rounded-lg bg-violet-950/70 text-violet-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-violet-300 transition' },
-        ollama: { id: 'btnProviderTabOllama', active: 'py-1 rounded-lg bg-amber-950/70 text-amber-300 transition', idle: 'py-1 rounded-lg text-zinc-400 hover:text-amber-300 transition' },
-      };
-      for (const [k, cfg] of Object.entries(styles)) {
-        const el = document.getElementById(cfg.id);
-        if (el) el.className = k === provider ? cfg.active : cfg.idle;
-      }
-      document.getElementById('agentFilterSelect').value = provider;
-      document.getElementById('activeChatAgentSelect').value = provider;
-      const pm = providerMeta(provider);
-      document.getElementById('activeModelIcon').textContent = pm.icon;
-      document.getElementById('activeModelIcon').className = pm.text;
-      document.getElementById('activeModelLabel').textContent = `${pm.name} CLI`;
-      selectedAgentSessionId = null;
-      loadAgentSessions(true);
-      loadAgentProcesses();
-    }
-
     function formatUsageReset(epoch) {
       if (!epoch) return 'reset time unknown';
       const secs = epoch - Math.floor(Date.now() / 1000);
@@ -7707,7 +7699,7 @@
           }
           const pct = Math.max(0, Math.min(100, w.used_percent));
           const color = pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-400' : 'bg-emerald-500';
-          return `<div class="space-y-0.5"><div class="flex justify-between text-zinc-300"><span>${escHtml(w.label)}</span><span>${pct}% used · ${escHtml(formatUsageReset(w.resets_at))}</span></div>`
+          return `<div class="space-y-0.5"><div class="flex items-center justify-between gap-2 text-zinc-300"><span class="truncate">${escHtml(w.label)}</span><span class="shrink-0 whitespace-nowrap font-mono text-[10px]">${pct}% used · ${escHtml(formatUsageReset(w.resets_at))}</span></div>`
             + `<div class="h-1 rounded bg-zinc-800"><div class="h-1 rounded ${color}" style="width:${pct}%"></div></div></div>`;
         }).join('');
         const note = snap.note ? `<div class="text-[10px] text-zinc-500">${escHtml(snap.note)}</div>` : '';
@@ -7722,57 +7714,20 @@
 
     async function loadAgentProcesses() {
       loadAgentUsage(false);
-      const procBox = document.getElementById('liveAgentProcessesList');
       const feedBox = document.getElementById('liveProcessFeed');
       const countEl = document.getElementById('liveProcessCount');
       const filesBox = document.getElementById('processTouchedFiles');
-      if (!procBox || !feedBox) return;
+      if (!feedBox) return;
 
-      const [sessRes, remRes, actRes, ptyRes, evRes] = await Promise.all([
-        fetch('/api/agent/sessions?limit=30').catch(() => null),
-        fetch('/api/agent/remotes').catch(() => null),
+      const [actRes, evRes] = await Promise.all([
         fetch('/api/agent/actions?limit=25').catch(() => null),
-        fetch('/api/pty/sessions').catch(() => null),
         fetch('/api/events?limit=20').catch(() => null),
       ]);
 
-      const sessions = sessRes && sessRes.ok ? (await sessRes.json()).sessions || [] : [];
-      const remotes = remRes && remRes.ok ? (await remRes.json()).remotes || {} : {};
       const actions = actRes && actRes.ok ? (await actRes.json()).actions || [] : [];
-      const ptys = ptyRes && ptyRes.ok ? (await ptyRes.json()).sessions || [] : [];
       const events = evRes && evRes.ok ? (await evRes.json()).events || [] : [];
 
-      // 1. Render real mapped process card per native provider (Claude / Agy / Codex)
-      const providers = ['claude', 'agy', 'codex', 'gemini', 'ollama'];
-      procBox.innerHTML = providers.map(p => {
-        const pm = providerMeta(p);
-        const latest = sessions.find(s => (s.agent_name || '').toLowerCase().includes(p));
-        const remote = remotes[p];
-        const livePty = ptys.find(t => t.alive && (t.command || '').toLowerCase().includes(p));
-        const isLive = Boolean(livePty || remote || (latest && latest.status === 'live'));
-        const statusDot = isLive
-          ? '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span class="text-emerald-400 font-medium">Active</span>'
-          : '<span class="w-2 h-2 rounded-full bg-zinc-600"></span><span class="text-zinc-500">Idle</span>';
-        const subline = latest
-          ? escHtml(latest.session_title)
-          : (livePty ? `PTY: ${escHtml(livePty.command)}` : 'No active mapped session');
-        const actionBtn = remote
-          ? `<button type="button" onclick="openNativeSessionPopup(${jsArg(remote.url)}, ${jsArg(p)})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200 shrink-0">Pop-out ↗</button>`
-          : (latest ? `<button type="button" onclick="selectAgentSession(${latest.id})" class="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-300 shrink-0">Focus</button>` : '');
-        return `
-          <div class="p-2.5 rounded-xl bg-[#101014] border border-zinc-800/90 space-y-1">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="${pm.text} font-semibold">${pm.icon} ${pm.name}</span>
-                <span class="inline-flex items-center gap-1 text-[10px]">${statusDot}</span>
-              </div>
-              ${actionBtn}
-            </div>
-            <div class="text-[11px] text-zinc-400 truncate">${subline}</div>
-          </div>`;
-      }).join('');
-
-      // 2. Merge real MCP tool calls & real-time sync/dispatch events into Execution Stream
+      // Merge real MCP tool calls & real-time sync/dispatch events into Execution Stream
       const steps = [];
       for (const a of actions) {
         steps.push({
@@ -8130,7 +8085,7 @@
       }
       window.v17PendingHandoff = false;
       window.v17HandoffFrom = null;
-      document.getElementById('handoffPendingBadge')?.classList.add('hidden');
+      window.v17ArmedSelection = null;
       // Mark running BEFORE dispatch so fast errors/stream events never race ahead of state setup.
       chatWaiting.set(sessionId, agent);
       chatStreamState.set(sessionId, {
@@ -10591,7 +10546,7 @@
             : `Ollama unavailable${ollamaDiagReason}. Install from ollama.com or set URL in Settings → Agents`))
         : `No models (${current.status})`;
       modBox.innerHTML = models.length
-        ? models.map(m => `<button type="button" onclick="selectScannerModel(${jsArg(current.provider)}, ${jsArg(m.id)}, ${jsArg(m.label)})" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-zinc-800"><div class="flex items-center justify-between gap-2"><span class="text-zinc-200 font-medium truncate">${escHtml(m.label)}</span>${m.source && m.source !== 'fallback' ? `<span class="shrink-0 text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">live</span>` : ''}</div><div class="text-[10px] text-zinc-500 truncate">${escHtml(m.id)} · ${escHtml(m.tier || '')}</div></button>`).join('')
+        ? models.map(m => `<button type="button" onclick="selectScannerModel(${jsArg(current.provider)}, ${jsArg(m.id)}, ${jsArg(m.label)})" class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-zinc-800"><div class="flex items-center justify-between gap-2"><span class="text-zinc-200 font-medium truncate">${escHtml(m.label)}</span>${m.status === 'rate_limited' ? `<span class="shrink-0 text-[9px] px-1.5 py-0.2 rounded bg-rose-950/80 text-rose-300 border border-rose-800/70" title="${escHtml(m.cooldown_reason || 'Quota reached')}">quota</span>` : (m.source && m.source !== 'fallback' ? `<span class="shrink-0 text-[9px] px-1.5 py-0.2 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60">live</span>` : '')}</div><div class="text-[10px] text-zinc-500 truncate">${escHtml(m.id)} · ${escHtml(m.tier || '')}</div></button>`).join('')
         : `<div class="text-zinc-500 p-2 text-[11px]">${escHtml(ollamaHint)}</div>`;
     }
 
@@ -10633,26 +10588,24 @@
       const nameEl = document.getElementById('activeModelLabel');
       if (iconEl) { iconEl.textContent = pm.icon; iconEl.className = pm.text; }
       if (nameEl) nameEl.textContent = `${pm.name} · ${label}`;
-      const changed = (prevProv && prevProv !== provider) || (prevModel && prevModel !== modelId);
-      if (changed && selectedAgentSessionId) {
-        const fromProv = prevProv || provider;
-        const fromPm = providerMeta(fromProv);
+      const providerChanged = Boolean(prevProv && prevProv !== provider);
+      const modelChanged = Boolean(prevModel !== modelId);
+      if (selectedAgentSessionId && (providerChanged || modelChanged)) {
+        window.v17ArmedSelection = { sessionId: selectedAgentSessionId, provider, modelId };
+        fetch(`/api/agent/sessions/${selectedAgentSessionId}/model`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent_name: provider, model_name: modelId }),
+        }).catch(() => null);
+      }
+      // Orca-native silent handoff: arm silently on cross-provider change (no button, no banner);
+      // transition divider renders automatically in the session timeline once the message is sent.
+      if (providerChanged && selectedAgentSessionId) {
         window.v17PendingHandoff = true;
-        window.v17HandoffFrom = { provider: fromProv, model: prevModel };
-        const hb = document.getElementById('handoffPendingBadge');
-        if (hb) {
-          hb.textContent = `⇄ ${fromProv} → ${provider}`;
-          hb.classList.remove('hidden');
-        }
-        const tl = document.getElementById('agentChatTimeline');
-        if (tl) {
-          const pill = document.createElement('div');
-          pill.className = 'flex items-center gap-2 py-1 text-[10px] text-zinc-500';
-          pill.innerHTML = `<div class="flex-1 h-px bg-zinc-800/80"></div><span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#18181c] border border-amber-500/35"><span class="${fromPm.text}">${fromPm.icon} ${escHtml(fromProv)}</span><span class="text-zinc-500">→</span><span class="${pm.text}">${pm.icon} ${escHtml(provider)}</span><span class="text-zinc-400">· ${escHtml(label)} · handoff armed</span></span><div class="flex-1 h-px bg-zinc-800/80"></div>`;
-          tl.appendChild(pill);
-          const sa = document.getElementById('agentChatScrollArea');
-          if (sa) sa.scrollTop = sa.scrollHeight;
-        }
+        window.v17HandoffFrom = { provider: prevProv, model: prevModel };
+      } else if (!providerChanged) {
+        window.v17PendingHandoff = false;
+        window.v17HandoffFrom = null;
       }
       document.getElementById('modelPickerPopover')?.classList.add('hidden');
       renderPopupModelSelect();

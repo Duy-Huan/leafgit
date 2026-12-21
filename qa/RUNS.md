@@ -361,3 +361,34 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
   - Performance SLAs (`P01` CLI cold start `1,545ms`, `P02` Web IDE load **`656ms`**, `P03` tab switch avg **`8.5ms`**, `P04` file `6ms` / scanner `3ms`), 4-Viewport Responsive Matrix (`1440`/`1280`/`768`/`393`, zero horizontal overflow), WCAG AA Dark & Light, Zero Errors Gate (`0` console.error, `0` pageerror, `0` HTTP 5xx) — **ALL PASS**.
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.27.0-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.27.0`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.27.0`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.27.0`)**: published live on npmjs.org.
+
+## 1.27.2 Hotfix: Real `agy` Stream-JSON & Baked-Effort Fix, Claude/Codex Error & Folder Hardening, CLI Terminal Context/MCP Parity & Pre-Terminal Model Dropdown — 59/59 CERTIFIED (2026-12-20)
+
+- **Installed RPM (`/usr/bin/lgit` `leafgit-1.27.2-1.noarch` via `lgit update --no-plugins`)**:
+  - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.27.2`)**: **59 PASSED, 0 FAILED (59) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED** (`P01` `1,397ms`, `P02` Web IDE load **`614ms`**, `P03` tab switch avg **`8.5ms`**, `P04` file `9ms` / scanner `4ms`, `0` console errors, `0` pageerrors, `0` HTTP 5xx).
+  - **Live Installed Chat Session & CLI Terminal E2E (`/usr/bin/lgit ui` `1.27.2`)**:
+    - Pre-terminal `#termPreModel` `<select>` dropdown verified live via Playwright: `agy` (`24` options), `claude` (`14` options), `codex` (`13` options), `ollama` (`2` options incl. `qwen2.5:0.5b`), `sh` (`disabled=True`).
+    - Real `agy` turn (`gemini-4-neon-high` + `effort="low"`): **PASS** (`LIVE_V1272_AGY_OK`, auto-created `wt-chat-1`).
+    - Real `agy` exit-3 quota (`claude-opus-5-5-high`): clean `RESOURCE_EXHAUSTED (code 429)` message (zero raw `AGY_ERROR:` dump).
+    - Real `ollama` (`qwen2.5:0.5b`) turn: **PASS** (`OK`).
+    - Real `claude` & `codex` turns: clean human errors (zero truncated JSON, zero untrusted-directory error).
+    - Real CLI Terminal `/api/chat-terminal/launch` in `wt-chat-1`: **PASS** (worktree `cwd` + `LEAFGIT_WORKTREE_ID` + worktree-scoped MCP parity).
+- **npm package (`@winxkin/leafgit@1.27.2`)**: published live on npmjs.org.
+
+## 1.27.2 Pillar 8 Stress/Concurrency/Soak + Cross-Distro Podman & CI/CD Gate Integration — 100% CERTIFIED (2026-12-20)
+
+- **Tier 1 (Coverage & Surface Matrix on `1.27.2`)**: `ruff format/check`, `mypy leafgit` (103 files) 0 errors; `pytest` **100.00% line & branch coverage** (CI-verified across both runs on PR #38 / `main @ a925b85`); QA Matrix **CLI 333/0/0, API/MCP 660/0/0, UI 432/0/0**.
+- **Tier 2 (`qa/run_stress_qa.py --expected-version 1.27.2` on `/usr/bin/lgit` `1.27.2`)**: **7 PASSED, 0 FAILED (7) | VERDICT: CERTIFIED**:
+  - `[S01]` HTTP & SQLite Concurrency Storm (32 threads, 500 mixed R/W): **500/500 OK, 0 errors, P95 `905.4ms`**.
+  - `[S02]` WebSocket Fan-Out Storm: **20/20 concurrent `/ws/events` clients, 30 rapid broadcasts, 0 errors**.
+  - `[S03]` AI Chat Rapid Send/Stop Storm: **10/10 clean `_(stopped)_`, 0 zombie grandchildren**.
+  - `[S04]` PTY & CLI Terminal Churn: **10/10 cycles, `LEAFGIT_WORKTREE_ID` verified inside real PTY shell, 0 leftover PTYs**.
+  - `[S05]` Large-Scale 200-File LaTeX Paper: **179 files listed in `28ms`, real `pdflatex` compile `200`, `latexdiff` Revise PDF (`39,519 B`), Advisor ZIP `200`**.
+  - `[S06]` Project Lifecycle & Chaos Recovery: Import (`201`) → Remove (`200`, files intact) → Re-attach (`201`) → Dirty check (`dirty=1`) → Trash (`200`) → Vanished-dir recovery (`200/200`).
+  - `[S07]` Resource Soak Gate: RSS **`109.4 -> 124.4 MiB` (`+15.0 MiB`)**, Open FDs **`7 -> 7` (`+0`, zero leak)**, post-stress health **`4.7ms`**.
+- **Tier 3–4 (Live 4-Provider CLI/MCP + 7-Pillar UX)**: **59/59 PASSED (UX 100.0/100)** + live `agy`, `ollama` (`qwen2.5:0.5b`), `claude`, `codex`, `#termPreModel` dropdown, and worktree CLI Terminal all PASS.
+- **Tier 5 (Cross-Distro & 2-Container Podman QA on `v1.27.2` release artifacts)**:
+  - `qa/podman_lifecycle_qa.sh` (`leafgit-1.27.2-1.noarch.rpm` on Fedora 45): **ALL PASSED**.
+  - `qa/podman_deb_qa.sh` (`leafgit_1.27.2_amd64.deb` on Ubuntu): **ALL PASSED**.
+  - `qa/podman_remote_qa.sh` (2-container Host↔Client over isolated bridge network): **ALL PASSED**.
+- **CI/CD Integration**: Added `stress-qa` job to `.github/workflows/ci-cd.yml` (gated in `release.needs`) and Pillar 8 to `qa/STANDARD.md`. Zero product bugs found in `v1.27.2` — no code patch release required.

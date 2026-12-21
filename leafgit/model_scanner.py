@@ -311,23 +311,52 @@ class ModelScanner:
         self._cached_at: float = 0.0
         self._cache: dict[str, dict[str, Any]] = {}
         self._cooldowns: dict[str, tuple[float, str]] = {}
+        self._model_cooldowns: dict[tuple[str, str], tuple[float, str]] = {}
 
     def record_rate_limit(
         self,
         provider: str,
         *,
+        model: str = "",
         cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
         reason: str = "Rate limit (HTTP 429)",
     ) -> None:
         until = time.time() + max(1.0, cooldown_seconds)
+        mod = model.strip()
+        scoped_model = bool(
+            mod
+            and (
+                provider == "agy"
+                or "third-party" in reason.lower()
+                or "switch to" in reason.lower()
+            )
+        )
         with self._lock:
-            self._cooldowns[provider] = (until, reason)
+            if scoped_model:
+                self._model_cooldowns[(provider, mod)] = (until, reason)
+            else:
+                self._cooldowns[provider] = (until, reason)
             self._cached_at = 0.0  # invalidate cache so Picker reflects 429 immediately
 
-    def clear_rate_limit(self, provider: str) -> None:
+    def clear_rate_limit(self, provider: str, *, model: str = "") -> None:
+        mod = model.strip()
         with self._lock:
             self._cooldowns.pop(provider, None)
+            if mod:
+                self._model_cooldowns.pop((provider, mod), None)
             self._cached_at = 0.0
+
+    def model_cooldown_info(self, provider: str, model: str) -> tuple[float | None, str]:
+        now = time.time()
+        key = (provider, model)
+        with self._lock:
+            entry = self._model_cooldowns.get(key)
+            if entry is None:
+                return None, ""
+            if entry[0] <= now:
+                self._model_cooldowns.pop(key, None)
+                return None, ""
+            return entry[0], entry[1]
 
     def cooldown_info(self, provider: str) -> tuple[float | None, str]:
         now = time.time()
@@ -396,6 +425,21 @@ class ModelScanner:
             (m.get("effort_levels") for m in models if m.get("effort_levels")), None
         )
         efforts = list(live_efforts) if live_efforts else list(EFFORT_CONFIG.get(provider, ()))
+        annotated_models: list[dict[str, Any]] = []
+        for m in models:
+            mid = str(m.get("id") or "")
+            m_until, m_reason = self.model_cooldown_info(provider, mid)
+            if m_until is not None:
+                annotated_models.append(
+                    {
+                        **m,
+                        "status": "rate_limited",
+                        "cooldown_until": int(m_until),
+                        "cooldown_reason": m_reason,
+                    }
+                )
+            else:
+                annotated_models.append(dict(m))
         return {
             "provider": provider,
             "installed": installed,
@@ -407,7 +451,7 @@ class ModelScanner:
             "cooldown_reason": reason,
             "supports_effort": bool(efforts),
             "effort_levels": efforts,
-            "models": models,
+            "models": annotated_models,
             "model_source": model_source,
         }
 

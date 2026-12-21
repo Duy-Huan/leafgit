@@ -49,7 +49,7 @@ Every release is certified against the **installed** `/usr/bin/lgit` RPM across 
 A release may be proposed only when all six items hold:
 
 1. `ruff` and `mypy` clean; `pytest` at 100% of lines and branches.
-2. Matrix: 0 failures, 0 missing; E2E PASS.
+2. Matrix: 0 failures, 0 missing; E2E PASS; Stress & Soak QA (`python qa/run_stress_qa.py`, `S01`–`S07`) 7/7 PASS (also enforced in CI job `stress-qa`).
 3. CI on `dev` green in every job (including installing the RPM in a toolbox).
 4. The version matches in `pyproject.toml`, `leafgit/__init__.py` and `FastAPI(...)` in `leafgit/web/app.py`.
 5. `qa/TEST_MATRIX.md` regenerated and committed; related documentation (`docs/`, `CLAUDE.md`) matches the change.
@@ -67,6 +67,7 @@ Branch process: worktrees are never pushed to GitHub; merge into `dev`, then pus
 | Real accounts | Manual checks on request (see RUNS.md) | Only on test projects/notebooks |
 | Connecting two machines over SSH | `bash qa/podman_remote_qa.sh` (v1.20+) | Real SSH + relay tunnel between `leafgit-qa-host` and `leafgit-qa-client` Podman containers on an isolated bridge network |
 | Frontend visual & UX ergonomics | `python qa/run_installed_qa.py` (v1.20+) | Viewport overflow (`1440×900`, `1280×800`), Dark/Light theme switching, popover/modal behavior, terminal keyboard isolation, screenshots for visual audit |
+| Stress, concurrency, chaos & resource soak | `python qa/run_stress_qa.py` (v1.27.2+, CI `stress-qa`) | `S01` 32-thread 500-req HTTP/SQLite storm, `S02` 20-client WebSocket fan-out, `S03` 10× rapid AI Stop with 0 zombie grandchildren, `S04` 10× PTY churn + `LEAFGIT_WORKTREE_ID` check, `S05` 200-file LaTeX + Revise Dual-PDF + Advisor ZIP, `S06` project lifecycle & vanished-dir recovery, `S07` RSS & FD soak gate |
 
 No measurement proves that "no combination of actions was missed" or that "no bug remains". A report must say clearly what was checked, which bugs were found and what was not checked; do not promise "100% bug-free".
 

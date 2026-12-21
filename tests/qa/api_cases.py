@@ -694,6 +694,8 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", missing + "/messages", NO, json={"content": "x"})
     g("PATCH", s + "/remote", json={"remote_url": "https://claude.ai/code/session_1"})
     g("PATCH", s + "/remote", NO, json={"remote_url": "javascript:alert(1)"})
+    g("PATCH", s + "/model", json={"agent_name": "agy", "model_name": "gemini-4-neon-medium"})
+    g("PATCH", missing + "/model", NO, json={"agent_name": "agy", "model_name": "m1"})
     att = g("POST", "/api/agent/attachments", files={"file": ("a.png", b"\x89PNG", "image/png")})
     g("POST", "/api/agent/attachments", NO)
     g("GET", f"/api/agent/attachments/{att.get('filename', 'x')}")

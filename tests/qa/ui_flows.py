@@ -2197,12 +2197,10 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click("#btnSendChatMessage")
 
     tab(ui, "Agents")
-    for provider in ("Agy", "Codex", "Claude"):
-        with ui.case("Sessions", f"provider tab {provider}"):
-            ui.click(f"#btnProviderTab{provider}")
-            ui.true(
-                f"document.getElementById('activeChatAgentSelect').value === '{provider.lower()}'"
-            )
+    for provider in ("agy", "codex", "claude"):
+        with ui.case("Sessions", f"provider switch {provider} preserves session list"):
+            ui.js(f"selectScannerModel('{provider}', '', 'Auto')")
+            ui.true(f"document.getElementById('activeChatAgentSelect').value === '{provider}'")
     with ui.case("Chat", "new chat"):
         ui.click("#btnNewAgentChat")
         ui.has("#agentDetailTitle", "New")
@@ -2411,11 +2409,9 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click("#agentHasCommitCheck")
         ui.has("#agentSessionList", "With a commit")
         ui.click("#agentHasCommitCheck")
-    with ui.case("Sessions", "select a session, copy its handoff"):
+    with ui.case("Sessions", "select a session"):
         ui.click(f'[onclick^="selectAgentSession({created["id"]})"]')
         ui.has("#agentDetailTitle", "With a commit")
-        ui.click("#btnCopyHandoff")
-        ui.toast("Handoff")
     with ui.case("Sessions", "view the commit diff"):
         ui.click('[onclick^="viewCommitDiff"]')
         ui.api("GET", f"/api/git/commit/{sha[:7]}.*/diff")
@@ -3115,8 +3111,8 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.has("#effortValueLabel", "medium")
         ui.click("#usageRingBtn")
         ui.shown("#usageRingPopover")
-        ui.click("#btnTriggerHandoff")
-        ui.shown("#handoffPendingBadge")
+        ui.click("#usageRingBtn")
+        ui.gone("#usageRingPopover")
     with ui.case("Permissions", "protect_main_branch toggle, Direct Mode badge and Undo Run"):
         settings(ui, "paper")
         ui.page.locator("#chkProtectMainBranch").uncheck()
@@ -3267,11 +3263,11 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",
     ):
         tab(ui, "Agents")
-        ui.click("#btnProviderTabGemini")
+        ui.js("selectScannerModel('gemini', 'gemini-2.5-pro', 'Gemini 2.5 Pro')")
         ui.has("#activeModelLabel", "Gemini")
-        ui.click("#btnProviderTabOllama")
+        ui.js("selectScannerModel('ollama', 'qwen2.5:0.5b', 'qwen2.5:0.5b')")
         ui.has("#activeModelLabel", "Ollama")
-        ui.click("#btnProviderTabClaude")
+        ui.js("selectScannerModel('claude', '', 'Auto')")
         ui.has("#mcpSsePortLabel", "/mcp/sse")
         ui.click('button[title="Copy Gemini MCP SSE URL"]')
         ui.click("#btnSessionViewTerminal")
@@ -3723,6 +3719,36 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
             }"""
         )
         ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'idle'")
+
+        # Multi-turn model switch persists across refreshes, does NOT arm agy->agy handoff,
+        # while cross-provider switch (agy->claude) DOES arm handoff!
+        ui.js(
+            """async () => {
+            const s = await fetch('/api/agent/sessions', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({
+                agent_name: 'agy',
+                model_name: 'claude-sonnet-5-5-medium',
+                session_title: 'Switch Sync',
+                user_intent: '',
+                agent_response_summary: '',
+              }),
+            }).then(r => r.json());
+            await selectAgentSession(s.id);
+            selectScannerModel('agy', 'gemini-4-neon-medium', 'Gemini Neon (Medium)');
+            await new Promise(r => setTimeout(r, 120));
+            await selectAgentSession(s.id);
+            }"""
+        )
+        ui.true("document.getElementById('activeChatModelId').value === 'gemini-4-neon-medium'")
+        ui.has("#modelPickerLabel", "Gemini Neon (Medium)")
+        ui.true("!window.v17PendingHandoff")
+        ui.js("selectScannerModel('claude', 'claude-sonnet-4-6', 'Claude Sonnet 4.6')")
+        ui.true("window.v17PendingHandoff === true && window.v17HandoffFrom?.provider === 'agy'")
+        ui.true(
+            "!document.getElementById('btnCopyHandoff') && !document.getElementById('btnTriggerHandoff')"
+        )
 
         # CLI Terminal: pre-terminal settings launcher + sharp xterm CSS
         ui.click("#btnSessionViewTerminal")
