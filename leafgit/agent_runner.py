@@ -42,6 +42,16 @@ _AGY_BAKED_EFFORT_RE = re.compile(
     r"(?:-(?:none|low|medium|high|xhigh|max)$|orchestrator)", re.IGNORECASE
 )
 _AGY_ERROR_RE = re.compile(r"AGY_ERROR:\s*(\{.*\})")
+_JETSKI_BOILERPLATE_RE = re.compile(
+    r"\s*jetski:\s*no output produced[^\n]*(?:\n[^\n]*--dangerously-skip-permissions[^\n]*)?",
+    re.IGNORECASE,
+)
+_JETSKI_TOOL_RE = re.compile(r'required the "([^"]+)" permission', re.IGNORECASE)
+_HEADLESS_PERM_RE = re.compile(
+    r"denied tool permission|blocked tool permission|headless mode cannot prompt"
+    r"|permission.*auto-denied|requires approval",
+    re.IGNORECASE,
+)
 _RATE_LIMIT_RE = re.compile(
     r"\b429\b|rate[ _-]?limit|too many requests|quota exceeded|resource_exhausted",
     re.IGNORECASE,
@@ -49,6 +59,8 @@ _RATE_LIMIT_RE = re.compile(
 _VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 _CLAUDE_SAFE_TOOLS = (
     "Edit,Write,Read,Grep,Glob,"
+    "mcp__leafgit__*,"
+    "Bash(lgit:*),Bash(notebooklm:*),"
     "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
     "Bash(bibtex:*),Bash(biber:*),Bash(chktex:*),"
     "Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
@@ -87,13 +99,13 @@ _LIMITS: dict[str, dict[str, list[str]]] = {
         "text": ["--sandbox"],
         "suggest": ["--sandbox"],
         "ask": ["--sandbox", "--mode", "plan"],
-        "agent": ["--mode", "accept-edits"],
+        "agent": ["--dangerously-skip-permissions", "--mode", "accept-edits"],
     },
     "gemini": {
         "text": ["--approval-mode", "plan"],
         "suggest": ["--approval-mode", "plan"],
         "ask": ["--approval-mode", "plan"],
-        "agent": ["--approval-mode", "auto_edit"],
+        "agent": ["--approval-mode", "yolo"],
     },
 }
 
@@ -158,7 +170,7 @@ def _is_missing_conversation(text: str) -> bool:
 
 
 def _format_cli_error(provider: str, detail: str) -> str:
-    """Turn raw CLI stderr/JSON (such as ``AGY_ERROR: {...}``) into a clean user message."""
+    """Turn raw CLI stderr/JSON (``AGY_ERROR: {...}`` or jetski boilerplate) into clean text."""
     if provider == "agy":
         match = _AGY_ERROR_RE.search(detail)
         if match:
@@ -169,6 +181,16 @@ def _format_cli_error(provider: str, detail: str) -> str:
             short = str(payload.get("short_error") or "").strip()
             if short:
                 return short
+    if _JETSKI_BOILERPLATE_RE.search(detail):
+        stripped = _JETSKI_BOILERPLATE_RE.sub("", detail).strip()
+        if stripped:
+            return stripped
+        tool_m = _JETSKI_TOOL_RE.search(detail)
+        what = tool_m.group(1) if tool_m else "tool"
+        return (
+            f"{provider} blocked tool permission ({what}) in headless mode. "
+            "Switch chat permission to Full Access and retry."
+        )
     return detail
 
 
@@ -180,25 +202,25 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
         if level == "ask":
             return ["--tools", "Read,Grep,Glob", "--strict-mcp-config"]
         if level == "accept_edits":
-            return ["--permission-mode", "acceptEdits"]
+            return ["--permission-mode", "acceptEdits", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         if level == "approve_safe":
             return ["--permission-mode", "dontAsk", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         return ["--dangerously-skip-permissions"]
     if provider == "codex":
         if level == "ask":
-            return ["--sandbox", "read-only"]
+            return ["--sandbox", "read-only", "-c", 'approval_policy="never"']
         if level in ("accept_edits", "approve_safe"):
-            return ["--sandbox", "workspace-write"]
+            return ["--sandbox", "workspace-write", "-c", 'approval_policy="never"']
         return ["--dangerously-bypass-approvals-and-sandbox"]
     if provider == "agy":
         if level == "ask":
             return ["--sandbox", "--mode", "plan"]
         if level in ("accept_edits", "approve_safe"):
-            return ["--mode", "accept-edits"]
+            return ["--dangerously-skip-permissions", "--mode", "accept-edits"]
         return ["--dangerously-skip-permissions", "--mode", "auto"]
     if level == "ask":
         return ["--approval-mode", "plan"]
-    if level in ("accept_edits", "approve_safe"):
+    if level == "accept_edits":
         return ["--approval-mode", "auto_edit"]
     return ["--approval-mode", "yolo"]
 
@@ -259,12 +281,12 @@ def _commands(
             return [fresh]
         # Verified against `codex exec resume --help`: no --sandbox, -C, or --add-dir on resume.
         resume_limits = (
-            ["-c", 'sandbox_mode="read-only"']
+            ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
             if (mode == "ask" or permission == "ask")
             else (
                 ["--dangerously-bypass-approvals-and-sandbox"]
                 if "--dangerously-bypass-approvals-and-sandbox" in limits
-                else []
+                else ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"']
             )
         )
         return [
@@ -487,6 +509,8 @@ def run_agent(
 
     if not result.reply:
         err_tail = _format_cli_error(name, result.stderr[-1500:]).strip()
+        if _HEADLESS_PERM_RE.search(err_tail):
+            raise AgentError(err_tail)
         raise AgentError(f"{name} returned an empty reply. {err_tail}".strip())
     return result.reply
 

@@ -7648,12 +7648,16 @@
           const mAvatar = `<div class="w-7 h-7 rounded-xl border ${mpm.pill} flex items-center justify-center text-xs shrink-0">${mpm.icon}</div>`;
           const isErrReply = String(m.content || '').trim().startsWith('⚠️');
           const isQuotaErr = isErrReply && /quota|429|resource_exhausted|rate limit/i.test(m.content || '');
+          const isPermErr = isErrReply && /denied tool permission|blocked tool permission|headless mode|cannot prompt for|switch chat permission/i.test(m.content || '');
           const fb = isQuotaErr ? findAvailableFallbackModel(mProv, mModel) : null;
           const retryBtnHtml = (fb && lastUserPrompt)
             ? `<button type="button" onclick="retryWithSuggestedModel(${jsArg(fb.provider)}, ${jsArg(fb.id)}, ${jsArg(fb.label)}, ${jsArg(lastUserPrompt)})" class="px-2.5 py-0.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/60 text-[11px] text-emerald-200 font-medium transition">↻ Retry with ${escHtml(fb.label)}</button>`
             : '';
+          const permRetryBtnHtml = (isPermErr && lastUserPrompt)
+            ? `<button type="button" onclick="retryWithFullAccess(${jsArg(lastUserPrompt)})" class="px-2.5 py-0.5 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-600/60 text-[11px] text-amber-200 font-medium transition">🔓 Switch to Full Access &amp; Retry</button>`
+            : '';
           const errRecoveryHtml = isErrReply
-            ? `<div class="pt-1 flex items-center gap-2 flex-wrap">${retryBtnHtml}<button type="button" onclick="toggleModelPicker()" class="px-2 py-0.5 rounded-lg bg-[#1c1c21] hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 transition">Switch Model</button></div>`
+            ? `<div class="pt-1 flex items-center gap-2 flex-wrap">${permRetryBtnHtml}${retryBtnHtml}<button type="button" onclick="toggleModelPicker()" class="px-2 py-0.5 rounded-lg bg-[#1c1c21] hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 transition">Switch Model</button></div>`
             : '';
           turnsHtml += `
             <div class="flex items-start gap-3.5">
@@ -10508,8 +10512,18 @@
 
     // ── v1.17.0 Unified Chat Control Bar, Worktree Switcher, Merge Center & Popup Chat ──
     const V17_EFFORTS = ['low', 'medium', 'high', 'max'];
+    const V17_PERM_KEY = 'leafgit_worktree_permission';
+    function loadPreferredWorktreePermission() {
+      try {
+        const saved = localStorage.getItem(V17_PERM_KEY);
+        if (['ask', 'accept_edits', 'approve_safe', 'full'].includes(saved)) return saved;
+      } catch (_) {}
+      return 'accept_edits';
+    }
     window.v17Effort = 'medium';
-    window.v17Permission = 'ask';
+    window.v17PreferredPermission = loadPreferredWorktreePermission();
+    window.v17Permission = window.v17PreferredPermission;
+    window.v17WasLockedOnMain = false;
     window.v17ActiveWorktree = 'main';
     window.v17PendingHandoff = false;
     window.v17ProtectMain = true;
@@ -10712,6 +10726,22 @@
       }
     }
 
+    function retryWithFullAccess(promptText) {
+      window.v17PreferredPermission = 'full';
+      try { localStorage.setItem(V17_PERM_KEY, 'full'); } catch (_) {}
+      window.v17Permission = 'full';
+      const sel = document.getElementById('permissionSelect');
+      if (sel) {
+        [...sel.options].forEach(o => { o.disabled = false; });
+        sel.value = 'full';
+      }
+      const inp = document.getElementById('chatComposerInput');
+      if (inp && promptText) {
+        inp.value = promptText;
+        sendChatMessage();
+      }
+    }
+
     function renderEffortPoints(levels, activeIdx, disabled) {
       const box = document.getElementById('effortPoints');
       if (!box) return;
@@ -10833,6 +10863,11 @@
 
     function setChatPermission(level) {
       window.v17Permission = level;
+      const isMain = !window.v17ActiveWorktree || window.v17ActiveWorktree === 'main';
+      if (!(isMain && window.v17ProtectMain)) {
+        window.v17PreferredPermission = level;
+        try { localStorage.setItem(V17_PERM_KEY, level); } catch (_) {}
+      }
       syncPermissionUi();
     }
 
@@ -10841,7 +10876,20 @@
       const locked = isMain && window.v17ProtectMain;
       const sel = document.getElementById('permissionSelect');
       if (sel) {
-        if (locked) { sel.value = 'ask'; window.v17Permission = 'ask'; }
+        if (locked) {
+          window.v17WasLockedOnMain = true;
+          sel.value = 'ask';
+          window.v17Permission = 'ask';
+        } else {
+          if (window.v17WasLockedOnMain || window.v17Permission === 'ask') {
+            const pref = window.v17PreferredPermission || 'accept_edits';
+            if (window.v17WasLockedOnMain && pref !== 'ask') {
+              window.v17Permission = pref;
+            }
+          }
+          window.v17WasLockedOnMain = false;
+          sel.value = window.v17Permission || window.v17PreferredPermission || 'accept_edits';
+        }
         [...sel.options].forEach(o => { o.disabled = locked && o.value !== 'ask'; });
       }
       document.getElementById('directModeBadge')?.classList.toggle('hidden', !(isMain && !window.v17ProtectMain));
@@ -10877,7 +10925,13 @@
       const res = await fetch('/api/worktrees').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
-      window.v17ActiveWorktree = d.active_worktree_id || 'main';
+      const serverActive = d.active_worktree_id || 'main';
+      const keepChatWt =
+        serverActive === 'main' &&
+        window.v17ActiveWorktree &&
+        window.v17ActiveWorktree !== 'main' &&
+        (d.worktrees || []).some(w => w.worktree_id === window.v17ActiveWorktree);
+      window.v17ActiveWorktree = keepChatWt ? window.v17ActiveWorktree : serverActive;
       const sel = document.getElementById('worktreeSelect');
       if (sel) {
         sel.innerHTML = `<option value="main">${escHtml(d.main_branch || 'main')} (base)</option>` +
@@ -11981,7 +12035,17 @@
           ev.event_type === 'worktree_updated' ||
           ev.event_type === 'worktree_merged'
         ) {
+          if (
+            ev.event_type === 'worktree_updated' &&
+            ev.payload?.worktree_id &&
+            (!ev.payload.session_id || ev.payload.session_id === selectedAgentSessionId)
+          ) {
+            window.v17ActiveWorktree = ev.payload.worktree_id;
+            updateChatWorktreeBadge(ev.payload.branch || 'main', ev.payload.worktree_name || ev.payload.worktree_id);
+            syncPermissionUi();
+          }
           loadWorktreesMonitor();
+          loadNativeWorktrees();
 
           if (currentFile) checkFileFreshness(currentFile);
           loadAgentProcesses();

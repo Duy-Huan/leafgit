@@ -633,8 +633,8 @@ class StreamParser:
                             if isinstance(a, dict)
                         ]
                         msg = (
-                            f"agy denied tool permission ({', '.join(denied) or 'tool'}) "
-                            "in headless mode. Switch chat permission to Full/Auto to allow tools."
+                            f"agy blocked tool permission ({', '.join(denied) or 'tool'}) "
+                            "in headless mode. Switch chat permission to Full Access and retry."
                         )
                         self.errors.append(msg)
                         emitted.extend(self._emit("error", msg))

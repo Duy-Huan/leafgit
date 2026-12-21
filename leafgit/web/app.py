@@ -2625,6 +2625,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         if req.permission
                         else None
                     )
+                    if (
+                        not is_main
+                        and mode == "agent"
+                        and eff_perm == "ask"
+                        and (resolution.auto_created or req.worktree_id in ("", "main"))
+                    ):
+                        eff_perm = "accept_edits"
                     ai_cfg = load_ai_settings(effective_cfg_dir)
                     fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
                     async with fixing if mode == "agent" else contextlib.nullcontext():

@@ -1440,3 +1440,117 @@ def test_agy_process_steps_parsing_and_persistence(
         store = AgentSessionStore(config_dir=config_dir)
         renamed = store.update_session_title(sid, "Direct Rename", repo_path=None)
         assert renamed is not None and renamed.session_title == "Direct Rename"
+
+
+def test_headless_permission_flags_jetski_cleanup_and_auto_worktree_upgrade(
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify non-interactive headless permission flags across all 4 CLIs and auto-wt upgrade."""
+    # 1. agy: agent/accept_edits/approve_safe/full all pass --dangerously-skip-permissions; ask=plan
+    assert "--dangerously-skip-permissions" in agent_runner._permission_flags("agy", None, "agent")
+    assert agent_runner._permission_flags("agy", "ask", "agent") == ["--sandbox", "--mode", "plan"]
+    for lvl in ("accept_edits", "approve_safe"):
+        flags = agent_runner._permission_flags("agy", lvl, "agent")
+        assert "--dangerously-skip-permissions" in flags and "accept-edits" in flags
+    assert agent_runner._permission_flags("agy", "full", "agent") == [
+        "--dangerously-skip-permissions",
+        "--mode",
+        "auto",
+    ]
+
+    # 2. claude: accept_edits & approve_safe include LeafGit MCP + lgit + notebooklm in allowedTools
+    for lvl in ("accept_edits", "approve_safe"):
+        c_flags = agent_runner._permission_flags("claude", lvl, "agent")
+        assert "--allowedTools" in c_flags
+        allowed = c_flags[c_flags.index("--allowedTools") + 1]
+        assert "mcp__leafgit__*" in allowed
+        assert "Bash(lgit:*)" in allowed and "Bash(notebooklm:*)" in allowed
+
+    # 3. codex: fresh & resume preserve workspace-write + approval_policy="never"
+    for lvl in ("accept_edits", "approve_safe"):
+        cmds = agent_runner._commands(
+            "codex", "edit", "u1", "gpt-5", "agent", "th-1", permission=lvl
+        )
+        assert 'sandbox_mode="workspace-write"' in cmds[0]
+        assert 'approval_policy="never"' in cmds[0]
+        assert "--sandbox" in cmds[1] and "workspace-write" in cmds[1]
+        assert 'approval_policy="never"' in cmds[1]
+
+    # 4. gemini: default agent & approve_safe & full use yolo; ask uses plan; accept_edits=auto_edit
+    assert agent_runner._permission_flags("gemini", None, "agent") == ["--approval-mode", "yolo"]
+    assert agent_runner._permission_flags("gemini", "approve_safe", "agent") == [
+        "--approval-mode",
+        "yolo",
+    ]
+    assert agent_runner._permission_flags("gemini", "accept_edits", "agent") == [
+        "--approval-mode",
+        "auto_edit",
+    ]
+    assert agent_runner._permission_flags("gemini", "ask", "agent") == ["--approval-mode", "plan"]
+
+    # 5. jetski boilerplate cleanup (both combined with clean message and standalone)
+    jetski_raw = (
+        'jetski: no output produced — a tool required the "write_file" permission that '
+        "headless mode cannot prompt for, so it was auto-denied.\n"
+        "Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools."
+    )
+    cleaned_combo = agent_runner._format_cli_error(
+        "agy",
+        "agy blocked tool permission (Edit) in headless mode. "
+        "Switch chat permission to Full Access and retry.\n" + jetski_raw,
+    )
+    assert "jetski:" not in cleaned_combo and "blocked tool permission (Edit)" in cleaned_combo
+    cleaned_solo = agent_runner._format_cli_error("agy", jetski_raw)
+    assert "jetski:" not in cleaned_solo and "write_file" in cleaned_solo
+    monkeypatch.setattr(
+        agent_runner,
+        "_run_stream",
+        lambda *_a, **_kw: agent_stream.StreamResult(
+            returncode=0, stdout="", stderr=jetski_raw, reply=""
+        ),
+    )
+    with pytest.raises(
+        agent_runner.AgentError, match="blocked tool permission \\(write_file\\)"
+    ) as ei:
+        agent_runner.run_agent("agy", "write", sample_git_repo)
+    assert "returned an empty reply" not in str(ei.value)
+
+    # 6. Auto-created worktree from protected main upgrades eff_perm from ask -> accept_edits
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="perm-paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("perm-paper")
+    seen_perms: list[str | None] = []
+
+    def fake_run(_prov: str, _prompt: str, _cwd: Path, **kw: Any) -> str:
+        seen_perms.append(kw.get("permission"))
+        return "edited ok"
+
+    monkeypatch.setattr(agent_runner, "run_agent", fake_run)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        sid = client.post(
+            "/api/agent/sessions",
+            json={
+                "agent_name": "agy",
+                "model_name": "gemini-4-neon-medium",
+                "session_title": "AutoWtPerm",
+                "user_intent": "",
+                "agent_response_summary": "",
+            },
+        ).json()["id"]
+        client.post(
+            "/api/remote-sync/dispatch",
+            json={
+                "provider": "agy",
+                "model_name": "gemini-4-neon-medium",
+                "prompt": "Write the introduction section",
+                "run": True,
+                "session_id": sid,
+                "permission": "ask",
+                "worktree_id": "main",
+            },
+        )
+        for _ in range(100):
+            if seen_perms:
+                break
+            time.sleep(0.02)
+    assert seen_perms == ["accept_edits"]

@@ -2471,6 +2471,36 @@ def session_list(ui: UI, paths: Paths) -> None:
             ),
             "retry turn settled",
         )
+    with ui.case("Sessions", "1-click Switch to Full Access & Retry on headless permission denial"):
+        sid = ui.js("selectedAgentSessionId")
+        ui.page.evaluate(
+            """async (sid) => {
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({role: 'user', content: 'Write draft intro'}),
+                });
+                await fetch(`/api/agent/sessions/${sid}/messages`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        role: 'assistant',
+                        content: '⚠️ agy blocked tool permission (write_file) in headless mode. Switch chat permission to Full Access and retry.',
+                    }),
+                });
+                await selectAgentSession(sid);
+            }""",
+            sid,
+        )
+        ui.shown('#agentChatTimeline button[onclick^="retryWithFullAccess("]')
+        ui.click('#agentChatTimeline button[onclick^="retryWithFullAccess("]')
+        ui.until(
+            lambda: (
+                ui.js("document.getElementById('btnSendChatMessage')?.dataset?.state") == "idle"
+                and ui.js("window.v17Permission") == "full"
+            ),
+            "full-access retry settled",
+        )
     ui.js("document.getElementById('sidebarRemoteToolsDetails').open = true;")
     for provider in ("claude", "agy", "codex"):
         with ui.case("Remote web", f"{provider}: open the connect window, launch, close"):
