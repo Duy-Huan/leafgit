@@ -2986,33 +2986,22 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         def _on_stream_event(ev: AgentEvent) -> None:
                             if ev.kind == "thinking" and ev.text:
                                 thinking_parts.append(ev.text)
-                            elif ev.kind == "tool_use" and ev.text:
-                                process_steps.append(
-                                    {
-                                        "label": ev.text,
-                                        "status": "running",
-                                        "step_index": ev.meta.get("step_index"),
-                                    }
-                                )
-                            elif ev.kind == "tool_result" and ev.text:
-                                st_done = "error" if ev.meta.get("is_error") else "done"
-                                sidx = ev.meta.get("step_index")
-                                target = next(
-                                    (
-                                        s
-                                        for s in reversed(process_steps)
-                                        if s["status"] == "running"
-                                        and (sidx is None or s["step_index"] == sidx)
-                                    ),
-                                    None,
-                                )
-                                if target is not None:
-                                    target["status"] = st_done
-                                    target["label"] = ev.text
-                                else:
-                                    process_steps.append(
-                                        {"label": ev.text, "status": st_done, "step_index": sidx}
+                            elif ev.kind in ("tool_use", "tool_result") and ev.text:
+                                if ev.meta.get("paths"):
+                                    ev.text, rel_paths = chat_changes.relative_step(
+                                        ev.text, list(ev.meta["paths"]), workspace_path
                                     )
+                                    ev.meta = {**ev.meta, "paths": rel_paths}
+                                step = chat_changes.track_step(
+                                    process_steps, ev.kind, ev.text, ev.meta
+                                )
+                                if ev.kind == "tool_result" and ev.meta.get("paths"):
+                                    diffs = chat_changes.live_diffs(
+                                        workspace_path, before, list(ev.meta["paths"])
+                                    )
+                                    if diffs:
+                                        step["diffs"] = diffs
+                                        ev.meta = {**ev.meta, "diffs": diffs}
                             if ev.kind in ("thinking", "text", "tool_use", "tool_result", "error"):
                                 bus.publish_sync(
                                     SyncEvent(
@@ -3129,7 +3118,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 {
                     "kind": "process_steps",
                     "steps": [
-                        {"label": s["label"], "status": s["status"]} for s in process_steps[:40]
+                        {
+                            k: s[k]
+                            for k in ("label", "status", "paths", "error", "diffs")
+                            if s.get(k)
+                        }
+                        | {"label": s["label"], "status": s["status"]}
+                        for s in process_steps[:40]
                     ],
                 }
             )

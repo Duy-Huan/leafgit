@@ -90,7 +90,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `overleaf_wrapper.py` | Calls `overleaf-cli`; defines which files may go to Overleaf |
 | | `conflicts.py`, `cli_conflicts.py`, `web/conflict_routes.py` | Conflict resolver: scan, preview and apply from Git objects (`merge-tree`, `merge-file --diff3`); `lgit conflicts`/`resolve`, `/api/conflicts` |
 | | `git_ops.py` | Git operations; `commit(paths)` picks files, `remote_state()` counts unpushed/unpulled commits (no network), `publish()` pushes the branch to `origin` (no force, no password prompt, passwords masked in errors). Front ends: `lgit git commit/push`, `/api/git/commit` (`paths`, `push` defaults to false), `/api/git/push`. The MCP tool `git_commit_and_push` is unchanged |
-| | `chat_changes.py`, `memory_view.py` | Diff and Undo for an agent's chat turn; the `.agents/` overview for `lgit memory` and the Memory tab |
+| | `chat_changes.py`, `memory_view.py` | Diff and Undo for an agent's chat turn, and the live step list (`track_step`, `live_diffs`: each finished edit step carries the diff of its files against the start of the turn); the `.agents/` overview for `lgit memory` and the Memory tab |
 | | `tests/qa/`, `tests/evals/` | Test matrix that measures coverage by running things (CLI, HTTP/MCP, Playwright) and agent evals with coder_eval; CI: `test-matrix`, `agent-evals` |
 | Projects | `registry.py` | This machine's project list |
 | | `links.py` | Pick and lock the Overleaf project and notebook |

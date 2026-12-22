@@ -2514,7 +2514,7 @@
               <summary class="cursor-pointer select-none text-amber-300 font-medium">Thinking…</summary>
               <pre id="chatLiveThinkingText" class="mt-1.5 whitespace-pre-wrap text-[11px] font-mono text-zinc-400 max-h-48 overflow-y-auto"></pre>
             </details>
-            <div id="chatLiveToolsList" class="hidden space-y-1 pt-0.5"></div>
+            <div id="chatLiveToolsList" class="hidden space-y-1 pt-0.5 max-h-72 overflow-y-auto"></div>
             <div id="chatLiveStreamText" class="hidden text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap"></div>
           </div>
           <pre id="agentCommitDiffBox" class="hidden max-h-60 overflow-auto bg-[#18181b] border border-zinc-800 rounded-xl p-3.5 text-[11px] font-mono text-zinc-200"></pre>
@@ -8047,13 +8047,42 @@
 
     const undoneChanges = new Set();
 
+    function diffLineHtml(text) {
+      const tone = text.startsWith('+') && !text.startsWith('+++') ? 'bg-emerald-950/60 text-emerald-300'
+        : text.startsWith('-') && !text.startsWith('---') ? 'bg-rose-950/60 text-rose-300' : 'text-zinc-500';
+      return `<div class="px-2 ${tone}">${escHtml(text) || '&nbsp;'}</div>`;
+    }
+
+    // One tool step of a turn, live or saved: its label, how it ended, and the diff of each file it edited.
+    // `openIdx` is the step whose diff starts open (the latest edit); `toggle` names the handler that remembers the author's choice.
+    function renderStepRow(step, openIdx, idx, toggle) {
+      const running = step.status === 'running';
+      const failed = step.status === 'error';
+      const tone = running ? 'border-amber-800/50 text-amber-200' : failed ? 'border-rose-800/60 text-rose-300' : 'border-zinc-800 text-emerald-300/90';
+      const mark = running ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>' : `<span class="shrink-0">${failed ? '✗' : '✓'}</span>`;
+      const label = `<span class="truncate min-w-0 flex-1" title="${escHtml(step.label || '')}">${escHtml(step.label || '')}</span>`;
+      const err = failed && step.error ? `<div class="px-2 pb-1 text-[10px] text-rose-300/80 whitespace-pre-wrap break-words" data-step-error>${escHtml(String(step.error).slice(0, 300))}</div>` : '';
+      const diffs = Array.isArray(step.diffs) ? step.diffs : [];
+      if (!diffs.length) {
+        return `<div class="rounded-lg bg-[#141418] border ${tone} font-mono text-[11px]" data-step="${step.status}"><div class="flex items-center gap-2 px-2 py-1">${mark}${label}</div>${err}</div>`;
+      }
+      const userOpen = step.open;
+      const open = userOpen === undefined ? idx === openIdx : userOpen;
+      const added = diffs.reduce((n, d) => n + (d.added || 0), 0);
+      const removed = diffs.reduce((n, d) => n + (d.removed || 0), 0);
+      const files = diffs.map(d => `<div class="border-t border-zinc-800/80">
+          <div class="flex items-center gap-2 px-2 py-0.5 bg-[#1c1c21] text-zinc-300"><span class="truncate min-w-0 flex-1">${escHtml(d.path)}</span>
+            <span class="shrink-0"><span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">−${d.removed || 0}</span></span>
+            <button type="button" data-open-file="${escHtml(d.path)}" onclick="openFile(${jsArg(d.path)})" class="shrink-0 px-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Open</button></div>
+          <div class="max-h-48 overflow-auto whitespace-pre-wrap break-words bg-[#0b0b0e] py-1" data-step-diff>${String(d.diff || '').split('\n').map(diffLineHtml).join('')}</div></div>`).join('');
+      const onToggle = toggle ? ` ontoggle="${toggle}(${idx}, this.open)"` : '';
+      return `<details class="rounded-lg bg-[#141418] border ${tone} font-mono text-[11px]" data-step="${step.status}" data-step-edit${open ? ' open' : ''}${onToggle}>
+        <summary class="flex items-center gap-2 px-2 py-1 cursor-pointer">${mark}${label}<span class="shrink-0"><span class="text-emerald-400">+${added}</span> <span class="text-rose-400">−${removed}</span></span></summary>${files}${err}</details>`;
+    }
+
     function renderChangeCard(change) {
       const undone = change.undone || undoneChanges.has(change.change_id);
-      const line = text => {
-        const tone = text.startsWith('+') && !text.startsWith('+++') ? 'bg-emerald-950/60 text-emerald-300'
-          : text.startsWith('-') && !text.startsWith('---') ? 'bg-rose-950/60 text-rose-300' : 'text-zinc-500';
-        return `<div class="px-2 ${tone}">${escHtml(text) || '&nbsp;'}</div>`;
-      };
+      const line = diffLineHtml;
       const refused = (change.refused || []).map(p => `<div class="px-3 py-1 text-amber-300">Not allowed, put back: ${escHtml(p)}</div>`).join('');
       return `<div class="w-full rounded-xl border border-zinc-700 overflow-hidden text-[11px]">
         ${change.files.map(f => `<details open><summary class="cursor-pointer px-3 py-1.5 bg-[#1c1c21] font-mono text-zinc-200">${escHtml(f.path)}</summary>
@@ -8086,12 +8115,9 @@
       if (!attachments || !attachments.length) return '';
       return `<div class="flex flex-wrap gap-2 mb-2.5">${attachments.map(a => {
         if (a.kind === 'process_steps' && Array.isArray(a.steps) && a.steps.length) {
-          const rows = a.steps.map(st => {
-            const ok = st.status !== 'error';
-            const cls = ok ? 'text-emerald-300/90' : 'text-rose-300';
-            const glyph = ok ? '✓' : '✗';
-            return `<div class="flex items-center gap-2 font-mono text-[11px] ${cls}"><span class="shrink-0">${glyph}</span><span class="truncate">${escHtml(st.label || '')}</span></div>`;
-          }).join('');
+          let lastEdit = -1;
+          a.steps.forEach((st, i) => { if (Array.isArray(st.diffs) && st.diffs.length) lastEdit = i; });
+          const rows = a.steps.map((st, i) => renderStepRow(st, lastEdit, i, '')).join('');
           return `<details class="w-full rounded-xl bg-[#141418] border border-zinc-800/80 px-3 py-2 text-xs"><summary class="cursor-pointer select-none text-sky-300 font-medium">⚡ Model Process · ${a.steps.length} step${a.steps.length > 1 ? 's' : ''}</summary><div class="mt-1.5 space-y-1 max-h-48 overflow-y-auto">${rows}</div></details>`;
         }
         if (a.kind === 'thinking' && a.text) {
@@ -9473,15 +9499,18 @@
         const steps = Array.isArray(st.steps) ? st.steps : [];
         toolsBox.classList.toggle('hidden', !steps.length);
         if (steps.length) {
-          toolsBox.innerHTML = steps.slice(-10).map(step => {
-            if (step.status === 'running') {
-              return `<div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-[#141418] border border-amber-800/50 font-mono text-[11px] text-amber-200"><span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span><span class="truncate">${escHtml(step.label)}</span></div>`;
-            }
-            const ok = step.status !== 'error';
-            const cls = ok ? 'border-zinc-800 text-emerald-300/90' : 'border-rose-800/60 text-rose-300';
-            const glyph = ok ? '✓' : '✗';
-            return `<div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-[#141418] border ${cls} font-mono text-[11px]"><span class="shrink-0">${glyph}</span><span class="truncate">${escHtml(step.label)}</span></div>`;
-          }).join('');
+          let lastEdit = -1;
+          steps.forEach((step, i) => { if (Array.isArray(step.diffs) && step.diffs.length) lastEdit = i; });
+          const html = steps.slice(-60).map((step, i, arr) => renderStepRow(step, lastEdit, steps.length - arr.length + i, 'toggleLiveStep')).join('');
+          if (toolsBox.dataset.html !== html) { // re-drawing every second would close a diff and reset its scroll
+            const nearEnd = toolsBox.scrollHeight - toolsBox.scrollTop - toolsBox.clientHeight < 40;
+            const area = document.getElementById('agentChatScrollArea');
+            const areaEnd = !area || area.scrollHeight - area.scrollTop - area.clientHeight < 120;
+            toolsBox.innerHTML = html;
+            toolsBox.dataset.html = html;
+            if (nearEnd) toolsBox.scrollTop = toolsBox.scrollHeight;
+            if (area && areaEnd) area.scrollTop = area.scrollHeight; // a taller list must not slide under the composer
+          }
         }
       }
       const textEl = document.getElementById('chatLiveStreamText');
@@ -9489,6 +9518,16 @@
         textEl.classList.toggle('hidden', !st.text);
         if (st.text) textEl.textContent = st.text;
       }
+    }
+
+    // Remember a diff the author opened or closed; the browser also fires this when it draws the default.
+    function toggleLiveStep(idx, open) {
+      const st = chatStreamState.get(selectedAgentSessionId);
+      const step = st?.steps?.[idx];
+      if (!step) return;
+      let latest = -1;
+      st.steps.forEach((x, i) => { if (Array.isArray(x.diffs) && x.diffs.length) latest = i; });
+      if (open !== (idx === latest) || step.open !== undefined) step.open = open;
     }
 
     function handleAgentStreamEvent(payload) {
@@ -9510,27 +9549,44 @@
       if (kind === 'thinking' && payload.text) {
         st.thinking += payload.text;
         st.status = `${payload.provider || 'agent'} is thinking…`;
-      } else if (kind === 'tool_use' && payload.text) {
-        st.tools.push(`⚙ ${payload.text}`);
-        st.steps.push({ stepIndex: sidx, label: payload.text, status: 'running' });
-        st.status = `Running: ${payload.text}`;
-      } else if (kind === 'tool_result' && payload.text) {
-        st.tools.push(`✓ ${payload.text}`);
-        const doneState = payload.meta?.is_error ? 'error' : 'done';
-        let matched = null;
-        for (let i = st.steps.length - 1; i >= 0; i--) {
-          if (st.steps[i].status === 'running' && (sidx === null || st.steps[i].stepIndex === sidx)) {
-            matched = st.steps[i];
-            break;
+      } else if ((kind === 'tool_use' || kind === 'tool_result') && payload.text) {
+        const meta = payload.meta || {};
+        const tid = meta.id || '';
+        const find = running => {
+          for (const [key, want] of [['id', tid], ['stepIndex', sidx]]) {
+            if (want === '' || want === null) continue;
+            for (let i = st.steps.length - 1; i >= 0; i--) {
+              if (st.steps[i][key] === want && (!running || st.steps[i].status === 'running')) return st.steps[i];
+            }
           }
+          if (!running) return null;
+          for (let i = st.steps.length - 1; i >= 0; i--) if (st.steps[i].status === 'running') return st.steps[i];
+          return null;
+        };
+        let step = kind === 'tool_use' ? (meta.update ? find(false) : null) : find(true);
+        if (!step) {
+          step = { id: tid, stepIndex: sidx, label: payload.text, status: 'running' };
+          st.steps.push(step);
         }
-        if (matched) {
-          matched.status = doneState;
-          matched.label = payload.text;
+        if (kind === 'tool_use') {
+          step.label = payload.text;
+          st.tools.push(`⚙ ${payload.text}`);
+          st.status = `Running: ${payload.text}`;
         } else {
-          st.steps.push({ stepIndex: sidx, label: payload.text, status: doneState });
+          if (!['ok', 'error'].includes(payload.text)) step.label = payload.text;
+          step.status = meta.is_error ? 'error' : 'done';
+          if (meta.error) step.error = meta.error;
+          if (Array.isArray(meta.diffs) && meta.diffs.length) {
+            step.diffs = meta.diffs;
+            // an edit landed: the editor must show it, unless the author has typed something there
+            if (currentFile && meta.diffs.some(d => d.path === currentFile) && window.getEditorValue() === window.ideBaseline) {
+              openFile(currentFile);
+            }
+          }
+          st.tools.push(`✓ ${payload.text}`);
+          st.status = `${payload.provider || 'agent'} is reasoning…`;
         }
-        st.status = `${payload.provider || 'agent'} is reasoning…`;
+        if (Array.isArray(meta.paths) && meta.paths.length) step.paths = meta.paths;
       } else if (kind === 'text' && payload.text) {
         st.text += payload.text;
         st.status = `${payload.provider || 'agent'} is responding…`;

@@ -2583,6 +2583,31 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click('[onclick^="undoChatChange"]')
         ui.toast("Undone")
         ui.until(lambda: "fixed by fake agent" not in wt_main.read_text("utf-8"), "undone")
+    with ui.case(
+        "Chat", "an edit shows as a live step with its diff, and the saved message keeps it"
+    ):
+        sid = ui.js("selectedAgentSessionId")
+        send("live edit please")
+        step = "#chatLiveToolsList [data-step-edit]"
+        ui.shown("#chatLiveToolsList", 30)
+        ui.has("#chatLiveToolsList", "Edit · main.tex", 30)  # while it runs, with its name
+        ui.has(step, "+1", 30)  # the diff arrives as the file changes, before the turn ends
+        ui.has(f"{step} [data-step-diff]", "% live edit by fake agent", 10)
+        ui.true("chatWaiting.has(selectedAgentSessionId)")  # the turn is still running
+        ui.shown(f"{step} [data-step-diff]")  # the latest edit is open
+        ui.has("#agentChatTimeline", "Edited main.tex live.", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.home()
+        tab(ui, "Agents")
+        ui.js("sid => selectAgentSession(sid)", sid)
+        ui.js("selectScannerModel('claude', '', 'Auto')")  # what the page forgot with the reload
+        ui.has("#agentChatTimeline", "Model Process", 20)
+        ui.js(
+            "() => document.querySelectorAll('#agentChatTimeline details').forEach(d => d.open = true)"
+        )
+        ui.has("#agentChatTimeline [data-step-edit]", "Edit · main.tex", 20)
+        ui.has("#agentChatTimeline [data-step-diff]", "% live edit by fake agent", 20)
+        ui.shown('#agentChatTimeline [data-open-file="main.tex"]')
     with ui.case("Chat", "/leafgit-ask without words is refused", NO):
         send("/leafgit-ask")
         ui.has("#agentChatTimeline", "Write what you want", 40)
@@ -2651,7 +2676,7 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.js(
             """() => { const box = document.getElementById('agentChatTimeline');
                box.insertAdjacentHTML('beforeend', renderChatMarkdown('See `refs.bib` for the keys.'));
-               box.querySelector('[onclick^="openFile"]').click(); }"""
+               box.querySelector('[onclick^="openFile"][onclick*="refs.bib"]').click(); }"""
         )
         ui.has("#currentFileLabel", "refs.bib", 20)
     png = bytes.fromhex(

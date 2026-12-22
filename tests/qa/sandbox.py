@@ -142,6 +142,24 @@ elif "<selected" in prompt:
     selected = prompt.split("<selected", 1)[1].split(">\\n", 1)[1].split("\\n</selected>")[0]
     reply = ("<note>Only an answer</note>" if "question" in asked else
              "<replacement>\\n" + selected + " Revised.\\n</replacement><note>Revised</note>")
+elif "live edit" in asked and Path(sys.argv[0]).name == "claude":
+    import time
+    def emit(obj):
+        print(json.dumps(obj), flush=True)
+    target = Path("main.tex").resolve()
+    tool = {"type": "tool_use", "id": "toolu_live", "name": "Edit"}
+    emit({"type": "stream_event", "event": {"type": "content_block_start",
+          "content_block": {**tool, "input": {}}}})
+    time.sleep(1.5)
+    named = {**tool, "input": {"file_path": str(target)}}
+    emit({"type": "assistant", "message": {"content": [named]}})
+    time.sleep(1.5)
+    target.write_text(target.read_text() + "% live edit by fake agent\\n")
+    done = {"type": "tool_result", "tool_use_id": "toolu_live", "content": "ok"}
+    emit({"type": "user", "message": {"content": [done]}})
+    time.sleep(6)
+    emit({"type": "result", "result": "Edited main.tex live."})
+    sys.exit(0)
 elif "add a comment" in asked or "Revise the paper" in asked:
     Path("main.tex").write_text(Path("main.tex").read_text() + "% fixed by fake agent\\n")
     reply = "I changed main.tex."
