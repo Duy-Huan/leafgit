@@ -213,9 +213,7 @@ def test_stream_parser_all_providers() -> None:
     assert any(e.kind == "tool_use" and e.text == "Read" for e in seen)
     assert any(e.kind == "tool_use" and e.text == "Edit" for e in seen)
     # the end of a step keeps its label (never just "ok" / "error") and says if it failed
-    assert any(
-        e.kind == "tool_result" and e.text == "Edit" and e.meta["is_error"] for e in seen
-    )
+    assert any(e.kind == "tool_result" and e.text == "Edit" and e.meta["is_error"] for e in seen)
     assert any(e.kind == "tool_use" and e.meta.get("update") for e in seen)
     assert usage_seen and tok_seen[-1]["input_tokens"] == 200
 

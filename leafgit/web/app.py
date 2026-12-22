@@ -156,6 +156,11 @@ class BibNormalizeRequest(BaseModel):
     proxy: str | None = None
 
 
+class BibSyncCitesRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    mapping: dict[str, str] | None = None  # None: the renames LeafGit recorded
+
+
 class BibPasteRequest(BaseModel):
     bib_file: str = "refs.bib"
     raw_bibtex: str
@@ -2065,6 +2070,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 req.raw_bibtex,
                 replace_cite_key=req.replace_cite_key,
                 repo_path=ws if req.sync_tex else None,
+                log_root=ws,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2083,12 +2089,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 },
             )
         )
+        kept = bool(req.replace_cite_key) and entry.cite_key != req.replace_cite_key
         return {
             **entry.model_dump(),
             "worktree_id": wid,
             "branch": branch,
             "renamed_keys": renamed_keys,
             "tex_updates": tex_updates,
+            # another paper than the selected entry: added beside it, nothing renamed
+            "kept_separate": req.replace_cite_key if kept and not renamed_keys else None,
         }
 
     @fastapi_app.post("/api/bib/normalize")
@@ -2155,6 +2164,45 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     f"Pasted BibTeX: {len(report['replaced'])} replaced, "
                     f"{len(report['added'])} added in {req.bib_file}"
                 ),
+                payload=payload,
+            )
+        )
+        return payload
+
+    @fastapi_app.get("/api/bib/sync-cites")
+    def bib_sync_cites_plan(bib_file: str = Query("refs.bib")) -> dict[str, Any]:
+        """Which `\\cite{}` keys of the paper no longer match the .bib, and how to fix them."""
+        from leafgit.bib_manager import cite_sync_plan
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, bib_file)
+        return {
+            **cite_sync_plan(ws, target),
+            "bib_file": bib_file,
+            "worktree_id": wid,
+            "branch": branch,
+        }
+
+    @fastapi_app.post("/api/bib/sync-cites")
+    def bib_sync_cites_apply(req: BibSyncCitesRequest) -> dict[str, Any]:
+        """Rename `\\cite{old}` to `\\cite{new}` in every .tex file of the active workspace."""
+        from leafgit.bib_manager import sync_cites
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
+        try:
+            report = sync_cites(ws, target, req.mapping)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        payload = {**report, "bib_file": req.bib_file, "worktree_id": wid, "branch": branch}
+        hits = sum(report["tex_updates"].values())
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=f"Updated {hits} \\cite{{}} key(s) to match {req.bib_file}",
                 payload=payload,
             )
         )

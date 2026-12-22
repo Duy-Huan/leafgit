@@ -291,7 +291,7 @@ Press **▶ Compile** (or `Ctrl+S`), or run `lgit compile -p NAME`.
 - Engines: `pdflatex` (default), `xelatex`, `lualatex`, `latexmk` (`-e` on the command line). With a bibliography, `latexmk` runs all passes and ignores `.latexmkrc`.
 - Everything a build writes goes to `build/`, including `build/main.pdf`; it is not committed or sent to Overleaf.
 - **Recompile from scratch** (the ▾ next to Compile, or `lgit compile --clean`) starts without old build files. **Clear cached files** (`lgit clean`) only deletes them. Switching branch deletes the old `.aux`/`.bbl` files but keeps the PDF on screen until you compile again.
-- **Auto-compile** (off by default) compiles 2 seconds after you stop typing.
+- **Auto-compile** (off by default; tick it once in the editor toolbar and LeafGit remembers it) saves and compiles 2 seconds after you stop typing, and waits while another compile runs.
 - TeX Live is the toolbox's own and is not pinned: after an update, check the layout again.
 
 **Highlight citations and bookmarks** (in the ▾ menu next to Compile, or `lgit compile --highlight` / `--no-highlight`) colours and links citations and references and adds PDF bookmarks, using `hyperref` and `bookmark` at compile time only. The choice is remembered for the paper; your `.tex` files and Overleaf are not changed. With it off, the PDF is what the paper itself declares.
@@ -486,8 +486,20 @@ Skills are written rules that agents follow.
 | `lgit bib read KEY` | Abstract and PDF text of a cited paper |
 | `lgit bib verify` | Check every `\cite` against `refs.bib` |
 | `lgit bib paste [--file F] [--keep-keys]` | Replace entries with BibTeX copied from Google Scholar |
+| `lgit bib sync-cites [--dry-run] [--map OLD=NEW]` | Make every `\cite{}` use the keys of the `.bib` |
 
 **Scholar's own BibTeX.** Google Scholar answers automatic requests with its robot check, so **Sync** and **Fetch** often get the BibTeX from Crossref, OpenAlex or arXiv instead, and say so. To get Scholar's exact BibTeX, click **📋 Paste from Scholar** (or **📋 Paste Scholar BibTeX** on a reference, which opens Scholar for that paper). On Scholar, click **Cite** → **BibTeX**, copy the page, and paste it into the box. You can paste several entries at once. Each one replaces the reference with the same DOI or title (or is added), keeps its DOI and URL, and every `\cite{}`, `\citep{}` or `\parencites{}{}` in the `.tex` files of this worktree takes the new key. In a terminal: `lgit bib paste`, paste, then Ctrl+D.
+
+**Numbers.** The cards are numbered 1, 2, 3… in the order of the `.bib` file, to count the entries and spot duplicates. The number is only shown; it is not written anywhere.
+
+**Save replaces only the same paper.** With a reference selected, Save replaces it with the BibTeX in the editor only when it is the same paper (same DOI, or the same title, with matching years). Other BibTeX is added as a new entry, and the selected one and its `\cite{}` stay as they were.
+
+**🔄 Sync \cite{} with paper** lists the keys that the `.tex` files cite and the `.bib` no longer has:
+- keys LeafGit renamed (ticked);
+- close keys (offered, not ticked);
+- keys found nowhere.
+
+**Replace in the paper** writes the new keys into every `\cite{}`, using only keys that are in the `.bib`. The `.tex` files keep plain `\cite{key}`; the history of renamed keys stays in `.leafgit/`, which never goes to Overleaf. In a terminal: `lgit bib sync-cites` (`--dry-run`, `--map OLD=NEW`).
 
 **Keys follow the BibTeX.** With **Sync @key → \cite{}** ticked (the default), Sync, Save and Paste rename the key in every `\cite{}`. `lgit bib normalize` and the MCP tool `normalize_references` do the same unless you pass `--keep-keys` or `sync_cite_keys=false`. Keys from Crossref, OpenAlex or arXiv are written the way Scholar writes them (`vaswani2017attention`, accents dropped).
 
@@ -655,6 +667,7 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit bib search QUERY [--add]` | Search Google Scholar |
 | `lgit bib normalize` | Clean up `.bib` |
 | `lgit bib paste` | Paste Scholar BibTeX |
+| `lgit bib sync-cites` | Bring `\cite{}` in line with the `.bib` |
 | `lgit bib enrich` | Add metadata |
 | `lgit bib read KEY` | Read a cited paper |
 | `lgit bib verify` | Check citations |

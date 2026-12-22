@@ -2309,6 +2309,9 @@
           <button id="btnBibEnrich" onclick="enrichBibScholar()" class="px-3 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 text-xs font-semibold text-white">
             🔬 Enrich (OpenAlex / S2)
           </button>
+          <button id="btnBibSyncCites" onclick="openCiteSync()" title="Make every \cite{} in the paper use the keys of this .bib (after a key changed)" class="px-3 py-1.5 rounded bg-amber-700 hover:bg-amber-600 text-xs font-semibold text-white">
+            🔄 Sync \cite{} with paper
+          </button>
           <button id="btnBibVerify" onclick="verifyCitationsUi()" class="px-3 py-1.5 rounded bg-teal-700 hover:bg-teal-600 text-xs font-semibold text-white">
             ✓ Verify Citations
           </button>
@@ -2333,6 +2336,7 @@
         </button>
       </div>
       <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono"></div>
+      <div id="bibCiteSyncBox" class="hidden bg-slate-950 border border-amber-800/60 rounded p-3 text-xs space-y-2"></div>
     </div>
 
     <!-- Split Layout: Reference Cards (Left) + Inspector & BibTeX Editor (Right) -->
@@ -4906,7 +4910,18 @@
 
     let pdfPreviewMode = 'auto';  // 'auto' | 'revise' | 'clean'
 
+    // Auto-compile waits while any compile runs (normal, Revise, Clean or from scratch).
+    window.compileInFlight = 0;
     async function saveAndCompile(fromScratch = false, explicitMode = null) {
+      window.compileInFlight += 1;
+      try {
+        return await saveAndCompileNow(fromScratch, explicitMode);
+      } finally {
+        window.compileInFlight -= 1;
+      }
+    }
+
+    async function saveAndCompileNow(fromScratch, explicitMode) {
       if (currentFile) {
         const curVal = window.getEditorValue();
         const isDirty = curVal !== window.ideBaseline;
@@ -7132,14 +7147,15 @@
     function renderBibCards() {
       const q = (document.getElementById('bibFilterInput').value || '').toLowerCase();
       const box = document.getElementById('bibCardList');
-      const filtered = bibEntriesCache.filter(e =>
+      // Numbered by their place in the .bib file, so #7 stays #7 while filtering.
+      const filtered = bibEntriesCache.map((e, i) => ({ e, no: i + 1 })).filter(({ e }) =>
         `${e.cite_key} ${e.title} ${e.author} ${e.venue} ${e.year}`.toLowerCase().includes(q)
       );
       if (!filtered.length) {
         box.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">No references found.</div>';
         return;
       }
-      box.innerHTML = filtered.map(e => {
+      box.innerHTML = filtered.map(({ e, no }) => {
         const active = selectedBibEntry && selectedBibEntry.cite_key === e.cite_key;
         const cleanTitle = (e.title || e.cite_key).replace(/[{}]/g, '');
         return `<div data-bib-key="${escHtml(e.cite_key)}" onclick="selectBibByKey(${jsArg(e.cite_key)})" class="p-3 rounded-lg border cursor-pointer transition ${
@@ -7149,6 +7165,7 @@
         }">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
+              <span data-bib-no="${no}" title="Entry ${no} of ${bibEntriesCache.length} in the .bib file" class="min-w-[2rem] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[11px] font-semibold text-right tabular-nums">${no}.</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700/60 text-emerald-300 font-mono text-[11px] font-semibold">\\cite{${escHtml(e.cite_key)}}</span>
               <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">@${escHtml(e.entry_type)}</span>
               ${e.year ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 text-[10px]">${escHtml(e.year)}</span>` : ''}
@@ -7246,6 +7263,26 @@
       if (!raw_bibtex) return showToast('BibTeX editor is empty', true);
       const sync_tex = Boolean(document.getElementById('chkBibSyncCiteKeys')?.checked);
       const replace_cite_key = (!bibEditorFromSearch && selectedBibEntry) ? selectedBibEntry.cite_key : null;
+      if (!replace_cite_key) {
+        // Pasted or fetched without a selected entry: replace the matching one (DOI, title,
+        // key) instead of adding a duplicate, as Paste from Scholar does.
+        const pres = await fetch('/api/bib/paste', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, raw_bibtex, sync_cite_keys: sync_tex }),
+        });
+        const pdata = await pres.json();
+        if (!pres.ok) return showToast(pdata.detail || 'Invalid BibTeX', true);
+        bibEditorFromSearch = false;
+        const ren = Object.entries(pdata.renamed_keys || {});
+        const hits = Object.values(pdata.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const keys = Object.values(pdata.replaced || {}).concat(pdata.added || []);
+        showToast(`Saved ${keys.join(', ')}${ren.length ? ` (renamed ${ren.map(([o, n]) => `${o} → ${n}`).join(', ')}${hits ? `, updated ${hits} \\cite{}` : ''})` : ''}`);
+        await loadBibEntries();
+        if (keys.length) selectBibByKey(keys[0]);
+        await openCiteSync(true);
+        return;
+      }
       const res = await fetch('/api/bib/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -7260,9 +7297,78 @@
       const syncNote = renEntries.length
         ? ` (renamed ${renEntries[0][0]} → ${renEntries[0][1]}${texHits ? `, synced ${texHits} \\cite{} in ${texFiles.join(', ')}` : ''})`
         : '';
-      showToast(`Saved reference '${data.cite_key}'${syncNote}`);
+      if (data.kept_separate) {
+        showToast(`This BibTeX is another paper than '${data.kept_separate}', so it was added as '${data.cite_key}'. '${data.kept_separate}' and its \\cite{} were not changed.`, true);
+      } else {
+        showToast(`Saved reference '${data.cite_key}'${syncNote}`);
+      }
       await loadBibEntries();
       selectBibByKey(data.cite_key);
+      await openCiteSync(true);  // a key change left in the paper shows its Sync button here
+    }
+
+    // "Sync \\cite{} with paper": the keys the .tex files cite that this .bib no longer has.
+    let citeSyncPlan = null;
+
+    async function openCiteSync(onlyIfNeeded = false) {
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const box = document.getElementById('bibCiteSyncBox');
+      const res = await fetch(`/api/bib/sync-cites?bib_file=${encodeURIComponent(bib_file)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return onlyIfNeeded ? null : showToast(data.detail || 'Could not read the citations', true);
+      citeSyncPlan = data;
+      if (data.in_sync) {
+        if (onlyIfNeeded) { box.classList.add('hidden'); return null; }
+        box.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="text-emerald-300">✓ Every \\cite{} key of the paper is in ${escHtml(bib_file)}.</span><button type="button" onclick="closeCiteSync()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button></div>`;
+        box.classList.remove('hidden');
+        return data;
+      }
+      const uses = data.uses || {};
+      const rows = [];
+      Object.entries(data.renames || {}).forEach(([o, n]) => rows.push(
+        `<label class="flex items-center gap-2 font-mono"><input type="checkbox" class="accent-amber-500" data-cite-old="${escHtml(o)}" data-cite-new="${escHtml(n)}" checked /> <span class="text-rose-300">${escHtml(o)}</span> → <span class="text-emerald-300">${escHtml(n)}</span> <span class="text-slate-500">(${Number(uses[o] || 0)} use(s), key changed in the .bib)</span></label>`));
+      Object.entries(data.suggestions || {}).forEach(([o, close]) => rows.push(
+        `<div class="flex items-center gap-2 flex-wrap font-mono"><input type="checkbox" class="accent-amber-500" data-cite-old="${escHtml(o)}" data-cite-pick="1" /> <span class="text-rose-300">${escHtml(o)}</span> → <select data-cite-select="${escHtml(o)}" class="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100">${close.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('')}</select> <span class="text-slate-500">(${Number(uses[o] || 0)} use(s), close key: tick to use it)</span></div>`));
+      (data.missing || []).forEach(o => rows.push(
+        `<div class="font-mono text-amber-300">${escHtml(o)} <span class="text-slate-500">(${Number(uses[o] || 0)} use(s)): not in ${escHtml(bib_file)}, add its BibTeX</span></div>`));
+      box.innerHTML = `<div class="text-amber-200 font-semibold">🔄 \\cite{} keys of the paper that ${escHtml(bib_file)} does not have</div>${rows.join('')}` +
+        `<div class="flex items-center justify-end gap-2 pt-1"><button type="button" onclick="closeCiteSync()" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button>` +
+        `<button id="btnBibCiteSyncApply" type="button" onclick="applyCiteSync()" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 font-semibold text-white">Replace in the paper</button></div>`;
+      box.classList.remove('hidden');
+      return data;
+    }
+
+    function closeCiteSync() {
+      document.getElementById('bibCiteSyncBox').classList.add('hidden');
+    }
+
+    async function applyCiteSync() {
+      const box = document.getElementById('bibCiteSyncBox');
+      const mapping = {};
+      box.querySelectorAll('input[data-cite-old]:checked').forEach(cb => {
+        const old = cb.dataset.citeOld;
+        const sel = cb.dataset.citePick ? box.querySelector(`select[data-cite-select="${CSS.escape(old)}"]`) : null;
+        mapping[old] = sel ? sel.value : cb.dataset.citeNew;
+      });
+      if (!Object.keys(mapping).length) return showToast('Tick at least one key to replace', true);
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const btn = document.getElementById('btnBibCiteSyncApply');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/bib/sync-cites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, mapping }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return showToast(data.detail || 'Could not update the paper', true);
+        const files = Object.entries(data.tex_updates || {});
+        const hits = files.reduce((a, [, n]) => a + Number(n || 0), 0);
+        showToast(hits ? `Updated ${hits} \\cite{} in ${files.map(([f]) => f).join(', ')}` : 'No \\cite{} needed a change');
+        await openCiteSync(true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function normalizeBib(syncScholar, citeKey = null) {
@@ -7291,6 +7397,9 @@
           : '';
         showToast(`Normalized ${data.total} reference(s) (synced: ${(data.updated || []).length}${via}${citeNote})`);
         showBibScholarBlocked(Boolean(data.scholar_blocked));
+        if ((data.skipped_other_paper || []).length) {
+          showToast(`Left as they were (the lookup found another paper): ${data.skipped_other_paper.join(', ')}`, true);
+        }
         await loadBibEntries();
         const nextKey = citeKey ? (renMap[citeKey] || citeKey) : null;
         if (nextKey) selectBibByKey(nextKey);
@@ -14496,7 +14605,7 @@
       if (lwInSet || !currentFile || !document.getElementById('lwAutoCompile').checked) return;
       clearTimeout(lwAutoTimer);
       lwAutoTimer = setTimeout(function run() {
-        if (document.getElementById('compileStatusLabel').textContent === 'Compiling...') {
+        if (window.compileInFlight > 0) {
           lwAutoTimer = setTimeout(run, 1000);
           return;
         }

@@ -489,6 +489,50 @@ def _print_cite_renames(report: dict[str, Any]) -> None:
         console.print(f"[green]Updated {hits} \\cite{{}} key(s) in {', '.join(tex)}[/green]")
 
 
+@bib_app.command("sync-cites")
+def bib_sync_cites(
+    bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Target .bib file."),
+    mapping: list[str] = typer.Option(
+        [], "--map", "-m", help="OLD=NEW: rename this key too (repeat for more)."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only show what would change."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Make every \\cite{} in the paper use the keys of the .bib file.
+
+    Applies the key changes LeafGit made (Save, Paste, Sync) and the `--map` pairs you give;
+    lists close keys as suggestions and keys found nowhere.
+    """
+    from leafgit.bib_manager import cite_sync_plan, sync_cites
+
+    proj = _get_project(project)
+    bib_path = _named_bib(proj.path, bib_file)
+    plan = cite_sync_plan(proj.path, bib_path)
+    chosen = dict(plan["renames"])
+    for pair in mapping:
+        old, sep, new = pair.partition("=")
+        if not sep or not old.strip() or not new.strip():
+            console.print(f"[red]--map needs OLD=NEW, got {pair!r}[/red]")
+            raise typer.Exit(code=1)
+        chosen[old.strip()] = new.strip()
+    uses = plan["uses"]
+    for old, new in chosen.items():
+        console.print(f"  {old} -> {new}  ({uses.get(old, 0)} use(s))")
+    for old, close in plan["suggestions"].items():
+        if old not in chosen:
+            console.print(f"[yellow]  {old}: close to {', '.join(close)} (use --map)[/yellow]")
+    for old in plan["missing"]:
+        console.print(f"[yellow]  {old}: not in {bib_file}[/yellow]")
+    if plan["in_sync"]:
+        console.print(f"[green]Every \\cite{{}} key is in {bib_file}.[/green]")
+        return
+    if dry_run or not chosen:
+        return
+    with _cli_errors(ValueError):
+        report = sync_cites(proj.path, bib_path, chosen)
+    _print_cite_renames({"tex_updates": report["tex_updates"]})
+
+
 @bib_app.command("paste")
 def bib_paste(
     bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Target .bib file."),

@@ -816,14 +816,31 @@ def test_bib_cite_key_sync_and_worktree_aware_api(
         encoding="utf-8",
     )
     (sample_git_repo / "main.tex").write_text("\\cite{a1} and \\cite{b2}\n", encoding="utf-8")
+    # Another paper than the selected a1: added beside it, a1 and its \cite{} untouched
     entry, renamed, tex_upd = BibManager().add_or_rename_entry(
         bib,
         "@article{b2, title={A renamed to B2}, year={2024}}",
         replace_cite_key="a1",
         repo_path=sample_git_repo,
     )
-    assert entry.cite_key == "b2" and renamed == {"a1": "b2"} and tex_upd == {"main.tex": 1}
-    assert [e.cite_key for e in BibManager().list_entries(bib)] == ["b2", "c3"]
+    assert entry.cite_key == "b2a" and renamed == {} and tex_upd == {}
+    assert [e.cite_key for e in BibManager().list_entries(bib)] == ["a1", "b2", "c3", "b2a"]
+    # The same paper under the key of another entry: never deletes that entry (b2 stays)
+    bib.write_text(
+        "@article{a1, title={A}, year={2024}}\n\n"
+        "@article{b2, title={B}, year={2024}}\n\n"
+        "@article{c3, title={C}, year={2024}}\n",
+        encoding="utf-8",
+    )
+    entry, renamed, tex_upd = BibManager().add_or_rename_entry(
+        bib,
+        "@article{b2, title={A}, author={Ann}, year={2024}}",
+        replace_cite_key="a1",
+        repo_path=sample_git_repo,
+    )
+    assert entry.cite_key == "b2a" and renamed == {"a1": "b2a"} and tex_upd == {"main.tex": 1}
+    assert [e.cite_key for e in BibManager().list_entries(bib)] == ["b2a", "b2", "c3"]
+    assert (sample_git_repo / "main.tex").read_text("utf-8") == "\\cite{b2a} and \\cite{b2}\n"
 
     # Worktree-aware /api/bib: sync_cite_keys updates ONLY the active worktree's refs.bib & .tex!
     rec = create_worktree(sample_git_repo, "bib-wt")

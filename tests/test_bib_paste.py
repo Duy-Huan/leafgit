@@ -29,7 +29,7 @@ BIB = (
     "@article{draft1, title={Attention Is All You Need}, author={Vaswani, A.}, year={2017},"
     " url={https://example.org/a}}\n"
     "@misc{bert, title={Some BERT Paper}, doi={10.1/BERT}, year={2019}}\n"
-    "@misc{keyonly, title={Zzz}, year={2001}}\n"
+    "@misc{keyonly, year={2001}}\n"  # a stub: no title, no DOI, so the key decides
 )
 
 SCHOLAR = (
@@ -118,9 +118,10 @@ def test_paste_keeps_keys_when_asked_and_never_clashes(tmp_path: Path) -> None:
         "@misc{gnn2020graph, title={Graph networks revisited}}\n"
         "@misc{gnn2020graph, title={Totally new}}\n",
     )
-    # the first takes `old` by title, the second `gnn2020graph` by key
-    assert clash["replaced"] == {"old": "gnn2020grapha", "gnn2020graph": "gnn2020graph"}
-    assert clash["added"] == []
+    # the first takes `old` by title; the second is another paper than the existing
+    # gnn2020graph ("Other"), so it is added under a key of its own and replaces nothing
+    assert clash["replaced"] == {"old": "gnn2020grapha"}
+    assert clash["added"] == ["gnn2020graphb"]
     added = BibManager().apply_pasted(bib, "@misc{zz, title={Alpha}}\n@misc{zz, title={Beta}}")
     assert added["added"] == ["zz", "zza"]
     assert clash["tex_updates"] == {}  # no repo_path: .tex files are left alone
@@ -275,3 +276,72 @@ def test_paste_edge_cases_for_keys_and_dois(tmp_path: Path) -> None:
     # a DOI that differs from the first entry's is matched with the second
     existing = parse_bibtex("@misc{a, title={A}, doi={10.1/a}}\n@misc{b, title={B}, doi={10.1/b}}")
     assert _match_existing(parse_bibtex("@misc{x, doi={10.1/B}}")[0], existing, set()) == 1
+
+
+def test_same_paper_is_strict() -> None:
+    from leafgit.bib_manager import same_paper
+
+    def e(body: str) -> Any:
+        return parse_bibtex(f"@misc{{k, {body}}}")[0]
+
+    assert same_paper(e("doi={10.1/A}, title={X}"), e("doi={10.1/a}, title={Y}"))
+    assert not same_paper(e("doi={10.1/a}, title={Same}"), e("doi={10.1/b}, title={Same}"))
+    assert same_paper(
+        e("title={Attention Is All You Need}"), e("title={Attention is all you need.}")
+    )
+    # a subtitle added or dropped, at least four words in common
+    assert same_paper(
+        e("title={BERT: Pre-training of deep bidirectional transformers}"),
+        e("title={BERT: Pre-training of deep bidirectional transformers for language}"),
+    )
+    assert not same_paper(e("title={Attention}"), e("title={Attention is all you need}"))
+    assert not same_paper(
+        e("title={Same Title Here}, year={2019}"), e("title={Same Title Here}, year={2020}")
+    )
+    assert same_paper(
+        e("title={Graph neural networks for remote sensing images}"),
+        e("title={Graph neural network for remote sensing images}"),
+    )
+    assert not same_paper(e("title={Attention Is All You Need}"), e("title={BERT: Pre-training}"))
+    assert not same_paper(e("year={2001}"), e("title={Zzz}"))
+
+
+def test_save_on_the_selected_entry_never_moves_cites_to_another_paper(tmp_path: Path) -> None:
+    # The bug the author hit: Attention was selected, BERT was pasted and saved, and every
+    # \cite of Attention was renamed to the BERT key.
+    bib, tex = _write(tmp_path)
+    entry, renamed, tex_upd = BibManager().add_or_rename_entry(
+        bib,
+        "@article{devlin2019bert, title={BERT: Pre-training of deep bidirectional transformers},"
+        " doi={10.1/bert}, year={2019}}",
+        replace_cite_key="draft1",
+        repo_path=tmp_path,
+    )
+    assert entry.cite_key == "devlin2019bert" and renamed == {} and tex_upd == {}
+    assert "\\cite{draft1}" in tex.read_text("utf-8")
+    keys = [e.cite_key for e in BibManager().list_entries(bib)]
+    assert keys == ["draft1", "bert", "keyonly", "devlin2019bert"]
+    # adding another paper under a key in use gives it its own key, the old one stays
+    other = BibManager().add_entry(bib, "@misc{bert, title={Something else}, year={2001}}")
+    assert other.cite_key == "berta"
+    assert BibManager().list_entries(bib)[1].title == "Some BERT Paper"
+    # a stub with no title may be replaced by the real BibTeX of its paper
+    stub, ren, _ = BibManager().add_or_rename_entry(
+        bib, "@misc{real2001, title={Real}, year={2001}}", replace_cite_key="keyonly"
+    )
+    assert stub.cite_key == "real2001" and ren == {"keyonly": "real2001"}
+
+
+def test_sync_with_scholar_skips_a_lookup_that_found_another_paper(tmp_path: Path) -> None:
+    bib, tex = _write(tmp_path)
+    fake = MagicMock(spec=ScholarBibClient)
+    fake.search_and_fetch_bibtex.return_value = ScholarResult(
+        title="BERT",
+        bibtex="@misc{devlin2019bert, title={BERT: deep transformers}, year={2017}}",
+        scholar_url="u",
+    )
+    report = BibManager(scholar_client=fake).normalize_file(
+        bib, cite_key="draft1", sync_cite_keys=True, repo_path=tmp_path
+    )
+    assert report["skipped_other_paper"] == ["draft1"] and report["renamed_keys"] == {}
+    assert "\\cite{draft1}" in tex.read_text("utf-8")

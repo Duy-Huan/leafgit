@@ -1150,6 +1150,15 @@ def latex_workshop(ui: UI, paths: Paths) -> None:
         edit()
         ui.api("POST", "/api/compile", 200, 30)
         ui.has("#compileStatusLabel", "Compiled in", 90)
+    with ui.case("Auto-compile", "waits while any compile runs, then compiles once"):
+        ui.js("() => { window.compileInFlight += 1; }")  # as a Revise or from-scratch run
+        before = len([r for r in ui.responses if r[1] == "/api/compile"])
+        edit()
+        ui.page.wait_for_timeout(3500)
+        assert len([r for r in ui.responses if r[1] == "/api/compile"]) == before
+        ui.js("() => { window.compileInFlight -= 1; }")
+        ui.api("POST", "/api/compile", 200, 30)
+        ui.has("#compileStatusLabel", "Compiled in", 90)
     with ui.case("Auto-compile", "turned off, a change compiles nothing", NO):
         ui.click("#lwAutoCompile")
         ui.toast("Auto-compile off")
@@ -2199,12 +2208,30 @@ def mcp_tab(ui: UI, paths: Paths) -> None:
 @flow
 def references(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
-    (paper / "extra.bib").write_text("@misc{extra2020, title={Extra}, year={2020}}\n", "utf-8")
+    (paper / "extra.bib").write_text(
+        "@misc{extra2020, title={Extra}, year={2020}}\n"
+        "@misc{second2021, title={Second}, year={2021}}\n"
+        "@misc{third2022, title={Third}, year={2022}}\n",
+        "utf-8",
+    )
     ui.home()
     tab(ui, "Bib")
     with ui.case("References", "choose another .bib file"):
         ui.page.locator("#bibFileSelect").select_option("extra.bib")
         ui.has("#bibCardList", "extra2020")
+    with ui.case("References", "cards are numbered 1, 2, 3 in file order, also when filtered"):
+        ui.has("#bibCardList", "third2022")
+        ui.true(
+            "[...document.querySelectorAll('#bibCardList [data-bib-no]')]"
+            ".map(n => n.textContent.trim()).join(' ') === '1. 2. 3.'"
+        )
+        ui.fill("#bibFilterInput", "third")
+        ui.until(
+            lambda: ui.page.locator("#bibCardList [data-bib-no]").count() == 1, "filtered to one"
+        )
+        ui.true("document.querySelector('#bibCardList [data-bib-no]').textContent.trim() === '3.'")
+        ui.fill("#bibFilterInput", "")
+    with ui.case("References", "choose the .bib file back"):
         ui.page.locator("#bibFileSelect").select_option("refs.bib")
         ui.has("#bibCardList", "vaswani2017")
     with ui.case("References", "filter and refresh"):
@@ -2309,6 +2336,49 @@ def references(ui: UI, paths: Paths) -> None:
         ui.gone("#bibPasteModal")
     git(paper, "checkout", "-q", "--", "refs.bib")
     (paper / "main.tex").write_text(main_before, "utf-8")
+    ui.click(ui.on("loadBibEntries()"))
+    ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "Save with another paper's BibTeX keeps the selected entry", NO):
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.fill(
+            "#bibRawEditor",
+            "@article{devlin2019bert,\n  title={BERT: Pre-training of deep bidirectional"
+            " transformers},\n  author={Devlin, Jacob},\n  year={2019}\n}\n",
+        )
+        ui.click("#btnBibSaveEntry")
+        ui.toast("another paper")
+        ui.has("#bibCardList", "devlin2019bert")
+        assert "\\cite{vaswani2017}" in (paper / "main.tex").read_text("utf-8")
+        assert "@article{vaswani2017," in (paper / "refs.bib").read_text("utf-8")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    ui.click(ui.on("loadBibEntries()"))
+    ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "Save of a new key offers Sync \\cite{} with paper"):
+        ui.page.locator("#chkBibSyncCiteKeys").uncheck()
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.fill(
+            "#bibRawEditor",
+            "@inproceedings{vaswani2017attention,\n  title={Attention is all you need},\n"
+            "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        )
+        ui.click("#btnBibSaveEntry")
+        ui.shown("#bibCiteSyncBox #btnBibCiteSyncApply")
+        ui.has("#bibCiteSyncBox", "vaswani2017attention")
+        assert "\\cite{vaswani2017}" in (paper / "main.tex").read_text("utf-8")
+        ui.click("#btnBibCiteSyncApply")
+        ui.toast("Updated")
+        ui.until(
+            lambda: "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8"),
+            "cite replaced in the paper",
+        )
+        ui.gone("#bibCiteSyncBox")
+        ui.page.locator("#chkBibSyncCiteKeys").check()
+    with ui.case("References", "Sync \\cite{} with paper says when all keys are in the .bib"):
+        ui.click("#btnBibSyncCites")
+        ui.has("#bibCiteSyncBox", "Every")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    (paper / "main.tex").write_text(main_before, "utf-8")
+    (paper / ".leafgit" / "bib_renames.json").unlink(missing_ok=True)
 
 
 @flow
