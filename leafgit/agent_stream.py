@@ -33,6 +33,8 @@ MAX_MAX_WALL = 86_400
 MIN_NUM_CTX = 1024
 MAX_NUM_CTX = 1_048_576
 STOP_GRACE_SECONDS = 3.0
+# A steer whose echo never comes back (an older CLI): close stdin this long after a result.
+STEER_ECHO_GRACE = 20.0
 _POLL_INTERVAL = 0.05
 
 
@@ -168,6 +170,105 @@ def _terminate_process_group(
             proc.wait(timeout=1.0)
 
 
+class LiveInput:
+    """Stdin of a Claude turn that takes more messages while it works (a Steer).
+
+    Claude runs with ``--input-format stream-json --replay-user-messages``: the first prompt is
+    the first stdin line, and a line written during a tool run joins the same turn. Every
+    message written is echoed back on stdout (``isReplay``). Stdin stays open until a ``result``
+    arrives with no echo missing, then it is closed so the process ends; after that ``send``
+    refuses and the caller keeps the message queued.
+    """
+
+    def __init__(
+        self, *, clock: Callable[[], float] = time.monotonic, grace: float = STEER_ECHO_GRACE
+    ) -> None:
+        self._lock = threading.Lock()
+        self._clock = clock
+        self._grace = grace
+        self._stdin: Any = None
+        self._closed = False
+        self._steers: list[str] = []  # accepted steers, written again if the CLI is started again
+        self._unechoed = 0
+        self._result_at: float | None = None
+
+    @staticmethod
+    def _line(text: str) -> str:
+        return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
+
+    def _write(self, text: str) -> bool:
+        try:
+            self._stdin.write(self._line(text))
+            self._stdin.flush()
+        except (OSError, ValueError):
+            self._close_locked()
+            return False
+        return True
+
+    def _close_locked(self) -> None:
+        self._closed = True
+        stdin, self._stdin = self._stdin, None
+        if stdin is not None:
+            with contextlib.suppress(OSError, ValueError):
+                stdin.close()
+
+    @property
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
+
+    def attach(self, stdin: Any, first: str) -> bool:
+        """Start feeding a (new) process: the first prompt, then the steers taken so far."""
+        with self._lock:
+            self._stdin, self._closed, self._result_at = stdin, False, None
+            messages = [first, *self._steers]
+            self._unechoed = len(messages)
+            return all(self._write(m) for m in messages)
+
+    def send(self, text: str) -> bool:
+        """Add a message to the running turn; ``False`` when stdin is already closed."""
+        with self._lock:
+            if self._closed:
+                return False
+            if self._stdin is not None:
+                if not self._write(text):
+                    return False
+                self._unechoed += 1
+            self._steers.append(text)  # not attached yet: written when the process starts
+            self._result_at = None
+            return True
+
+    def observe(self, line: str) -> None:
+        """Read one stdout line: count echoes, close stdin after the last ``result``."""
+        if '"type"' not in line:
+            return
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            return
+        kind = obj.get("type") if isinstance(obj, dict) else None
+        with self._lock:
+            if kind == "user" and obj.get("isReplay"):
+                self._unechoed = max(0, self._unechoed - 1)
+            if kind == "result":
+                if self._unechoed == 0:
+                    self._close_locked()
+                else:
+                    self._result_at = self._clock()
+            elif kind in ("user", "assistant"):
+                self._result_at = None
+
+    def poll(self) -> None:
+        """Give up waiting for an echo that is not coming."""
+        with self._lock:
+            if self._result_at is not None and self._clock() - self._result_at >= self._grace:
+                self._close_locked()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+
 @dataclass
 class ActiveRun:
     """Live metadata for an in-flight chat turn so Stop can cancel it cleanly."""
@@ -178,6 +279,8 @@ class ActiveRun:
     proc: subprocess.Popen[str] | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
     stopped: bool = False
+    live: LiveInput | None = None  # set for a turn that can take messages while it runs
+    steered: list[str] = field(default_factory=list)  # what was added to it while it ran
 
 
 class RunRegistry:
@@ -193,12 +296,14 @@ class RunRegistry:
         run_id: str,
         *,
         cancel_event: threading.Event | None = None,
+        live: LiveInput | None = None,
     ) -> ActiveRun:
         key = str(session_key)
         run = ActiveRun(
             session_key=key,
             run_id=run_id,
             cancel_event=cancel_event if cancel_event is not None else threading.Event(),
+            live=live,
         )
         with self._lock:
             self._runs[key] = run
@@ -230,6 +335,22 @@ class RunRegistry:
 
     def is_running(self, session_key: int | str) -> bool:
         return self.get(session_key) is not None
+
+    def steer(self, session_key: int | str, text: str) -> str:
+        """Hand ``text`` to the running turn: ``live`` (taken), ``closed`` (this turn can take
+        messages but is past that point), ``restart`` (this agent cannot) or ``none`` (idle)."""
+        with self._lock:
+            run = self._runs.get(str(session_key))
+            if run is None:
+                return "none"
+            live, stopped = run.live, run.stopped
+        if live is None:
+            return "restart"
+        if stopped or not live.send(text):
+            return "closed"
+        with self._lock:
+            run.steered.append(text)
+        return "live"
 
     def stop(self, session_key: int | str, *, grace: float = STOP_GRACE_SECONDS) -> bool:
         """Stop the active turn for ``session_key`` (SIGTERM -> grace -> SIGKILL)."""
@@ -928,8 +1049,13 @@ def run_streaming_process(
     clock: Callable[[], float] = time.monotonic,
     popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
     stop_grace: float = STOP_GRACE_SECONDS,
+    live: LiveInput | None = None,
+    stdin_text: str = "",
 ) -> StreamResult:
-    """Run ``argv`` with line-by-line streaming, idle timeout, max wall cap, and stop support."""
+    """Run ``argv`` with line-by-line streaming, idle timeout, max wall cap, and stop support.
+
+    With ``live`` the first message (``stdin_text``) goes to stdin as stream-json and stdin stays
+    open for steers until ``live`` closes it; otherwise stdin is closed."""
     proc = popen(
         argv,
         cwd=str(cwd),
@@ -937,11 +1063,13 @@ def run_streaming_process(
         text=True,
         errors="replace",
         bufsize=1,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if live is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
+    if live is not None:
+        live.attach(proc.stdin, stdin_text)
     if on_start is not None:
         on_start(proc)
 
@@ -987,6 +1115,8 @@ def run_streaming_process(
             _terminate_process_group(proc, grace=stop_grace)
             break
 
+        if live is not None:
+            live.poll()
         now = clock()
         if (now - last_activity) >= idle_timeout:
             timed_out = True
@@ -1011,11 +1141,15 @@ def run_streaming_process(
         last_activity = clock()
         if tag == "out":
             out_lines.append(chunk)
+            if live is not None:
+                live.observe(chunk)
             if parse_structured:
                 parser.feed_line(chunk)
         else:
             err_lines.append(chunk)
 
+    if live is not None:
+        live.close()
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):
         proc.wait(timeout=2.0)
     t_out.join(timeout=0.5)

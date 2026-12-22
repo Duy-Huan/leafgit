@@ -656,7 +656,7 @@ def test_real_server_gate_streaming_thinking_and_stop(
     fake_claude.write_text(
         f"#!{sys.executable}\n"
         "import json, sys, time\n"
-        "prompt = sys.argv[-1]\n"
+        "prompt = json.loads(sys.stdin.readline())['message']['content']\n"  # a chat turn: stdin
         "if 'STOP_ME' in prompt:\n"
         "    print(json.dumps({'type': 'stream_event', 'event': {'type': 'content_block_delta', "
         "'delta': {'type': 'thinking_delta', "
