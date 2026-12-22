@@ -1254,9 +1254,16 @@ def status() -> None:
     if active is None:
         console.print("Active project: [yellow]none[/yellow]")
         return
+    console.print(f"Active project: [bold]{active.name}[/bold] ({active.local_path})")
+    if not active.path.is_dir():
+        # a folder moved or deleted outside LeafGit: say so instead of Git's "cannot change to"
+        console.print(
+            "[red]Its folder is missing.[/red] Switch with `lgit project use <name>`, or "
+            f"unregister it with `lgit project remove {active.name}` (this deletes no files)."
+        )
+        raise typer.Exit(1)
     gm = GitManager(active.path)
     st = gm.status()
-    console.print(f"Active project: [bold]{active.name}[/bold] ({active.local_path})")
     console.print(f"Git branch: {st.branch} | clean={st.clean}")
     remote = gm.remote_state()
     if remote["ahead"] or remote["behind"]:
