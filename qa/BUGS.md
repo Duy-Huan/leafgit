@@ -168,3 +168,18 @@ Audit result on this branch: 4 screen sizes, 0 findings left. What the audit doe
 |---|---|---|---|
 | AS01 | B | While an agent edited files in a chat, the step list said only the tool name and then `ok` / `error`: the end of a step **replaced** its label (parser, `_on_stream_event` in `web/app.py`, `handleAgentStreamEvent` in the page) and no diff was shown until the whole turn was over. Introduced in 1.27.0 (`257755f`, "overhaul streaming", 2026-12-20: Claude's `tool_result` was emitted as `ok`/`error`, Gemini's as its status) | Fixed on this branch for 1.30.1: steps keep their label (`Edit · main.tex`), show ✓/✗ with the error excerpt, and an edit shows `+N −M` and its diff as soon as the file changed (`chat_changes.live_diffs`, `track_step`, `relative_step`); the saved message replays them. `tests/test_live_steps.py`, UI case "an edit shows as a live step with its diff" |
 | AS02 | C | A step's label showed the agent's absolute path cut to its last three parts (`worktrees/chat-1/main.tex`) instead of the file in the paper | Fixed (`chat_changes.relative_step`) |
+
+## Regression audit, IDE side (`qa/REGRESSION_AUDIT.md`, branch `Duy-Huan/regress-ide`)
+
+Found by re-checking every user-facing feature of 1.14 to 1.30.1 outside the AI chat, in a real browser at 1366 px and 390 px and against the matrix. No feature was found gone: every function, element id, route, CLI command and MCP tool of 1.15 to 1.29 still exists except the ones removed on purpose (Orca in 1.17, the share toggles in 1.26.1, the provider tabs in 1.27.3). What follows was broken or unwatched.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| RG01 | B | On a phone (390 px) the Worktrees & Merge tab kept its two columns: the diff pane and every action (Merge into main, Update from main, Validate, Delete) were pushed off the right edge | Fixed on this branch (the panes stack below 768 px); UI case "on a phone every tab fits the width..." |
+| RG02 | B | On a phone the NotebookLM tab kept three columns: the chat and the Studio notes were off screen, only Sources showed | Fixed on this branch (same case) |
+| RG03 | C | The Issues tab showed a large blank white page where the PDF goes when the paper has no PDF yet (an empty iframe) | Fixed: "No PDF yet. Press Compile..." on the dark background; UI cases "without a PDF the tab says so..." and "with a compiled PDF the frame shows it" |
+| RG04 | C | On a phone the Reference Manager title was squeezed into six lines by the file picker and badges beside it, and "Pull from GitHub" wrapped onto three lines | Fixed (`flex-wrap`, `whitespace-nowrap`); same UI case |
+| RG05 | C | The matrix had no case for the Scholar paste box's handlers (`closeBibPaste()` x2, `bibPasteFromClipboard()`, the per-reference `openBibPaste(selectedBibEntry, true)`): the UI surface reported 4 gaps and failed (1.30.1 work in progress) | Fixed: two References cases |
+| RG06 | C | The CLI matrix failed on `lgit sync --no-github`: the `bib normalize` / `bib paste` cases before it rewrote `refs.bib`, so the first sync saw a file different from the fake Overleaf copy and stopped in the resolver (correct behaviour, wrong test set-up) | Fixed in `tests/qa/cli_cases.py` (restores `refs.bib` and `main.tex`) |
+| RG07 | C | Soft wrap, LaTeX colouring, Simple/Pro mode hiding the developer controls, and the `build/` output location had no matrix case | Added: Editor, Layout and Compile cases of the `regression_audit` UI flow |
+| RG08 | C | The user guide and ARCHITECTURE.md still said the editor loads from a CDN and has no completion offline (true before 1.26.0) | Fixed in both |

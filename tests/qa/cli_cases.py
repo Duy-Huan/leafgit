@@ -232,7 +232,9 @@ def run_matrix(base: Path) -> list[Result]:
     )
     c("bib paste", ["--file", str(scholar)], says="1 replaced, 0 added")
     c("bib paste", ["--file", str(base / "nope.bib")], NO)
-    git(paper, "checkout", "-q", "--", "refs.bib")  # later cases sync this paper with Overleaf
+    # Normalising and pasting rewrite refs.bib: put it back, or the first sync below sees a
+    # local file that differs from the fake Overleaf copy and (rightly) stops in the resolver.
+    git(paper, "checkout", "-q", "--", "refs.bib", "main.tex")
     c("bib sync-cites", ["--dry-run"])
     c("bib sync-cites", ["--map", "nonsense"], NO, "OLD=NEW")
     c("bib normalize", ["--bib", "missing.bib", "--no-scholar"], NO)
