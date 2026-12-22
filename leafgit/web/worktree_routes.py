@@ -52,6 +52,8 @@ class ApplyResolutionsRequest(BaseModel):
 class MergeWorktreeRequest(BaseModel):
     compile_check: bool = False
     auto_commit: bool = False
+    # path -> how to settle a conflict with main's uncommitted edit (see worktree_merge)
+    local_resolutions: dict[str, Any] = Field(default_factory=dict)
 
 
 class MergeSelectedRequest(BaseModel):
@@ -62,6 +64,7 @@ class MergeSelectedRequest(BaseModel):
     expect_head: str | None = Field(None, max_length=64)
     expect_main: str | None = Field(None, max_length=64)
     compile_check: bool = False
+    local_resolutions: dict[str, Any] = Field(default_factory=dict)
 
 
 class ResolveRegionsRequest(BaseModel):
@@ -248,9 +251,12 @@ def worktree_router(
                 auto_commit=req.auto_commit,
                 main_tex=proj.main_tex,
                 engine=proj.engine,
+                local_resolutions=req.local_resolutions,
             )
         except WorktreeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not res["merged"]:
+            return {"project": proj.name, **res}
         await bus.publish(
             SyncEvent(
                 event_type="worktree_merged",
@@ -302,9 +308,12 @@ def worktree_router(
                 compile_check=req.compile_check,
                 main_tex=proj.main_tex,
                 engine=proj.engine,
+                local_resolutions=req.local_resolutions,
             )
         except WorktreeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not res["merged"]:
+            return {"project": proj.name, **res}
         what = "selected changes of" if res["partial"] else ""
         await bus.publish(
             SyncEvent(
