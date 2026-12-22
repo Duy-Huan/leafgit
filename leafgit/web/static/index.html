@@ -1304,6 +1304,17 @@
           </div>
           </section>
           <section id="settings-agents" class="space-y-4 hidden">
+          <div id="chatShortcutsBox" class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2">
+            <div class="font-semibold text-zinc-200">Chat shortcuts</div>
+            <div class="text-[11px] text-zinc-400">Type one in the chat box, at the start of a message or after a space. Pick with ↑↓ Enter, close with Esc.</div>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+              <dt class="font-mono text-amber-300">@ or /</dt><dd class="text-zinc-300">a skill, as a chip (once, or pinned to the chat)</dd>
+              <dt class="font-mono text-amber-300">?</dt><dd class="text-zinc-300">a reviewer's review item, e.g. <span class="font-mono">?ROUND_1_IEEE-C3</span> (💬 chip)</dd>
+              <dt class="font-mono text-amber-300">!</dt><dd class="text-zinc-300">a revision ticket, e.g. <span class="font-mono">!REV-004</span> (🎫 chip)</dd>
+              <dt class="font-mono text-amber-300">/ask</dt><dd class="text-zinc-300">only answer: the agent changes no file</dd>
+            </dl>
+            <div class="text-[11px] text-zinc-500">The agent reads a chip's review item or ticket as it is when the turn starts. Chips are for one message.</div>
+          </div>
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
@@ -2523,6 +2534,8 @@
           <!-- Floating / Slash Command Autocomplete Menu -->
           <div id="slashCommandMenu" class="hidden absolute left-0 right-0 bottom-full mb-2 bg-[#18181d] border border-zinc-700/90 rounded-2xl shadow-2xl p-2 z-30 max-h-60 overflow-y-auto"></div>
           <!-- @skill autocomplete: Core MCP skills and the paper's own skills/ -->
+          <!-- ? review items and ! tickets: pick one to attach it to the message -->
+          <div id="refMenu" role="listbox" class="hidden absolute left-0 right-0 bottom-full mb-2 bg-[#18181d] border border-sky-700/60 rounded-2xl shadow-2xl p-2 z-30 max-h-64 overflow-y-auto"></div>
           <div id="skillMenu" role="listbox" class="hidden absolute left-0 right-0 bottom-full mb-2 bg-[#18181d] border border-purple-700/60 rounded-2xl shadow-2xl p-2 z-30 max-h-64 overflow-y-auto"></div>
 
           <div class="bg-[#1b1b20] border border-zinc-700/80 focus-within:border-zinc-500 rounded-2xl shadow-2xl transition overflow-visible relative">
@@ -2585,6 +2598,7 @@
 
             <!-- Skills for the next message: Once (this turn) or Pinned (every turn of this chat) -->
             <div id="skillChipStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-1.5"></div>
+            <div id="refChipStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-1.5"></div>
             <div id="skillSuggestStrip" class="hidden px-3.5 pt-2 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
             <div id="skillWarning" class="hidden mx-3.5 mt-2 px-2 py-1 rounded-lg bg-amber-950/60 border border-amber-800/70 text-[11px] text-amber-200"></div>
 
@@ -2592,8 +2606,8 @@
             <textarea
               id="chatComposerInput"
               rows="2"
-              placeholder="Ask or tell the agent what to do (it can edit files and run commands). /leafgit-ask only answers. Type / for commands, @ for skills."
-              oninput="updateSlashMenu(); updateSkillMenu()"
+              placeholder="Ask or tell the agent what to do (it can edit files and run commands). /leafgit-ask only answers. Type / for commands, @ for skills, ? for a review item, ! for a ticket."
+              oninput="updateSlashMenu(); updateSkillMenu(); updateRefMenu()"
               onkeydown="handleComposerKeydown(event)"
               onpaste="handleComposerPaste(event)"
               class="w-full bg-transparent px-4 pt-3.5 pb-2 text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none max-h-48 leading-relaxed"
@@ -8756,7 +8770,7 @@
     }
 
     function handleComposerKeydown(event) {
-      if (skillMenuKey(event)) return;
+      if (skillMenuKey(event) || refMenuKey(event)) return;
       if (event.key === 'Escape') {
         hideSlashMenu();
         if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
@@ -9027,6 +9041,180 @@
     syncSkillScope();
 
     // Drag & Drop attachments anywhere on Tab 5 center canvas
+    // ── ? review items and ! tickets: chips for one message, read by the agent live ───────
+    // `?` lists the reviewer's review items (ROUND_1_IEEE-C3), `!` the revision tickets (REV-004).
+    // They open only at the start of the message or after a space, never right after a word, so
+    // "sao vậy?", "Hi!", "a?b" and "!=" open nothing. The server reads the picked items again
+    // when the turn starts (`refs` of the dispatch); the chips are for this one message.
+    let composerRefs = [];  // [{ kind: 'review' | 'ticket', id }]
+    let refMenuItems = [];
+    let refMenuIndex = 0;
+    let refMenuRange = null;
+    let refMenuTouched = false;
+    let refMenuKind = 'review';
+    let refMenuSeq = 0;
+    const REF_KINDS = { '?': 'review', '!': 'ticket' };
+    const REF_ICONS = { review: '💬', ticket: '🎫' };
+    const REF_ID_SHAPE = { review: /^[A-Za-z0-9_.\-]+-C\d+$/i, ticket: /^REV-\d{3,6}$/i };
+    const MAX_CHAT_REFS = 12;
+
+    // The `?` or `!` the caret is in, or null: it must follow a space, a new line or the start.
+    function refTrigger(input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const head = input.value.slice(0, caret);
+      const m = /(^|\s)([?!])([\w.\-]*)$/.exec(head);
+      if (!m) return null;
+      const start = head.length - 1 - m[3].length;
+      return { start, end: caret, sign: m[2], q: m[3], atStart: !head.slice(0, start).trim() };
+    }
+
+    function closeRefMenu() {
+      refMenuSeq++;
+      document.getElementById('refMenu')?.classList.add('hidden');
+      refMenuItems = [];
+      refMenuRange = null;
+      refMenuTouched = false;
+    }
+
+    async function fetchRefs(kind, q) {
+      const res = await fetch(`/api/agent/refs?kind=${kind}&q=${encodeURIComponent(q)}`).catch(() => null);
+      if (!res || !res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return data && Array.isArray(data.refs) ? data.refs : null;
+    }
+
+    async function updateRefMenu() {
+      const input = document.getElementById('chatComposerInput');
+      const menu = document.getElementById('refMenu');
+      if (!input || !menu) return;
+      const trig = refTrigger(input);
+      if (!trig) { closeRefMenu(); return autoRefChip(input); }
+      const seq = ++refMenuSeq;
+      const found = await fetchRefs(REF_KINDS[trig.sign], trig.q);
+      const now = refTrigger(input);  // the text may have changed while the list loaded
+      if (seq !== refMenuSeq) return;
+      if (!found || !now || now.sign !== trig.sign) return closeRefMenu();
+      const taken = new Set(composerRefs.map(r => `${r.kind}:${r.id}`));
+      const kind = REF_KINDS[now.sign];
+      refMenuKind = kind;
+      refMenuItems = found.filter(r => !taken.has(`${kind}:${r.id}`)).slice(0, 8);
+      if (!refMenuItems.length) return closeRefMenu();
+      if (!refMenuRange || refMenuRange.start !== now.start) refMenuIndex = 0;
+      refMenuRange = { start: now.start, end: now.end };
+      refMenuTouched = refMenuTouched || Boolean(now.q) || now.atStart;
+      refMenuIndex = Math.min(refMenuIndex, refMenuItems.length - 1);
+      const title = kind === 'review' ? 'Review items' : 'Tickets';
+      menu.innerHTML =
+        `<div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center justify-between"><span>${title}</span><span class="font-mono text-zinc-600">↑↓ Enter · Esc</span></div>` +
+        refMenuItems.map((r, i) => {
+          const meta = kind === 'review'
+            ? `<span class="hidden sm:inline text-[10px] text-zinc-500 truncate">${escHtml(r.reviewer)}</span><span class="px-1.5 rounded text-[9px] font-bold ${r.severity === 'Major' ? 'bg-rose-900 text-rose-200' : 'bg-zinc-700 text-zinc-200'}">${escHtml(r.severity)}</span><span class="text-[10px] text-zinc-400">${escHtml(r.status)}</span>`
+            : `<span class="px-1.5 rounded text-[9px] font-bold bg-zinc-700 text-zinc-200">${escHtml(r.status)}</span>`;
+          return `<button type="button" role="option" data-ref-pick="${escHtml(r.id)}" onmousedown="event.preventDefault(); pickRefMenu(${i})" class="w-full min-w-0 text-left px-2.5 py-1.5 rounded-xl flex flex-col gap-0.5 transition ${i === refMenuIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/80'}">` +
+            `<span class="flex items-center gap-2 min-w-0"><span class="font-mono text-xs font-semibold text-sky-300 shrink-0">${REF_ICONS[kind]} ${escHtml(r.id)}</span>${meta}</span>` +
+            `<span class="text-[11px] text-zinc-400 truncate">${escHtml(kind === 'review' ? r.text : r.title)}</span></button>`;
+        }).join('');
+      menu.classList.remove('hidden');
+    }
+
+    function refMenuKey(event) {
+      const open = !document.getElementById('refMenu')?.classList.contains('hidden') && refMenuItems.length;
+      if (!open) return false;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        refMenuTouched = true;
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        refMenuIndex = (refMenuIndex + step + refMenuItems.length) % refMenuItems.length;
+        updateRefMenu();
+        return true;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        // "ok ?" then Enter sends the message: a bare sign after other text takes no pick unless
+        // the author moved in the list (Tab always picks).
+        if (event.key === 'Enter' && !refMenuTouched) { closeRefMenu(); return false; }
+        event.preventDefault();
+        pickRefMenu(refMenuIndex);
+        return true;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRefMenu();
+        return true;
+      }
+      return false;
+    }
+
+    // The typed trigger leaves the box: "fix ?ROUND" + pick -> "fix ".
+    function takeOutTypedRef(input, start, end) {
+      const before = input.value.slice(0, start);
+      const after = input.value.slice(end).replace(/^[ \t]+/, '');
+      const gap = before && after && !/\s$/.test(before) && !after.startsWith('\n') ? ' ' : '';
+      input.value = before + gap + after;
+      input.setSelectionRange(before.length, before.length);
+    }
+
+    function pickRefMenu(index) {
+      const ref = refMenuItems[index];
+      const range = refMenuRange;
+      const kind = refMenuKind;
+      const input = document.getElementById('chatComposerInput');
+      closeRefMenu();
+      if (!ref || !range || !input) return;
+      takeOutTypedRef(input, range.start, range.end);
+      input.focus();
+      attachRefChip(kind, ref.id);
+    }
+
+    function attachRefChip(kind, id) {
+      if (composerRefs.some(r => r.kind === kind && r.id === id)) return;
+      if (composerRefs.length >= MAX_CHAT_REFS) return showToast(`Attach at most ${MAX_CHAT_REFS} items to one message`, true);
+      composerRefs.push({ kind, id });
+      renderRefChips();
+    }
+
+    function removeRefChip(kind, id) {
+      composerRefs = composerRefs.filter(r => !(r.kind === kind && r.id === id));
+      renderRefChips();
+    }
+
+    function clearRefChips() {
+      composerRefs = [];
+      renderRefChips();
+    }
+
+    function renderRefChips() {
+      const strip = document.getElementById('refChipStrip');
+      if (!strip) return;
+      strip.classList.toggle('hidden', !composerRefs.length);
+      strip.innerHTML = composerRefs.map(r =>
+        `<span data-ref-chip="${escHtml(r.id)}" data-kind="${r.kind}" class="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full border border-sky-700/70 bg-sky-950/60 text-[11px] font-mono text-sky-100 max-w-full">` +
+        `<span class="truncate">${REF_ICONS[r.kind]} ${escHtml(r.id)}</span>` +
+        `<button type="button" data-ref-remove="${escHtml(r.id)}" onclick="removeRefChip(${jsArg(r.kind)}, ${jsArg(r.id)})" title="Remove" aria-label="Remove ${escHtml(r.id)}" class="px-1 rounded text-zinc-400 hover:text-rose-300">✕</button></span>`
+      ).join('');
+    }
+
+    // "!REV-004 " or "?ROUND_1_IEEE-C3 " typed or pasted, closed by a space, becomes a chip when
+    // the paper has that item; an id it does not have stays as text.
+    async function autoRefChip(input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const head = input.value.slice(0, caret);
+      const m = /(^|\s)([?!])([\w.\-]+)[ \t]$/.exec(head);
+      if (!m) return;
+      const kind = REF_KINDS[m[2]];
+      if (!REF_ID_SHAPE[kind].test(m[3])) return;
+      const typed = m[2] + m[3] + ' ';
+      const found = await fetchRefs(kind, m[3]);
+      const hit = (found || []).find(r => r.id.toLowerCase() === m[3].toLowerCase());
+      const at = input.value.lastIndexOf(typed);
+      if (!hit || at < 0) return;
+      takeOutTypedRef(input, at, at + typed.length);
+      attachRefChip(kind, hit.id);
+    }
+
+    function refChipsLabel() {
+      return composerRefs.length ? composerRefs.map(r => `${REF_ICONS[r.kind]} ${r.id}`).join('  ') + '\n' : '';
+    }
+
     (function initChatDragDrop() {
       const zone = document.getElementById('agentChatDropZone');
       const overlay = document.getElementById('chatDropOverlay');
@@ -9051,19 +9239,20 @@
       }
       const input = document.getElementById('chatComposerInput');
       const rawText = input.value.trim();
-      if (!rawText && !pendingAttachments.length) return;
+      if (!rawText && !pendingAttachments.length && !composerRefs.length) return;
       if (TERMINAL_ONLY_COMMANDS.has(rawText.split(/\s/)[0].toLowerCase())) {
         input.value = '';
         await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
         return;
       }
-      const content = rawText;
+      const content = rawText || (composerRefs.length ? 'Work on the attached items.' : '');
       // The agent may edit files on disk: what is in the editor must be there first.
       if (!/^\/(leafgit-)?ask\b/i.test(content) && currentFile && !await saveBeforeScopedEdit(currentFile)) return;
       const agent = document.getElementById('activeChatAgentSelect').value || 'claude';
       const modelId = document.getElementById('activeChatModelId').value || null;
       if (!await pruneMissingSkills()) return;
       const skillsToSend = composerSkills.map(c => ({ id: c.id, mode: c.mode }));
+      const refsToSend = composerRefs.map(r => ({ kind: r.kind, id: r.id }));
 
       if (!selectedAgentSessionId) {
         const title = (pendingNewSessionTitle || rawText || pendingAttachments[0]?.original_name || 'New Chat').slice(0, 160);
@@ -9100,7 +9289,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           role: 'user',
-          content: content || '(Attached files)',
+          content: refChipsLabel() + (content || '(Attached files)'),
           attachments: attachmentsToSend,
         }),
       }).catch(() => null);
@@ -9130,6 +9319,7 @@
             worktree_id: window.v17ActiveWorktree || 'main',
             pending_handoff: Boolean(window.v17PendingHandoff),
             skills: skillsToSend,
+            refs: refsToSend,
           }),
         }).catch(() => null);
       const handoffFrom = window.v17HandoffFrom;
@@ -9177,6 +9367,7 @@
       const started = await sent.json().catch(() => ({}));
       if ((started.warnings || []).length) showToast(started.warnings[0], true);
       dropOnceSkills();
+      clearRefChips();
       pollChatReply(sessionId, userMsgId);
       await selectAgentSession(sessionId);
       } finally {

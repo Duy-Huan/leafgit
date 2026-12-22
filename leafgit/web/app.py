@@ -214,6 +214,11 @@ class SkillRef(BaseModel):
     mode: Literal["once", "pinned"] = "once"
 
 
+class ChatRef(BaseModel):
+    kind: Literal["review", "ticket"]
+    id: str = Field(min_length=1, max_length=160)
+
+
 class RemoteDispatchRequest(BaseModel):
     provider: str = "claude"
     session_uid: str = ""
@@ -227,6 +232,7 @@ class RemoteDispatchRequest(BaseModel):
     popup: bool = False
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+    refs: list[ChatRef] = Field(default_factory=list, max_length=24)
 
 
 class ProtectMainRequest(BaseModel):
@@ -1545,6 +1551,23 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "bib_file": bib_file,
             "bib_files": bib_files or [bib_file],
             "entries": enriched_entries,
+        }
+
+    @fastapi_app.get("/api/agent/refs")
+    def agent_refs_api(
+        kind: Literal["review", "ticket"], q: str = Query("", max_length=200)
+    ) -> Any:
+        """Review items (`?`) or tickets (`!`) of the active workspace, for the chat composer."""
+        from leafgit.chat_refs import list_refs
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        return {
+            "project": proj.name,
+            "worktree_id": wid,
+            "branch": branch,
+            "kind": kind,
+            "refs": list_refs(ws, kind, q),
         }
 
     @fastapi_app.post("/api/bib/enrich")
@@ -2882,6 +2905,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         # Spec 1.29: skills go into this turn's instruction block, so a resumed
                         # chat does not keep a copy of a pinned skill for every message sent.
                         ctx_rules = f"{ctx_rules}\n\n{skill_block}"
+                    if req.refs:
+                        # Read now, after waiting for this chat's turn: a queued message sees
+                        # the review items and tickets as they are when it starts.
+                        ref_block = _ref_context(proj, req, workspace_path)["block"]
+                        if ref_block:
+                            ctx_rules = f"{ctx_rules}\n\n{ref_block}"
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,
@@ -3159,12 +3188,56 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
 
+    def _ref_context(
+        proj: ProjectConfig, req: RemoteDispatchRequest, workspace: Path | None = None
+    ) -> dict[str, Any]:
+        """Read the review items and tickets attached to a message, from the files as they are now.
+
+        Unknown ids are not sent: they come back as warnings for the author.
+        """
+        from leafgit.chat_refs import resolve_refs
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+
+        if workspace is None:
+            try:
+                workspace = resolve_workspace_path(proj.path, req.worktree_id)[0]
+            except WorktreeError:
+                workspace = Path(proj.path)
+        ctx = resolve_refs(workspace, [(r.kind, r.id) for r in req.refs], Path(proj.path))
+        ctx["warnings"] = [f"Not found, not sent: {ident}" for ident in ctx["missing"]]
+        if ctx["block"] and ctx["missing"]:
+            ctx["block"] = ctx["block"].replace(
+                "\n\n[End of attached references]",
+                f"\n\nNot found when this turn started: {', '.join(ctx['missing'])}."
+                "\n\n[End of attached references]",
+            )
+        return ctx
+
+    async def _announce_refs(proj: ProjectConfig, ctx: dict[str, Any]) -> None:
+        if not ctx["attached"]:
+            return
+        names = [r["id"] for r in ctx["attached"]]
+        await bus.publish(
+            SyncEvent(
+                event_type="refs_attached",
+                project=proj.name,
+                message=f"Attached {len(names)} reference(s): {', '.join(names)}",
+                payload={
+                    "event": "refs_attached",
+                    "refs": ctx["attached"],
+                    "estimated_tokens": ctx["estimated_tokens"],
+                },
+            )
+        )
+
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
 
         proj = _active_project()
         skill_ctx = _skill_context(proj, req)
+        ref_ctx = _ref_context(proj, req)
+        skill_ctx["warnings"] = [*skill_ctx["warnings"], *ref_ctx["warnings"]]
         if req.run:
             detail = None
             if req.session_id is not None:
@@ -3194,16 +3267,18 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
             )
             await _announce_skills(proj, skill_ctx)
+            await _announce_refs(proj, ref_ctx)
             return {
                 "project": proj.name,
                 "running": True,
+                "refs": ref_ctx["attached"],
                 "skills": skill_ctx["skills"],
                 "warnings": skill_ctx["warnings"],
             }
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
             provider=req.provider,
-            prompt=f"{skill_ctx['block']}\n\n{req.prompt}" if skill_ctx["block"] else req.prompt,
+            prompt="\n\n".join(b for b in (skill_ctx["block"], ref_ctx["block"], req.prompt) if b),
             session_uid=req.session_uid,
             model_name=req.model_name,
         )
@@ -3216,9 +3291,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         await _announce_skills(proj, skill_ctx)
+        await _announce_refs(proj, ref_ctx)
         return {
             "project": proj.name,
             "queued": entry,
+            "refs": ref_ctx["attached"],
             "skills": skill_ctx["skills"],
             "warnings": skill_ctx["warnings"],
         }

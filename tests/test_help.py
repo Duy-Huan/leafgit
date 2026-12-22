@@ -42,3 +42,9 @@ def test_cli_and_api(config_dir: Path, sample_git_repo: Path, monkeypatch) -> No
     (sample_git_repo / "skills" / "notation.md").write_text("# Our notation\n", encoding="utf-8")
     assert len(client.get("/api/help").json()["groups"]) == 4
     assert "notation" in runner.invoke(app, ["help"]).output
+
+
+def test_the_chat_triggers_for_review_items_and_tickets_are_explained() -> None:
+    commands = {i["name"]: i for i in help_groups()[0]["items"]}
+    assert "review item" in commands["?"]["does"]
+    assert "leafgit_issue_submit_fix" in commands["!"]["does"]

@@ -157,3 +157,14 @@ Audit result on this branch: 4 screen sizes, 0 findings left. What the audit doe
 | RF01 | A | "Sync with Google Scholar" never got Scholar's BibTeX: Google answers LeafGit's first request with HTTP 429 and its robot check (`google.com/sorry`), so every sync silently used Crossref/OpenAlex/arXiv and said nothing. Copying Cite -> BibTeX works only in the author's own browser | Fixed on `dev` for 1.30.1 (Sync and Fetch say when Scholar blocked them; **📋 Paste from Scholar** / `lgit bib paste` take BibTeX copied in the browser and replace the matching entries by DOI, title or key; `tests/test_bib_paste.py`) |
 | RF02 | B | After a sync the keys in `\cite{}` did not follow the new BibTeX keys from the CLI and MCP (`lgit bib normalize`, `normalize_references` never renamed), and pasting BibTeX without selecting the entry first added a duplicate instead of replacing it | Fixed on `dev` for 1.30.1 (all front ends rename by default, `--keep-keys` / `sync_cite_keys=false` to opt out; paste matches the entry) |
 | RF03 | C | The `\cite{}` rename missed `\Citep`, `\Textcite` and the later groups of biblatex `\parencites{a}{b}`, and keys from Crossref (`Vaswani_2017`) or with accents did not look like Scholar's | Fixed on `dev` for 1.30.1 (`rewrite_cite_keys_in_tex`, `scholar_style_key`) |
+
+## Chat references `?` and `!` (CR series, 1.31.0)
+
+Found while building the feature; each is covered by a test.
+
+| ID | Level | What | Status |
+|---|---|---|---|
+| CR01 | B | A turn runs in the worktree LeafGit makes for the chat, which holds only what was committed: a ticket or review item that is not committed yet (the usual case) was "not found" for the agent, although the author had just picked it from the list. Found by the first dispatch test | Fixed (`resolve_refs` looks in the turn's worktree, then in the paper's main folder, where the report-back tools work; `test_a_turn_gets_the_refs_as_instructions`) |
+| CR02 | C | A full id typed in lower case (`?round_1_ieee-c3 `) made no chip: the id check only knew `-C` | Fixed (case-insensitive; UI case "a typed full id and a space becomes a chip") |
+| CR03 | C | Design risk: `ok ?` + Enter would have picked the first review item instead of sending the message | Prevented: after other text, a bare `?` or `!` takes no pick with Enter until the author moves in the list or types a letter (Tab always picks); UI case "Enter after a bare ? ... sends it" |
+| CR04 | - | Not CR: the UI case "@ and / after typed text list skills anywhere in the message" failed once in four runs (Enter pressed before the skill menu had refreshed); it passed on the next runs | Noted for the regress-ai worker; timing in the existing case |
