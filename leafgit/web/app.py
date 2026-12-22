@@ -27,6 +27,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import Response
 from starlette.routing import Route
 
+from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError, GitManager
@@ -221,6 +222,26 @@ class RemoteDispatchRequest(BaseModel):
     popup: bool = False
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+
+
+class ChatQueueRequest(BaseModel):
+    """A message written while the agent is busy: what the dispatch request would carry."""
+
+    prompt: str = ""
+    provider: str = "claude"
+    model_name: str | None = None
+    effort: str | None = None
+    permission: str | None = None
+    worktree_id: str | None = None
+    pending_handoff: bool = False
+    skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+    refs: list[dict[str, Any]] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
+    attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+
+
+class ChatQueuePatch(BaseModel):
+    prompt: str | None = None
+    position: int | None = Field(None, ge=0)
 
 
 class ProtectMainRequest(BaseModel):
@@ -564,12 +585,25 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         what = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
         return f"{provider} turn could not finish ({what}). Send the message again."
 
+    turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
+    restart_items: dict[int, dict[str, Any]] = {}  # a Steer waiting for the stopped turn to end
+    mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
+
+    def _turn_active(sid: int) -> bool:
+        return turn_counts.get(sid, 0) > 0 or run_registry.is_running(sid)
+
     async def _guarded_chat_turn(
-        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, turn: Coroutine[Any, Any, None]
+        proj: ProjectConfig,
+        req: RemoteDispatchRequest,
+        sid: int,
+        turn: Coroutine[Any, Any, bool],
     ) -> None:
-        """Every started turn ends with a message in the chat: the page polls until it sees one."""
+        """Every started turn ends with a message in the chat: the page polls until it sees one.
+
+        Afterwards the chat's next queued message (or the Steer that stopped this turn) starts."""
+        ended_well = False
         try:
-            await turn
+            ended_well = await turn
         except Exception as exc:
             logger.exception("Chat turn for session %s failed", sid)
             with contextlib.suppress(Exception):
@@ -590,6 +624,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         payload={"session_id": sid, "session_uid": req.session_uid, "failed": True},
                     )
                 )
+        finally:
+            turn_counts[sid] = turn_counts.get(sid, 1) - 1
+        try:
+            await _run_next_queued(proj, sid, ended_well)
+        except Exception:
+            logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
         title="LeafGit Web IDE & Sync Dashboard", version="1.30.0", lifespan=lifespan
@@ -2237,6 +2277,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     from leafgit.agent_stream import (
         AgentEvent,
+        LiveInput,
         RunRegistry,
         load_ai_settings,
         save_ai_settings,
@@ -2253,6 +2294,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         usage_getter=usage_tracker.peek_for_scanner,
     )
     run_registry = RunRegistry()
+    chat_queue = ChatQueue(effective_cfg_dir)
     session_context_tokens: dict[int, dict[str, Any]] = {}
     dirty_buffers: dict[str, list[str]] = {}
 
@@ -2779,7 +2821,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         *,
         mcp_url: str = "",
         skill_block: str = "",
-    ) -> None:
+    ) -> bool:
+        """Run one turn; ``True`` when it ended normally (not failed, not stopped)."""
         import time
 
         from leafgit import agent_context, chat_changes, handoff_compiler, permissions
@@ -2821,7 +2864,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         # One turn at a time per chat (the CLI continues one conversation), and one editing turn
         # per workspace (Read-Parallel / Write-Queue), so each knows which changes are its own.
-        active_run = run_registry.register(sid, run_id)
+        active_run = run_registry.register(
+            sid, run_id, live=LiveInput() if req.provider.strip().lower() == "claude" else None
+        )
         try:
             async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
                 try:
@@ -2987,6 +3032,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                     provider, model=req.model_name or "", reason=msg
                                 ),
                                 cancel_event=active_run.cancel_event,
+                                live_input=active_run.live,
                             )
                             model_scanner.clear_rate_limit(provider, model=req.model_name or "")
                         finally:  # a turn that failed half way has still changed files
@@ -3032,6 +3078,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     provider=req.provider,
                     popup=req.popup,
                 )
+                for steered in active_run.steered:
+                    handoff_compiler.append_turn(
+                        proj.path,
+                        wid,
+                        role="user",
+                        content=steered,
+                        provider=req.provider,
+                        popup=req.popup,
+                    )
                 handoff_compiler.append_turn(
                     proj.path,
                     wid,
@@ -3085,6 +3140,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 },
             )
         )
+        return not turn_failed and not active_run.stopped
 
     def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
         """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
@@ -3125,6 +3181,188 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
 
+    def _remember_mcp_url(request: Request) -> str:
+        port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
+        mcp_state["url"] = f"http://127.0.0.1:{port}/mcp"
+        return mcp_state["url"]
+
+    def _launch_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, mcp_url: str, skill_block: str
+    ) -> None:
+        turn_counts[sid] = turn_counts.get(sid, 0) + 1
+        _start_agent_turn(
+            _guarded_chat_turn(
+                proj,
+                req,
+                sid,
+                _chat_turn(proj, req, sid, mcp_url=mcp_url, skill_block=skill_block),
+            )
+        )
+
+    def _queued_text(item: dict[str, Any]) -> str:
+        """What the agent is told for a queued message: its text and the attached files."""
+        refs = [f"@{a['rel_path']}" for a in item["attachments"] if a.get("rel_path")]
+        return " ".join([item["prompt"] or "See the attached files.", *refs])
+
+    async def _publish_queue(proj: ProjectConfig, sid: int, **extra: Any) -> None:
+        await bus.publish(
+            SyncEvent(
+                event_type="chat_queue",
+                project=proj.name,
+                message="Chat queue changed",
+                payload={"session_id": sid, "queue": chat_queue.list(sid), **extra},
+            )
+        )
+
+    async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
+        """Start a queued message as the chat's next turn; back to the front if it cannot."""
+        detail = session_store.get_session_detail(sid)
+        if detail is None:
+            return False  # the chat was deleted
+        provider = str(item["provider"] or "claude")
+        req = RemoteDispatchRequest(
+            provider=provider,
+            session_uid=detail["session"]["session_uid"],
+            model_name=item["model_name"],
+            prompt=_queued_text(item),
+            run=True,
+            session_id=sid,
+            effort=item["effort"],
+            permission=item["permission"],
+            worktree_id=item["worktree_id"],
+            pending_handoff=bool(item["pending_handoff"]),
+            skills=[SkillRef(**sk) for sk in item["skills"]],
+            **{"refs": item["refs"]},  # the dispatch request's own field once it has one
+        )
+        native = "agy" if provider == "antigravity" else provider
+        held = holds_session(pty_manager, native, req.session_uid)
+        try:
+            skill_ctx = _skill_context(proj, req)
+        except HTTPException as exc:
+            held = held or f"A skill of this message is not available: {exc.detail}"
+        if held:
+            chat_queue.add(sid, item, front=True)
+            await _publish_queue(proj, sid, error=held)
+            return False
+        session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
+        msg = session_store.add_message(
+            sid,
+            "user",
+            item["prompt"] or "(Attached files)",
+            attachments=item["attachments"],
+            repo_path=proj.path,
+        )
+        _launch_turn(
+            proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
+        )
+        await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
+        await _announce_skills(proj, skill_ctx)
+        return True
+
+    async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
+        """After a turn: a Steer that stopped it goes first, else the next queued message."""
+        restart = restart_items.pop(sid, None)
+        item = (
+            restart if restart is not None else (chat_queue.pop_first(sid) if ended_well else None)
+        )
+        if item is None:
+            return
+        if _turn_active(sid):  # another turn began meanwhile: keep the order
+            chat_queue.add(sid, item, front=True)
+            return
+        await _start_queued(proj, sid, item)
+
+    def _queue_session(session_id: int) -> ProjectConfig:
+        if session_store.get_session_detail(session_id) is None:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        proj: ProjectConfig = _active_project()
+        return proj
+
+    @fastapi_app.get("/api/agent/sessions/{session_id}/queue")
+    async def list_chat_queue(session_id: int) -> dict[str, Any]:
+        _queue_session(session_id)
+        return {"queue": chat_queue.list(session_id), "running": _turn_active(session_id)}
+
+    @fastapi_app.post("/api/agent/sessions/{session_id}/queue", status_code=201)
+    async def add_chat_queue(
+        session_id: int, req: ChatQueueRequest, request: Request
+    ) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        _skill_context(
+            proj, RemoteDispatchRequest(provider=req.provider, prompt=req.prompt, skills=req.skills)
+        )  # an unknown skill is refused now, not when its turn starts
+        _remember_mcp_url(request)
+        try:
+            item = chat_queue.add(session_id, req.model_dump())
+        except QueueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        started = False
+        if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
+            first = chat_queue.pop_first(session_id) or item
+            started = await _start_queued(proj, session_id, first)
+        else:
+            await _publish_queue(proj, session_id)
+        return {"item": item, "queue": chat_queue.list(session_id), "started": started}
+
+    @fastapi_app.patch("/api/agent/sessions/{session_id}/queue/{item_id}")
+    async def edit_chat_queue(session_id: int, item_id: str, req: ChatQueuePatch) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        try:
+            item = chat_queue.update(session_id, item_id, prompt=req.prompt, position=req.position)
+        except QueueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if item is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        await _publish_queue(proj, session_id)
+        return {"item": item, "queue": chat_queue.list(session_id)}
+
+    @fastapi_app.delete("/api/agent/sessions/{session_id}/queue/{item_id}")
+    async def remove_chat_queue(session_id: int, item_id: str) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        if chat_queue.remove(session_id, item_id) is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        await _publish_queue(proj, session_id)
+        return {"queue": chat_queue.list(session_id)}
+
+    @fastapi_app.post("/api/agent/sessions/{session_id}/queue/{item_id}/steer")
+    async def steer_chat_queue(session_id: int, item_id: str, request: Request) -> dict[str, Any]:
+        """Give a queued message to the running turn now.
+
+        Claude takes it as a line on stdin (``mode`` ``live``). The other agents cannot: the turn
+        is stopped, its partial reply kept, and the message is the next turn (``restart``). When
+        the turn can no longer take it the message stays queued (``status`` ``queued``)."""
+        proj = _queue_session(session_id)
+        item = chat_queue.get(session_id, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        _remember_mcp_url(request)
+        mode = (
+            "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
+        )
+        if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
+            chat_queue.remove(session_id, item_id)
+            started = await _start_queued(proj, session_id, item)
+            return {"status": "started" if started else "queued", "mode": mode}
+        outcome = run_registry.steer(session_id, _queued_text(item))
+        if outcome == "restart":
+            chat_queue.remove(session_id, item_id)
+            restart_items[session_id] = item
+            run_registry.stop(session_id)
+            await _publish_queue(proj, session_id, steered=item_id)
+            return {"status": "steered", "mode": "restart"}
+        if outcome == "live":
+            chat_queue.remove(session_id, item_id)
+            msg = session_store.add_message(
+                session_id,
+                "user",
+                item["prompt"] or "(Attached files)",
+                attachments=item["attachments"],
+                repo_path=proj.path,
+            )
+            await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
+            return {"status": "steered", "mode": "live"}
+        return {"status": "queued", "mode": mode}  # stdin is closed or the turn is just starting
+
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
@@ -3147,18 +3385,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             session_store.update_session_model(
                 req.session_id, provider, req.model_name, repo_path=proj.path
             )
-            port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
-            mcp_url = f"http://127.0.0.1:{port}/mcp"
-            _start_agent_turn(
-                _guarded_chat_turn(
-                    proj,
-                    req,
-                    req.session_id,
-                    _chat_turn(
-                        proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
-                    ),
-                )
-            )
+            _launch_turn(proj, req, req.session_id, _remember_mcp_url(request), skill_ctx["block"])
             await _announce_skills(proj, skill_ctx)
             return {
                 "project": proj.name,

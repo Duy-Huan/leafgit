@@ -2474,6 +2474,120 @@ def chat(ui: UI, paths: Paths) -> None:
     with ui.case("Chat", "an agent failure appears in the chat", NO):
         send("boom")
         ui.has("#agentChatTimeline", "fake agent failure", 40)
+    card = "#chatQueueList [data-queue-item]"
+
+    def queue(text: str) -> None:
+        ui.fill(composer, text)
+        ui.page.locator(composer).press("Enter")
+        ui.has("#chatQueueList", text)
+
+    with ui.case(
+        "Chat queue", "while a turn runs, Enter adds the message to a card above the composer"
+    ):
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.shown("#btnStopChatTurn")
+        ui.mark = len(ui.responses)
+        queue("first queued")
+        ui.api("POST", "/api/agent/sessions/.*/queue", 201)
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.true("document.getElementById('btnSendChatMessage').dataset.state === 'running'")
+    with ui.case("Chat queue", "a queued message can be edited and the edit saved"):
+        ui.click(f'{card} [data-queue-act="edit"]')
+        ui.fill("#chatQueueList textarea[data-queue-edit]", "first queued, edited")
+        ui.click(f'{card} [data-queue-act="save"]')
+        ui.api("PATCH", "/api/agent/sessions/.*/queue/.*")
+        ui.has("#chatQueueList", "first queued, edited")
+    with ui.case("Chat queue", "editing can be cancelled and a refused edit says why", NO):
+        ui.click(f'{card} [data-queue-act="edit"]')
+        ui.fill("#chatQueueList textarea[data-queue-edit]", "   ")
+        ui.click(f'{card} [data-queue-act="save"]')
+        ui.toast("Could not change the message")
+        ui.click(f'{card} [data-queue-act="cancel"]')
+        ui.has("#chatQueueList", "first queued, edited")
+    with ui.case("Chat queue", "a queued message can be removed"):
+        queue("to remove")
+        ui.click(f'{card}:has-text("to remove") [data-queue-act="remove"]')
+        ui.api("DELETE", "/api/agent/sessions/.*/queue/.*")
+        ui.until(lambda: "to remove" not in ui.page.locator("#chatQueueList").inner_text(), "gone")
+    with ui.case("Chat queue", "the cards fit at 390 px wide and at 1366 px wide"):
+        queue(("a long message " + "that wraps and has to be cut with an ellipsis " * 4).strip())
+        shown_size = ui.page.viewport_size
+        for width in (390, 1366):
+            ui.page.set_viewport_size({"width": width, "height": 844})
+            ui.page.wait_for_timeout(300)
+            problems = ui.js(
+                """() => {
+                const out = [];
+                if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
+                const box = document.getElementById('chatQueueList').getBoundingClientRect();
+                for (const item of document.querySelectorAll('#chatQueueList [data-queue-item]')) {
+                  const r = item.getBoundingClientRect();
+                  if (r.right > box.right + 1 || r.left < box.left - 1) out.push('card leaves the list');
+                  const text = item.querySelector('span.truncate').getBoundingClientRect();
+                  for (const b of item.querySelectorAll('button')) {
+                    const br = b.getBoundingClientRect();
+                    if (br.left < text.right - 1) out.push('a button overlaps the text');
+                    if (br.right > r.right + 1) out.push('a button leaves its card');
+                  }
+                }
+                return out; }"""
+            )
+            assert not problems, f"{width}px: {problems}"
+            ui.page.screenshot(path=str(ui.shots / f"chat-queue-{width}.png"))
+        ui.page.set_viewport_size(shown_size)
+        ui.click(f'{card}:has-text("a long message") [data-queue-act="remove"]')
+    with ui.case(
+        "Chat queue", "Steer gives the message to the running Claude turn, the next one follows"
+    ):
+        queue("last one")
+        ui.mark = len(ui.responses)
+        ui.click(f'{card}:has-text("first queued, edited") [data-queue-act="steer"]')
+        ui.api("POST", "/api/agent/sessions/.*/queue/.*/steer")
+        ui.has("#agentChatTimeline", "first queued, edited", 20)
+        ui.has("#agentChatTimeline", "Steered: first queued, edited", 40)
+        ui.has(
+            "#agentChatTimeline", "Reply from the fake agent", 40
+        )  # "last one" was sent by itself
+        ui.gone(card, 20)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    with ui.case("Chat queue", "Stop still stops the turn and keeps the queue"):
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        queue("stays queued")
+        ui.mark = len(ui.responses)
+        ui.click("#btnStopChatTurn")
+        ui.api("POST", "/api/agent/sessions/.*/stop")
+        ui.has("#agentChatTimeline", "(stopped)", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.has("#chatQueueList", "stays queued")
+    with ui.case(
+        "Chat queue", "Escape stops a running turn; Steer on an idle chat sends the message"
+    ):
+        ui.click(f'{card} [data-queue-act="steer"]')
+        ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
+        ui.gone(card, 20)
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.page.locator(composer).press("Escape")
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    with ui.case(
+        "Chat queue", "an agent without live input stops its turn and sends the message next"
+    ):
+        ui.js("selectScannerModel('codex', '', 'Auto')")
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        queue("do this instead")
+        ui.true(
+            "document.querySelector('#chatQueueList [data-queue-act=steer]').title.includes('stops the running turn')"
+        )
+        ui.mark = len(ui.responses)
+        ui.click(f'{card} [data-queue-act="steer"]')
+        ui.api("POST", "/api/agent/sessions/.*/queue/.*/steer")
+        ui.has("#agentChatTimeline", "(stopped)", 40)
+        ui.has("#agentChatTimeline", "do this instead", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.js("selectScannerModel('claude', '', 'Auto')")
     with ui.case("Chat", "copy a code block", STUB):
         # The timeline redraws itself while polling: insert the block and press its button in one go.
         ui.js(
@@ -4209,7 +4323,7 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         ui.has("#chatWorktreeBadge", "leafgit/wt/chat-1")
         ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'running'")
         ui.mark = len(ui.responses)
-        ui.click("#btnSendChatMessage")
+        ui.click("#btnStopChatTurn")
         ui.api("POST", "/api/agent/sessions/.*/stop")
         ui.js(
             """() => {

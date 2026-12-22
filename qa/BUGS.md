@@ -146,3 +146,12 @@ Found by clicking every control at 1920x1080, 1366x768, 1024x768 and 390x844. Th
 
 Audit result on this branch: 4 screen sizes, 0 findings left. What the audit does not do: click inside terminals, the editor and the PDF; type into fields; run with real accounts.
 
+
+## Message queue and Steer (reported by the author, 1.31.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| CQ01 | B | While an agent worked, the send button turned into Stop: pressing Enter or Send killed the turn, and a new message could not be written down for later | Fixed (1.31.0): Enter/`↑` queues the message in a card above the composer (`chat_queue.py`, `/api/agent/sessions/{id}/queue`), `■` is its own button, Esc still stops. Tests: `tests/test_chat_queue.py`, API matrix "queue" cases, UI flow "Chat queue" |
+| CQ02 | B | A Claude chat message travelled as a command-line argument: over 120 KB (a long pasted text plus attachments) the turn was refused | Fixed: a Claude chat turn sends its prompt as the first stream-json line on stdin (`--input-format stream-json --replay-user-messages`); only the instructions still count against `MAX_ARG_BYTES` (`test_long_claude_message_goes_through_stdin`) |
+| CQ03 | B | Found while building the queue: a page reloaded during a running turn forgot it was running, so Enter would have started a second turn on the same native session | Fixed: `GET /api/agent/sessions/{id}/queue` returns `running` and the page restores its state; a started turn is also counted server-side (`turn_counts`), so the queue never starts a second process on a session |
+| CQ04 | C | Found while building the queue: a Claude turn whose stdin never closes would hang until the idle timeout if the CLI did not echo a steered message | Fixed: `LiveInput` closes stdin `STEER_ECHO_GRACE` seconds after a `result` whose echo is missing (`test_live_input_a_broken_pipe_refuses_and_gives_up_after_the_grace`) |

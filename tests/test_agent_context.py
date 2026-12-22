@@ -29,6 +29,8 @@ VERIFIED_CLI_FLAGS: dict[str, set[str]] = {
         "--output-format",
         "--verbose",
         "--include-partial-messages",
+        "--input-format",
+        "--replay-user-messages",
         "--append-system-prompt",
         "--add-dir",
         "--mcp-config",

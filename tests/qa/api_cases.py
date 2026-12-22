@@ -767,6 +767,92 @@ def cases(api: Api, paper: Path) -> None:
     reply_to("boom", "a failing agent says why", NO, "fake agent failure")
     g("POST", "/api/remote-sync/dispatch", NO, json={"prompt": "x", "run": True})
 
+    # --- messages written while an agent works wait in a queue; Steer hands one over (1.31.0) ---
+    def hold(agent: str) -> tuple[int, str]:
+        """A chat whose agent is busy with a long turn; returns its id and queue URL."""
+        made = {**session, "agent_name": agent, "session_title": f"queue {agent}"}
+        chat_id = g("POST", "/api/agent/sessions", json=made)["id"]
+        url = f"/api/agent/sessions/{chat_id}/queue"
+        g("POST", f"/api/agent/sessions/{chat_id}/messages", json={"content": "HOLDTURN"})
+        g(
+            "POST",
+            "/api/remote-sync/dispatch",
+            name=f"queue: a long {agent} turn starts",
+            json={"prompt": "HOLDTURN", "run": True, "session_id": chat_id, "provider": agent},
+        )
+        for _ in range(100):
+            if g("GET", url, name=f"queue: {agent} turn is running").get("running"):
+                break
+            time.sleep(0.1)
+        return int(chat_id), url
+
+    def last_message(chat_id: int, want: str) -> str:
+        for _ in range(150):
+            texts = [
+                m["content"]
+                for m in api.http.get(f"/api/agent/sessions/{chat_id}").json()["messages"]
+            ]
+            if any(want in t for t in texts):
+                return want
+            time.sleep(0.1)
+        return ""
+
+    qchat, q = hold("claude")
+    g("GET", "/api/agent/sessions/999999/queue", NO)
+    g("POST", "/api/agent/sessions/999999/queue", NO, json={"prompt": "x"})
+    g("POST", q, NO, json={"prompt": "   "})
+    g("POST", q, NO, json={"prompt": "x", "skills": [{"id": "no-such-skill"}]})
+    first = g("POST", q, json={"prompt": "second message", "provider": "claude"})["item"]
+    other = g("POST", q, json={"prompt": "third message", "provider": "claude"})["item"]
+    g("PATCH", f"{q}/{other['id']}", json={"prompt": "third, edited", "position": 0})
+    g("PATCH", f"{q}/{other['id']}", NO, json={"prompt": "  "})
+    g("PATCH", f"{q}/ghost", NO, json={"prompt": "x"})
+    g("DELETE", f"{q}/{other['id']}")
+    g("DELETE", f"{q}/{other['id']}", NO)
+    g("POST", f"{q}/ghost/steer", NO)
+    g("POST", "/api/agent/sessions/999999/queue/x/steer", NO)
+    taken = g("POST", f"{q}/{first['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "Claude takes the message into the running turn (mode live)",
+        (taken.get("status"), taken.get("mode")) == ("steered", "live"),
+        detail=str(taken),
+    )
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "the steered message is in the same turn's answer",
+        bool(last_message(qchat, "Steered: second message")),
+    )
+    cchat, cq = hold("codex")
+    redo = g("POST", cq, json={"prompt": "do this instead", "provider": "codex"})["item"]
+    swapped = g("POST", f"{cq}/{redo['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "codex cannot take live input: the turn stops and the message goes next (restart)",
+        (swapped.get("status"), swapped.get("mode")) == ("steered", "restart"),
+        detail=str(swapped),
+    )
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "the restarted turn answers the steered message",
+        bool(last_message(cchat, "Reply from the fake agent")),
+    )
+    bchat, bq = hold("claude")
+    g("POST", bq, json={"prompt": "runs when the turn ends", "provider": "claude"})
+    g("POST", f"/api/agent/sessions/{bchat}/stop")
+    for _ in range(100):
+        if not g("GET", bq, name="queue: stopped turn is over").get("running"):
+            break
+        time.sleep(0.1)
+    kept = g("GET", bq, name="queue: a stopped turn leaves the queue alone")
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "a stopped turn does not start the queue",
+        len(kept.get("queue", [])) == 1,
+        detail=str(kept),
+    )
+    g("POST", f"{bq}/{kept['queue'][0]['id']}/steer", name="queue: steer on an idle chat starts it")
+
     # --- interactive commands in the chat's terminal (/api/chat-terminal) ---
     body = {"agent_name": "claude", "session_title": "Terminal", "user_intent": ""}
     chat = g("POST", "/api/agent/sessions", json={**body, "agent_response_summary": ""})["id"]

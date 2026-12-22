@@ -94,8 +94,11 @@ PROMPTS = {
 FAKE = """#!{python}
 import json, os, sys
 name = os.path.basename(sys.argv[0])
+stdin = ""
+if "--input-format" in sys.argv:  # a Claude chat turn gets its message on stdin
+    stdin = json.loads(sys.stdin.readline())["message"]["content"]
 with open(os.environ["SKILL_ARGV_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({{"cli": name, "argv": sys.argv[1:]}}) + "\\n")
+    log.write(json.dumps({{"cli": name, "argv": sys.argv[1:], "stdin": stdin}}) + "\\n")
 sys.stdout.write(open(os.path.join(os.environ["SKILL_OUT_DIR"], name), encoding="utf-8").read())
 """
 
@@ -268,7 +271,7 @@ def _instructions_and_text(
     argv = calls[0]["argv"]
     if provider == "claude":
         system = argv[argv.index("--append-system-prompt") + 1]
-        return system, argv[argv.index("--") + 1]
+        return system, calls[0]["stdin"]
     # codex, agy, gemini: one argument with the instructions first, then the message.
     joined = max(argv, key=len)
     return joined, joined
@@ -386,9 +389,9 @@ def test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat(world: dict[str
                 break
             time.sleep(0.02)
         time.sleep(0.1)
-        argv = _argv_lines(world["root"])[before]["argv"]
-        assert argv[argv.index("--") + 1].endswith(f"turn {turn}")
-        assert "### Skill:" not in argv[argv.index("--") + 1]
+        message = _argv_lines(world["root"])[before]["stdin"]
+        assert message.endswith(f"turn {turn}")
+        assert "### Skill:" not in message
 
 
 @pytest.mark.parametrize("provider", ("codex", "agy", "gemini"))

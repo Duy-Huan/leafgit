@@ -130,7 +130,22 @@ if "-p" not in sys.argv and sys.argv[1:2] != ["exec"]:  # a terminal: draw the C
     fake = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fake)
     sys.exit(fake.main())
-prompt = sys.argv[sys.argv.index("-p") + 1] if Path(sys.argv[0]).name == "agy" else sys.argv[-1]
+import time
+steers = []  # a Claude chat turn: stream-json on stdin, echoed back as the real CLI does
+live = "--input-format" in sys.argv
+def take(raw):
+    steers.append(json.loads(raw)["message"]["content"])
+    echo = {"type": "user", "isReplay": True, "message": {"content": steers[-1]}}
+    print(json.dumps(echo), flush=True)
+if live:
+    import threading
+    take(sys.stdin.readline())
+    prompt = steers[0]
+    threading.Thread(target=lambda: [take(raw) for raw in sys.stdin], daemon=True).start()
+elif Path(sys.argv[0]).name == "agy":
+    prompt = sys.argv[sys.argv.index("-p") + 1]
+else:
+    prompt = sys.argv[-1]
 asked = prompt.split("Instruction from the author:")[-1]  # not the earlier turns
 if "boom" in asked:
     sys.exit("fake agent failure")
@@ -145,11 +160,19 @@ elif "<selected" in prompt:
 elif "add a comment" in asked or "Revise the paper" in asked:
     Path("main.tex").write_text(Path("main.tex").read_text() + "% fixed by fake agent\\n")
     reply = "I changed main.tex."
+elif "HOLDTURN" in asked:  # a long turn: Claude ends as soon as it is steered, others when stopped
+    started = time.time()
+    while time.time() - started < 20 and not (live and len(steers) > 1):
+        time.sleep(0.05)
+    reply = "Held turn done." + (" Steered: " + steers[1] if len(steers) > 1 else "")
 else:
     reply = "Reply from the fake agent."
 if Path(sys.argv[0]).name == "agy":
     reply = json.dumps({"response": reply, "conversation_id": "c1"})
-print(reply)
+if live:
+    print(json.dumps({"type": "result", "subtype": "success", "result": reply}), flush=True)
+else:
+    print(reply)
 """
 
 # Everything that would leave the sandbox answers with a refusal.

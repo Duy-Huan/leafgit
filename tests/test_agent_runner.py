@@ -59,16 +59,18 @@ def test_claude_chat_resumes_or_starts_its_conversation(fake_cli: Fake, tmp_path
     assert run_agent("claude", "-x hi", tmp_path, session_uid=uid, model="m1") == "hello None"
     first, second = _calls(log)
     assert "--resume" in first and "--session-id" in second
-    assert second[-2:] == ["--", "-x hi"] and second[1:3] == ["--model", "m1"]
+    assert second[-2:] == ["--session-id", "00000000-0000-0000-0000-000000000001"]
+    assert "-x hi" not in second and second[1:3] == ["--model", "m1"]
     run_agent("claude", "hi", tmp_path, session_uid="not-a-uuid", model="--evil")
     assert _calls(log)[-1] == [
         "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--",
-        "hi",
+        "--replay-user-messages",
     ]
 
 
