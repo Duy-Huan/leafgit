@@ -103,7 +103,7 @@ CRITERIA: dict[str, list[tuple[str, str, str]]] = {
     "Workflows: switching between a Git paper with a worktree, one without Git, one gone": [
         ("tests/test_workflow_projects.py", "test_every_route_answers_for_the_active_paper", ""),
     ],
-    "1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02)": [
+    "1.30.0 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02)": [
         ("tests/test_v1291_fixes.py", "test_clean_can_keep_what_the_preview_shows", ""),
         ("tests/test_v1291_fixes.py", "test_a_branch_switch_keeps_the_pdf_and_drops_stale_aux", ""),
         (
@@ -114,6 +114,39 @@ CRITERIA: dict[str, list[tuple[str, str, str]]] = {
     ],
     "1.28 agy JSON envelope x mode": [
         ("tests/test_matrix_v128.py", "test_agy_envelope_matrix", ""),
+    ],
+    "Selective merge: every hunk subset x main untouched/elsewhere/same/conflicting": [
+        ("tests/test_merge_selected.py", "test_every_hunk_subset_against_every_main_state", ""),
+    ],
+    "Selective merge: whole files, repeated partial merges, refusals, routes": [
+        ("tests/test_merge_selected.py", "test_whole_file_kinds_and_file_level_selection", ""),
+        ("tests/test_merge_selected.py", "test_whole_file_conflicts_with_main", ""),
+        ("tests/test_merge_selected.py", "test_whole_text_file_merges_with_main_edits", ""),
+        (
+            "tests/test_merge_selected.py",
+            "test_partial_merges_until_nothing_is_left_then_full_merge_is_clean",
+            "",
+        ),
+        (
+            "tests/test_merge_selected.py",
+            "test_adjacent_hunk_merged_earlier_does_not_block_the_rest",
+            "",
+        ),
+        ("tests/test_merge_selected.py", "test_refusals_leave_main_alone", ""),
+        ("tests/test_merge_selected.py", "test_routes_preview_and_merge", ""),
+        ("tests/test_merge_selected.py", "test_route_full_pick_records_a_real_merge", ""),
+    ],
+    "Conflicts settled per region: every pair of choices, hunks, whole files, Update from main": [
+        ("tests/test_merge_selected.py", "test_resolve_segments_every_pair_of_choices", ""),
+        ("tests/test_merge_selected.py", "test_merge_selected_settles_a_conflicting_hunk", ""),
+        ("tests/test_merge_selected.py", "test_merge_selected_settles_whole_files", ""),
+        (
+            "tests/test_merge_selected.py",
+            "test_update_from_main_conflicts_are_settled_region_by_region",
+            "",
+        ),
+        ("tests/test_merge_selected.py", "test_update_from_main_works_without_a_git_identity", ""),
+        ("tests/test_merge_selected.py", "test_conflict_routes", ""),
     ],
 }
 
@@ -154,6 +187,12 @@ def main(out: Path) -> int:
         print(run.stdout[-3000:], run.stderr[-2000:])
         cases = _cases(report) if report.is_file() else []
     results = []
+    if not cases:
+        # pytest did not run (not installed, import error): say why instead of 0 cases.
+        why = (run.stderr or run.stdout).strip()[-2000:] or f"exit {run.returncode}"
+        results.append(
+            {"item": "pytest", "case": "run", "path": "combo", "passed": False, "detail": why}
+        )
     missing = []
     for criterion, rows in CRITERIA.items():
         mine = [

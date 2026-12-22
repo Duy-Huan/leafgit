@@ -2050,8 +2050,10 @@
             <input id="chkWtTabCompileGate" type="checkbox" class="accent-emerald-500" />
             <span>pdflatex gate</span>
           </label>
+          <button id="btnWtTabPickConflicts" type="button" onclick="wtTabChooseParts()" title="Settle each conflict: keep the worktree, take main, both, or edit" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 border border-rose-700 text-rose-100 font-semibold transition">Settle each conflict…</button>
           <button id="btnWtTabAiResolve" type="button" onclick="wtTabAiResolve()" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-900/80 hover:bg-amber-800 border border-amber-700 text-amber-100 font-semibold transition">✦ AI Resolve</button>
           <button id="btnWtTabAbortMerge" type="button" onclick="wtTabAbortMerge()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 border border-rose-700 text-rose-100 font-medium transition">✕ Abort Merge</button>
+          <button id="btnWtTabMergePick" type="button" onclick="wtTabChooseParts()" title="Pick the files and hunks to merge" class="px-2.5 py-1.5 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-700/60 text-emerald-100 font-medium transition">Choose parts…</button>
           <button id="btnWtTabMerge" type="button" onclick="wtTabMergeIntoMain()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-sm transition">Merge into main</button>
           <button id="btnWtTabDelete" type="button" onclick="wtTabDeleteSelected()" class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-800/70 text-rose-200 font-medium transition">Delete</button>
         </div>
@@ -2752,7 +2754,7 @@
 
   <!-- Global Modal: Worktree Merge Center (accessible from header popover on EVERY tab) -->
   <div id="mergeCenterModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-3xl max-h-[85vh] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
+    <div class="w-full max-w-5xl max-h-[90vh] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-xs">
       <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
         <div class="font-semibold text-zinc-100">Worktree Merge Center · <span id="mergeCenterTitle" class="font-mono text-emerald-300"></span></div>
         <button id="btnCloseMergeCenter" type="button" onclick="closeMergeCenter()" class="text-zinc-400 hover:text-zinc-100 px-1">✕</button>
@@ -2764,11 +2766,35 @@
           <button id="btnValidateMerge" type="button" onclick="validateMergeCenter()" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">✓ Validate</button>
           <label class="inline-flex items-center gap-1.5 text-zinc-300"><input id="chkMergeAutoCommit" type="checkbox" class="accent-emerald-500" checked /> Auto-commit</label>
           <label class="inline-flex items-center gap-1.5 text-zinc-400"><input id="chkMergeCompileGate" type="checkbox" class="accent-emerald-500" /> pdflatex gate</label>
-          <button id="btnMergeIntoMain" type="button" onclick="executeWorktreeMerge()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Merge into main</button>
+          <button id="btnMergeIntoMain" type="button" onclick="executeWorktreeMerge()" title="Merge the whole worktree branch" class="px-3 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-semibold">Merge all into main</button>
           <button id="btnDeleteWorktreeCenter" type="button" onclick="deleteWorktreeInCenter()" class="ml-auto px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200">Delete Worktree</button>
         </div>
         <div id="mergeCenterStatus" class="text-[11px] text-zinc-400"></div>
-        <pre id="mergeCenterDiff" class="max-h-96 overflow-auto bg-zinc-950 border border-zinc-800 rounded-xl p-3 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap"></pre>
+        <div id="mergeConflictBox" class="hidden space-y-2 p-2 rounded-xl border border-rose-800/60 bg-rose-950/20">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-semibold text-rose-200">Update from main stopped on conflicts: settle each one</span>
+            <span id="mergeConflictCount" class="text-zinc-400"></span>
+            <button id="btnApplyConflictChoices" type="button" onclick="applyConflictChoices()" class="ml-auto px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold">Apply choices &amp; commit</button>
+            <button id="btnAbortSyncMerge" type="button" onclick="abortMergeCenterSync()" class="px-2.5 py-1 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200">Abort update</button>
+          </div>
+          <div id="mergeConflictList" class="space-y-2 max-h-[50vh] overflow-auto"></div>
+        </div>
+        <div id="mergePickDirty" class="hidden flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl border border-amber-700/60 bg-amber-950/40 text-amber-100">
+          <span id="mergePickDirtyLabel" class="flex-1 min-w-[200px]"></span>
+          <button id="btnMergePickCommit" type="button" onclick="mergePickCommitWorktree()" class="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold">Commit them</button>
+        </div>
+        <div id="mergePickBar" class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-zinc-200">Choose what goes into main</span>
+          <button id="btnMergePickAll" type="button" onclick="mergePickSetAll(true)" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">All</button>
+          <button id="btnMergePickNone" type="button" onclick="mergePickSetAll(false)" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">None</button>
+          <span id="mergePickCount" class="text-zinc-400"></span>
+          <button id="btnMergeSelected" type="button" onclick="mergeSelectedParts()" class="ml-auto px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold">Merge selected into main</button>
+        </div>
+        <div id="mergePicker" class="grid grid-cols-1 sm:grid-cols-[minmax(170px,250px)_1fr] gap-2">
+          <div id="mergePickFiles" role="listbox" aria-label="Changed files" class="max-h-[22vh] sm:max-h-[52vh] overflow-auto bg-zinc-950 border border-zinc-800 rounded-xl p-1 space-y-0.5"></div>
+          <div id="mergePickHunks" class="max-h-[45vh] sm:max-h-[52vh] overflow-auto bg-zinc-950 border border-zinc-800 rounded-xl p-2 space-y-2"></div>
+        </div>
+        <pre id="mergeCenterDiff" class="hidden max-h-96 overflow-auto bg-zinc-950 border border-zinc-800 rounded-xl p-3 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap"></pre>
       </div>
     </div>
   </div>
@@ -12768,6 +12794,7 @@
       }
       const hasConflicts = d.status === 'conflicts';
       document.getElementById('btnWtTabAiResolve')?.classList.toggle('hidden', !hasConflicts);
+      document.getElementById('btnWtTabPickConflicts')?.classList.toggle('hidden', !hasConflicts);
       document.getElementById('btnWtTabAbortMerge')?.classList.toggle('hidden', !hasConflicts);
       setWtTabStatus(`Update from main: ${d.status}`, hasConflicts);
       await loadWorktreeTabDiff(window.wtTabSelectedId);
@@ -12903,10 +12930,441 @@
       }
       document.getElementById('mergeCenterModal')?.classList.remove('hidden');
       document.getElementById('mergeCenterTitle').textContent = window.v17ActiveWorktree;
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/diff`);
+      const pre = document.getElementById('mergeCenterDiff');
+      if (pre) { pre.textContent = ''; pre.classList.add('hidden'); }
+      await Promise.all([loadMergePicker(), loadSyncConflicts()]);
+    }
+
+    // Conflict regions, settled one by one. Choices are kept by key so a re-render keeps them:
+    // m|path|hunk or m|path|file (merge into main), s|path (Update from main).
+    window.regionChoices = {};
+    window.sideChoices = {};
+    window._regionEditors = {};
+
+    function _regionsComplete(arr, n) {
+      if (!Array.isArray(arr) || arr.length < n) return false;
+      for (let i = 0; i < n; i++) {
+        if (!arr[i] || (arr[i].take === 'custom' && typeof arr[i].text !== 'string')) return false;
+      }
+      return true;
+    }
+
+    function _regionEditorHtml(key, regions, labels, scope) {
+      window._regionEditors[key] = { regions, scope };
+      const slot = jsArg(key);
+      const picks = window.regionChoices[key] || [];
+      return regions.map(r => {
+        const p = picks[r.id];
+        const btn = (take, label) => `<button type="button" data-region-take="${take}" onclick="regionPick(${slot}, ${r.id}, '${take}')" class="px-1.5 py-0.5 rounded ${p?.take === take ? 'bg-emerald-700 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'}">${label}</button>`;
+        const side = (lines, cls, title) => `<div class="min-w-0"><div class="text-[9px] uppercase tracking-wide text-zinc-500 px-1">${escHtml(title)}</div><div class="font-mono text-[11px] ${cls} whitespace-pre-wrap break-all px-2 py-0.5 rounded">${lines.length ? lines.map(l => escHtml(l)).join('\n') : '<span class="italic opacity-60">(nothing)</span>'}</div></div>`;
+        return `<div data-region="${r.id}" class="border ${p ? 'border-emerald-700/60' : 'border-rose-800/60'} rounded-lg p-1.5 space-y-1 bg-rose-950/10">
+          <div class="flex items-center gap-1 flex-wrap text-[10px]"><span class="font-semibold ${p ? 'text-emerald-300' : 'text-rose-300'} mr-1">Conflict ${r.id + 1}</span>${btn('ours', labels.keepOurs)}${btn('theirs', labels.takeTheirs)}${btn('both', labels.both)}${btn('both_theirs_first', labels.bothRev)}${btn('base', 'Original')}${btn('custom', 'Edit…')}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${side(r.ours, 'bg-sky-950/50 text-sky-100', labels.ours)}${side(r.theirs, 'bg-emerald-950/50 text-emerald-100', labels.theirs)}</div>
+          ${p?.take === 'custom' ? `<textarea data-region-text="${r.id}" aria-label="Text for conflict ${r.id + 1}" oninput="regionText(${slot}, ${r.id}, this.value)" rows="${Math.max(2, Math.min(12, (p.text || '').split('\n').length))}" class="w-full font-mono text-[11px] bg-zinc-950 border border-zinc-700 rounded p-1.5 text-zinc-100">${escHtml(p.text || '')}</textarea>` : ''}
+        </div>`;
+      }).join('');
+    }
+
+    function _rerenderScope(scope) {
+      if (scope === 'sync') renderSyncConflicts(); else renderMergePicker();
+    }
+
+    function regionPick(key, rid, take) {
+      const s = window._regionEditors[key];
+      if (!s) return;
+      const arr = window.regionChoices[key] || (window.regionChoices[key] = []);
+      const r = s.regions.find(x => x.id === rid);
+      const text = take === 'custom'
+        ? (arr[rid]?.text ?? [...(r?.ours || []), ...(r?.theirs || [])].join('\n'))
+        : undefined;
+      arr[rid] = take === 'custom' ? { take, text } : { take };
+      if (s.scope === 'merge') _mergePickTakeForKey(key);
+      _rerenderScope(s.scope);
+    }
+
+    function regionText(key, rid, value) {
+      const arr = window.regionChoices[key];
+      if (arr?.[rid]?.take === 'custom') arr[rid].text = value;
+    }
+
+    function sidePick(key, take, scope) {
+      if (window.sideChoices[key] === take) delete window.sideChoices[key];
+      else window.sideChoices[key] = take;
+      if (scope === 'merge') _mergePickTakeForKey(key);
+      _rerenderScope(scope);
+    }
+
+    function _sideButtons(key, labels, scope) {
+      const cur = window.sideChoices[key];
+      const b = (take, label) => `<button type="button" data-side-take="${take}" onclick="sidePick(${jsArg(key)}, '${take}', '${scope}')" class="px-1.5 py-0.5 rounded ${cur === take ? 'bg-emerald-700 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'}">${label}</button>`;
+      return `<div class="flex items-center gap-1 flex-wrap text-[10px]"><span class="text-zinc-400 mr-1">Whole file:</span>${b('ours', labels.keepOurs)}${b('theirs', labels.takeTheirs)}</div>`;
+    }
+
+    // Selective merge: files and hunks of the worktree picked one by one (merge-preview).
+    window.mergePick = null;
+
+    function _mergePickDefault(item) {
+      return !item.in_main && !item.conflict;
+    }
+
+    async function loadMergePicker() {
+      const wid = window.v17ActiveWorktree;
+      const status = document.getElementById('mergeCenterStatus');
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/merge-preview`);
       const d = await res.json().catch(() => ({}));
-      document.getElementById('mergeCenterDiff').textContent = d.diff || '(No committed diff against main yet)';
-      document.getElementById('mergeCenterStatus').textContent = `${(d.files || []).length} file(s) changed vs ${d.base || 'main'}`;
+      if (!res.ok) {
+        window.mergePick = null;
+        renderMergePicker();
+        if (status) status.textContent = d.detail || 'Could not list the worktree changes';
+        return;
+      }
+      const sel = {};
+      for (const f of d.files || []) {
+        sel[f.path] = f.whole_file
+          ? _mergePickDefault(f)
+          : new Set(f.hunks.filter(_mergePickDefault).map(h => h.id));
+      }
+      if (window.mergePick?.preview?.head !== d.head || window.mergePick?.preview?.main_head !== d.main_head) {
+        for (const k of Object.keys(window.regionChoices)) if (k.startsWith('m|')) delete window.regionChoices[k];
+        for (const k of Object.keys(window.sideChoices)) if (k.startsWith('m|')) delete window.sideChoices[k];
+      }
+      const keep = window.mergePick?.focus;
+      const focus = (d.files || []).some(f => f.path === keep) ? keep : (d.files?.[0]?.path || null);
+      window.mergePick = { preview: d, sel, focus };
+      if (status) {
+        const n = (d.files || []).length;
+        status.textContent = n
+          ? `${n} file(s) changed in ${d.branch} vs ${d.into}`
+          : `(No committed change against ${d.into || 'main'} yet)`;
+      }
+      const dirty = document.getElementById('mergePickDirty');
+      dirty?.classList.toggle('hidden', !d.dirty);
+      if (d.dirty) {
+        const shown = (d.dirty_files || []).slice(0, 4).join(', ');
+        document.getElementById('mergePickDirtyLabel').textContent =
+          `${d.dirty} uncommitted file(s) (${shown}${d.dirty > 4 ? ', …' : ''}) are not in this list yet.`;
+      }
+      renderMergePicker();
+    }
+
+    const MERGE_LABELS = {
+      ours: 'main', theirs: 'worktree', keepOurs: 'Keep main', takeTheirs: 'Take worktree',
+      both: 'Both (main first)', bothRev: 'Both (worktree first)',
+    };
+
+    function _mergePickTakeForKey(key) {
+      const mp = window.mergePick;
+      if (!mp) return;
+      const [, path, part] = key.split('|');
+      const f = (mp.preview.files || []).find(x => x.path === path);
+      if (!f) return;
+      if (f.whole_file) { mp.sel[path] = true; return; }
+      if (part === 'side') { f.hunks.filter(h => h.conflict).forEach(h => mp.sel[path].add(h.id)); return; }
+      const hid = Number(part);
+      if (Number.isInteger(hid)) mp.sel[path].add(hid);
+    }
+
+    function _mergeResolutions() {
+      const out = {};
+      let missing = 0;
+      for (const f of window.mergePick?.preview?.files || []) {
+        const pick = window.mergePick.sel[f.path];
+        const side = window.sideChoices[`m|${f.path}|side`];
+        if (f.whole_file) {
+          if (!pick || !f.conflict) continue;
+          const arr = window.regionChoices[`m|${f.path}|file`];
+          if (side) out[f.path] = { take: side };
+          else if (f.regions.length && _regionsComplete(arr, f.regions.length)) out[f.path] = { regions: arr.slice(0, f.regions.length) };
+          else missing += 1;
+          continue;
+        }
+        const open = f.hunks.filter(h => h.conflict && pick.has(h.id));
+        if (!open.length) continue;
+        if (side) { out[f.path] = { take: side }; continue; }
+        const r = {};
+        for (const h of open) {
+          const arr = window.regionChoices[`m|${f.path}|${h.id}`];
+          if (h.regions.length && _regionsComplete(arr, h.regions.length)) r[String(h.id)] = arr.slice(0, h.regions.length);
+          else missing += 1;
+        }
+        out[f.path] = r;
+      }
+      return { resolutions: out, missing };
+    }
+
+    function _mergePickFileState(f) {
+      const pick = window.mergePick.sel[f.path];
+      if (f.whole_file) return pick ? 'all' : 'none';
+      if (!pick.size) return 'none';
+      return pick.size === f.hunks.length ? 'all' : 'some';
+    }
+
+    function _mergePickSelection() {
+      const out = {};
+      for (const f of window.mergePick?.preview?.files || []) {
+        const pick = window.mergePick.sel[f.path];
+        if (f.whole_file) { if (pick) out[f.path] = 'all'; continue; }
+        if (pick.size === f.hunks.length) out[f.path] = 'all';
+        else if (pick.size) out[f.path] = [...pick].sort((a, b) => a - b);
+      }
+      return out;
+    }
+
+    function _mergePickBadge(item) {
+      if (item.conflict) return '<span class="px-1 rounded bg-rose-950 text-rose-300 text-[9px]" title="Conflicts with main: run Update from main first">conflict</span>';
+      if (item.in_main) return '<span class="px-1 rounded bg-zinc-800 text-zinc-400 text-[9px]" title="main already has this change">in main</span>';
+      return '';
+    }
+
+    function renderMergePicker() {
+      const filesEl = document.getElementById('mergePickFiles');
+      const hunksEl = document.getElementById('mergePickHunks');
+      const countEl = document.getElementById('mergePickCount');
+      const btn = document.getElementById('btnMergeSelected');
+      if (!filesEl || !hunksEl) return;
+      const mp = window.mergePick;
+      const files = mp?.preview?.files || [];
+      if (!files.length) {
+        filesEl.innerHTML = '<div class="p-2 text-zinc-500">Nothing to merge.</div>';
+        hunksEl.innerHTML = '';
+        if (countEl) countEl.textContent = '';
+        if (btn) btn.disabled = true;
+        return;
+      }
+      const statusColor = { A: 'text-emerald-400', D: 'text-rose-400', M: 'text-amber-300' };
+      filesEl.innerHTML = files.map((f, i) => {
+        const st = _mergePickFileState(f);
+        const focused = f.path === mp.focus;
+        return `<div role="option" aria-selected="${focused}" data-merge-file="${escHtml(f.path)}" onclick="mergePickFocus(${i})" class="flex items-center gap-1.5 px-1.5 py-1 rounded-lg cursor-pointer ${focused ? 'bg-zinc-800' : 'hover:bg-zinc-900'}">
+          <input type="checkbox" data-merge-file-check="${i}" aria-label="Merge ${escHtml(f.path)}" ${st === 'all' ? 'checked' : ''} onclick="event.stopPropagation(); mergePickToggleFile(${i}, this.checked)" class="accent-emerald-500 shrink-0" />
+          <span class="font-mono text-[10px] w-3 shrink-0 ${statusColor[f.status] || 'text-zinc-400'}">${escHtml(f.status)}</span>
+          <span class="font-mono text-[11px] text-zinc-200 truncate min-w-0 flex-1" title="${escHtml(f.path)}">${escHtml(f.path)}</span>
+          ${_mergePickBadge(f)}
+          <span class="text-[10px] shrink-0"><span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span></span>
+        </div>`;
+      }).join('');
+      files.forEach((f, i) => {
+        const box = filesEl.querySelector(`[data-merge-file-check="${i}"]`);
+        if (box) box.indeterminate = _mergePickFileState(f) === 'some';
+      });
+      const fi = Math.max(0, files.findIndex(f => f.path === mp.focus));
+      const f = files[fi];
+      if (f.whole_file) {
+        const what = f.binary ? 'binary file' : (f.status === 'A' ? 'new file' : f.status === 'D' ? 'deleted file' : 'file whose mode changed');
+        hunksEl.innerHTML = `<div class="p-2 text-zinc-300 space-y-1">
+          <div class="font-mono text-zinc-100">${escHtml(f.path)}</div>
+          <div>This ${what} can only be merged whole. ${f.binary ? '' : `${f.added} line(s) in the worktree, ${f.deleted} in the base.`}</div>
+          ${f.in_main ? '<div class="text-zinc-400">main already has this version.</div>' : ''}
+          ${f.conflict ? `<div class="text-rose-300">main changed it too: settle it below, or run Update from main first.</div>
+            ${_sideButtons(`m|${f.path}|side`, MERGE_LABELS, 'merge')}
+            ${!window.sideChoices[`m|${f.path}|side`] && f.regions.length ? _regionEditorHtml(`m|${f.path}|file`, f.regions, MERGE_LABELS, 'merge') : ''}` : ''}
+        </div>`;
+      } else {
+        const pick = mp.sel[f.path];
+        const sideKey = `m|${f.path}|side`;
+        const fileSide = window.sideChoices[sideKey];
+        const sideBar = f.conflict
+          ? `<div class="p-1.5 rounded-lg border border-rose-800/50 bg-rose-950/20 space-y-1"><div class="text-rose-200 text-[11px]">Some hunks clash with main. Settle each conflict in its hunk, or pick a whole side:</div>${_sideButtons(sideKey, MERGE_LABELS, 'merge')}</div>`
+          : '';
+        hunksEl.innerHTML = sideBar + f.hunks.map(h => {
+          const body = h.lines.map(ln => {
+            const cls = ln.t === '+' ? 'bg-emerald-950/60 text-emerald-200' : ln.t === '-' ? 'bg-rose-950/60 text-rose-200' : 'text-zinc-400';
+            return `<div class="${cls} whitespace-pre-wrap break-all px-2"><span class="select-none opacity-60">${ln.t}</span>${escHtml(ln.text)}</div>`;
+          }).join('');
+          return `<div data-merge-hunk="${h.id}" class="rounded-lg border ${pick.has(h.id) ? 'border-emerald-700/70' : 'border-zinc-800'} overflow-hidden">
+            <label class="flex items-center gap-2 px-2 py-1 bg-zinc-900 cursor-pointer">
+              <input type="checkbox" data-merge-hunk-check="${h.id}" aria-label="Merge hunk ${h.id + 1} of ${escHtml(f.path)}" ${pick.has(h.id) ? 'checked' : ''} onchange="mergePickToggleHunk(${fi}, ${h.id}, this.checked)" class="accent-emerald-500" />
+              <span class="font-semibold text-zinc-200">Hunk ${h.id + 1}</span>
+              <span class="font-mono text-sky-300 text-[10px]">${escHtml(h.header)}</span>
+              ${_mergePickBadge(h)}
+              <span class="ml-auto text-[10px]"><span class="text-emerald-400">+${h.added}</span> <span class="text-rose-400">-${h.deleted}</span></span>
+            </label>
+            <div class="font-mono text-[11px] leading-snug py-1">${body}</div>
+            ${h.conflict && !fileSide ? `<div class="px-1.5 pb-1.5 space-y-1">${h.regions.length
+              ? _regionEditorHtml(`m|${f.path}|${h.id}`, h.regions, MERGE_LABELS, 'merge')
+              : '<div class="text-rose-300 text-[11px]">main deleted or rewrote this file, so this hunk cannot be merged line by line: pick a whole side above.</div>'}</div>` : ''}
+          </div>`;
+        }).join('');
+      }
+      const sel = _mergePickSelection();
+      const totalHunks = files.reduce((n, x) => n + (x.whole_file ? 1 : x.hunks.length), 0);
+      const takenHunks = files.reduce((n, x) => {
+        const p = mp.sel[x.path];
+        return n + (x.whole_file ? (p ? 1 : 0) : p.size);
+      }, 0);
+      const { missing } = _mergeResolutions();
+      if (countEl) countEl.textContent = `${takenHunks} of ${totalHunks} part(s) · ${Object.keys(sel).length} of ${files.length} file(s)${missing ? ` · ${missing} conflict(s) to settle` : ''}`;
+      if (btn) btn.disabled = !Object.keys(sel).length || Boolean(mp.preview.dirty) || missing > 0;
+    }
+
+    function mergePickFocus(i) {
+      const f = window.mergePick?.preview?.files?.[i];
+      if (!f) return;
+      window.mergePick.focus = f.path;
+      renderMergePicker();
+    }
+
+    function mergePickToggleFile(i, on) {
+      const f = window.mergePick?.preview?.files?.[i];
+      if (!f) return;
+      window.mergePick.sel[f.path] = f.whole_file ? on : new Set(on ? f.hunks.map(h => h.id) : []);
+      window.mergePick.focus = f.path;
+      renderMergePicker();
+    }
+
+    function mergePickToggleHunk(i, id, on) {
+      const f = window.mergePick?.preview?.files?.[i];
+      if (!f || f.whole_file) return;
+      const pick = window.mergePick.sel[f.path];
+      if (on) pick.add(id); else pick.delete(id);
+      renderMergePicker();
+    }
+
+    function mergePickSetAll(on) {
+      for (const f of window.mergePick?.preview?.files || []) {
+        window.mergePick.sel[f.path] = f.whole_file ? on : new Set(on ? f.hunks.map(h => h.id) : []);
+      }
+      renderMergePicker();
+    }
+
+    async function mergePickCommitWorktree() {
+      const wid = window.v17ActiveWorktree;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/commit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: `Worktree ${wid}: commit changes before merge` }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not commit the worktree', true);
+      showToast(d.committed ? `Committed ${d.commit}` : 'Nothing to commit');
+      await loadMergePicker();
+    }
+
+    async function mergeSelectedParts() {
+      const mp = window.mergePick;
+      const selection = _mergePickSelection();
+      if (!mp || !Object.keys(selection).length) return showToast('Pick at least one file or hunk', true);
+      const { resolutions, missing } = _mergeResolutions();
+      if (missing) return showToast(`Settle ${missing} conflict(s) first`, true);
+      const btn = document.getElementById('btnMergeSelected');
+      if (btn) btn.disabled = true;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(mp.preview.worktree_id)}/merge-selected`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          selection,
+          resolutions,
+          expect_head: mp.preview.head,
+          expect_main: mp.preview.main_head,
+          compile_check: Boolean(document.getElementById('chkMergeCompileGate')?.checked),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const st = document.getElementById('mergeCenterStatus');
+        if (st) st.textContent = d.detail || 'Merge failed';
+        if (btn) btn.disabled = false;
+        return showToast(d.detail || 'Merge failed', true);
+      }
+      const left = d.skipped_hunks ? ` · ${d.skipped_hunks} part(s) left in the worktree` : '';
+      showToast(`Merged ${d.files.length} file(s) into ${d.into} (${d.commit})${left}`);
+      await loadMergePicker();
+      const st = document.getElementById('mergeCenterStatus');
+      if (st) st.textContent = `✓ Merged into ${d.into} (${d.commit})${left}`;
+      await loadNativeWorktrees();
+      if (typeof loadGitStatus === 'function') loadGitStatus();
+      if (typeof loadFiles === 'function') loadFiles();
+      if (typeof refreshPdf === 'function') refreshPdf();
+    }
+
+    window.syncConflicts = null;
+
+    async function loadSyncConflicts() {
+      const wid = window.v17ActiveWorktree;
+      const box = document.getElementById('mergeConflictBox');
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/conflicts`);
+      const d = await res.json().catch(() => ({}));
+      window.syncConflicts = res.ok ? d : null;
+      for (const k of Object.keys(window.regionChoices)) if (k.startsWith('s|') && !(d.conflicts || []).some(c => k === `s|${c.path}`)) delete window.regionChoices[k];
+      box?.classList.toggle('hidden', !(res.ok && d.merging && (d.conflicts || []).length));
+      renderSyncConflicts();
+    }
+
+    function _syncLabels() {
+      const sc = window.syncConflicts || {};
+      const wt = sc.ours_label || 'worktree';
+      const main = sc.theirs_label || 'main';
+      return {
+        ours: `${wt} (worktree)`, theirs: main, keepOurs: 'Keep worktree', takeTheirs: `Take ${main}`,
+        both: 'Both (worktree first)', bothRev: `Both (${main} first)`,
+      };
+    }
+
+    function _syncChoices() {
+      const out = {};
+      let missing = 0;
+      for (const c of window.syncConflicts?.conflicts || []) {
+        const side = window.sideChoices[`s|${c.path}|side`];
+        const arr = window.regionChoices[`s|${c.path}`];
+        if (side) out[c.path] = { take: side };
+        else if (c.regions.length && _regionsComplete(arr, c.regions.length)) out[c.path] = arr.slice(0, c.regions.length);
+        else missing += 1;
+      }
+      return { choices: out, missing };
+    }
+
+    function renderSyncConflicts() {
+      const list = document.getElementById('mergeConflictList');
+      if (!list) return;
+      const items = window.syncConflicts?.conflicts || [];
+      const labels = _syncLabels();
+      list.innerHTML = items.map(c => {
+        const side = window.sideChoices[`s|${c.path}|side`];
+        const gone = c.ours_deleted ? ' · deleted in the worktree' : c.theirs_deleted ? ` · deleted in ${escHtml(window.syncConflicts.theirs_label || 'main')}` : '';
+        return `<div data-conflict-file="${escHtml(c.path)}" class="rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 space-y-1">
+          <div class="flex items-center gap-2 flex-wrap"><span class="font-mono text-zinc-100">${escHtml(c.path)}</span><span class="text-zinc-500 text-[10px]">${c.regions.length} conflict(s)${gone}</span></div>
+          ${_sideButtons(`s|${c.path}|side`, labels, 'sync')}
+          ${!side && c.regions.length ? _regionEditorHtml(`s|${c.path}`, c.regions, labels, 'sync') : ''}
+          ${!side && !c.regions.length ? '<div class="text-rose-300 text-[11px]">This file cannot be merged line by line: pick a whole side.</div>' : ''}
+        </div>`;
+      }).join('');
+      const { missing } = _syncChoices();
+      const count = document.getElementById('mergeConflictCount');
+      if (count) count.textContent = items.length ? `${items.length} file(s)${missing ? ` · ${missing} left to settle` : ' · all settled'}` : '';
+      const btn = document.getElementById('btnApplyConflictChoices');
+      if (btn) btn.disabled = !items.length || missing > 0;
+    }
+
+    async function applyConflictChoices() {
+      const { choices, missing } = _syncChoices();
+      if (missing) return showToast(`Settle ${missing} file(s) first`, true);
+      const wid = window.v17ActiveWorktree;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/resolve-regions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ choices, commit: true }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Could not apply the choices', true);
+      showToast(d.committed ? 'Conflicts settled and the update committed' : `Settled ${d.resolved.length} file(s)`);
+      for (const k of Object.keys(window.regionChoices)) if (k.startsWith('s|')) delete window.regionChoices[k];
+      for (const k of Object.keys(window.sideChoices)) if (k.startsWith('s|')) delete window.sideChoices[k];
+      await Promise.all([loadSyncConflicts(), loadMergePicker()]);
+      if (typeof loadFiles === 'function') loadFiles();
+    }
+
+    async function abortMergeCenterSync() {
+      const wid = window.v17ActiveWorktree;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/abort-merge`, { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(d.detail || 'Abort failed', true);
+      showToast('Update from main aborted');
+      await Promise.all([loadSyncConflicts(), loadMergePicker()]);
+    }
+
+    async function wtTabChooseParts() {
+      if (!window.wtTabSelectedId) return showToast('Select a worktree first', true);
+      await openMergeCenterForWorktree(window.wtTabSelectedId);
     }
 
     function closeMergeCenter() {
@@ -12918,6 +13376,7 @@
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Sync from main failed', true);
       document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', d.status !== 'conflicts');
+      await Promise.all([loadMergePicker(), loadSyncConflicts()]);
       document.getElementById('mergeCenterStatus').textContent = `Sync status: ${d.status}`;
       showToast(`Update from main: ${d.status}`);
     }
@@ -12930,7 +13389,9 @@
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'AI conflict resolution failed', true);
-      document.getElementById('mergeCenterDiff').textContent = (d.proposals || []).map(p => p.diff || p.content).join('\n\n') || '(No conflicts)';
+      const pre = document.getElementById('mergeCenterDiff');
+      pre.textContent = (d.proposals || []).map(p => p.diff || p.content).join('\n\n') || '(No conflicts)';
+      pre.classList.remove('hidden');
       showToast('AI conflict proposals ready for review');
     }
 

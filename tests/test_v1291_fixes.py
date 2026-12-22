@@ -1,4 +1,4 @@
-"""1.29.1: a branch switch keeps the compiled PDF (BR01); no PDF yet is not an error (BR02)."""
+"""1.30.0: a branch switch keeps the compiled PDF (PV01); no PDF yet is not an error (PV02)."""
 
 from __future__ import annotations
 

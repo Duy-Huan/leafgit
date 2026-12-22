@@ -100,7 +100,7 @@ def scm_router(active_project: Callable[[], Any]) -> APIRouter:
                     reg.set_active("main")
             current = _scm().switch_branch(_gm(), req.name, stash=req.stash)
             # Clear stale .aux/.bbl/.toc from the previous branch so compile never fails on switch;
-            # the PDF stays on screen until the next compile (it was deleted too before 1.29.1).
+            # the PDF stays on screen until the next compile (it was deleted too before 1.30.0).
             clean_build_files(proj.path, keep_outputs=True)
             return {"current": current}
 

@@ -590,7 +590,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.29.1", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.30.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)

@@ -29,7 +29,7 @@ CI (`.github/workflows/ci-cd.yml`) runs: lint + mypy, pytest, E2E, the matrix, t
 
 - `sandbox.py`: isolated directory, fake accounts, no network; `git()` sets `GIT_*_NAME/EMAIL` itself.
 - `cli_cases.py`, `api_cases.py`, `ui_cases.py` + `ui_flows.py` + `ui_kit.py`: CLI cases, HTTP/WS/MCP cases, Playwright cases. `qa_server.py` runs the test server.
-- `combo_cases.py` (the `combo` surface, from 1.29.1): spec criteria x every combination of their inputs. It runs the pytest combination matrices (`tests/test_matrix_*.py`, `tests/test_ai_session_matrix.py`), each checking one criterion against an oracle written from the spec, and maps every case to a criterion in `CRITERIA`. A criterion no case ran is a gap. A new spec gets its criteria added there and a `tests/test_matrix_v<ver>_*.py` file.
+- `combo_cases.py` (the `combo` surface, from 1.30.0): spec criteria x every combination of their inputs. It runs the pytest combination matrices (`tests/test_matrix_*.py`, `tests/test_ai_session_matrix.py`), each checking one criterion against an oracle written from the spec, and maps every case to a criterion in `CRITERIA`. A criterion no case ran is a gap. A new spec gets its criteria added there and a `tests/test_matrix_v<ver>_*.py` file.
 - Coverage is measured by running: the `x-qa-route` header for routes, spies on the MCP tools, and a recorder of browser events checked against the `on*` handlers and listeners in `index.html`.
 - Add a new command, route, MCP tool or handler and the matrix reports a missing case: add a case to the right file and run again.
 

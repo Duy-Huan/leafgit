@@ -113,12 +113,21 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | AI02 | B | A cut-off JSON line was shown as the reply | Fixed in 1.29.0 |
 | AI03 | B | A prompt over 128 KB failed with `[Errno 7] Argument list too long` | Fixed in 1.29.0 (clear "too long" message) |
 | AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |
-| AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.29.1 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
-| AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.29.1 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
+| AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.30.0 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
+| AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.30.0 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
 
 ## Build and preview (found by the installed-package QA of 1.29.0)
 
 | ID | Level | Description | Status |
 |---|---|---|---|
-| PV01 | B | Switching branch in the header deleted the whole `build/` folder, the compiled PDF included (1.28.0 cleaned stale `.aux`/`.bbl` on a switch and took the outputs with them): the preview went blank until the next compile. Found by the zero-console-error gate of `qa/run_installed_qa.py` (`404 GET /api/pdf` right after U03) | Fixed on `dev` for 1.29.1 (a switch keeps PDFs and SyncTeX maps; `tests/test_v1291_fixes.py`) |
-| PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.29.1 (`/api/pdf?missing_ok=1` answers 204) |
+| PV01 | B | Switching branch in the header deleted the whole `build/` folder, the compiled PDF included (1.28.0 cleaned stale `.aux`/`.bbl` on a switch and took the outputs with them): the preview went blank until the next compile. Found by the zero-console-error gate of `qa/run_installed_qa.py` (`404 GET /api/pdf` right after U03) | Fixed on `dev` for 1.30.0 (a switch keeps PDFs and SyncTeX maps; `tests/test_v1291_fixes.py`) |
+| PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.30.0 (`/api/pdf?missing_ok=1` answers 204) |
+
+## Worktree merge (reported by the author, 1.29.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| WM01 | B | Merging a worktree into `main` took the whole branch: there was no way to pick files or hunks and leave the rest in the worktree | Fixed on `dev` (Merge Center file and hunk picker, `merge-preview` / `merge-selected`; `tests/test_merge_selected.py`, UI flow "Worktrees & Merge Tab") |
+| WM02 | C | The Merge Center's diff was one plain text block; AI conflict proposals replaced it | Fixed on `dev` (coloured hunks per file; proposals show in their own block) |
+| WM03 | B | A conflict could only be settled for a whole file (AI proposal or hand-written file); there was no way to choose per conflict region, neither when merging into `main` nor after Update from main | Fixed on `dev` (per-region choices in the Merge Center; `conflicts` / `resolve-regions`; `tests/test_merge_selected.py`, UI case "Merge Center conflicts") |
+| WM04 | B | Update from main failed with "Committer identity unknown" on a computer with no Git name and email: the `git merge` step did not get LeafGit's fallback identity (found by the browser check of WM03) | Fixed on `dev` (`test_update_from_main_works_without_a_git_identity`) |
