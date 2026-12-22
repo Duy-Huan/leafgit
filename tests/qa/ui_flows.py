@@ -2416,6 +2416,36 @@ def references(ui: UI, paths: Paths) -> None:
     with ui.case("References", "Sync \\cite{} with paper says when all keys are in the .bib"):
         ui.click("#btnBibSyncCites")
         ui.has("#bibCiteSyncBox", "Every")
+        ui.click('#bibCiteSyncBox [onclick="closeCiteSync()"]')
+        ui.gone("#bibCiteSyncBox")
+    cited = (paper / "main.tex").read_text("utf-8")
+    (paper / "main.tex").write_text(
+        cited.replace(
+            "\\end{document}", "\\cite{vaswani2017attentio} \\cite{nosuchkey123}\n\\end{document}"
+        ),
+        "utf-8",
+    )
+    with ui.case("References", "Sync \\cite{} offers a close key and names a missing one"):
+        ui.click("#btnBibSyncCites")
+        ui.has("#bibCiteSyncBox", "nosuchkey123")
+        ui.shown('#bibCiteSyncBox select[data-cite-select="vaswani2017attentio"]')
+        assert "\\cite{nosuchkey123}" in (paper / "main.tex").read_text("utf-8")
+        ui.click('#bibCiteSyncBox div.justify-end [onclick="closeCiteSync()"]')
+        ui.gone("#bibCiteSyncBox")
+    with ui.case("References", "Sync \\cite{} replaces a ticked close key only"):
+        ui.click("#btnBibSyncCites")
+        ui.page.locator(
+            '#bibCiteSyncBox input[data-cite-pick][data-cite-old="vaswani2017attentio"]'
+        ).check()
+        ui.click("#btnBibCiteSyncApply")
+        ui.until(
+            lambda: (
+                "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8")
+                and "\\cite{vaswani2017attentio}" not in (paper / "main.tex").read_text("utf-8")
+            ),
+            "the ticked close key replaced",
+        )
+        assert "\\cite{nosuchkey123}" in (paper / "main.tex").read_text("utf-8")
     git(paper, "checkout", "-q", "--", "refs.bib")
     (paper / "main.tex").write_text(main_before, "utf-8")
     (paper / ".leafgit" / "bib_renames.json").unlink(missing_ok=True)
