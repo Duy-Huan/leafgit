@@ -115,6 +115,7 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |
 | AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.30.0 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
 | AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.30.0 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
+| AI07 | B | In the chat, `@` opened the skill menu only after a space and `/` only when the message started with it, so after some text (`xin chào@`, `polish this,@ieee`, `see /ieee`, a `/` on a new line) no skill was offered (reported by the author) | Fixed on `dev` for 1.30.1 (UI cases "@ and / after typed text list skills anywhere in the message" and "a / in a path, and/or or an e-mail address opens nothing") |
 
 ## Build and preview (found by the installed-package QA of 1.29.0)
 

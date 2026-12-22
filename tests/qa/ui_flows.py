@@ -786,7 +786,8 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
     with ui.case("Layout", "the split is remembered after a reload"):
         share = ui.js("localStorage.getItem('leafgit_layout_pdf_share')")
         assert share, "the PDF share was not stored"
-        ui.js("() => location.reload()")
+        # ui.home() loads the page again; a location.reload() before it raced that navigation
+        # and Chromium sometimes aborted one of them (net::ERR_ABORTED, PR #44).
         ui.home()
         assert ui.js("document.getElementById('pdfPane').style.width").endswith("%")
     with ui.case(
@@ -2339,6 +2340,38 @@ def chat(ui: UI, paths: Paths) -> None:
     with ui.case("Chat", "an @ that matches no skill opens nothing", NO):
         ui.fill(composer, "mail me @zzzzqq")
         ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "@ and / after typed text list skills anywhere in the message"):
+        for typed in (
+            "xin chào@ieee-acad",
+            "polish this,@ieee-acad",
+            "polish this /ieee-acad",
+            "line one\n/ieee-acad",
+            "/ieee-acad",
+        ):
+            ui.fill(composer, typed)
+            ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+            ui.gone("#slashCommandMenu")
+        ui.page.locator(composer).press("Enter")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        ui.fill(composer, "polish this /ieee-acad and more")
+        ui.page.locator(composer).evaluate("el => el.setSelectionRange(22, 22)")
+        ui.page.locator(composer).dispatch_event("input")
+        ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+        ui.page.locator(composer).press("Enter")
+        ui.true("document.getElementById('chatComposerInput').value === 'polish this and more'")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        ui.fill(composer, "/le")
+        ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
+        ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a / in a path, and/or or an e-mail address opens nothing", NO):
+        for typed in ("see sections/intro", "and/or", "mail a@gmail.com"):
+            ui.fill(composer, typed)
+            ui.gone("#skillMenu")
+            ui.gone("#slashCommandMenu")
         ui.fill(composer, "")
     with ui.case("Chat", "an old skill name finds its new skill"):
         ui.fill(composer, "@tikz_diagram")
