@@ -760,7 +760,9 @@ class StreamParser:
             return "".join(self.text_chunks).strip()
         if self.saw_json:
             return ""
-        return "\n".join(self.plain_lines).strip() or fallback_stdout.strip()
+        plain = "\n".join(self.plain_lines).strip() or fallback_stdout.strip()
+        # A cut-off JSON event is not an answer.
+        return "" if plain.startswith(('{"', "[{")) else plain
 
     def final_thinking(self) -> str:
         """Return accumulated thinking text emitted by the CLI (empty when none emitted)."""

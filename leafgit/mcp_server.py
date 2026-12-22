@@ -655,7 +655,7 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
 
 @mcp.tool()
 def list_paper_skills(project: str | None = None) -> dict[str, Any]:
-    """List mandatory paper writing & TikZ skills defined in <repo>/skills/."""
+    """List the locked Core MCP skills (with category) and the paper's own skills/ files."""
     from leafgit.skills_manager import SkillsManager
 
     proj = _resolve_project(project)
@@ -1117,11 +1117,21 @@ def create_review_scoped_edit(
     instruction: str,
     project: str | None = None,
 ) -> dict[str, Any]:
-    """Create a hard-locked ScopedEditTask bound to a specific reviewer item_id."""
+    """Create a hard-locked ScopedEditTask bound to a specific reviewer item_id.
+
+    Refused (error "Auto-Fix blocked (<code>)") for Needs Exp items without new logs in
+    .paper_materials/02_experimental_logs/, rebuttal-only items and unresolvable spans.
+    """
     from leafgit.reviews_manager import ReviewsManager
+    from leafgit.revision_guard import check_autofix
     from leafgit.scoped_edit import ScopedEditStore
 
     proj = _resolve_project(project)
+    reviews = ReviewsManager(proj.path)
+    row = next((r for r in reviews.get_matrix(review_file) if r.get("item_id") == item_id), None)
+    if row is None:
+        raise KeyError(f"Review item '{item_id}' not found in '{review_file}'.")
+    check_autofix(proj.path, row, span=f"{file_path}:L{start_line}-L{end_line}")
     task = ScopedEditStore(proj.path).create_task(
         project=proj.name,
         file_path=file_path,
@@ -1129,7 +1139,7 @@ def create_review_scoped_edit(
         end_line=end_line,
         instruction=f"[{item_id}] {instruction}",
     )
-    ReviewsManager(proj.path).update_item(
+    reviews.update_item(
         review_file=review_file,
         item_id=item_id,
         status="in_progress",

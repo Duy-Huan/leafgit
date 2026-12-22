@@ -10,6 +10,7 @@ from typing import Any
 
 from leafgit.fsutil import atomic_write_text
 from leafgit.materials import MATERIALS_DIR_NAME
+from leafgit.revision_guard import log_signature, new_logs
 
 REVIEWS_SUBDIR = "reviews"
 VALID_SEVERITIES = {"Major", "Minor"}
@@ -126,7 +127,31 @@ class ReviewsManager:
         if not isinstance(data, dict):
             return []
         rows = data.get("rows", [])
-        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        if not isinstance(rows, list):
+            return []
+        found = [r for r in rows if isinstance(r, dict)]
+        if self._refresh_experiments(found):
+            data["rows"] = found
+            data["markdown_table"] = self._format_markdown_table(found)
+            atomic_write_text(mpath, json.dumps(data, indent=2))
+        return found
+
+    def _refresh_experiments(self, rows: list[dict[str, str]]) -> bool:
+        """Move items out of Needs Exp once a new log arrives; True if any row changed."""
+        changed = False
+        for row in rows:
+            if row.get("status") != "needs_experiment":
+                continue
+            if "experiment_baseline" not in row:  # A matrix saved before 1.29.
+                row["experiment_baseline"] = "\n".join(log_signature(self.repo_path))
+                changed = True
+                continue
+            arrived = new_logs(self.repo_path, row["experiment_baseline"])
+            if arrived:
+                row["status"] = "pending"
+                row["experiment_evidence"] = f"New log(s): {', '.join(arrived)}"
+                changed = True
+        return changed
 
     def _format_markdown_table(self, rows: list[dict[str, str]]) -> str:
         lines = [
@@ -268,6 +293,11 @@ class ReviewsManager:
                 }
             )
 
+        baseline = "\n".join(log_signature(self.repo_path))
+        for row in rows:
+            if row["status"] == "needs_experiment":
+                row["experiment_baseline"] = baseline
+
         md_table = self._format_markdown_table(rows)
         payload = {
             "review_file": target.name,
@@ -322,6 +352,8 @@ class ReviewsManager:
         for key, val in updates.items():
             if val is not None:
                 target_row[key] = val
+        if status == "needs_experiment":
+            target_row["experiment_baseline"] = "\n".join(log_signature(self.repo_path))
 
         payload["rows"] = rows
         payload["updated_at"] = datetime.now(UTC).isoformat()

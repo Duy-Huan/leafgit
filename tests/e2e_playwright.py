@@ -640,8 +640,7 @@ def run_e2e(screenshots_dir: Path) -> None:
                     timeout=10000,
                 )
                 page.wait_for_function(
-                    "document.getElementById('coreSkillsPillList')"
-                    ".textContent.includes('tikz_diagram')",
+                    "document.querySelectorAll('#coreSkillsPillList [data-skill]').length >= 20",
                     timeout=10000,
                 )
                 page.click("#btnToggleAddSkill")

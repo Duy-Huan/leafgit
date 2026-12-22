@@ -24,7 +24,7 @@ from leafgit.repo_layout import (
     check_report,
     init_layout,
 )
-from leafgit.skills_manager import CORE_MCP_SKILLS
+from leafgit.skills_manager import DEFAULT_SKILLS
 
 runner = CliRunner()
 
@@ -73,7 +73,7 @@ def test_init_layout_empty_paper_repo_and_idempotence(tmp_path: Path) -> None:
     created = init_layout(repo)
 
     expected_sections = [f"sections/{name}.tex" for name in PAPER_SECTIONS]
-    expected_skills = [f"skills/{name}.md" for name in sorted(CORE_MCP_SKILLS)]
+    expected_skills = [f"skills/{name}.md" for name in sorted(DEFAULT_SKILLS)]
     assert "main.tex" in created
     for rel in expected_sections:
         assert rel in created

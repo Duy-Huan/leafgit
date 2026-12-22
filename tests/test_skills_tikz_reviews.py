@@ -13,6 +13,7 @@ from leafgit.skills_manager import (
     DEFAULT_SKILLS,
     SkillsManager,
     create_and_compile_tikz_figure,
+    load_core_skills,
 )
 
 
@@ -21,9 +22,9 @@ def test_skills_manager_init_list_read_create_delete(sample_git_repo: Path) -> N
     # First list_skills() auto-initializes default skills when skills/ does not exist yet
     listed = mgr.list_skills()
     names = [s["name"] for s in listed]
-    assert len(names) == len(DEFAULT_SKILLS)
-    assert "tikz_diagram" in names
-    assert "ieee_conference" in names
+    assert len(names) == len(load_core_skills())
+    assert "ieee-tikz-design-system" in names
+    assert "ieee-academic-style" in names
     assert "thesis_monograph" in names
     assert "acm_sigconf" in names
     # Calling init_default_skills() populates once and is idempotent on repeat
@@ -183,7 +184,7 @@ def test_skills_tikz_and_reviews_cli_mcp_and_web_api(
     # CLI skills & review
     assert runner.invoke(cli.app, ["skills", "init"]).exit_code == 0
     res_slist = runner.invoke(cli.app, ["skills", "list"])
-    assert res_slist.exit_code == 0 and "tikz_diagram" in res_slist.output
+    assert res_slist.exit_code == 0 and "acm_sigconf" in res_slist.output
     assert runner.invoke(cli.app, ["skills", "show", "tikz_diagram"]).exit_code == 0
     assert runner.invoke(cli.app, ["skills", "show", "nonexistent"]).exit_code == 1
 

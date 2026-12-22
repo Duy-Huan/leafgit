@@ -42,6 +42,7 @@ from leafgit.registry import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+logger = logging.getLogger(__name__)
 
 
 class AddProjectRequest(BaseModel):
@@ -202,6 +203,11 @@ class RemoteSyncInstallRequest(BaseModel):
     leafgit_url: str = "http://localhost:8765"
 
 
+class SkillRef(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    mode: Literal["once", "pinned"] = "once"
+
+
 class RemoteDispatchRequest(BaseModel):
     provider: str = "claude"
     session_uid: str = ""
@@ -214,6 +220,7 @@ class RemoteDispatchRequest(BaseModel):
     worktree_id: str | None = None
     popup: bool = False
     pending_handoff: bool = False
+    skills: list[SkillRef] = Field(default_factory=list, max_length=24)
 
 
 class ProtectMainRequest(BaseModel):
@@ -322,6 +329,10 @@ class NodeConfigRequest(BaseModel):
 class ReviewAutoFixRequest(BaseModel):
     item_id: str | None = None
     provider: str = "claude"
+
+
+class ReviewSpanRequest(BaseModel):
+    target_location: str
 
 
 class ExportRebuttalRequest(BaseModel):
@@ -501,9 +512,6 @@ def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     return files
 
 
-_log = logging.getLogger(__name__)
-
-
 def create_app(config_dir: Path | None = None, auth_token: str | None = None) -> FastAPI:
     """Application factory for the LeafGit FastAPI Web IDE server."""
     from fastapi.responses import JSONResponse
@@ -548,8 +556,41 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         agent_tasks.add(task)  # the loop keeps only a weak reference
         task.add_done_callback(agent_tasks.discard)
 
+    def _unexpected_error(provider: str, exc: BaseException) -> str:
+        """What the author reads when LeafGit itself, not the agent, failed."""
+        detail = " ".join(str(exc).split())[:300]
+        what = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+        return f"{provider} turn could not finish ({what}). Send the message again."
+
+    async def _guarded_chat_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, turn: Coroutine[Any, Any, None]
+    ) -> None:
+        """Every started turn ends with a message in the chat: the page polls until it sees one."""
+        try:
+            await turn
+        except Exception as exc:
+            logger.exception("Chat turn for session %s failed", sid)
+            with contextlib.suppress(Exception):
+                session_store.add_message(
+                    sid,
+                    "assistant",
+                    f"⚠️ {_unexpected_error(req.provider, exc)}",
+                    repo_path=proj.path,
+                    provider=req.provider,
+                    model_name=req.model_name or "",
+                )
+            with contextlib.suppress(Exception):
+                await bus.publish(
+                    SyncEvent(
+                        event_type="remote_sync_turn",
+                        project=proj.name,
+                        message=f"[{req.provider}] failed",
+                        payload={"session_id": sid, "session_uid": req.session_uid, "failed": True},
+                    )
+                )
+
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.28.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.29.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1576,6 +1617,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             item = MaterialsManager(proj.path).import_bytes(kind, filename, data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await bus.publish(
+            SyncEvent(
+                event_type="materials_updated",
+                project=proj.name,
+                message=f"Uploaded {kind} material {item.name}",
+                payload={"kind": kind, "name": item.name},
+            )
+        )
         return item.model_dump()
 
     @fastapi_app.delete("/api/materials/{kind}/{name}")
@@ -1690,6 +1739,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         proj = _active_project()
         return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
 
+    @fastapi_app.get("/api/skills/suggest")
+    def suggest_skills_api(worktree: str = Query("")) -> dict[str, Any]:
+        from leafgit.orchestra import PaperOrchestra
+        from leafgit.skills_manager import suggest_skills
+
+        proj = _active_project()
+        stage = PaperOrchestra(proj.path).status().current_stage
+        return {"stage": stage, "worktree": worktree, "skills": suggest_skills(stage, worktree)}
+
     @fastapi_app.get("/api/skills/{skill_name}")
     def get_skill_api(skill_name: str) -> dict[str, str]:
         from leafgit.skills_manager import SkillsManager
@@ -1785,6 +1843,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     async def review_auto_fix_api(review_file: str, req: ReviewAutoFixRequest) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
         from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import AutoFixBlocked, check_autofix
 
         proj = _active_project()
         mgr = ReviewsManager(proj.path)
@@ -1797,13 +1856,26 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             raise HTTPException(
                 status_code=404, detail=f"No matching review items in '{review_file}'."
             )
+        allowed, blocked = [], []
+        for row in targets:
+            try:
+                check_autofix(proj.path, row)
+                allowed.append(row)
+            except AutoFixBlocked as exc:
+                blocked.append(exc.to_dict())
+        if not allowed:
+            detail: dict[str, Any] = {**blocked[0], "blocked": blocked}
+            raise HTTPException(status_code=409, detail=detail)
 
+        spans = "; ".join(
+            f"{r.get('item_id', '?')} -> {r.get('target_location', '')}" for r in allowed
+        )
         prompt = (
             f"[/leafgit-revise | Review: {review_file} | Skill: core://leafgit_revise.md]\n"
-            f"Target item(s): {', '.join(r.get('item_id', '?') for r in targets)}\n"
+            f"Target item(s): {spans}\n"
             "Follow strict zero-hallucination protocol: use create_review_scoped_edit + "
-            "apply_scoped_edit for text_edit items; flag missing experimental data as "
-            "status='needs_experiment' without fabricating numbers."
+            "apply_scoped_edit for text_edit items, only inside the given Target Span; flag "
+            "missing experimental data as status='needs_experiment' without fabricating numbers."
         )
         entry = enqueue_outbound_prompt(repo_path=proj.path, provider=req.provider, prompt=prompt)
         await bus.publish(
@@ -1818,8 +1890,27 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "project": proj.name,
             "review_file": review_file,
             "dispatched": entry,
-            "count": len(targets),
+            "count": len(allowed),
+            "blocked": blocked,
         }
+
+    @fastapi_app.patch("/api/reviews/{review_file}/items/{item_id}")
+    def review_item_span_api(
+        review_file: str, item_id: str, req: ReviewSpanRequest
+    ) -> dict[str, Any]:
+        """Set an item's Target Span; refused unless it points at text that exists."""
+        from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import SPAN_HINT, autofix_state, span_resolves
+
+        proj = _active_project()
+        span = req.target_location.strip()
+        if not span_resolves(proj.path, span):
+            raise HTTPException(status_code=400, detail=SPAN_HINT)
+        try:
+            row = ReviewsManager(proj.path).update_item(review_file, item_id, target_location=span)
+        except (ValueError, FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"project": proj.name, "item": {**row, "autofix": autofix_state(proj.path, row)}}
 
     @fastapi_app.post("/api/reviews/link-diff")
     def link_review_diff_api(req: LinkReviewDiffRequest) -> dict[str, Any]:
@@ -1916,6 +2007,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
+        from leafgit.revision_guard import autofix_state
 
         proj = _active_project()
         try:
@@ -1925,7 +2017,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 raise HTTPException(status_code=404, detail=f"No such review: {review_file}")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"review_file": review_file, "rows": rows}
+        shown: list[dict[str, Any]] = [{**r, "autofix": autofix_state(proj.path, r)} for r in rows]
+        return {"review_file": review_file, "rows": shown}
 
     @fastapi_app.post("/api/bib/search")
     def bib_search_api(req: BibSearchRequest) -> dict[str, Any]:
@@ -2670,7 +2763,12 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"project": proj.name, **result}
 
     async def _chat_turn(
-        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, *, mcp_url: str = ""
+        proj: ProjectConfig,
+        req: RemoteDispatchRequest,
+        sid: int,
+        *,
+        mcp_url: str = "",
+        skill_block: str = "",
     ) -> None:
         import time
 
@@ -2723,6 +2821,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt)
+                    if skill_block:
+                        prompt = f"{skill_block}\n\n{prompt}"
                     if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
@@ -2900,9 +3000,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 except (AgentError, ValueError, OSError) as exc:
                     turn_failed = True
                     reply = f"⚠️ {exc}"
+                except Exception as exc:  # a bug must still end the turn with a message
+                    logger.exception("Chat turn %s failed", run_id)
+                    turn_failed = True
+                    reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
+        if not turn_failed and not str(reply or "").strip():
+            turn_failed = True
+            reply = f"⚠️ {req.provider} returned an empty reply. Send the message again."
         if not turn_failed:
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
@@ -2967,37 +3074,51 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
 
-    async def _guarded_chat_turn(
-        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, *, mcp_url: str
-    ) -> None:
+    def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
+        """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
+        from leafgit.skills_manager import SkillsManager
+
         try:
-            await _chat_turn(proj, req, sid, mcp_url=mcp_url)
-        except Exception as exc:  # otherwise the chat would wait forever for a reply
-            _log.exception("Chat turn failed")
-            reply = f"⚠️ LeafGit could not finish this turn: {type(exc).__name__}: {exc}"
-            session_store.add_message(
-                sid, "assistant", reply, repo_path=proj.path, provider=req.provider
+            ctx = SkillsManager(proj.path).turn_context([(s.id, s.mode) for s in req.skills])
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Unknown skill: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        local = req.provider.strip().lower() == "ollama"
+        ctx["warnings"] = (
+            [
+                f"{len(ctx['skills'])} skills attached to a local model: expect a slower first "
+                "token and less room for the paper. Keep it to 2."
+            ]
+            if local and len(ctx["skills"]) > 2
+            else []
+        )
+        return ctx
+
+    async def _announce_skills(proj: ProjectConfig, ctx: dict[str, Any]) -> None:
+        if not ctx["skills"]:
+            return
+        payload = {
+            "event": "skill_injected",
+            "skills": ctx["skills"],
+            "modes": ctx["modes"],
+            "estimated_tokens": ctx["estimated_tokens"],
+        }
+        await bus.publish(
+            SyncEvent(
+                event_type="skill_injected",
+                project=proj.name,
+                message=f"Injected {len(ctx['skills'])} skill(s): {', '.join(ctx['skills'])}",
+                payload=payload,
             )
-            await bus.publish(
-                SyncEvent(
-                    event_type="remote_sync_turn",
-                    project=proj.name,
-                    message=f"[{req.provider}] failed",
-                    payload={
-                        "session_id": sid,
-                        "session_uid": req.session_uid,
-                        "provider": req.provider,
-                        "popup": req.popup,
-                        "error": reply,
-                    },
-                )
-            )
+        )
 
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
 
         proj = _active_project()
+        skill_ctx = _skill_context(proj, req)
         if req.run:
             detail = None
             if req.session_id is not None:
@@ -3016,12 +3137,27 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
             port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
             mcp_url = f"http://127.0.0.1:{port}/mcp"
-            _start_agent_turn(_guarded_chat_turn(proj, req, req.session_id, mcp_url=mcp_url))
-            return {"project": proj.name, "running": True}
+            _start_agent_turn(
+                _guarded_chat_turn(
+                    proj,
+                    req,
+                    req.session_id,
+                    _chat_turn(
+                        proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
+                    ),
+                )
+            )
+            await _announce_skills(proj, skill_ctx)
+            return {
+                "project": proj.name,
+                "running": True,
+                "skills": skill_ctx["skills"],
+                "warnings": skill_ctx["warnings"],
+            }
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
             provider=req.provider,
-            prompt=req.prompt,
+            prompt=f"{skill_ctx['block']}\n\n{req.prompt}" if skill_ctx["block"] else req.prompt,
             session_uid=req.session_uid,
             model_name=req.model_name,
         )
@@ -3033,7 +3169,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 payload=entry,
             )
         )
-        return {"project": proj.name, "queued": entry}
+        await _announce_skills(proj, skill_ctx)
+        return {
+            "project": proj.name,
+            "queued": entry,
+            "skills": skill_ctx["skills"],
+            "warnings": skill_ctx["warnings"],
+        }
 
     @fastapi_app.get("/api/remote-sync/pending")
     def remote_sync_pending(provider: str | None = Query(None)) -> dict[str, Any]:
@@ -3087,14 +3229,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             else:
                 task = store.submit_proposal(edit_id, replacement, note)
             said = note or "Proposed a change."
-        except Exception as exc:  # otherwise the popup would wait forever
-            if not isinstance(exc, (AgentError, OSError, KeyError, ValueError)):
-                _log.exception("Scoped edit failed")
+        except Exception as exc:  # an edit never stays "pending" for good
+            known = isinstance(exc, AgentError | OSError | KeyError | ValueError)
+            if not known:
+                logger.exception("Scoped edit %s failed", edit_id)
+            problem = str(exc)
             try:
-                task = store.record_reply(edit_id, error=str(exc))
+                task = store.record_reply(edit_id, error=problem)
             except KeyError:
                 return
-            event, said = "scoped_edit_failed", f"⚠️ {exc}"
+            event, said = "scoped_edit_failed", f"⚠️ {problem}"
         session_store.add_message(session_id, "assistant", said, repo_path=proj.path)
         await bus.publish(
             SyncEvent(

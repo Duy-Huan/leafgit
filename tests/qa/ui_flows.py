@@ -2274,6 +2274,90 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.shown("#slashCommandMenu")
         ui.page.locator(composer).press("Escape")
         ui.gone("#slashCommandMenu")
+    with ui.case("Chat", "@ lists Core and Repo skills and filters as you type"):
+        ui.fill(composer, "polish this @ieee-acad")
+        ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+        ui.has("#skillMenu", "CORE")
+        ui.gone('#skillMenu [data-skill-pick="acm_sigconf"]')
+    with ui.case("Chat", "arrow keys move and Enter turns the match into a chip"):
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("ArrowUp")
+        ui.page.locator(composer).press("Enter")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"][data-mode="once"]')
+        ui.gone("#skillMenu")
+        ui.true("document.getElementById('chatComposerInput').value === 'polish this '")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        ui.gone('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.fill(composer, "")
+    with ui.case("Chat", "a skill is attached once; Escape closes the menu and typing stays"):
+        ui.fill(composer, "@tikz")
+        ui.shown("#skillMenu")
+        ui.page.locator(composer).press("Escape")
+        ui.gone("#skillMenu")
+        ui.true("document.getElementById('chatComposerInput').value === '@tikz'")
+        ui.fill(composer, "")
+    with ui.case("Chat", "an @ that matches no skill opens nothing", NO):
+        ui.fill(composer, "mail me @zzzzqq")
+        ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "an old skill name finds its new skill"):
+        ui.fill(composer, "@tikz_diagram")
+        ui.shown('#skillMenu [data-skill-pick="ieee-tikz-design-system"]')
+        ui.click('#skillMenu [data-skill-pick="ieee-tikz-design-system"]')
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+    with ui.case("Chat", "a chip can be pinned and removed"):
+        ui.click('#skillChipStrip [data-skill-pin="ieee-tikz-design-system"]')
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"][data-mode="pinned"]')
+        ui.click('#skillChipStrip [data-skill-remove="ieee-tikz-design-system"]')
+        ui.gone('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+    with ui.case("Chat", "the stage suggests skills; one click attaches one"):
+        ui.shown("#skillSuggestStrip [data-skill-suggest]", 15)
+        ui.click("#skillSuggestStrip [data-skill-suggest]")
+        ui.shown("#skillChipStrip [data-skill-chip]")
+        ui.gone("#skillSuggestStrip")
+        ui.click("#skillChipStrip [data-skill-remove]")
+    with ui.case("Chat", "more than two skills on a local model warn without blocking"):
+        ui.js("selectScannerModel('ollama', '', 'Auto')")
+        for name in ("ieee-academic-style", "ieee-math-notation", "ieee-abstract-craft"):
+            ui.js(f"attachSkillChip('{name}', 'once')")
+        ui.shown("#skillWarning", 10)
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.gone("#skillWarning", 10)
+        for name in ("ieee-academic-style", "ieee-math-notation", "ieee-abstract-craft"):
+            ui.js(f"removeSkillChip('{name}')")
+    with ui.case("Chat", "a skill deleted since it was pinned is dropped before sending", NO):
+        ui.js("composerSkills = [{ id: 'ghost-skill', mode: 'pinned' }]; renderSkillChips()")
+        before = len(ui.responses)
+        send("/leafgit-ask what is this?")
+        ui.toast("no longer exists")
+        assert not [
+            r for r in ui.responses[before:] if r[:2] == ("POST", "/api/remote-sync/dispatch")
+        ]
+        ui.until(lambda: not ui.js("composerSkills.length"), "chip dropped")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a skill is sent once and logged in the Execution Stream"):
+        ui.js("attachSkillChip('ieee-academic-style', 'once')")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.mark = len(ui.responses)
+        send("/leafgit-ask what is the title?")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.gone("#skillChipStrip [data-skill-chip]", 15)
+        ui.until(
+            lambda: ui.js(
+                "(async () => { await loadAgentProcesses(); return document.getElementById('liveProcessFeed').textContent.includes('skill_injected'); })()"
+            ),
+            "logged",
+            20,
+        )
+        ui.has("#liveProcessFeed", "ieee-academic-style (once)")
+    with ui.case("Chat", "a pinned skill stays for the next message"):
+        ui.js("attachSkillChip('ieee-math-notation', 'pinned')")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"][data-mode="pinned"]')
+        send("/leafgit-ask and the abstract?")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"]')
+        ui.click('#skillChipStrip [data-skill-remove="ieee-math-notation"]')
+        ui.fill(composer, "")
     with ui.case("Chat", "an empty message does nothing", NO):
         before = len(ui.responses)
         send("")
@@ -2285,6 +2369,7 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
         assert (paper / "main.tex").read_bytes() == head
     with ui.case("Chat", "Enter sends /leafgit-ask", listener="chat: Enter sends"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)  # Enter would stop a running turn
         ui.fill(composer, "/leafgit-ask and the title?")
         ui.page.locator(composer).press("Enter")
         ui.api("POST", "/api/remote-sync/dispatch")
@@ -2770,12 +2855,57 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.toast("Saved repo skill")
         ui.click("#btnDeleteRepoSkill")
         ui.toast("Deleted repo skill")
-    with ui.case("Skills", "a core skill opens locked", NO):
-        ui.click('#coreSkillsPillList [onclick^="openSkill"]')
+    with ui.case("Skills", "the filter opens matching folders and marks the match"):
+        ui.fill("#skillFilterInput", "tikz")
+        ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.shown("#coreSkillsPillList mark")
+        ui.gone('#coreSkillsPillList [data-skill="ieee-abstract-craft"]')
+    with ui.case("Skills", "a filter with no match says so", NO):
+        ui.fill("#skillFilterInput", "zzzz-no-such-skill")
+        ui.has("#coreSkillsPillList", "No matching skills")
+        ui.fill("#skillFilterInput", "tikz")
+    with ui.case("Skills", "an old skill name finds its new skill"):
+        ui.fill("#skillFilterInput", "tikz_diagram")
+        ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.fill("#skillFilterInput", "tikz")
+    with ui.case("Skills", "a core skill opens locked, with its path and badge", NO):
+        ui.click('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
+        ui.has("#skillLockBadge", "LOCKED")
+        ui.has("#skillBreadcrumb", "core / 03-visuals-tikz")
+        ui.shown("#skillPreview")
+        ui.has("#skillInspectorName", "ieee-tikz-design-system")
         ui.has("#skillLockNotice", "ock")
         ui.true(
             "document.getElementById('skillEditorText').readOnly || document.getElementById('btnSaveRepoSkill').disabled || document.getElementById('btnSaveRepoSkill').classList.contains('hidden')"
         )
+    with ui.case("Skills", "a folder opens and closes"):
+        ui.fill("#skillFilterInput", "")
+        ui.click("#coreSkillsPillList summary")
+        ui.click("#coreSkillsPillList summary")
+    with ui.case("Skills", "Copy @skill puts the name on the clipboard"):
+        ui.click("#btnCopySkillRef")
+        ui.toast("@ieee-tikz-design-system")
+    with ui.case("Skills", "Insert @skill attaches the skill to the chat"):
+        ui.click("#btnInsertSkillRef")
+        ui.shown("#tabAgents")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
+        ui.js("removeSkillChip('ieee-tikz-design-system')")
+        tab(ui, "Orchestra")
+    with ui.case("Skills", "a repository skill previews and edits"):
+        ui.click("#btnToggleAddSkill")
+        ui.fill("#newRepoSkillName", "preview_skill")
+        ui.fill("#newRepoSkillContent", "# Preview Skill\n- keep it short\n")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created repo custom skill")
+        ui.click('#skillsPillList [data-skill="preview_skill"]')
+        ui.shown("#skillEditorText")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillPreview")
+        ui.has("#skillPreview", "keep it short")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillEditorText")
+        ui.click("#btnDeleteRepoSkill")
+        ui.toast("Deleted repo skill")
 
     with ui.case("Reviews", "parse without a file is refused", NO):
         ui.click("#btnParseActiveReview")
@@ -2805,6 +2935,21 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click("#btnExportRebuttal")
         ui.toast("Exported")
         ui.shown("#rebuttalExportPreview")
+    with ui.case("Reviews", "Auto-Fix stays off without a Target Span", NO):
+        ui.shown('#revisionMatrixBody [data-autofix-state="target_unresolved"][disabled]')
+    with ui.case("Reviews", "a Needs Exp item shows Awaiting Logs", NO):
+        ui.shown('#revisionMatrixBody [data-autofix-state="needs_experiment"][disabled]')
+        ui.has("#revisionMatrixBody", "Awaiting Logs")
+    with ui.case("Reviews", "a Target Span that is not in the paper is refused", NO):
+        ui.fill("#revisionMatrixBody [data-span-input]", "nowhere.tex:L9")
+        ui.click("#revisionMatrixBody [data-span-input] + button")
+        ui.api("PATCH", "/api/reviews/round1.md/items/ROUND1-C1", 400)
+        ui.toast("Target Span")
+    with ui.case("Reviews", "setting a Target Span turns Auto-Fix on"):
+        ui.fill("#revisionMatrixBody [data-span-input]", "main.tex:L1")
+        ui.click("#revisionMatrixBody [data-span-input] + button")
+        ui.api("PATCH", "/api/reviews/round1.md/items/ROUND1-C1", 200)
+        ui.shown('#revisionMatrixBody [data-autofix-state="ok"]')
     with ui.case("Reviews", "Auto-Fix sends a revision request to the chat"):
         ui.click('#revisionMatrixBody [onclick^="autoFixReviewItem"]')
         ui.shown("#tabAgents")
