@@ -2286,6 +2286,9 @@ def chat(ui: UI, paths: Paths) -> None:
     composer = "#chatComposerInput"
 
     def send(text: str) -> None:
+        # While a turn runs the send button is the Stop button: wait for the last one to end
+        # (in CI a click right after a reply could stop that turn instead of sending).
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
         ui.fill(composer, text)
         ui.click("#btnSendChatMessage")
 

@@ -475,4 +475,4 @@ Bugs: WM01-WM04 (merge), PV03 (SyncTeX), UX04-UX07 (UI audit). WM04 (Update from
 | `tests/qa/run_matrix.py` | venv | cli 333, api 689, ui 465, combo 2593, audit 4 | 0 failed, 0 gaps |
 | E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
 
-Bugs: AI07 (fixed). Also: the UI case "the split is remembered after a reload" raced two navigations (`net::ERR_ABORTED` on PR #44); it now loads the page once.
+Bugs: AI07 (fixed). Also: the UI case "the split is remembered after a reload" raced two navigations (`net::ERR_ABORTED` on PR #44); it now loads the page once. The chat cases now wait for the previous turn to end before sending (CI run 50989396720 clicked the Stop button right after a reply).
