@@ -610,7 +610,10 @@ def orchestra_register_figure(
 
 @mcp.tool()
 def orchestra_get_stage_prompt(stage: str, project: str | None = None) -> dict[str, str]:
-    """Return official PaperOrchestra prompt for outline|plotting|literature|writing|refinement."""
+    """Official PaperOrchestra prompt for outline|plotting|literature|writing|refinement.
+
+    Asking for a stage's prompt starts that stage (the pipeline moves forward, never back).
+    """
     from leafgit.orchestra import PaperOrchestra
 
     proj = _resolve_project(project)

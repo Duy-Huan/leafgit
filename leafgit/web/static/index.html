@@ -1807,8 +1807,8 @@
 
     <!-- Mini chat on a selection: ask, read the diff, approve or reject -->
     <div id="inlineAiPopup" class="hidden fixed z-50 w-[480px] max-w-[94vw] max-h-[76vh] flex flex-col bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl text-xs text-zinc-100">
-      <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-zinc-800">
-        <div class="flex items-center gap-2 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2 border-b border-zinc-800">
+        <div class="flex items-center gap-2 min-w-[11rem] flex-1">
           <span class="text-[#f2a68d] font-semibold shrink-0">✨ Edit with AI</span>
           <span id="inlineAiScopeBadge" class="px-2 py-0.5 rounded-lg bg-zinc-800 font-mono text-[10px] text-zinc-300 truncate" title="Only these lines can change"></span>
         </div>
@@ -2559,7 +2559,7 @@
                   <span id="usageRingPct">—</span>
                 </button>
                 <!-- 2-Column Model & Agent Picker Popover -->
-                <div id="modelPickerPopover" class="hidden absolute left-0 bottom-9 z-50 w-[460px] max-w-[90vw] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-2.5 space-y-2 text-[11px]">
+                <div id="modelPickerPopover" class="hidden absolute left-0 bottom-9 z-50 w-[460px] max-w-[calc(100vw-5rem)] sm:max-w-[90vw] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-2.5 space-y-2 text-[11px]">
                   <div class="flex items-center justify-between gap-2">
                     <input id="modelPickerSearch" type="text" oninput="renderModelPicker()" placeholder="Search models..." class="flex-1 bg-[#0c0c10] border border-zinc-800 rounded-lg px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-zinc-600" />
                     <button id="btnRefreshScanner" type="button" onclick="scanAgentModels(true)" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">↻ Refresh</button>
@@ -2580,7 +2580,7 @@
                   </div>
                 </div>
                 <!-- Usage Popover -->
-                <div id="usageRingPopover" class="hidden absolute left-28 bottom-9 z-50 w-64 bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
+                <div id="usageRingPopover" class="hidden absolute left-0 sm:left-28 bottom-9 z-50 w-64 max-w-[calc(100vw-5rem)] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
                   <div class="font-semibold text-zinc-200">Context &amp; Quota Usage</div>
                   <div id="usagePopoverBody" class="text-zinc-400 space-y-1">Context: unknown</div>
                 </div>
@@ -5354,21 +5354,26 @@
       const sel = document.getElementById('inlineAiModel');
       if (!sel) return;
       const value = wanted || sel.value || 'claude|';
-      const found = Object.values(window.v17ScannerData?.providers || {});
-      const providers = found.length ? found : ['claude', 'agy', 'codex'].map(provider => ({ provider, models: [] }));
-      sel.replaceChildren(...providers.filter(p => p.status !== 'missing_cli').map(p => {
+      const loading = !window.v17ScannerData;
+      const groups = scannerPickable().map(p => {
         const group = document.createElement('optgroup');
-        group.label = `${providerMeta(p.provider).name}${p.status && p.status !== 'available' ? ` (${p.status})` : ''}`;
+        group.label = `${providerMeta(p.provider).name}${p.status && p.status !== 'available' ? ` (${PROVIDER_STATUS_TEXT[p.status] || p.status})` : ''}`;
         if (p.provider !== 'ollama') group.append(new Option(`${p.provider} · default`, `${p.provider}|`));
         for (const m of p.models || []) {
           const limited = m.status === 'rate_limited' ? ' [0% quota]' : '';
           group.append(new Option(`${m.label || m.id}${limited}`, `${p.provider}|${m.id}`));
         }
         return group;
-      }).filter(group => group.children.length));
-      if (![...sel.options].some(o => o.value === value)) {
+      }).filter(group => group.children.length);
+      // An unchanged list is left alone, so a menu the author has open is not closed under them.
+      const signature = `${loading ? 'loading' : 'ready'}\u0004${groups.map(g => `${g.label}\u0001${[...g.children].map(o => o.value + o.text).join('\u0002')}`).join('\u0003')}`;
+      if (!wanted && sel.dataset.signature === signature) return;
+      sel.dataset.signature = signature;
+      sel.replaceChildren(...(loading ? [loadingOption()] : []), ...groups);
+      if (![...sel.options].some(o => o.value === value && !o.disabled)) {
+        // Still loading, or the model is no longer listed: the current choice stays selectable.
         const provider = value.split('|')[0];
-        sel.append(new Option(value.replace('|', ' · '), value.endsWith('|') ? `${provider}|` : value));
+        sel.append(new Option(value.endsWith('|') ? `${provider} · default` : value.replace('|', ' · '), value.endsWith('|') ? `${provider}|` : value));
       }
       sel.value = value;
     }
@@ -8373,6 +8378,7 @@
       const lbl = document.getElementById('modelPickerLabel');
       if (lbl) lbl.textContent = `${pm.icon} ${pm.name} · ${human}`;
       renderPopupModelSelect();
+      refreshUsageRing();  // the quota state belongs to the chosen model
     }
 
     async function selectAgentSession(id) {
@@ -8395,6 +8401,7 @@
       const messages = data.messages || [];
       currentRemoteUrl = s.remote_url || '';
       currentSessionUid = s.session_uid || '';
+      refreshUsageRing();
 
       const pm = providerMeta(s.agent_name);
       if (!keepArmedModel) {
@@ -8482,11 +8489,12 @@
               </div>
             </div>`;
         } else {
-          const mProv = m.provider || s.agent_name || 'claude';
+          const sameProv = p => (p === 'antigravity' ? 'agy' : p);  // one provider, two spellings
+          const mProv = sameProv(m.provider || s.agent_name || 'claude');
           const mModel = m.model_name || '';
           const mpm = providerMeta(mProv);
           const mSpeaker = mModel ? `${mpm.name} · ${mModel}` : (m.provider ? mpm.name : speakerLabel);
-          const prevProv = lastAsstProv || (m.provider && s.agent_name && m.provider !== s.agent_name ? s.agent_name : '');
+          const prevProv = lastAsstProv || (m.provider && s.agent_name && sameProv(m.provider) !== sameProv(s.agent_name) ? sameProv(s.agent_name) : '');
           // Handoff badge/divider is strictly for cross-provider switches (e.g. claude -> agy), never same-provider model switches.
           const handedOff = Boolean(prevProv && mProv !== prevProv);
           let handoffBadgeHtml = '';
@@ -10721,12 +10729,12 @@
       const ghBadge = document.getElementById('authGithubBadge');
       if (ghBadge) {
         ghBadge.textContent = ghOk ? `Connected (${st.github.username || st.github.source})` : 'Not connected';
-        ghBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${ghOk ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        ghBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${ghOk ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
       const olBadge = document.getElementById('authOverleafBadge');
       if (olBadge) {
         olBadge.textContent = olOk ? `Connected (${st.overleaf.source})` : 'Not connected';
-        olBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${olOk ? 'bg-sky-950 text-sky-300 border border-sky-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        olBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${olOk ? 'bg-sky-950 text-sky-300 border border-sky-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
       const nlmBadge = document.getElementById('authNotebookLMBadge');
       if (nlmBadge && st.notebooklm !== undefined) {
@@ -10734,7 +10742,7 @@
         nlmBadge.textContent = nlmOk
           ? (st.notebooklm.source ? `Connected (${st.notebooklm.source})` : 'Connected')
           : 'Not connected';
-        nlmBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${nlmOk ? 'bg-violet-950 text-violet-300 border border-violet-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        nlmBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${nlmOk ? 'bg-violet-950 text-violet-300 border border-violet-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
     }
 
@@ -10880,7 +10888,7 @@
       const models = window.v17ScannerData?.providers?.ollama?.models || [];
       sel.replaceChildren(...(models.length
         ? models.map(m => new Option(m.label || m.id, m.id))
-        : [new Option('(no local model found)', '')]));
+        : [window.v17ScannerData ? new Option('(no local model found)', '') : loadingOption()]));
       if (models.some(m => m.id === prev)) sel.value = prev;
     }
 
@@ -12134,10 +12142,46 @@
     window.v17PickerProvider = 'claude';
     window.v17CheckpointSha = '';
 
+    // The first scan after the server starts takes 10-15 s: the page never waits for it. It asks
+    // for what the server knows now (`wait=false`), shows "Loading models…" until there is an
+    // answer and asks again; an answer the server marks stale is asked for once more.
+    let scannerPoll = 0;
+    let scannerTries = 0;
+    function scheduleScannerPoll() {
+      clearTimeout(scannerPoll);
+      if (++scannerTries > 40) return;  // about a minute; the Refresh button still works
+      scannerPoll = setTimeout(() => scanAgentModels(false), 1500);
+    }
+
+    function renderModelLists() {
+      renderModelPicker();
+      renderPopupModelSelect();
+      renderTerminalPreModelOptions();
+      renderInlineAiModels();
+      renderOllamaCtxModels();
+      window.lwAiRefreshModels?.();
+    }
+
     async function scanAgentModels(refresh = false) {
-      const res = await fetch(`/api/agent/scanner${refresh ? '?refresh=true' : ''}`).catch(() => null);
-      if (!res || !res.ok) return;
-      window.v17ScannerData = await res.json();
+      // Refresh looks at every CLI again (10-15 s): the button says so while it waits.
+      const refreshBtn = refresh ? document.getElementById('btnRefreshScanner') : null;
+      const refreshLabel = refreshBtn?.textContent;
+      if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = '↻ Scanning…'; }
+      const res = await fetch(`/api/agent/scanner?${refresh ? 'refresh=true' : 'wait=false'}`).catch(() => null);
+      if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = refreshLabel; }
+      if (!res || !res.ok) {
+        if (!window.v17ScannerData) scheduleScannerPoll();
+        return;
+      }
+      const answer = await res.json();
+      if (answer.loading) {
+        window.v17ScannerData = null;
+        renderModelLists();
+        scheduleScannerPoll();
+        return;
+      }
+      window.v17ScannerData = answer;
+      if (answer.stale) scheduleScannerPoll(); else scannerTries = 0;
       if (!selectedAgentSessionId) {
         const curProv = document.getElementById('activeChatAgentSelect')?.value || '';
         const curModel = document.getElementById('activeChatModelId')?.value || '';
@@ -12148,12 +12192,32 @@
           if (fb) selectScannerModel(fb.provider, fb.id, fb.label);
         }
       }
-      renderModelPicker();
-      renderPopupModelSelect();
-      renderTerminalPreModelOptions();
-      renderInlineAiModels();
-      window.lwAiRefreshModels?.();
+      renderModelLists();
+      refreshUsageRing();
     }
+
+    // Every dropdown that picks a model lists the same providers: those that can run (not Missing CLI).
+    // Until the first scan has answered each one says so, instead of offering a short default list.
+    const LOADING_MODELS = 'Loading models…';
+    function scannerPickable() {
+      return Object.values(window.v17ScannerData?.providers || {}).filter(p => p.status !== 'missing_cli');
+    }
+    function loadingOption() {
+      const option = new Option(LOADING_MODELS, '');
+      option.disabled = true;
+      option.dataset.loading = '1';
+      return option;
+    }
+
+    // What the scanner's provider states are called on screen.
+    const PROVIDER_STATUS_TEXT = { not_logged_in: 'Not logged in', missing_cli: 'Missing CLI', broken_cli: 'CLI broken', rate_limited: 'Rate-limited', offline: 'Offline', no_models: 'No models' };
+
+    // Edit with AI and the picker follow `ollama pull` / `ollama serve` while they are open: the
+    // server looks at Ollama again every few seconds, the page asks again while a list is on screen.
+    setInterval(() => {
+      const shown = id => { const el = document.getElementById(id); return Boolean(el) && !el.classList.contains('hidden'); };
+      if (!document.hidden && (shown('inlineAiPopup') || shown('modelPickerPopover'))) scanAgentModels(false);
+    }, 12000);
 
     function renderTerminalPreModelOptions() {
       const provSel = document.getElementById('termPreProvider');
@@ -12172,6 +12236,7 @@
       const pInfo = (window.v17ScannerData?.providers || {})[prov] || {};
       const models = Array.isArray(pInfo.models) ? pInfo.models : [];
       const opts = ['<option value="">default</option>'];
+      if (!window.v17ScannerData) opts.unshift(`<option value="" disabled data-loading="1">${LOADING_MODELS}</option>`);
       for (const m of models) {
         const id = String(m.id || '');
         const label = String(m.label || id);
@@ -12194,19 +12259,25 @@
 
     function renderPopupModelSelect() {
       const sel = document.getElementById('popupModelSelect');
-      if (!sel || !window.v17ScannerData) return;
-      const providers = window.v17ScannerData.providers || {};
+      if (!sel) return;
       const curProv = document.getElementById('activeChatAgentSelect')?.value || 'claude';
       const curModel = document.getElementById('activeChatModelId')?.value || '';
       const curVal = `${curProv}|${curModel}`;
-      const groups = Object.values(providers).map(p => {
+      if (!window.v17ScannerData) {
+        const keep = new Option(`${providerMeta(curProv).icon} ${providerMeta(curProv).name} · ${curModel || 'Auto'}`, curVal);
+        sel.replaceChildren(loadingOption(), keep);
+        sel.value = curVal;
+        return;
+      }
+      const providers = window.v17ScannerData.providers || {};
+      const groups = scannerPickable().map(p => {
         const pm = providerMeta(p.provider);
-        const statusTag = p.status === 'available' ? '' : ` [${p.status}]`;
+        const statusTag = p.status === 'available' ? '' : ` [${PROVIDER_STATUS_TEXT[p.status] || p.status}]`;
         const opts = (p.models || []).map(m => {
           const val = `${p.provider}|${m.id}`;
           return `<option value="${escHtml(val)}">${escHtml(pm.icon)} ${escHtml(m.label)}${escHtml(statusTag)}</option>`;
         }).join('');
-        return opts ? `<optgroup label="${escHtml(pm.name)} (${escHtml(p.status)})">${opts}</optgroup>` : '';
+        return opts ? `<optgroup label="${escHtml(pm.name)} (${escHtml(PROVIDER_STATUS_TEXT[p.status] || p.status)})">${opts}</optgroup>` : '';
       }).filter(Boolean).join('');
       if (groups) {
         sel.innerHTML = groups;
@@ -12254,12 +12325,19 @@
     function renderModelPicker() {
       const provBox = document.getElementById('modelPickerProviders');
       const modBox = document.getElementById('modelPickerModels');
-      if (!provBox || !modBox || !window.v17ScannerData) return;
+      if (!provBox || !modBox) return;
+      if (!window.v17ScannerData) {
+        provBox.innerHTML = '';
+        modBox.innerHTML = `<div data-loading="1" class="text-zinc-500 p-2 text-[11px]">${LOADING_MODELS}</div>`;
+        return;
+      }
       const providers = window.v17ScannerData.providers || {};
       const statusColor = s => s === 'available' ? 'bg-emerald-400' : (s === 'rate_limited' ? 'bg-rose-400' : 'bg-zinc-600');
+      // Spec 1.17: Available / Not logged in / Missing CLI / Rate-limited, written out (not only a dot).
       provBox.innerHTML = Object.values(providers).map(p => {
         const active = p.provider === window.v17PickerProvider;
-        return `<button type="button" onclick="pickScannerProvider(${jsArg(p.provider)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between ${active ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}"><span>${escHtml(p.provider)}</span><span class="w-2 h-2 rounded-full ${statusColor(p.status)}" title="${escHtml(p.status)}"></span></button>`;
+        const note = PROVIDER_STATUS_TEXT[p.status] || '';
+        return `<button type="button" data-picker-provider="${escHtml(p.provider)}" onclick="pickScannerProvider(${jsArg(p.provider)})" class="w-full text-left px-2 py-1.5 rounded-lg ${active ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}"><span class="flex items-center justify-between"><span>${escHtml(p.provider)}</span><span class="w-2 h-2 rounded-full ${statusColor(p.status)}" title="${escHtml(note || 'Available')}"></span></span>${note ? `<span data-picker-status class="block text-[9px] font-normal ${p.status === 'rate_limited' ? 'text-rose-400' : 'text-zinc-500'}">${escHtml(note)}</span>` : ''}</button>`;
       }).join('');
       const current = providers[window.v17PickerProvider] || { models: [], status: 'missing_cli' };
       const q = (document.getElementById('modelPickerSearch')?.value || '').trim().toLowerCase();
@@ -12439,24 +12517,51 @@
       if (!pop.classList.contains('hidden')) refreshUsageRing();
     }
 
+    // The ring: context window of the open chat (unknown until a turn reported it, never 0%),
+    // amber from 75%, red from 90% or when the chosen model has reached its quota.
     async function refreshUsageRing() {
-      if (!selectedAgentSessionId) return;
-      const res = await fetch(`/api/agent/context/${selectedAgentSessionId}`).catch(() => null);
-      if (!res || !res.ok) return;
-      const d = await res.json();
-      window.v17CheckpointSha = d.checkpoint_sha || '';
       const pctEl = document.getElementById('usageRingPct');
       const arc = document.getElementById('usageRingArc');
       const body = document.getElementById('usagePopoverBody');
-      if (d.percent === null || d.percent === undefined) {
-        if (pctEl) pctEl.textContent = '—';
-        if (arc) arc.setAttribute('stroke-dashoffset', '44');
-        if (body) body.textContent = 'Context: unknown (appears after a turn)';
-      } else {
-        if (pctEl) pctEl.textContent = `${Math.round(d.percent)}%`;
-        if (arc) arc.setAttribute('stroke-dashoffset', String(Math.max(0, 44 - (44 * d.percent) / 100)));
-        if (body) body.textContent = `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`;
+      const id = selectedAgentSessionId;
+      let d = { percent: null };
+      if (id) {
+        const res = await fetch(`/api/agent/context/${id}`).catch(() => null);
+        if (id !== selectedAgentSessionId) return;  // the author moved to another chat meanwhile
+        if (res && res.ok) d = await res.json();
       }
+      window.v17CheckpointSha = d.checkpoint_sha || '';
+      const known = d.percent !== null && d.percent !== undefined;
+      const prov = document.getElementById('activeChatAgentSelect')?.value || '';
+      const modelId = document.getElementById('activeChatModelId')?.value || '';
+      const pInfo = (window.v17ScannerData?.providers || {})[prov];
+      const mInfo = (pInfo?.models || []).find(m => m.id === modelId);
+      const limited = mInfo?.status === 'rate_limited' || (pInfo?.status === 'rate_limited' && !mInfo);
+      const reason = mInfo?.cooldown_reason || pInfo?.cooldown_reason || 'Quota reached';
+      const colour = limited || (known && d.percent >= 90) ? '#f43f5e' : (known && d.percent >= 75 ? '#f59e0b' : '#10b981');
+      if (pctEl) pctEl.textContent = known ? `${Math.round(d.percent)}%` : '—';
+      if (arc) {
+        arc.setAttribute('stroke', colour);
+        arc.setAttribute('stroke-dashoffset', String(known ? Math.max(0, 44 - (44 * d.percent) / 100) : 44));
+      }
+      document.getElementById('usageRingBtn')?.setAttribute('data-usage-state', limited ? 'limited' : (known ? 'known' : 'unknown'));
+      if (!body) return;
+      const line = (text, cls = '') => { const el = document.createElement('div'); el.className = cls; el.textContent = text; return el; };
+      const rows = [line(known
+        ? `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`
+        : 'Context: unknown (appears after a turn)')];
+      if (limited) rows.push(line(`Quota: ${reason}. Pick another model in the picker; the chat carries over.`, 'text-rose-300'));
+      else if (pInfo && prov) rows.push(line(pInfo.status === 'available' ? 'Quota: no limit reached' : `Status: ${String(pInfo.status).replace(/_/g, ' ')}`));
+      const compact = document.createElement('button');
+      compact.type = 'button';
+      compact.id = 'btnUsageCompact';
+      compact.disabled = !id;
+      compact.className = 'mt-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200';
+      compact.textContent = 'Compact context';
+      compact.title = 'Summarise the older turns; the summary and pinned files stay';
+      compact.onclick = async () => { document.getElementById('usageRingPopover')?.classList.add('hidden'); await compactCurrentSession(); refreshUsageRing(); };
+      rows.push(compact, line('Switching model hands the chat over automatically.', 'text-[10px] text-zinc-500'));
+      body.replaceChildren(...rows);
     }
 
     function triggerManualHandoff() {
@@ -15124,14 +15229,14 @@
     async function lwAiLoadModels() {
       const models = [['claude|haiku', 'Claude · haiku (fast)'], ['agy|', 'Antigravity · default'], ['codex|', 'Codex · default']];
       if (!window.v17ScannerData) await scanAgentModels(false);
-      for (const p of Object.values(window.v17ScannerData?.providers || {})) {
-        if (p.status === 'missing_cli') continue;
+      for (const p of scannerPickable()) {
         for (const m of p.models || []) models.push([`${p.provider}|${m.id}`, `${p.provider} · ${m.label || m.id}`]);
       }
       const saved = lwAiModel();
       if (!models.some(([value]) => value === saved)) models.push([saved, saved.replace('|', ' · ')]);
-      document.getElementById('aiSuggestModel')
-        .replaceChildren(...models.map(([value, label]) => new Option(label, value, value === saved, value === saved)));
+      const options = models.map(([value, label]) => new Option(label, value, value === saved, value === saved));
+      if (!window.v17ScannerData) options.push(loadingOption());
+      document.getElementById('aiSuggestModel').replaceChildren(...options);
     }
 
     // Called after the author changed the text; asks once the typing pauses.
@@ -15185,6 +15290,9 @@
     lwAiOn = lwSafeStorage('lwAiSuggest') === '1';
     lwAiShowState();
     if (lwAiOn) lwAiLoadModels();
+    // The model lists are filled in the background right after the page loads (the server has been
+    // scanning since it started), so every picker is complete by the time one is opened.
+    scanAgentModels(false);
   </script>
 
   <!-- Sync conflict resolver -->

@@ -708,6 +708,7 @@ def cases(api: Api, paper: Path) -> None:
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
     g("GET", "/api/agent/scanner")
+    g("GET", "/api/agent/scanner?wait=false")
     g("GET", "/api/agent/context/999")
     g("GET", "/api/ide/dirty-files")
     g("POST", "/api/ide/dirty-files", json={"files": ["main.tex"]})
@@ -742,6 +743,7 @@ def cases(api: Api, paper: Path) -> None:
     g("PATCH", s + "/remote", NO, json={"remote_url": "javascript:alert(1)"})
     g("PATCH", s + "/model", json={"agent_name": "agy", "model_name": "gemini-4-neon-medium"})
     g("PATCH", missing + "/model", NO, json={"agent_name": "agy", "model_name": "m1"})
+    g("PATCH", s + "/model", NO, json={"agent_name": "not-a-provider"})
     g("PATCH", s + "/title", json={"session_title": "Renamed Matrix Chat"})
     g("PATCH", s + "/title", NO, json={"session_title": "   "})
     g("PATCH", missing + "/title", NO, json={"session_title": "Ghost"})
@@ -1143,6 +1145,9 @@ def cases(api: Api, paper: Path) -> None:
         "/api/settings/ai",
         json={"idle_timeout_seconds": 600, "max_wall_seconds": 14400, "ollama_url": ""},
     )
+    g("PUT", "/api/settings/ai", NO, json={"ollama_url": "javascript:alert(1)"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 8192, "ollama_url": "127.0.0.1:11434"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 0, "ollama_url": ""})
     g("GET", "/api/agent/ollama/diagnose")
     g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
     g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)

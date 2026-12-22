@@ -1448,6 +1448,71 @@ def ai_popup(ui: UI, paths: Paths) -> None:
         ui.has("#inlineAiOriginalPreview", "documentclass")
         ui.until(lambda: ui.page.locator("#inlineAiModel option").count() > 1, "live model list")
         ui.click(ui.on("closeInlineAiPopup()"))
+    with ui.case(
+        "AI edit", "right after the page loads the list says it is loading, never a short one", STUB
+    ):
+        answers = {"n": 0}
+
+        def first_scans_are_slow(route: Any) -> None:
+            answers["n"] += 1
+            if answers["n"] <= 2:  # the server's first scan has not finished
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"providers": {}, "cached": False, "loading": True}),
+                )
+            else:
+                route.continue_()
+
+        ui.page.route("**/api/agent/scanner*", first_scans_are_slow)
+        ui.js("window.v17ScannerData = null; renderInlineAiModels('claude|')")
+        ui.click("#btnOpenInlineAi")
+        ui.shown(popup)
+        ui.true(
+            "document.querySelectorAll('#inlineAiModel option[data-loading=\"1\"]').length === 1", 5
+        )
+        # the choice is kept, and no default list of three stands in for the real one
+        ui.true("document.getElementById('inlineAiModel').value === 'claude|'")
+        ui.true("document.querySelectorAll('#inlineAiModel optgroup').length === 0")
+        ui.until(
+            lambda: (
+                ui.page.locator('#inlineAiModel option[data-loading="1"]').count() == 0
+                and ui.page.locator("#inlineAiModel option").count() > 3
+            ),
+            "the full list once the scan answered",
+            30,
+        )
+        ui.true("document.getElementById('inlineAiModel').value === 'claude|'")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.click(ui.on("closeInlineAiPopup()"))
+    with ui.case("AI edit", "it lists the same providers and models as the chat and popup pickers"):
+        ui.js("scanAgentModels(true)")
+        ui.until(lambda: ui.js("Boolean(window.v17ScannerData)"), "scanner data")
+        ui.click("#btnOpenInlineAi")
+        ui.shown(popup)
+        mismatches = ui.js(
+            """() => {
+              const bad = [];
+              const providers = Object.values(window.v17ScannerData.providers)
+                .filter(p => p.status !== 'missing_cli');
+              const count = (selector, provider) =>
+                [...document.querySelectorAll(`${selector} option`)]
+                  .filter(o => o.value.startsWith(provider + '|') && o.value !== provider + '|').length;
+              for (const p of providers) {
+                const n = (p.models || []).length;
+                if (count('#inlineAiModel', p.provider) !== n) bad.push(['edit', p.provider]);
+                if (count('#popupModelSelect', p.provider) !== n) bad.push(['popup', p.provider]);
+                pickScannerProvider(p.provider);
+                if (document.querySelectorAll('#modelPickerModels button').length !== n)
+                  bad.push(['picker', p.provider]);
+              }
+              const listed = [...document.querySelectorAll('#inlineAiModel optgroup')].length;
+              if (providers.filter(p => (p.models || []).length).length !== listed) bad.push(['groups']);
+              return bad;
+            }"""
+        )
+        assert mismatches == [], mismatches
+        ui.click(ui.on("closeInlineAiPopup()"))
     with ui.case("AI edit", "the toolbar button opens the popup; ✕ closes it"):
         select_text(ui, "We study it here.")
         ui.click("#btnOpenInlineAi")
@@ -3804,6 +3869,86 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#usageRingPopover")
         ui.click("#usageRingBtn")
         ui.gone("#usageRingPopover")
+    with ui.case(
+        "Control bar", "the picker names Not logged in, Missing CLI and Rate-limited", STUB
+    ):
+        model = {"id": "m1", "label": "Model one", "tier": "Fast"}
+        stub(
+            ui,
+            "**/api/agent/scanner*",
+            {
+                "providers": {
+                    "claude": {"provider": "claude", "status": "available", "models": [model]},
+                    "codex": {"provider": "codex", "status": "not_logged_in", "models": []},
+                    "agy": {"provider": "agy", "status": "missing_cli", "models": []},
+                    "gemini": {
+                        "provider": "gemini",
+                        "status": "rate_limited",
+                        "cooldown_reason": "Rate limit (HTTP 429)",
+                        "models": [],
+                    },
+                }
+            },
+        )
+        ui.js("scanAgentModels(true)")
+        ui.click("#btnModelPicker")
+        ui.shown("#modelPickerPopover")
+        ui.until(
+            lambda: ui.page.locator("#modelPickerProviders [data-picker-status]").count() == 3,
+            "three provider notes",
+        )
+        ui.has('#modelPickerProviders [data-picker-provider="codex"]', "Not logged in")
+        ui.has('#modelPickerProviders [data-picker-provider="agy"]', "Missing CLI")
+        ui.has('#modelPickerProviders [data-picker-provider="gemini"]', "Rate-limited")
+        ui.gone('#modelPickerProviders [data-picker-provider="claude"] [data-picker-status]')
+        ui.click("#btnModelPicker")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.js("scanAgentModels(true)")
+    with ui.case(
+        "Control bar", "the ring shows the context, turns amber and compacts on request", STUB
+    ):
+        ui.js(
+            """async () => {
+              const s = await fetch('/api/agent/sessions', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({agent_name: 'claude', session_title: 'Ring', user_intent: '',
+                                      agent_response_summary: ''}),
+              }).then(r => r.json());
+              await selectAgentSession(s.id);
+            }"""
+        )
+        stub(
+            ui,
+            "**/api/agent/context/*",
+            {"context_tokens": 160000, "max_tokens": 200000, "percent": 80, "checkpoint_sha": ""},
+        )
+        ui.js("refreshUsageRing()")
+        ui.has("#usageRingPct", "80%")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f59e0b'")
+        stub(
+            ui,
+            "**/api/agent/context/*",
+            {"context_tokens": 190000, "max_tokens": 200000, "percent": 95, "checkpoint_sha": ""},
+        )
+        ui.js("refreshUsageRing()")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f43f5e'")
+        ui.click("#usageRingBtn")
+        ui.has("#usagePopoverBody", "190,000 / 200,000")
+        ui.click("#btnUsageCompact")
+        ui.api("POST", "/api/agent/sessions/.*/compact")
+        ui.gone("#usageRingPopover")
+        ui.page.unroute("**/api/agent/context/*")
+        ui.js("refreshUsageRing()")
+        ui.has("#usageRingPct", "—")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#10b981'")
+    with ui.case("Settings", "the account badges stay on one line after the status refresh"):
+        settings(ui, "accounts")
+        ui.has("#authGithubBadge", "Connected")
+        for badge in ("authGithubBadge", "authOverleafBadge", "authNotebookLMBadge"):
+            ui.true(f"getComputedStyle(document.getElementById('{badge}')).whiteSpace === 'nowrap'")
+        ui.click(ui.on("closeAuthModal()"))
+        tab(ui, "Agents")
     with ui.case("Permissions", "protect_main_branch toggle, Direct Mode badge and Undo Run"):
         settings(ui, "paper")
         ui.page.locator("#chkProtectMainBranch").uncheck()

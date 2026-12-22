@@ -129,12 +129,12 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `export.py` | Pack a zip for manual upload to Overleaf; read local references when NotebookLM is broken |
 | Agent | `agent_sessions.py` | Work session log |
 | | `chat_terminal.py`, `web/chat_terminal_routes.py` | A chat's native CLI session and its terminal: interactive commands, Remote Control |
-| | `remote_bridge.py`, `orca_pool.py`, `model_pool.py` | Connect external agent sessions, model list |
+| | `remote_bridge.py`, `model_pool.py` | Connect external agent sessions, model list |
 | Base | `event_bus.py`, `fsutil.py` | Events, file locks, atomic file writes |
 
 `tikz.py` runs `pdflatex -no-shell-escape` and `pdftoppm` with argument lists (no shell), in a temporary directory that is always deleted, with a 30-second limit, at most 2 compiles in parallel, and at most 200,000 characters of code. There is no MCP tool: the preview is only for Web IDE users and writes nothing into the repo.
 
-`remote_bridge.py` and `orca_pool.py` hold standalone scripts as strings, which are written out elsewhere to run.
+`remote_bridge.py` holds standalone scripts as strings, which are written out elsewhere to run.
 
 ## 3. Where data lives
 
@@ -240,6 +240,8 @@ A chat turn always ends in a stored answer: a failure anywhere in the turn becom
 
 Each chat keeps a native session per provider (`native_sessions` in `agent_sessions.db`). An interactive command, `/remote-control` or Connect Remote opens the terminal `native_<provider>_<uid>` on that session (`POST /api/chat-terminal/run`); text is typed only when the input box is visibly empty. One writer per session: the chat answers 409 while that terminal is alive, and the terminal is refused while a chat turn runs. `/leafgit-remote` (Claude) asks before installing its command and hooks.
 
+**Model lists.** `ModelScanner` (`model_scanner.py`) probes every agent CLI and Ollama; a full scan takes 10-15 s, so the real server starts one at start-up (`create_app(warm_scanner=True)`) and `GET /api/agent/scanner?wait=false`, which the page uses, never waits: it answers the last result (`stale` when older than the 5-minute TTL, a fresh scan then runs in the background) or `loading` with no providers. Only one full scan runs at a time; `refresh=true` (the picker's Refresh) waits for a new one. Ollama alone is looked at again after 10 s (30 s while its daemon is off). The page loads the scan right after it loads, and every dropdown that picks a model (chat picker, popup chat, Edit with AI, terminal pre-launch, AI-suggest bar, Ollama context) shows "Loading models…" until it has the answer and lists the same providers (all but Missing CLI) from it.
+
 ### 4.8a. Merging a worktree into main (`worktree_merge.py`, `web/worktree_routes.py`)
 
 **Merge all** (`POST /api/worktrees/{id}/merge`) is `git merge --no-ff` of the whole worktree branch after `validate_merge`. **Merge selected** lets the author pick files and hunks: `GET /api/worktrees/{id}/merge-preview` lists the committed changes since the merge base with `main`, a hunk being one difflib group with `HUNK_CONTEXT` lines of context, each marked `in_main` (`main` already has it) or `conflict` (it does not merge with `main`'s own edits). Added, deleted and binary files and mode changes are whole-file only. `POST /api/worktrees/{id}/merge-selected` takes `{path: "all" | [hunk ids]}` plus `expect_head`/`expect_main` from the preview and refuses, writing nothing, if either side moved, the worktree has uncommitted edits, `main` has uncommitted edits in incoming paths, or a chosen change conflicts. Taking everything while `main` touched none of the files is an ordinary merge; any other pick becomes one single-parent commit on `main` built in a private index (`GIT_INDEX_FILE`) and fast-forwarded, so what was left out stays in the worktree and a later preview shows the merged hunks as `in_main`. Conflicts are settled per region: `conflict_segments` runs `git merge-file --diff3` with 31-character markers (so a line of `=======` in the paper is not taken for one) and splits the result into text and regions; `resolve_segments` takes one choice per region (`ours`, `theirs`, `both`, `both_theirs_first`, `base`, or `custom` text without markers). `merge-preview` lists the regions of each conflicting hunk or whole file, and `merge-selected` takes `resolutions` (`{path: {"<hunk id>": [choices]}}`, `{"regions": [...]}` or `{"take": "ours"|"theirs"}`), merging the chosen hunks into `main` one after the other. For Update from main, `GET /api/worktrees/{id}/conflicts` lists the regions of every unmerged file (ours is the worktree) and `POST /api/worktrees/{id}/resolve-regions` writes the choices and commits once nothing is left. No MCP tool may merge into `main` or settle a conflict.
@@ -264,7 +266,8 @@ Each chat keeps a native session per provider (`native_sessions` in `agent_sessi
 | PaperOrchestra | `orchestra_status`, `orchestra_get_materials`, `orchestra_get_stage_prompt`, `orchestra_save_outline`, `orchestra_register_figure`, `orchestra_record_review` |
 | Skills and figures | `list_paper_skills`, `get_paper_skill`, `save_paper_skill`, `create_and_compile_tikz_figure` |
 | Agent sessions | `log_agent_session`, `get_session_context`, `get_session_handoff`, `compact_session_context`, `update_session_pins`, `bind_remote_session`, `push_remote_turn`, `poll_pending_prompts` |
-| Orca | `orca_pool_status`, `orca_dispatch`, `orca_dispatch_fleet`, `orca_send_followup`, `orca_sync_and_merge` |
+
+PaperOrchestra's stage follows the agent: `orchestra_get_stage_prompt` for a stage (and `orchestra_save_outline`, `orchestra_register_figure`, an improving review) moves the pipeline forward to it and never back; only a reset goes back. The stepper and the `@skill` suggestions read that stage.
 
 No tool creates, links or unlocks an Overleaf project or notebook, approves a ticket or resolves a conflict.
 
