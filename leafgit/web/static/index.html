@@ -8411,8 +8411,13 @@
       refreshUsageRing();  // the quota state belongs to the chosen model
     }
 
+    // Bumped when the author picks a model or sends: a chat reload that began before keeps
+    // their choice instead of putting the model it read back (RA13).
+    let agentPickEpoch = 0;
+
     async function selectAgentSession(id) {
       const sameSession = selectedAgentSessionId === id;
+      const pickEpoch = agentPickEpoch;
       const armed = window.v17ArmedSelection;
       const keepArmedModel = sameSession && Boolean(
         window.v17PendingHandoff || (armed && armed.sessionId === id)
@@ -8434,7 +8439,8 @@
       refreshUsageRing();
 
       const pm = providerMeta(s.agent_name);
-      if (!keepArmedModel) {
+      const pickedMeanwhile = sameSession && pickEpoch !== agentPickEpoch;
+      if (!keepArmedModel && !pickedMeanwhile) {
         syncModelPickerDisplay(s.agent_name, s.model_name || '');
       }
       document.getElementById('agentDetailTitle').textContent = s.session_title;
@@ -9541,6 +9547,7 @@
       window.v17PendingHandoff = false;
       window.v17HandoffFrom = null;
       window.v17ArmedSelection = null;
+      agentPickEpoch++;
       // Mark running BEFORE dispatch so fast errors/stream events never race ahead of state setup.
       chatWaiting.set(sessionId, agent);
       chatStreamState.set(sessionId, {
@@ -12676,6 +12683,7 @@
       if (nameEl) nameEl.textContent = `${pm.name} · ${label}`;
       const providerChanged = Boolean(prevProv && prevProv !== provider);
       const modelChanged = Boolean(prevModel !== modelId);
+      agentPickEpoch++;
       if (selectedAgentSessionId && (providerChanged || modelChanged)) {
         window.v17ArmedSelection = { sessionId: selectedAgentSessionId, provider, modelId };
         fetch(`/api/agent/sessions/${selectedAgentSessionId}/model`, {

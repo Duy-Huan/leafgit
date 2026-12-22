@@ -4174,6 +4174,35 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.page.unroute("**/api/agent/scanner*")
         ui.js("scanAgentModels(true)")
         ui.js("refreshUsageRing()")
+    with ui.case(
+        "Control bar", "a chat reload that began before a model pick keeps the picked model"
+    ):
+        # The chat is reloaded (a turn ending, an event) and its answer, still naming Claude,
+        # comes after the author picked Codex: the picker must stay on Codex (RA13).
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              const id = selectedAgentSessionId;
+              await real(`/api/agent/sessions/${id}/model`, {method: 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({agent_name: 'claude', model_name: null})});
+              window.fetch = (url, opts) => {
+                if (!String(url).endsWith(`/api/agent/sessions/${id}`) || (opts && opts.method))
+                  return real(url, opts);
+                return real(url, opts).then(r => new Promise(done => setTimeout(() => done(r), 800)));
+              };
+              try {
+                const reload = selectAgentSession(id);
+                await new Promise(done => setTimeout(done, 50));
+                selectScannerModel('codex', '', 'Auto');
+                await reload;
+              } finally {
+                window.fetch = real;
+              }
+            }"""
+        )
+        ui.true("document.getElementById('activeChatAgentSelect').value === 'codex'")
+        ui.js("selectScannerModel('claude', '', 'Auto')")
     with ui.case("Settings", "the account badges stay on one line after the status refresh"):
         settings(ui, "accounts")
         ui.has("#authGithubBadge", "Connected")
