@@ -2369,6 +2369,7 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
         assert (paper / "main.tex").read_bytes() == head
     with ui.case("Chat", "Enter sends /leafgit-ask", listener="chat: Enter sends"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)  # Enter would stop a running turn
         ui.fill(composer, "/leafgit-ask and the title?")
         ui.page.locator(composer).press("Enter")
         ui.api("POST", "/api/remote-sync/dispatch")
