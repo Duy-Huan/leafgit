@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import difflib
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -16,6 +17,7 @@ from typing import Any
 
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
+from leafgit.fsutil import atomic_write_text
 from leafgit.worktree_manager import WorktreeError, resolve_workspace_path, worktree_diff_stats
 from leafgit.worktree_registry import WorktreeRegistry
 
@@ -504,17 +506,24 @@ def _decide(root: Path, rel: str, v: dict[str, Any], fp: str, res: Any) -> Outco
     }
 
 
-def _changed_local(root: Path, old: str, new: str) -> tuple[list[str], list[str]]:
-    """(paths that differ between old and new, those of them main has uncommitted work on)."""
-    changed = _nul_names(_git_bytes(root, "diff", "--name-only", "--no-renames", "-z", old, new))
-    wanted = set(changed)
+def _changed_local(
+    root: Path, old: str, new: str, also: set[str] | None = None
+) -> tuple[list[str], list[str]]:
+    """(paths the merge changes, those of them main has uncommitted work on).
+
+    These are the paths that differ between old and new, and those of `also` (what an earlier
+    merge of the branch wrote and did not commit, which `new` brings in otherwise) that main's
+    files still hold differently from `old`.
+    """
+    moved = set(_nul_names(_git_bytes(root, "diff", "--name-only", "--no-renames", "-z", old, new)))
+    wanted = moved | (also or set())
     local = set()
     for extra in ((), ("--cached",)):
         raw = _git_bytes(root, "diff", *extra, "--name-only", "--no-renames", "-z", old)
         local |= set(_nul_names(raw)) & wanted
     in_old = set(_nul_names(_git_bytes(root, "ls-tree", "-r", "--name-only", "-z", old)))
     local |= {n for n in wanted - in_old if os.path.lexists(root / n)}
-    return changed, sorted(local)
+    return sorted(moved | (wanted & local)), sorted(local)
 
 
 def _refuse_in_the_way(root: Path, new: str, changed: list[str], local: list[str]) -> None:
@@ -536,15 +545,24 @@ def _refuse_in_the_way(root: Path, new: str, changed: list[str], local: list[str
 
 
 def _plan_landing(
-    root: Path, old: str, new: str, resolutions: dict[str, Any] | None
+    root: Path,
+    old: str,
+    new: str,
+    resolutions: dict[str, Any] | None,
+    pending: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
-    """Work out how to move main from `old` to `new` and keep its uncommitted work.
+    """Work out how to write the merge `new` into main's files (at `old`) and keep its work.
 
     Writes no file of main. Raises when main is in a state the move would damage. `local` are
     the changed paths main has uncommitted work on; `conflicts` those the author must settle.
+    `pending` maps what an earlier merge of the same branch wrote and nobody committed yet to
+    the blob it brought (None: it deleted the file): that is the base of the 3-way merge, so
+    the branch's newer work lands on top of what main took then.
     """
     _refuse_unsafe_state(root)
-    changed, local = _changed_local(root, old, new)
+    pending = pending or {}
+    also = {rel for rel, sha in pending.items() if _entry_sha(root, new, rel) != sha}
+    changed, local = _changed_local(root, old, new, also)
     _refuse_in_the_way(root, new, changed, local)
     versions: dict[str, dict[str, Any]] = {}
     actions: dict[str, Outcome] = {}
@@ -558,11 +576,14 @@ def _plan_landing(
             ours_sha = _git_bytes(root, *put, data=disk).decode().strip()
             ours = _git_bytes(root, "cat-file", "blob", ours_sha)
         base, theirs = _blob_at(root, old, rel), _blob_at(root, new, rel)
+        base_data = base[1] if base else None
+        if rel in pending:
+            base_data = _pending_blob(root, pending[rel], base_data)
         v = {
             "disk": disk,
             "mode": target.stat().st_mode & 0o777 if disk is not None else None,
             "ours": ours,
-            "base": base[1] if base else None,
+            "base": base_data,
             "theirs": theirs[1] if theirs else None,
         }
         versions[rel] = v
@@ -627,39 +648,62 @@ def _apply_outcome(root: Path, rel: str, v: dict[str, Any], out: Outcome) -> Non
         _write_file(root, rel, v["disk"], v["mode"])
 
 
-def _undo_landing(root: Path, old: str, new: str, stage: int, plan: dict[str, Any]) -> None:
-    """Best effort: put main back as it was before the move and restore the local files."""
-    with contextlib.suppress(WorktreeError, OSError):
-        if stage >= 3:
-            _git_bytes(root, "update-ref", "HEAD", old, new)
-        if stage >= 2:
-            for rel in plan["local"]:
-                _reset_path(root, new, rel)
-            _read_tree(root, new, old)
+def _unstage(root: Path, rev: str, paths: list[str]) -> None:
+    """Put the index entries of `paths` back to `rev`: the merge stays in the files only."""
+    names = b"".join(p.encode("utf-8", "surrogateescape") + b"\0" for p in paths)
+    spec = ("--pathspec-from-file=-", "--pathspec-file-nul")
+    _git_bytes(root, "--literal-pathspecs", "reset", "-q", *spec, rev, data=names)
+
+
+def _undo_landing(root: Path, old: str, stage: int, plan: dict[str, Any]) -> None:
+    """Best effort: put the paths the merge changed back to `old`, then the local files."""
+    if stage >= 2:
+        for rel in plan["changed"]:
+            with contextlib.suppress(WorktreeError, OSError):
+                _reset_path(root, old, rel)
     for rel, v in plan["versions"].items():
         with contextlib.suppress(WorktreeError, OSError):
             _apply_outcome(root, rel, v, ("ours", None))
 
 
 def _land(
-    root: Path, old: str, new: str, local_resolutions: dict[str, Any] | None = None
+    root: Path,
+    old: str,
+    new: str,
+    local_resolutions: dict[str, Any] | None = None,
+    pending: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
-    """Move the branch checked out in `root` from commit `old` to `new`, keeping uncommitted work.
+    """Write the merge `new` into the files of main, whose commit `old` stays where it is.
 
-    main's own edits, staged changes and untracked files stay as they are, except on the paths
-    `new` changes: there the edit is merged with the incoming change (or the author's choice
-    from `local_resolutions` is used). Nothing is written while a conflict is unsettled: the
-    result then holds `local_conflicts` and no `kept_local`. A path whose staged state was
-    reset becomes an unstaged change. The disk content of every file that was overwritten is
-    copied to `.git/leafgit/merge-backup/<time>/` first.
+    Nothing is committed: HEAD and the branch stay at `old`, and the paths the merge changes
+    become uncommitted changes (a new file is untracked) for the author to commit
+    (`pending_merge`). main's own edits, staged changes and untracked files stay as they are,
+    except on the paths `new` changes: there the edit is merged with the incoming change (or
+    the author's choice from `local_resolutions` is used). Nothing is written while a conflict
+    is unsettled: the result then holds `local_conflicts` and no `kept_local`. A path whose
+    staged state was reset becomes an unstaged change. The disk content of every file that
+    was overwritten is copied to `.git/leafgit/merge-backup/<time>/` first. `landed_files`
+    are the paths whose content changed; none when main's files hold the merge already.
     """
     if _git(root, "rev-parse", "HEAD").stdout.strip() != old:
         raise WorktreeError("Main moved while the merge was prepared; try again.")
     dirty = main_dirty_paths(root)
-    plan = _plan_landing(root, old, new, local_resolutions)
+    plan = _plan_landing(root, old, new, local_resolutions, pending)
     if plan["conflicts"]:
         return {"merged": False, "local_conflicts": plan["conflicts"]}
     versions, actions = plan["versions"], plan["actions"]
+    kept = sorted(
+        set(dirty) - set(plan["local"]) | {r for r in plan["local"] if actions[r][0] == "ours"}
+    )
+    landed = [r for r in plan["changed"] if r not in actions or actions[r][0] != "ours"]
+    if not landed:
+        return {
+            "merged": True,
+            "landed_files": [],
+            "kept_local": kept,
+            "merged_local": [],
+            "backup": None,
+        }
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-%f")
     backup_dir = _git_path(root, f"leafgit/merge-backup/{stamp}")
     for rel, v in versions.items():
@@ -674,15 +718,14 @@ def _land(
         stage = 1
         _read_tree(root, old, new)
         stage = 2
-        _git_bytes(root, "update-ref", "-m", "leafgit: merge worktree", "HEAD", new, old)
-        stage = 3
+        _unstage(root, old, plan["changed"])
         for rel, v in versions.items():
             _apply_outcome(root, rel, v, actions[rel])
     except (WorktreeError, OSError) as exc:
-        _undo_landing(root, old, new, stage, plan)
+        _undo_landing(root, old, stage, plan)
         raise WorktreeError(
-            f"Could not move main to the merge ({exc}). Main was put back as it was and your "
-            f"uncommitted files were restored; copies are in {backup_dir}."
+            f"Could not write the merge into main's files ({exc}). Main was put back as it was "
+            f"and your uncommitted files were restored; copies are in {backup_dir}."
         ) from exc
     lost = [
         rel
@@ -695,11 +738,9 @@ def _land(
         for folder, _dirs, _files in os.walk(backup_dir, topdown=False):
             with contextlib.suppress(OSError):
                 os.rmdir(folder)
-    kept = sorted(
-        set(dirty) - set(plan["local"]) | {r for r in plan["local"] if actions[r][0] == "ours"}
-    )
     return {
         "merged": True,
+        "landed_files": landed,
         "kept_local": kept,
         "merged_local": [r for r in plan["local"] if actions[r][0] != "ours"],
         "backup": str(backup_dir) if lost else None,
@@ -720,24 +761,278 @@ def _merge_commit(root: Path, old: str, branch: str, message: str) -> str:
     ).stdout.strip()
 
 
+# ── A merge waits in main's files until the author commits it ──
+#
+# `.git/leafgit/pending-merge.json` lists, per branch, the files its merges wrote into main
+# (`files`), the blob each brought (`incoming`, the base of the branch's next merge) and the
+# branch commit last merged whole (`full`). The Git tab ticks those files and offers the
+# message. A commit made through LeafGit that leaves none of a branch's files uncommitted gets
+# `full` as one more parent, so Git knows the branch is merged and its next merge starts
+# there. The file is LeafGit's own and never synced, but it is read as untrusted.
+
+PENDING_MERGE = "leafgit/pending-merge.json"
+_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _entry_sha(root: Path, rev: str, rel: str) -> str | None:
+    entry = _tree_entry(root, rev, rel)
+    return entry[1] if entry else None
+
+
+def _pending_blob(root: Path, sha: str | None, fallback: bytes | None) -> bytes | None:
+    """The blob an earlier merge brought (None: it deleted the file), or `fallback` if gone."""
+    if sha is None:
+        return None
+    try:
+        return _git_bytes(root, "cat-file", "blob", sha)
+    except WorktreeError:  # pruned by git gc: merge against main's commit instead
+        return fallback
+
+
+def _safe_rel(rel: Any) -> bool:
+    if not isinstance(rel, str) or not rel or "\0" in rel or rel.startswith("/"):
+        return False
+    parts = rel.split("/")
+    return "" not in parts and ".." not in parts and parts[0] != ".git"
+
+
+def _valid_pending(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    files, incoming, full = row.get("files"), row.get("incoming"), row.get("full")
+    return (
+        all(isinstance(row.get(k), str) for k in ("branch", "what", "into", "message", "base"))
+        and bool(_SHA_RE.fullmatch(row["base"]))
+        and isinstance(files, list)
+        and bool(files)
+        and all(_safe_rel(f) for f in files)
+        and isinstance(incoming, dict)
+        and all(
+            _safe_rel(k) and (v is None or (isinstance(v, str) and _SHA_RE.fullmatch(v)))
+            for k, v in incoming.items()
+        )
+        and (full is None or (isinstance(full, str) and bool(_SHA_RE.fullmatch(full))))
+    )
+
+
+def _load_pending(root: Path) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(_git_path(root, PENDING_MERGE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = data.get("merges") if isinstance(data, dict) else None
+    return [r for r in rows if _valid_pending(r)] if isinstance(rows, list) else []
+
+
+def _save_pending(root: Path, rows: list[dict[str, Any]]) -> None:
+    path = _git_path(root, PENDING_MERGE)
+    if not rows:
+        path.unlink(missing_ok=True)
+        return
+    atomic_write_text(path, json.dumps({"merges": rows}, indent=2) + "\n")
+
+
+def _pending_blobs(root: Path, branch: str) -> dict[str, str | None]:
+    row = next((r for r in _load_pending(root) if r["branch"] == branch), None)
+    return dict(row["incoming"]) if row else {}
+
+
+def _tree_blobs(root: Path, rev: str, paths: list[str]) -> dict[str, str | None]:
+    """path -> blob at `rev` (None when `rev` has no such file)."""
+    found: dict[str, str | None] = dict.fromkeys(paths)
+    for entry in _nul_names(_git_bytes(root, "ls-tree", "-r", "-z", rev)):
+        meta, _, path = entry.partition("\t")
+        if path in found:
+            found[path] = meta.split(" ")[2]
+    return found
+
+
+def _record_pending(
+    root: Path,
+    *,
+    branch: str,
+    what: str,
+    into: str,
+    base: str,
+    new: str,
+    files: list[str],
+    full: str | None,
+) -> str:
+    """Note what a merge wrote into main's files; return the commit message to offer.
+
+    `base` is main's commit the files were written on; a later merge of the same branch keeps
+    the first one.
+    """
+    rows = _load_pending(root)
+    row = next((r for r in rows if r["branch"] == branch), None)
+    if row is None:
+        row = {"branch": branch, "files": [], "incoming": {}, "full": None, "base": base}
+        rows.append(row)
+    row["files"] = sorted(set(row["files"]) | set(files))
+    row["incoming"] = {**row["incoming"], **_tree_blobs(root, new, files)}
+    row["full"] = full or row["full"]
+    row["what"], row["into"] = what, into
+    row["message"] = f"Merge {'' if row['full'] else 'selected changes of '}{what} into {into}"
+    row["at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    _save_pending(root, rows)
+    return str(row["message"])
+
+
+def pending_merge(repo_path: Path) -> dict[str, Any] | None:
+    """The merges main's files hold that nobody has committed: the files and a message.
+
+    Only files that are still uncommitted are listed; None when there are none.
+    """
+    root = repo_path.resolve()
+    rows = _load_pending(root)
+    if not rows:
+        return None
+    dirty = set(main_dirty_paths(root))
+    open_rows = [{**r, "files": [f for f in r["files"] if f in dirty]} for r in rows]
+    open_rows = [r for r in open_rows if r["files"]]
+    if not open_rows:
+        return None
+    if len(open_rows) == 1:
+        message = open_rows[0]["message"]
+    else:
+        names = ", ".join(r["what"] for r in open_rows)
+        message = f"Merge {names} into {open_rows[0]['into']}"
+    return {
+        "files": sorted({f for r in open_rows for f in r["files"]}),
+        "message": message,
+        "merges": [
+            {"what": r["what"], "branch": r["branch"], "files": r["files"], "full": r["full"]}
+            for r in open_rows
+        ],
+    }
+
+
+def _is_ancestor(root: Path, sha: str, head: str) -> bool | None:
+    """True or False; None when Git cannot tell (a commit that no longer exists)."""
+    code = _git(root, "merge-base", "--is-ancestor", sha, head, check=False).returncode
+    return {0: True, 1: False}.get(code)
+
+
+def _committed_since(root: Path, row: dict[str, Any], head: str) -> bool:
+    """Whether main's history changed the merge's files since it wrote them.
+
+    False when they were put back as they were (the merge was dropped, not committed), or when
+    Git cannot tell (that commit is gone).
+    """
+    proc = _git(
+        root,
+        "--literal-pathspecs",
+        "diff",
+        "--quiet",
+        row["base"],
+        head,
+        "--",
+        *row["files"],
+        check=False,
+    )
+    return proc.returncode == 1
+
+
+def record_merged_commit(repo_path: Path, before: str | None) -> list[str]:
+    """After a commit in main: the merges it completed are recorded as merged.
+
+    A branch none of whose merged files is uncommitted any more is done. When it was merged
+    whole, main's history changed those files since (they were committed, not put back), and
+    the new commit does not contain that branch commit yet, the new commit is made again with
+    it as one more parent (same tree, message, author and dates), so Git knows the branch is
+    merged. Returns those branch commits.
+    """
+    root = repo_path.resolve()
+    rows = _load_pending(root)
+    if not rows:
+        return []
+    dirty = set(main_dirty_paths(root))
+    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    open_rows = [r for r in rows if set(r["files"]) & dirty]
+    parents: list[str] = []
+    for row in rows:
+        sha = row["full"]
+        done = row not in open_rows and sha is not None and sha not in parents
+        if done and _committed_since(root, row, head) and _is_ancestor(root, sha, head) is False:
+            parents.append(sha)
+    own = _git(root, "rev-parse", f"{head}^@").stdout.split()
+    if parents and before and own == [before]:
+        fmt = "%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B"
+        info = _git(root, "log", "-1", "--date=raw", f"--format={fmt}", head).stdout
+        an, ae, ad, cn, ce, cd, body = info.split("\0", 6)
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": an,
+            "GIT_AUTHOR_EMAIL": ae,
+            "GIT_AUTHOR_DATE": ad,
+            "GIT_COMMITTER_NAME": cn,
+            "GIT_COMMITTER_EMAIL": ce,
+            "GIT_COMMITTER_DATE": cd,
+        }
+        tree = _git(root, "rev-parse", f"{head}^{{tree}}").stdout.strip()
+        args = ["commit-tree", tree, "-p", before]
+        for sha in parents:
+            args += ["-p", sha]
+        made = _git_bytes(root, *args, "-F", "-", data=body.encode(), env=env).decode().strip()
+        _git_bytes(
+            root, "update-ref", "-m", "leafgit: record the merged worktree", "HEAD", made, head
+        )
+    else:
+        parents = []
+    _save_pending(root, open_rows)
+    return parents
+
+
 def merge_branch_into_main(
-    root: Path, branch: str, message: str, local_resolutions: dict[str, Any] | None = None
+    root: Path,
+    branch: str,
+    local_resolutions: dict[str, Any] | None = None,
+    *,
+    what: str | None = None,
 ) -> dict[str, Any]:
-    """Merge `branch` into the checked-out branch of `root`; main's uncommitted work stays."""
+    """Write the merge of `branch` into the files of `root`'s checkout; commit nothing.
+
+    main's uncommitted work stays (see `_land`). What was written waits for the author's commit
+    (`pending_merge`), and `commit_message` is the message offered for it. `what` names the
+    branch in that message ("worktree intro").
+    """
+    into = _main_branch(root)
+    label = what or f"branch {branch}"
     old = _git(root, "rev-parse", "HEAD").stdout.strip()
-    new = _merge_commit(root, old, branch, message)
+    tip = _git(root, "rev-parse", "--verify", f"{branch}^{{commit}}").stdout.strip()
+    message = f"Merge {label} into {into}"
+    new = _merge_commit(root, old, tip, message)
     if new == old:
         kept = main_dirty_paths(root)
-        return {"merged": True, "kept_local": kept, "merged_local": [], "backup": None, "head": old}
-    return {**_land(root, old, new, local_resolutions), "head": new}
+        landed: dict[str, Any] = {
+            "merged": True,
+            "landed_files": [],
+            "kept_local": kept,
+            "merged_local": [],
+            "backup": None,
+        }
+    else:
+        landed = _land(root, old, new, local_resolutions, _pending_blobs(root, branch))
+    if landed.get("landed_files"):
+        message = _record_pending(
+            root,
+            branch=branch,
+            what=label,
+            into=into,
+            base=old,
+            new=new,
+            files=landed["landed_files"],
+            full=tip,
+        )
+    return {**landed, "head": old, "commit": None, "commit_message": message}
 
 
 def _landing_summary(
-    root: Path, old: str, new: str
+    root: Path, old: str, new: str, pending: dict[str, str | None]
 ) -> tuple[list[str], list[dict[str, Any]], str | None]:
     """(main's uncommitted paths the merge touches, conflicts to settle, why it cannot land)."""
     try:
-        plan = _plan_landing(root, old, new, None)
+        plan = _plan_landing(root, old, new, None, pending)
     except WorktreeError as exc:
         return [], [], str(exc)
     return plan["local"], plan["conflicts"], None
@@ -782,7 +1077,7 @@ def validate_merge(
     if no_conflicts:
         head = _git(root, "rev-parse", "HEAD").stdout.strip()
         local_files, local_conflicts, refusal = _landing_summary(
-            root, head, dry.stdout.splitlines()[0].strip()
+            root, head, dry.stdout.splitlines()[0].strip(), _pending_blobs(root, rec.branch)
         )
         if refusal:
             errors.append(refusal)
@@ -823,9 +1118,10 @@ def merge_to_main(
     engine: str = "pdflatex",
     local_resolutions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Exclusively merge a validated worktree into `main` without auto-deleting the worktree.
+    """Write a validated worktree's work into `main`'s files; commit nothing, delete nothing.
 
-    Main's uncommitted work is kept. Where the merge changes a file main has edited, the two
+    The merged files wait for the author's commit (`pending_merge`). Main's uncommitted work
+    is kept. Where the merge changes a file main has edited, the two
     are merged; a conflict is returned (`merged` False, `local_conflicts`) until
     `local_resolutions` settles it, and nothing is written meanwhile.
     """
@@ -847,16 +1143,14 @@ def merge_to_main(
             raise WorktreeError(" ".join(check["errors"]))
         main_br = _main_branch(root)
         landed = merge_branch_into_main(
-            root, rec.branch, f"Merge worktree {rec.name} into {main_br}", local_resolutions
+            root, rec.branch, local_resolutions, what=f"worktree {rec.name}"
         )
-        head = _git(root, "rev-parse", "--short", "HEAD").stdout.strip()
     return {
         **landed,
         "auto_committed": auto_committed,
         "worktree_id": rec.worktree_id,
         "branch": rec.branch,
         "into": main_br,
-        "commit": head,
     }
 
 
@@ -864,8 +1158,9 @@ def merge_to_main(
 #
 # Hunks are the base -> worktree changes of one file, grouped with HUNK_CONTEXT lines of
 # context; `base` is the merge base of `main` and the worktree branch. Taking only some of
-# them commits a new single-parent commit on `main`, so what was left out stays in the
-# worktree, and a later preview marks what `main` already has (`in_main`).
+# them writes them into `main`'s files (built as a one-parent commit that no branch points
+# to), so what was left out stays in the worktree, and a later preview marks what `main`
+# already has, committed or not (`in_main`).
 
 HUNK_CONTEXT = 3
 MAX_HUNK_FILE = 2_000_000
@@ -1227,6 +1522,34 @@ def _describe_file(status: str, rel: str, v: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _disk_side(root: Path, rel: str) -> tuple[bytes | None, str | None]:
+    """main's file on disk as Git stores it: (content, mode); (None, None) when it is absent."""
+    target = root / rel
+    if target.is_symlink() or not target.is_file():
+        return None, None
+    put = ("hash-object", "-w", f"--path={rel}", "--stdin")
+    sha = _git_bytes(root, *put, data=target.read_bytes()).decode().strip()
+    mode = "100755" if os.access(target, os.X_OK) else "100644"
+    return _git_bytes(root, "cat-file", "blob", sha), mode
+
+
+def _mark_in_files(root: Path, ctx: dict[str, Any], info: dict[str, Any]) -> None:
+    """Mark as in main what main's uncommitted files already hold (a merge not committed yet)."""
+    ours, mode = _disk_side(root, info["path"])
+    v = {**_file_versions(root, ctx, info["path"]), "ours": ours, "ours_mode": mode}
+
+    def held(ids: set[int] | None) -> bool:
+        plan = _plan(v, ids)
+        return plan is not None and plan[0] == "keep"
+
+    parts = info["hunks"] if not info["whole_file"] else [info]
+    for part in parts:
+        if not part["in_main"] and held(None if part is info else {part["id"]}):
+            part.update(in_main=True, conflict=False, regions=[])
+    info["in_main"] = all(h["in_main"] for h in parts)
+    info["conflict"] = any(h["conflict"] for h in parts)
+
+
 def merge_preview(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     """List the worktree's committed changes against `main` as files and selectable hunks."""
     root = repo_path.resolve()
@@ -1240,11 +1563,15 @@ def merge_preview(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     dirty_main = main_dirty_paths(root)
     for info in files:
         info["main_local"] = info["path"] in dirty_main
+        if info["main_local"]:
+            _mark_in_files(root, ctx, info)
     return {
         "worktree_id": ctx["rec"].worktree_id,
         "branch": ctx["rec"].branch,
         "into": ctx["main_br"],
         "main_dirty_files": [{"path": p, "touched": p in touched} for p in dirty_main],
+        # files whose every change main's uncommitted files hold: nothing left to merge there
+        "held_uncommitted": [f["path"] for f in files if f["main_local"] and f["in_main"]],
         "head": ctx["head"],
         "main_head": ctx["main_head"],
         "merge_base": ctx["merge_base"],
@@ -1345,9 +1672,9 @@ def merge_selected(
     with it, per path.
 
     Taking every change of a worktree that `main` has none of is an ordinary
-    `merge_to_main`. Otherwise the pick becomes one commit on top of `main`; what was left
-    out stays in the worktree. Nothing is written when a chosen change conflicts with
-    `main`, when either side moved since the list was loaded (`expect_head`,
+    `merge_to_main`. Otherwise the pick is written into `main`'s files, uncommitted, like any
+    merge; what was left out stays in the worktree. Nothing is written when a chosen change
+    conflicts with `main`, when either side moved since the list was loaded (`expect_head`,
     `expect_main`), or when the chosen changes are all in `main` already.
     """
     root = repo_path.resolve()
@@ -1407,7 +1734,21 @@ def merge_selected(
             landed = _land(root, ctx["main_head"], commit, local_resolutions)
             if not landed["merged"]:
                 return {**landed, "worktree_id": preview["worktree_id"], "partial": True}
-            head = _git(root, "rev-parse", "--short", "HEAD").stdout.strip()
+            if not landed["landed_files"]:
+                raise WorktreeError(
+                    f"The chosen changes are already in the files of {preview['into']}; "
+                    "commit them in the Git tab."
+                )
+            offered = _record_pending(
+                root,
+                branch=rec.branch,
+                what=f"worktree {rec.name}",
+                into=preview["into"],
+                base=ctx["main_head"],
+                new=commit,
+                files=landed["landed_files"],
+                full=None,
+            )
             return {
                 **landed,
                 "partial": True,
@@ -1415,7 +1756,9 @@ def merge_selected(
                 "worktree_id": preview["worktree_id"],
                 "branch": preview["branch"],
                 "into": preview["into"],
-                "commit": head,
+                "commit": None,
+                "commit_message": offered,
+                "head": ctx["main_head"],
                 "files": sorted(plans),
                 **_skipped(preview, chosen),
             }

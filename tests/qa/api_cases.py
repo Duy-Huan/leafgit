@@ -1179,14 +1179,19 @@ def cases(api: Api, paper: Path) -> None:
         "returns local_conflicts",
         asked2.get("merged") is False and bool(asked2.get("local_conflicts")),
     )
+    head = git(paper, "rev-parse", "HEAD")
     asked3 = g(
         "POST", "/api/git/merge-branch", json={"branch": "leafgit/wt/qa-api-dirty2"}, name="asks"
     )
     api.check(
         "POST /api/git/merge-branch",
         "returns local_conflicts, commits nothing of main",
-        asked3.get("merged") is False
-        and "auto-backup" not in git(paper, "log", "--format=%s", "-n3"),
+        asked3.get("merged") is False and git(paper, "rev-parse", "HEAD") == head,
+    )
+    api.check(
+        "POST /api/worktrees/{id}/merge",
+        "commits nothing: HEAD stays, the merged files wait uncommitted",
+        done.get("commit") is None and done.get("head") == head,
     )
     git(paper, "checkout", "--", "qa-api-dirty2.tex")
     (paper / "qa-note.json").unlink()

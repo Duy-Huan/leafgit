@@ -261,7 +261,7 @@ def worktree_router(
             SyncEvent(
                 event_type="worktree_merged",
                 project=proj.name,
-                message=f"Merged {worktree_id} into {res['into']}",
+                message=f"Merged {worktree_id} into {res['into']}'s files; not committed",
                 payload=res,
             )
         )
@@ -314,12 +314,12 @@ def worktree_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not res["merged"]:
             return {"project": proj.name, **res}
-        what = "selected changes of" if res["partial"] else ""
+        what = "selected changes of " if res["partial"] else ""
         await bus.publish(
             SyncEvent(
                 event_type="worktree_merged",
                 project=proj.name,
-                message=f"Merged {what} {worktree_id} into {res['into']}".replace("  ", " "),
+                message=f"Merged {what}{worktree_id} into {res['into']}'s files; not committed",
                 payload=res,
             )
         )

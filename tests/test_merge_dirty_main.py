@@ -2,7 +2,8 @@
 
 The author's uncommitted edits, staged changes and untracked files are kept as they are: a
 merge only touches the files it changes, merges an edit made there with the incoming change,
-and asks about a conflict. Real Git repositories throughout.
+and asks about a conflict. Since 1.31.1 a merge commits nothing: what it brings stays in main's
+files until the author commits (`_author_commits`). Real Git repositories throughout.
 """
 
 from __future__ import annotations
@@ -98,6 +99,12 @@ def _parents(repo: Path) -> int:
     return len(_git(repo, "rev-list", "--parents", "-n1", "HEAD").split()) - 1
 
 
+def _author_commits(repo: Path, res: dict[str, Any]) -> None:
+    """Commit what a merge wrote, as the author does in the Git tab (only those files)."""
+    assert res["commit"] is None and res["landed_files"]
+    GitManager(repo).commit(res["commit_message"], paths=res["landed_files"])
+
+
 def _conflict(res: dict[str, Any], path: str) -> dict[str, Any]:
     return next(c for c in res["local_conflicts"] if c["path"] == path)
 
@@ -129,6 +136,7 @@ def test_unrelated_work_survives_byte_for_byte(setup: Setup) -> None:
     before = _state(repo)
     names = ("note.tex", "staged.tex", "part.tex", "others/data/result.json")
     kept = {p: (repo / p).read_bytes() for p in names}
+    own = _status(repo, *names)
 
     res = merge_to_main(repo, wid)
 
@@ -136,13 +144,26 @@ def test_unrelated_work_survives_byte_for_byte(setup: Setup) -> None:
     assert set(res["kept_local"]) == set(names)
     for rel, data in kept.items():
         assert (repo / rel).read_bytes() == data
-    after = _state(repo)
-    assert after["head"] != before["head"] and _parents(repo) == 2
+    # nothing is committed: HEAD stays, and the merge is uncommitted changes in main's files
+    assert _state(repo)["head"] == before["head"] and _parents(repo) == 1
+    assert res["landed_files"] == ["added.tex", "bin.dat", "body.tex", "gone.tex", "other.tex"]
+    merged = ("added.tex", "bin.dat", "body.tex", "gone.tex", "other.tex")
+    assert _status(repo, *merged) == [
+        " M bin.dat",
+        " M body.tex",
+        " D gone.tex",
+        " M other.tex",
+        "?? added.tex",
+    ]
     # the same files, with the same staged / partly staged / untracked status as before
-    assert after["status"] == before["status"]
-    assert "MM part.tex" in after["status"] and "?? others/data/result.json" in after["status"]
+    assert _status(repo, *names) == own
+    assert "MM part.tex" in own and "?? others/data/result.json" in own
     assert (repo / "added.tex").read_text(encoding="utf-8") == "added in worktree\n"
     assert not (repo / "gone.tex").exists()
+    # the author commits the merged files only; their own work stays as it was
+    _author_commits(repo, res)
+    assert _parents(repo) == 2 and _status(repo, *merged) == []
+    assert _status(repo, *names) == own
 
 
 def test_local_edit_elsewhere_in_a_changed_file_merges_and_stays_uncommitted(setup: Setup) -> None:
@@ -163,10 +184,11 @@ def test_local_edit_elsewhere_in_a_changed_file_merges_and_stays_uncommitted(set
     merged = (repo / "body.tex").read_text(encoding="utf-8").splitlines()
     assert merged[2] == "WT three" and merged[9] == "MAIN ten" and merged[26] == "WT twenty-seven"
     assert os.access(repo / "body.tex", os.X_OK)
-    # committed: only the incoming change; the local edit is still an uncommitted diff
-    assert _git(repo, "show", "HEAD:body.tex").splitlines()[9] == "line 10"
-    assert _git(repo, "diff", "--name-only") == "body.tex"
-    assert "+MAIN ten" in _git(repo, "diff", "body.tex")
+    # nothing committed: the incoming change and the local edit are both uncommitted
+    assert _git(repo, "show", "HEAD:body.tex").splitlines()[2] == "line 3"
+    assert "body.tex" in _git(repo, "diff", "--name-only").splitlines()
+    diff = _git(repo, "diff", "body.tex")
+    assert "+MAIN ten" in diff and "+WT three" in diff
 
 
 def test_conflict_with_a_local_edit_is_asked_and_writes_nothing(setup: Setup) -> None:
@@ -213,11 +235,13 @@ def test_each_region_choice_gives_its_disk_content_and_commit(
     disk = (repo / "body.tex").read_text(encoding="utf-8").splitlines()
     assert "\n".join(disk[2 : 2 + len(line.splitlines())]) == line
     assert "WT twenty-seven" in disk  # the rest of the incoming change
-    assert _git(repo, "show", "HEAD:body.tex").splitlines()[2] == "WT three"  # committed: theirs
-    assert _parents(repo) == 2
-    # whatever differs from the commit is still the author's uncommitted change
-    assert _git(repo, "diff", "--name-only") == ("" if line == "WT three" else "body.tex")
+    assert _git(repo, "show", "HEAD:body.tex").splitlines()[2] == "line 3"  # nothing committed
+    assert _parents(repo) == 1 and "body.tex" in res["landed_files"]
     assert res["backup"]  # line 27 came in too, so the file was rewritten
+    # the author's commit takes the file as settled and records the branch as merged
+    _author_commits(repo, res)
+    assert _parents(repo) == 2
+    assert _git(repo, "show", "HEAD:body.tex").splitlines() == disk
 
 
 @pytest.mark.parametrize(("take", "line"), [("ours", "MAIN three"), ("theirs", "WT three")])
@@ -277,7 +301,7 @@ def test_untracked_file_in_the_way_of_an_incoming_file(setup: Setup) -> None:
     res = _settle(repo, wid, "added.tex", take="theirs")
     assert res["merged"] and (repo / "added.tex").read_text() == "added in worktree\n"
     assert (Path(res["backup"]) / "added.tex").read_text() == "my own added.tex\n"
-    assert _status(repo, "added.tex") == []
+    assert _status(repo, "added.tex") == ["?? added.tex"]  # a new file, not committed yet
 
 
 def test_identical_untracked_file_in_the_way_needs_no_choice(setup: Setup) -> None:
@@ -298,7 +322,8 @@ def test_local_delete_against_incoming_change(setup: Setup) -> None:
     kept = _settle(repo, wid, "other.tex", take="ours")
     assert kept["merged"] and not (repo / "other.tex").exists()
     assert _status(repo, "other.tex") == [" D other.tex"]
-    assert _git(repo, "show", "HEAD:other.tex") == "other from worktree"
+    assert "other.tex" not in kept["landed_files"] and "other.tex" in kept["kept_local"]
+    assert _git(repo, "show", "HEAD:other.tex") == "other"
 
 
 def test_local_delete_taking_the_incoming_file(setup: Setup) -> None:
@@ -306,7 +331,7 @@ def test_local_delete_taking_the_incoming_file(setup: Setup) -> None:
     (repo / "other.tex").unlink()
     res = _settle(repo, wid, "other.tex", take="theirs")
     assert res["merged"] and (repo / "other.tex").read_text() == "other from worktree\n"
-    assert _status(repo, "other.tex") == []
+    assert _status(repo, "other.tex") == [" M other.tex"]
 
 
 def test_incoming_delete_against_a_local_edit(setup: Setup) -> None:
@@ -316,7 +341,7 @@ def test_incoming_delete_against_a_local_edit(setup: Setup) -> None:
     assert conflict["incoming_deleted"] is True and conflict["whole_file"] is True
     res = _settle(repo, wid, "gone.tex", take="ours")
     assert res["merged"] and (repo / "gone.tex").read_text() == "my edit\n"
-    assert _status(repo, "gone.tex") == ["?? gone.tex"]
+    assert _status(repo, "gone.tex") == [" M gone.tex"]  # still in main's commit
 
 
 def test_incoming_delete_taken_removes_the_local_edit_after_a_backup(setup: Setup) -> None:
@@ -452,7 +477,7 @@ def test_submodule_in_the_way_is_refused(sample_git_repo: Path) -> None:
         merge_to_main(repo, rec.worktree_id)
 
 
-@pytest.mark.parametrize("fail_at", ["read-tree", "update-ref", "write"])
+@pytest.mark.parametrize("fail_at", ["read-tree", "unstage", "write"])
 def test_failure_during_the_move_rolls_back(
     setup: Setup, monkeypatch: pytest.MonkeyPatch, fail_at: str
 ) -> None:
@@ -470,8 +495,8 @@ def test_failure_during_the_move_rolls_back(
     seen = {"apply": 0, "tree": 0}
 
     def boom_bytes(cwd: Path, *args: str, **kw: Any) -> bytes:
-        if fail_at == "update-ref" and args[0] == "update-ref" and "-m" in args:
-            raise WorktreeError("update-ref refused")
+        if fail_at == "unstage" and "reset" in args[:2]:
+            raise WorktreeError("reset refused")
         return real_bytes(cwd, *args, **kw)
 
     def boom_apply(*args: Any) -> None:
@@ -522,7 +547,9 @@ def test_staged_only_difference_needs_no_backup(setup: Setup) -> None:
 
 def test_up_to_date_branch_changes_nothing(setup: Setup) -> None:
     repo, _wt, wid = setup
-    assert merge_to_main(repo, wid)["merged"] is True
+    first = merge_to_main(repo, wid)
+    assert first["merged"] is True
+    _author_commits(repo, first)
     (repo / "note.tex").write_text("edited\n", encoding="utf-8")
     head = _git(repo, "rev-parse", "HEAD")
     again = merge_to_main(repo, wid)
@@ -552,8 +579,8 @@ def test_merge_selected_keeps_main_work(setup: Setup) -> None:
     res = merge_selected(repo, wid, {"body.tex": "all", "added.tex": "all"})
     assert res["merged"] is True and res["partial"] is True
     assert res["kept_local"] == ["note.tex"] and res["merged_local"] == ["body.tex"]
-    assert _status(repo) == [" M body.tex", " M note.tex"]
-    assert _parents(repo) == 1
+    assert _status(repo) == [" M body.tex", " M note.tex", "?? added.tex"]
+    assert _parents(repo) == 1 and res["landed_files"] == ["added.tex", "body.tex"]
 
 
 def test_merge_selected_asks_about_conflicts_then_settles_them(setup: Setup) -> None:
@@ -580,7 +607,9 @@ def test_merge_selected_taking_everything_goes_through_the_full_merge(setup: Set
     everything = {f["path"]: "all" for f in merge_preview(repo, wid)["files"]}
     res = merge_selected(repo, wid, everything)
     assert res["merged"] is True and res["partial"] is False
-    assert res["kept_local"] == ["note.tex"] and _parents(repo) == 2
+    assert res["kept_local"] == ["note.tex"] and _parents(repo) == 1
+    _author_commits(repo, res)
+    assert _parents(repo) == 2 and _status(repo) == [" M note.tex"]
 
 
 def test_merge_branch_does_not_commit_main_work(setup: Setup) -> None:
@@ -590,12 +619,16 @@ def test_merge_branch_does_not_commit_main_work(setup: Setup) -> None:
     (repo / "note.tex").write_text("note edited\n", encoding="utf-8")
     (repo / "others").mkdir()
     (repo / "others" / "r.json").write_text("{}\n", encoding="utf-8")
+    head = _git(repo, "rev-parse", "HEAD")
     res = GitManager(repo).merge_branch(branch)
-    assert res["merged"] is True and res["backup_sha"] is None
+    assert res["merged"] is True and res["backup_sha"] is None and res["committed"] is False
     assert res["kept_local"] == ["note.tex", "others/r.json"] and res["backup"] is None
+    assert res["commit_message"] == "Merge worktree feat into main"
+    assert _git(repo, "rev-parse", "HEAD") == head and "not committed" in str(res["summary"])
     assert _git(repo, "show", "HEAD:note.tex") == "note"
     assert "auto-backup" not in _git(repo, "log", "--format=%s", "-n5")
-    assert _status(repo) == [" M note.tex", "?? others/r.json"]
+    assert _status(repo, "note.tex", "others") == [" M note.tex", "?? others/r.json"]
+    assert " M body.tex" in _status(repo)
 
 
 def test_merge_branch_asks_and_then_settles_a_conflict(setup: Setup) -> None:
@@ -668,6 +701,11 @@ def test_routes_ask_then_settle_with_local_resolutions(setup: Setup, config_dir:
         )
         assert done.status_code == 200 and done.json()["merged"] is True
         assert done.json()["kept_local"] == [] and done.json()["backup"]
+        pv = client.get(f"/api/worktrees/{wid}/merge-preview").json()
+        assert {f["path"] for f in pv["main_dirty_files"]} == set(done.json()["landed_files"])
+        held = {f["path"]: f["in_main"] for f in pv["files"]}
+        assert held["body.tex"] is True and held["other.tex"] is False  # what main's files hold
+        _author_commits(repo, done.json())
         pv = client.get(f"/api/worktrees/{wid}/merge-preview").json()
         assert pv["main_dirty_files"] == []
         # the Git tab route: a worktree that is still ahead of main

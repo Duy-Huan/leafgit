@@ -1282,7 +1282,9 @@ def git_worktrees_status(project: str | None = None) -> dict[str, Any]:
     proj = _resolve_project(project)
     gm = GitManager(proj.path)
     wts = gm.list_worktrees()
-    stale_count = sum(1 for w in wts if not w["is_current"] and w["freshness"] != "synced")
+    stale_count = sum(
+        1 for w in wts if not w["is_current"] and w["freshness"] not in ("synced", "merged")
+    )
     return {"project": proj.name, "worktrees": wts, "attention_count": stale_count}
 
 

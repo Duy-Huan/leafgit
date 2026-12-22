@@ -4576,16 +4576,48 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/worktrees/wt-dm-wt/merge", 200)
         ui.gone("#localMergeModal")
         ui.toast("uncommitted file(s)")
+        ui.toast("not committed: commit them in the Git tab")
         text = (repo / "dm.tex").read_text("utf-8")
         assert "MAIN two\nWT two" in text and "WT eight" in text, text
-        assert git(repo, "show", "HEAD:dm.tex").splitlines()[1] == "WT two"
+        # The merge commits nothing (1.31.1): main's history waits for the author.
+        assert git(repo, "rev-parse", "HEAD") == head, "the merge made no commit"
+        assert git(repo, "show", "HEAD:dm.tex").splitlines()[1] == "row 2"
         assert (repo / "others" / "data" / "result.json").read_text("utf-8") == '{"acc": 1}\n'
         assert "?? others/data/result.json" in git(repo, "status", "--porcelain", "-uall")
         ui.js("fetch('/api/worktrees/main/activate', {method:'POST'})")
         ui.api("POST", "/api/worktrees/main/activate")
+    with ui.case(
+        "Merge with uncommitted work in main",
+        "the Git tab ticks only the merged files, offers the message, and the commit records it",
+    ):
+        tab(ui, "Sync")
+        ui.js("loadGitStatus()")
+        ui.has("#gitPendingMerge", "Merged, not committed yet")
+        ui.has("#gitPendingMerge", "worktree dm-wt")
+        dm_card = '#worktreesMonitorList > div:has-text("dm-wt")'
+        ui.js("loadWorktreesMonitor()")
+        ui.has(f"{dm_card} [data-wt-merged]", "merged · not committed")  # not "+1 ahead"
+        ui.true(
+            "JSON.stringify([...document.querySelectorAll('#gitFiles .git-file')]"
+            ".filter(b => b.checked).map(b => b.value)) === JSON.stringify(['dm.tex'])"
+        )
+        ui.true(
+            "document.getElementById('commitMessage').value === 'Merge worktree dm-wt into main'"
+        )
+        ui.click("#btnGitCommit")
+        ui.api("POST", "/api/git/commit", 200)
+        ui.toast("Committed")
+        ui.until(lambda: git(repo, "rev-parse", "HEAD") != head, "the author's commit")
+        parents = git(repo, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+        assert parents == [head, git(wt, "rev-parse", "HEAD")], parents  # the worktree is merged
+        assert git(repo, "log", "-1", "--format=%s") == "Merge worktree dm-wt into main"
+        assert "?? others/data/result.json" in git(repo, "status", "--porcelain", "-uall")
+        ui.gone("#gitPendingMerge")
+        ui.true("document.getElementById('commitMessage').value === ''")
+        ui.js("loadWorktreesMonitor()")
+        ui.gone(f"{dm_card} [data-wt-merged]")
         ui.js("fetch('/api/worktrees/wt-dm-wt?force=true', {method:'DELETE'})")
         ui.api("DELETE", "/api/worktrees/wt-dm-wt")
-        git(repo, "checkout", "-q", "--", "dm.tex")
         (repo / "others" / "data" / "result.json").unlink()
     with ui.case(
         "Gemini, Ollama & MCP port",
