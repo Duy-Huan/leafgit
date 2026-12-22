@@ -622,6 +622,37 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
             ui.has("#compileStatusLabel", "Compiled in", 90)
             ui.true(f"document.getElementById('chkHighlight').checked === {str(wanted).lower()}")
             ui.click("#btnCompileMenu")
+    with ui.case("Compile", "a read of the options that answers after a click keeps the click"):
+        # Each toggle of the menu reads the options; an answer that comes after the author's
+        # click still holds the old value and must not tick the box back (NC06).
+        before = ui.js("document.getElementById('chkHighlight').checked")
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              window.fetch = (url, opts) => {
+                if (!String(url).endsWith('/api/compile/options') || (opts && opts.method))
+                  return real(url, opts);
+                return real(url, opts).then(r => new Promise(done => setTimeout(() => done(r), 800)));
+              };
+              try {
+                const read = loadCompileOptions();
+                await new Promise(done => setTimeout(done, 50));
+                document.getElementById('chkHighlight').click();
+                await read;
+              } finally {
+                window.fetch = real;
+              }
+            }"""
+        )
+        ui.api("POST", "/api/compile/options", 200)
+        ui.true(f"document.getElementById('chkHighlight').checked === {str(not before).lower()}")
+        ui.api("POST", "/api/compile", 200, 90)
+        ui.has("#compileStatusLabel", "Compiled in", 90)
+        ui.mark = len(ui.responses)
+        ui.js("document.getElementById('chkHighlight').click()")  # back as it was
+        ui.api("POST", "/api/compile/options", 200)
+        ui.true(f"document.getElementById('chkHighlight').checked === {str(before).lower()}")
+        ui.api("POST", "/api/compile", 200, 90)
     with ui.case("Compile", "Clear cached files deletes the build files and says which"):
         (paper / "old-build.log").write_text("stale", encoding="utf-8")
         ui.click("#btnCompileMenu")
@@ -2030,6 +2061,41 @@ def accounts_and_links(ui: UI, paths: Paths) -> None:
 @flow
 def settings_projects(ui: UI, paths: Paths) -> None:
     papers = paths["papers"]
+    settings(ui, "paper")
+    with ui.case("Settings", "a late reload of the project list keeps the project picked there"):
+        ui.true("document.getElementById('settingsProject').options.length > 1", 15)
+        # Opening the section reloads the list; an answer that comes after the author picked
+        # another project must not put the active one back, or Remove would take it (NC07).
+        other = ui.js(
+            """() => { const s = document.getElementById('settingsProject');
+            return [...s.options].map(o => o.value).find(v => v !== s.value); }"""
+        )
+        assert other, "the sandbox has a second project"
+        ui.js(
+            """async (other) => {
+              const real = window.fetch;
+              let first = true;
+              window.fetch = (url, opts) => {
+                if (!String(url).endsWith('/api/projects') || (opts && opts.method) || !first)
+                  return real(url, opts);
+                first = false;
+                return real(url, opts).then(r => new Promise(done => setTimeout(() => done(r), 800)));
+              };
+              try {
+                const reload = loadProjectLinks();
+                await new Promise(done => setTimeout(done, 50));
+                const select = document.getElementById('settingsProject');
+                select.value = other;
+                select.dispatchEvent(new Event('change'));
+                await reload;
+              } finally {
+                window.fetch = real;
+              }
+            }""",
+            other,
+        )
+        ui.page.wait_for_timeout(300)
+        ui.true(f"document.getElementById('settingsProject').value === {json.dumps(other)}")
     settings(ui, "projects")
     with ui.case("Settings projects", "add without name and folder is refused", NO):
         ui.click(ui.on("addProject()"))
@@ -5173,6 +5239,17 @@ def regression_audit(ui: UI, paths: Paths) -> None:
     long_line = "word " * 120
     (paper / "wrapcheck.tex").write_text(long_line + "\n\\section{Colours}\n", "utf-8")
     ui.click(ui.on("loadFiles()"))
+    listed = '#fileList button[data-file="wrapcheck.tex"]'
+
+    def in_list() -> bool:
+        # a busy runner may list the new file later than one refresh: ask again
+        if ui.page.locator(listed).count():
+            return True
+        ui.js("loadFiles()")
+        ui.page.wait_for_timeout(1000)
+        return ui.page.locator(listed).count() > 0
+
+    ui.until(in_list, "wrapcheck.tex in the file list", 30)
     open_file(ui, "wrapcheck.tex")
     with ui.case("Editor", "a long line wraps inside the pane, with no sideways scroll"):
         ui.true("document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")

@@ -440,3 +440,22 @@ def test_the_worktree_list_shows_a_merge_waiting_for_its_commit(
     _commit(wt, "v2")
     assert entry()["freshness"] == "ahead" and entry()["merged_pending"] is False
     assert gm.file_freshness("body.tex")["is_stale"] is True
+
+
+def test_the_status_answers_when_git_cannot_read_the_pending_record(
+    world: tuple[Path, Path, str], config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NC05: a worktree deleted while the page polls its status gave HTTP 500."""
+    repo, _wt, _wid = world
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=repo, overleaf_id="local_only")
+    reg.set_active("paper")
+
+    def gone(_repo: Path) -> None:
+        raise WorktreeError("fatal: Unable to read current working directory")
+
+    monkeypatch.setattr(worktree_merge, "pending_merge", gone)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        assert client.post("/api/worktrees/main/activate").status_code == 200
+        res = client.get("/api/git/status")
+        assert res.status_code == 200 and res.json()["pending_merge"] is None

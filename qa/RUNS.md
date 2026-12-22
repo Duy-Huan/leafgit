@@ -524,3 +524,37 @@ The first `podman_remote_qa.sh` run stopped at `podman cp`. Podman runs on the h
 - keeps its temporary folder in `/tmp`, which the toolbox and the host share;
 - removes the build container on exit;
 - keeps only the base image of the current RPM (each is 4.85 GB).
+
+## v1.31.1: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #46 was merged and the release published (rpm, 2 deb, exe, SHA256SUMS). The first run on main failed on two cases, NC07 and NC08 (see below), and its rerun was green. `lgit update` then took the toolbox from 1.31.0 to 1.31.1, driven through a pty, without sudo.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py --expected-version 1.31.1` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED; 0 5xx |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED (R01-R06), `HOST_READY`/`CLIENT_READY: LeafGit 1.31.1`. The script now prunes older base images, and it removed those of 1.31.0, 1.27.2 and 1.23.2. Its build container, both containers and the network were removed on exit; the 1.31.1 base image was removed by hand afterwards |
+| Matrix against the installed library (`LEAFGIT_LIB=/usr/lib/leafgit`, run from `git archive v1.31.1`, fake accounts) | cli 346, api 783, ui 521, combo 2598, audit 4 | api, combo and audit 0 failed; ui 1 failed, cli 27 failed; 0 gaps |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine |
+
+The 28 failures are the environment differences already seen in 3k and 3n, not product bugs:
+- 25 CLI cases need the fake Overleaf or NotebookLM: `auth overleaf`, `login`, `overleaf list`, `link overleaf`, `new` and `template add --from-overleaf`, `remotes`, `sync`, `pull`, `push`, `daemon`, and the `conflicts`/`resolve` cases that follow a conflicting sync. The installed package puts its bundled tools first on `PATH` (`setup_env`), so the sandbox's fakes are not used and the fake cookie is refused.
+- `template remove from-ol` follows from the failed `template add`.
+- `lgit update` from a source checkout and the UI case "outside an RPM install the check is off" assume running from source. The installed package is managed and asks the real GitHub.
+
+## v1.31.2: three races found by CI around 1.31.1 (from source, 2026-12-23)
+
+CI found two of the bugs on dev 6facd8d (run 51131246665): NC05, a real 1.31.1 bug, and NC06. The release agent reported the other two from the first run of the 1.31.1 release on main: NC07, a real bug, and NC08, test-only.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4390 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 346, api 782, ui 523, combo 2598, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+Bugs: NC05-NC08 (`qa/BUGS.md`). Each race has a UI matrix case that holds the request 800 ms while the author acts:
+- the compile options read for NC06;
+- the project list reload for NC07.
+
+NC05 has a test that makes Git fail on purpose.
