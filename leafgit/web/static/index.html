@@ -9252,7 +9252,11 @@
     }
     setInterval(() => { syncSkillScope(); renderSkillWarning(); }, 1000);
     setInterval(() => { if (!document.hidden) refreshSkillSuggestions(); }, 30000);
-    document.getElementById('chatComposerInput')?.addEventListener('blur', () => setTimeout(closeSkillMenu, 150));
+    // Leaving the box closes the skill menu, unless the author is back in it by then (a click on
+    // a chip's ×, then typing `abc/`): the menu they just opened stays.
+    document.getElementById('chatComposerInput')?.addEventListener('blur', event => setTimeout(() => {
+      if (document.activeElement !== event.target) closeSkillMenu();
+    }, 150));
     syncSkillScope();
 
     // Drag & Drop attachments anywhere on Tab 5 center canvas

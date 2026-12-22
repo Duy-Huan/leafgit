@@ -1211,10 +1211,12 @@ def completion_typing(ui: UI, paths: Paths) -> None:
 
     def accept(label: str, key: str = "Tab") -> None:
         offered(label)
+        # After each key CodeMirror keeps the list on screen but disabled until it has asked
+        # again; Tab or Enter then indents or breaks the line (a slow CI runner hits this), so
+        # press only once the list is live again.
+        live = f"{popup}:not(.cm-tooltip-autocomplete-disabled) li[aria-selected]"
         ui.until(
-            lambda: (
-                label in (ui.page.locator(f"{popup} li[aria-selected]").first.text_content() or "")
-            ),
+            lambda: label in (ui.page.locator(live).first.text_content(timeout=500) or ""),
             f"{label!r} selected",
         )
         keys.press(key)
@@ -2611,6 +2613,17 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.fill(composer, "/le")
         ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
         ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a skill menu opened right after leaving the box stays open"):
+        # The box closes its menu 150 ms after it loses focus; an author back in it by then
+        # (a click on a chip's ×, then `abc/`) keeps the menu they opened.
+        ui.js(
+            "() => { const c = document.getElementById('chatComposerInput'); c.focus(); c.blur(); }"
+        )
+        ui.fill(composer, "abc/")
+        ui.page.wait_for_timeout(400)
+        ui.shown("#skillMenu [data-skill-pick]", 1)
+        ui.page.locator(composer).press("Escape")
         ui.fill(composer, "")
     with ui.case("Chat", "a / in a path, and/or or an e-mail address opens nothing", NO):
         for typed in ("see sections/intro", "and/or", "mail a@gmail.com"):
