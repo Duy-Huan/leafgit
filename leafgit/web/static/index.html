@@ -1531,6 +1531,21 @@
       </div>
     </div>
   </div>
+  <div id="localMergeModal" role="dialog" aria-modal="true" aria-labelledby="localMergeTitle" tabindex="-1" class="hidden fixed inset-0 z-[56] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeLocalMerge()" onkeydown="if(event.key==='Escape') closeLocalMerge()">
+    <div class="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-xl border border-zinc-700 bg-[#111113] text-zinc-100 shadow-2xl overflow-hidden">
+      <header class="flex items-center gap-2 px-3 py-2 border-b border-zinc-800 bg-[#18181c]">
+        <h2 id="localMergeTitle" class="text-sm font-semibold min-w-0 flex-1">Your uncommitted changes in main vs the worktree</h2>
+        <button id="btnLocalMergeClose" type="button" onclick="closeLocalMerge()" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200" aria-label="Cancel merge" title="Cancel (Esc)">✕</button>
+      </header>
+      <p class="px-3 pt-2 text-[11px] text-zinc-400">The worktree changes files you have edited in main and not committed. Choose what each file should hold. Nothing is written until every file is settled; your edits are never committed, and what is replaced is copied inside <span class="font-mono">.git</span> first.</p>
+      <div id="localMergeBody" class="flex-1 min-h-0 overflow-y-auto p-3 space-y-3"></div>
+      <footer class="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-zinc-800 bg-[#18181c] text-xs">
+        <span id="localMergeCount" class="text-zinc-400 flex-1 min-w-[160px]"></span>
+        <button id="btnLocalMergeCancel" type="button" onclick="closeLocalMerge()" class="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Cancel</button>
+        <button id="btnLocalMergeApply" type="button" onclick="applyLocalMerge()" disabled class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold">Apply &amp; merge</button>
+      </footer>
+    </div>
+  </div>
   <div id="toast" class="hidden pointer-events-none fixed bottom-4 right-4 z-[70] px-4 py-2 rounded-xl shadow-xl text-xs font-medium bg-[#1c1c22] border border-zinc-700 text-zinc-100"></div>
 
   <!-- TAB 1: Overleaf-like Split-Pane LaTeX IDE + Overleaf AI-Mode Inline Scoped Edit -->
@@ -2832,6 +2847,7 @@
           <span id="mergePickDirtyLabel" class="flex-1 min-w-[200px]"></span>
           <button id="btnMergePickCommit" type="button" onclick="mergePickCommitWorktree()" class="px-2.5 py-1 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold">Commit them</button>
         </div>
+        <div id="mergePickMainDirty" class="hidden text-[11px] text-zinc-500 px-1"></div>
         <div id="mergePickBar" class="flex flex-wrap items-center gap-2">
           <span class="font-semibold text-zinc-200">Choose what goes into main</span>
           <button id="btnMergePickAll" type="button" onclick="mergePickSetAll(true)" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">All</button>
@@ -11902,18 +11918,19 @@
       if (_staleWarningBranch) previewWorktreeDiff(_staleWarningBranch, _staleWarningPath);
     }
 
-    async function mergeWorktreeBranch(branch) {
+    async function mergeWorktreeBranch(branch, local_resolutions = {}) {
       const res = await fetch('/api/git/merge-branch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ branch }),
+        body: JSON.stringify({ branch, local_resolutions }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Merge failed', true);
-      showToast(`Merged '${branch}' -> HEAD ${d.head_sha}`);
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => mergeWorktreeBranch(branch, r));
+      showToast(`Merged '${branch}' -> HEAD ${d.head_sha}${_mergeNote(d)}`);
       await loadWorktreesMonitor();
       await loadGitTree();
-      if (currentFile) await openFile(currentFile);
+      await _reloadOpenFileAfterMerge();
     }
 
     function mergeStaleWorktreeBranch() {
@@ -13313,29 +13330,32 @@
         body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
-      setWtTabStatus(d.ok ? '✓ Ready to merge into main' : (d.errors || [d.detail]).join(' · '), !d.ok);
+      const kept = d.main_dirty_count ? ` · ${d.main_dirty_count} uncommitted file(s) in main are kept as they are` : '';
+      setWtTabStatus(d.ok ? `✓ Ready to merge into main${kept}` : (d.errors || [d.detail]).join(' · '), !d.ok);
     }
 
-    async function wtTabMergeIntoMain() {
+    async function wtTabMergeIntoMain(local_resolutions = {}) {
       if (!window.wtTabSelectedId) return;
       const compile_check = Boolean(document.getElementById('chkWtTabCompileGate')?.checked);
       const auto_commit = Boolean(document.getElementById('chkWtTabAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check, auto_commit }),
+        body: JSON.stringify({ compile_check, auto_commit, local_resolutions }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
         setWtTabStatus(d.detail || 'Merge failed', true);
         return showToast(d.detail || 'Merge failed', true);
       }
-      setWtTabStatus(`✓ Merged into ${d.into} (${d.commit})${d.auto_committed ? ' · auto-committed' : ''}`);
-      showToast(`Merged into ${d.into} (${d.commit})`);
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => wtTabMergeIntoMain(r));
+      setWtTabStatus(`✓ Merged into ${d.into} (${d.commit})${d.auto_committed ? ' · auto-committed' : ''}${_mergeNote(d)}`);
+      showToast(`Merged into ${d.into} (${d.commit})${_mergeNote(d)}`);
       await loadWorktreesTab(window.wtTabSelectedId);
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadFiles === 'function') loadFiles();
       if (typeof refreshPdf === 'function') refreshPdf();
+      await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabDeleteSelected() {
@@ -13406,7 +13426,7 @@
     }
 
     function _rerenderScope(scope) {
-      if (scope === 'sync') renderSyncConflicts(); else renderMergePicker();
+      if (scope === 'sync') renderSyncConflicts(); else if (scope === 'local') renderLocalMerge(); else renderMergePicker();
     }
 
     function regionPick(key, rid, take) {
@@ -13483,6 +13503,12 @@
         const shown = (d.dirty_files || []).slice(0, 4).join(', ');
         document.getElementById('mergePickDirtyLabel').textContent =
           `${d.dirty} uncommitted file(s) (${shown}${d.dirty > 4 ? ', …' : ''}) are not in this list yet.`;
+      }
+      const mainDirty = document.getElementById('mergePickMainDirty');
+      const nDirty = (d.main_dirty_files || []).length;
+      if (mainDirty) {
+        mainDirty.classList.toggle('hidden', !nDirty);
+        mainDirty.textContent = `${nDirty} uncommitted file(s) in main are kept as they are`;
       }
       renderMergePicker();
     }
@@ -13579,7 +13605,7 @@
           <input type="checkbox" data-merge-file-check="${i}" aria-label="Merge ${escHtml(f.path)}" ${st === 'all' ? 'checked' : ''} onclick="event.stopPropagation(); mergePickToggleFile(${i}, this.checked)" class="accent-emerald-500 shrink-0" />
           <span class="font-mono text-[10px] w-3 shrink-0 ${statusColor[f.status] || 'text-zinc-400'}">${escHtml(f.status)}</span>
           <span class="font-mono text-[11px] text-zinc-200 truncate min-w-0 flex-1" title="${escHtml(f.path)}">${escHtml(f.path)}</span>
-          ${_mergePickBadge(f)}
+          ${f.main_local ? '<span class="px-1 rounded bg-amber-950 text-amber-300 text-[9px] shrink-0" title="You have uncommitted edits to this file in main; they are merged with the change, or you are asked">main edited</span>' : ''}${_mergePickBadge(f)}
           <span class="text-[10px] shrink-0"><span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span></span>
         </div>`;
       }).join('');
@@ -13680,7 +13706,120 @@
       await loadMergePicker();
     }
 
-    async function mergeSelectedParts() {
+    // Merging while main has uncommitted work: the files the worktree also changes are settled here.
+    const LOCAL_LABELS = {
+      ours: 'main (uncommitted)', theirs: 'worktree', keepOurs: 'Keep my main edit', takeTheirs: 'Take worktree',
+      both: 'Both (main first)', bothRev: 'Both (worktree first)',
+    };
+    window.localMerge = null;
+
+    function _clearLocalChoices() {
+      for (const k of Object.keys(window.regionChoices)) if (k.startsWith('l|')) delete window.regionChoices[k];
+      for (const k of Object.keys(window.sideChoices)) if (k.startsWith('l|')) delete window.sideChoices[k];
+    }
+
+    function openLocalMerge(conflicts, retry) {
+      _clearLocalChoices();
+      window.localMerge = { conflicts, retry, busy: false };
+      const modal = document.getElementById('localMergeModal');
+      if (modal.classList.contains('hidden')) window.localMerge.opener = document.activeElement;
+      renderLocalMerge();
+      modal.classList.remove('hidden');
+      document.getElementById('btnLocalMergeCancel').focus();
+    }
+
+    function closeLocalMerge() {
+      const modal = document.getElementById('localMergeModal');
+      if (modal.classList.contains('hidden')) return;
+      modal.classList.add('hidden');
+      const opener = window.localMerge?.opener;
+      window.localMerge = null;
+      _clearLocalChoices();
+      if (opener && opener.focus && document.contains(opener)) opener.focus();
+    }
+
+    function _localResolutions() {
+      const out = {};
+      let missing = 0;
+      for (const c of window.localMerge?.conflicts || []) {
+        const side = window.sideChoices[`l|${c.path}|side`];
+        const arr = window.regionChoices[`l|${c.path}|file`];
+        if (side) out[c.path] = { take: side, fingerprint: c.fingerprint };
+        else if (c.regions.length && _regionsComplete(arr, c.regions.length)) out[c.path] = { regions: arr.slice(0, c.regions.length), fingerprint: c.fingerprint };
+        else missing += 1;
+      }
+      return { resolutions: out, missing };
+    }
+
+    function _localPane(title, lines, cls, note) {
+      const body = lines === null
+        ? `<span class="italic opacity-60">${escHtml(note)}</span>`
+        : (lines.length ? lines.map(l => escHtml(l)).join('\n') : '<span class="italic opacity-60">(empty file)</span>');
+      return `<div class="min-w-0"><div class="text-[9px] uppercase tracking-wide text-zinc-500 px-1">${escHtml(title)}</div><div class="font-mono text-[11px] ${cls} whitespace-pre-wrap break-all px-2 py-1 rounded max-h-64 overflow-auto">${body}</div></div>`;
+    }
+
+    function renderLocalMerge() {
+      const lm = window.localMerge;
+      const body = document.getElementById('localMergeBody');
+      if (!lm || !body) return;
+      body.innerHTML = lm.conflicts.map(c => {
+        const side = window.sideChoices[`l|${c.path}|side`];
+        const notes = [];
+        if (c.local_deleted) notes.push('you deleted it in main');
+        if (c.incoming_deleted) notes.push('the worktree deletes it');
+        if (c.binary) notes.push('binary file');
+        const done = Boolean(side) || (c.regions.length && _regionsComplete(window.regionChoices[`l|${c.path}|file`], c.regions.length));
+        const gone = who => c[who === 'ours' ? 'local_deleted' : 'incoming_deleted'] ? '(file deleted)' : '(binary file: cannot be shown)';
+        const panes = c.regions.length
+          ? (side ? '' : _regionEditorHtml(`l|${c.path}|file`, c.regions, LOCAL_LABELS, 'local'))
+          : `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${_localPane(LOCAL_LABELS.ours, c.ours_lines ?? null, 'bg-sky-950/50 text-sky-100', gone('ours'))}${_localPane(LOCAL_LABELS.theirs, c.theirs_lines ?? null, 'bg-emerald-950/50 text-emerald-100', gone('theirs'))}</div>`;
+        return `<section data-local-file="${escHtml(c.path)}" class="rounded-lg border ${done ? 'border-emerald-700/60' : 'border-rose-800/60'} p-2 space-y-1.5 bg-zinc-950">
+          <div class="flex items-center gap-2 flex-wrap"><span class="font-mono text-xs text-zinc-100 break-all min-w-0">${escHtml(c.path)}</span>${notes.map(n => `<span class="px-1 rounded bg-zinc-800 text-zinc-300 text-[9px]">${escHtml(n)}</span>`).join('')}<span class="ml-auto text-[10px] ${done ? 'text-emerald-300' : 'text-rose-300'}">${done ? 'settled' : 'choose'}</span></div>
+          ${_sideButtons(`l|${c.path}|side`, LOCAL_LABELS, 'local')}
+          ${panes}
+        </section>`;
+      }).join('');
+      const { missing } = _localResolutions();
+      document.getElementById('localMergeCount').textContent = missing
+        ? `${missing} of ${lm.conflicts.length} file(s) still to settle`
+        : `All ${lm.conflicts.length} file(s) settled`;
+      document.getElementById('btnLocalMergeApply').disabled = missing > 0 || lm.busy;
+    }
+
+    async function applyLocalMerge() {
+      const lm = window.localMerge;
+      if (!lm || lm.busy) return;
+      const { resolutions, missing } = _localResolutions();
+      if (missing) return;
+      lm.busy = true;
+      document.getElementById('btnLocalMergeApply').disabled = true;
+      const retry = lm.retry;
+      closeLocalMergeKeepingBusy();
+      await retry(resolutions);
+    }
+
+    function closeLocalMergeKeepingBusy() {
+      document.getElementById('localMergeModal').classList.add('hidden');
+      window.localMerge = null;
+      _clearLocalChoices();
+    }
+
+    // What the author is told after a merge: the commit, what stayed uncommitted, where the copies are.
+    function _mergeNote(d) {
+      const kept = (d.kept_local || []).length;
+      return `${kept ? ` · kept ${kept} uncommitted file(s)` : ''}${d.backup ? ` · replaced files copied to ${d.backup}` : ''}`;
+    }
+
+    // The open file may have been merged: reload it unless the editor holds unsaved edits.
+    async function _reloadOpenFileAfterMerge() {
+      if (!currentFile) return;
+      if (window.getEditorValue() !== window.ideBaseline) {
+        return showToast(`${currentFile} has unsaved edits and was not reloaded`, true);
+      }
+      await openFile(currentFile);
+    }
+
+    async function mergeSelectedParts(local_resolutions = {}) {
       const mp = window.mergePick;
       const selection = _mergePickSelection();
       if (!mp || !Object.keys(selection).length) return showToast('Pick at least one file or hunk', true);
@@ -13697,6 +13836,7 @@
           expect_head: mp.preview.head,
           expect_main: mp.preview.main_head,
           compile_check: Boolean(document.getElementById('chkMergeCompileGate')?.checked),
+          local_resolutions,
         }),
       });
       const d = await res.json().catch(() => ({}));
@@ -13706,15 +13846,20 @@
         if (btn) btn.disabled = false;
         return showToast(d.detail || 'Merge failed', true);
       }
+      if (d.merged === false) {
+        if (btn) btn.disabled = false;
+        return openLocalMerge(d.local_conflicts || [], r => mergeSelectedParts(r));
+      }
       const left = d.skipped_hunks ? ` · ${d.skipped_hunks} part(s) left in the worktree` : '';
-      showToast(`Merged ${d.files.length} file(s) into ${d.into} (${d.commit})${left}`);
+      showToast(`Merged ${d.files.length} file(s) into ${d.into} (${d.commit})${left}${_mergeNote(d)}`);
       await loadMergePicker();
       const st = document.getElementById('mergeCenterStatus');
-      if (st) st.textContent = `✓ Merged into ${d.into} (${d.commit})${left}`;
+      if (st) st.textContent = `✓ Merged into ${d.into} (${d.commit})${left}${_mergeNote(d)}`;
       await loadNativeWorktrees();
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadFiles === 'function') loadFiles();
       if (typeof refreshPdf === 'function') refreshPdf();
+      await _reloadOpenFileAfterMerge();
     }
 
     window.syncConflicts = null;
@@ -13844,16 +13989,17 @@
         body: JSON.stringify({ compile_check, auto_commit }),
       });
       const d = await res.json().catch(() => ({}));
-      document.getElementById('mergeCenterStatus').textContent = d.ok ? '✓ Ready to merge into main' : (d.errors || [d.detail]).join(' · ');
+      const kept = d.main_dirty_count ? ` · ${d.main_dirty_count} uncommitted file(s) in main are kept as they are` : '';
+      document.getElementById('mergeCenterStatus').textContent = d.ok ? `✓ Ready to merge into main${kept}` : (d.errors || [d.detail]).join(' · ');
     }
 
-    async function executeWorktreeMerge() {
+    async function executeWorktreeMerge(local_resolutions = {}) {
       const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
       const auto_commit = Boolean(document.getElementById('chkMergeAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compile_check, auto_commit }),
+        body: JSON.stringify({ compile_check, auto_commit, local_resolutions }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -13861,12 +14007,14 @@
         if (st) st.textContent = d.detail || 'Merge failed';
         return showToast(d.detail || 'Merge failed', true);
       }
-      showToast(`Merged into ${d.into} (${d.commit})`);
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => executeWorktreeMerge(r));
+      showToast(`Merged into ${d.into} (${d.commit})${_mergeNote(d)}`);
       closeMergeCenter();
       await loadNativeWorktrees();
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadFiles === 'function') loadFiles();
       if (typeof refreshPdf === 'function') refreshPdf();
+      await _reloadOpenFileAfterMerge();
     }
 
     async function deleteWorktreeInCenter() {

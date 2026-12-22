@@ -395,6 +395,8 @@ class NotebookLMNoteRequest(BaseModel):
 
 class GitMergeBranchRequest(BaseModel):
     branch: str
+    # path -> how to settle a conflict with main's uncommitted edit (see worktree_merge)
+    local_resolutions: dict[str, Any] = Field(default_factory=dict)
 
 
 def _safe_path(root: Path, rel_path: str) -> Path:
@@ -3944,9 +3946,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
                 break
         try:
-            res = GitManager(proj.path).merge_branch(req.branch)
+            res = GitManager(proj.path).merge_branch(req.branch, req.local_resolutions)
         except GitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not res["merged"]:
+            return {"project": proj.name, **res}
         await bus.publish(
             SyncEvent(
                 event_type="worktree_merged",

@@ -947,6 +947,86 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/worktrees/wt-nope/merge-selected", NO, json={"selection": {"a": "all"}})
     g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
     g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
+    # Main has uncommitted work (MD01/MD02): it is kept, and a conflict with it is asked.
+    for name in ("qa-api-dirty", "qa-api-dirty2"):
+        (paper / f"{name}.tex").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    git(paper, "add", "-A")
+    git(paper, "commit", "-q", "-m", "files for the dirty-main cases")
+    g("POST", "/api/worktrees", json={"name": "qa-api-dirty"})
+    g("POST", "/api/worktrees", json={"name": "qa-api-dirty2"})
+    for name in ("qa-api-dirty", "qa-api-dirty2"):
+        wt = paper / ".leafgit" / "worktrees" / name
+        (wt / f"{name}.tex").write_text("one\nWT two\nthree\n", encoding="utf-8")
+        git(wt, "commit", "-q", "-am", "worktree edit")
+        (paper / f"{name}.tex").write_text("one\nMAIN two\nthree\n", encoding="utf-8")
+    (paper / "qa-note.json").write_text("{}\n", encoding="utf-8")
+    preview = g("GET", "/api/worktrees/wt-qa-api-dirty/merge-preview")
+    api.check(
+        "GET /api/worktrees/{id}/merge-preview",
+        "lists main's uncommitted files and marks the one the worktree changes",
+        {"path": "qa-api-dirty.tex", "touched": True} in preview.get("main_dirty_files", [])
+        and any(f.get("main_local") for f in preview.get("files", [])),
+    )
+    check = g("POST", "/api/worktrees/wt-qa-api-dirty/validate", json={})
+    api.check(
+        "POST /api/worktrees/{id}/validate",
+        "main's uncommitted work is no error",
+        check.get("ok") is True and check.get("main_dirty_count", 0) >= 2,
+    )
+    asked = g("POST", "/api/worktrees/wt-qa-api-dirty/merge", json={}, name="asks about a conflict")
+    conflicts = asked.get("local_conflicts") or [{}]
+    api.check(
+        "POST /api/worktrees/{id}/merge",
+        "returns local_conflicts and writes nothing",
+        asked.get("merged") is False
+        and conflicts[0].get("path") == "qa-api-dirty.tex"
+        and "MAIN two" in (paper / "qa-api-dirty.tex").read_text(encoding="utf-8"),
+    )
+    g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty/merge",
+        json={"local_resolutions": {"qa-api-dirty.tex": {"take": "ours", "fingerprint": "stale"}}},
+        name="a stale fingerprint is asked again",
+    )
+    done = g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty/merge",
+        json={
+            "local_resolutions": {
+                "qa-api-dirty.tex": {"take": "ours", "fingerprint": conflicts[0].get("fingerprint")}
+            }
+        },
+        name="settled with the author's choice",
+    )
+    api.check(
+        "POST /api/worktrees/{id}/merge",
+        "keeps the uncommitted edit and the other files",
+        done.get("merged") is True
+        and "qa-note.json" in done.get("kept_local", [])
+        and "MAIN two" in (paper / "qa-api-dirty.tex").read_text(encoding="utf-8"),
+    )
+    asked2 = g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty2/merge-selected",
+        json={"selection": {"qa-api-dirty2.tex": "all"}},
+        name="selected merge asks about a conflict",
+    )
+    api.check(
+        "POST /api/worktrees/{id}/merge-selected",
+        "returns local_conflicts",
+        asked2.get("merged") is False and bool(asked2.get("local_conflicts")),
+    )
+    asked3 = g(
+        "POST", "/api/git/merge-branch", json={"branch": "leafgit/wt/qa-api-dirty2"}, name="asks"
+    )
+    api.check(
+        "POST /api/git/merge-branch",
+        "returns local_conflicts, commits nothing of main",
+        asked3.get("merged") is False
+        and "auto-backup" not in git(paper, "log", "--format=%s", "-n3"),
+    )
+    git(paper, "checkout", "--", "qa-api-dirty2.tex")
+    (paper / "qa-note.json").unlink()
     g("POST", "/api/worktrees/main/activate")
     g("POST", "/api/worktrees/wt-nope/activate", NO)
     g("DELETE", "/api/worktrees/wt-qa-api-wt")

@@ -299,8 +299,10 @@ def test_refusals_leave_main_alone(project: Path, monkeypatch: pytest.MonkeyPatc
         merge_selected(repo, wid, {"body.tex": [0]})
     _git(wt, "checkout", "--", "body.tex")
     (repo / "body.tex").write_text("dirty main\n", encoding="utf-8")
-    with pytest.raises(WorktreeError, match="Main repository has uncommitted"):
-        merge_selected(repo, wid, {"body.tex": [0]})
+    # Main's uncommitted edit is kept, not a refusal: here it conflicts, so it is asked about
+    asked = merge_selected(repo, wid, {"body.tex": [0]})
+    assert asked["merged"] is False and asked["local_conflicts"][0]["path"] == "body.tex"
+    assert (repo / "body.tex").read_text(encoding="utf-8") == "dirty main\n"
     _git(repo, "checkout", "--", "body.tex")
 
     fails = SimpleNamespace(success=False)

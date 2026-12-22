@@ -3907,6 +3907,84 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("fetch('/api/worktrees/wt-conf-wt?force=true', {method:'DELETE'})")
         ui.api("DELETE", "/api/worktrees/wt-conf-wt")
     with ui.case(
+        "Merge with uncommitted work in main",
+        "kept as it is; the conflicting file is settled in a popup, then merged",
+    ):
+        repo = paths["paper"]
+        rows = [f"row {i}" for i in range(1, 11)]
+        (repo / "dm.tex").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        git(repo, "add", "dm.tex")
+        git(repo, "commit", "-q", "-m", "dm base")
+        ui.js(
+            "fetch('/api/worktrees', {method:'POST', headers:{'Content-Type':'application/json'},"
+            " body: JSON.stringify({name:'dm-wt', activate:false})})"
+        )
+        ui.api("POST", "/api/worktrees")
+        wt = repo / ".leafgit" / "worktrees" / "dm-wt"
+        ui.until(lambda: (wt / "dm.tex").is_file(), "worktree dm-wt checked out")
+        theirs = list(rows)
+        theirs[1], theirs[7] = "WT two", "WT eight"
+        (wt / "dm.tex").write_text("\n".join(theirs) + "\n", encoding="utf-8")
+        git(wt, "commit", "-q", "-am", "wt edits")
+        mine = list(rows)
+        mine[1] = "MAIN two"
+        (repo / "dm.tex").write_text("\n".join(mine) + "\n", encoding="utf-8")
+        (repo / "others" / "data").mkdir(parents=True, exist_ok=True)
+        (repo / "others" / "data" / "result.json").write_text('{"acc": 1}\n', encoding="utf-8")
+        head = git(repo, "rev-parse", "HEAD")
+        ui.js("switchActiveWorktree('wt-dm-wt').then(() => openMergeCenter())")
+        ui.shown("#mergeCenterModal")
+        ui.api("GET", "/api/worktrees/wt-dm-wt/merge-preview")
+        ui.has("#mergePickMainDirty", "uncommitted file(s) in main are kept as they are")
+        ui.has("#mergePickFiles", "main edited")
+        ui.until(lambda: not ui.page.locator("#btnMergeIntoMain").is_disabled(), "button enabled")
+        # Cancel in every way: nothing is written.
+        ui.click("#btnMergeIntoMain")
+        ui.api("POST", "/api/worktrees/wt-dm-wt/merge", 200)
+        ui.shown("#localMergeModal")
+        ui.has("#localMergeTitle", "Your uncommitted changes in main vs the worktree")
+        ui.has("#localMergeBody", "main (uncommitted)")
+        ui.has("#localMergeBody", "Keep my main edit")
+        ui.has("#localMergeCount", "still to settle")
+        assert ui.page.locator("#btnLocalMergeApply").is_disabled(), "apply waits for the choice"
+        ui.click("#btnLocalMergeCancel")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.click("#btnLocalMergeClose")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.page.locator("#localMergeBody").press("Escape")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.page.locator("#localMergeModal").click(position={"x": 3, "y": 3})
+        ui.gone("#localMergeModal")
+        assert git(repo, "rev-parse", "HEAD") == head, "cancelling merged nothing"
+        assert "MAIN two" in (repo / "dm.tex").read_text("utf-8")
+        # Settle: keep both lines, apply.
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        region = "#localMergeBody [data-region]"
+        ui.page.locator(region).first.locator('[data-region-take="both"]').click()
+        ui.has("#localMergeCount", "All 1 file(s) settled")
+        ui.click("#btnLocalMergeApply")
+        ui.api("POST", "/api/worktrees/wt-dm-wt/merge", 200)
+        ui.gone("#localMergeModal")
+        ui.toast("uncommitted file(s)")
+        text = (repo / "dm.tex").read_text("utf-8")
+        assert "MAIN two\nWT two" in text and "WT eight" in text, text
+        assert git(repo, "show", "HEAD:dm.tex").splitlines()[1] == "WT two"
+        assert (repo / "others" / "data" / "result.json").read_text("utf-8") == '{"acc": 1}\n'
+        assert "?? others/data/result.json" in git(repo, "status", "--porcelain", "-uall")
+        ui.js("fetch('/api/worktrees/main/activate', {method:'POST'})")
+        ui.api("POST", "/api/worktrees/main/activate")
+        ui.js("fetch('/api/worktrees/wt-dm-wt?force=true', {method:'DELETE'})")
+        ui.api("DELETE", "/api/worktrees/wt-dm-wt")
+        git(repo, "checkout", "-q", "--", "dm.tex")
+        (repo / "others" / "data" / "result.json").unlink()
+    with ui.case(
         "Gemini, Ollama & MCP port",
         "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",
     ):
