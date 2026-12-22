@@ -520,8 +520,14 @@ def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     return files
 
 
-def create_app(config_dir: Path | None = None, auth_token: str | None = None) -> FastAPI:
-    """Application factory for the LeafGit FastAPI Web IDE server."""
+def create_app(
+    config_dir: Path | None = None, auth_token: str | None = None, *, warm_scanner: bool = False
+) -> FastAPI:
+    """Application factory for the LeafGit FastAPI Web IDE server.
+
+    ``warm_scanner`` starts the first model scan with the server (the real server does), so the
+    model lists are complete by the time a page asks.
+    """
     from fastapi.responses import JSONResponse
 
     from leafgit.agent_sessions import AgentSessionStore
@@ -551,6 +557,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.registry import get_default_config_dir as _default_cfg
 
         purge_trash(config_dir or _default_cfg())
+        if warm_scanner:
+            model_scanner.start_background_scan()
         async with mcp_http.run():
             yield
         pty_manager.detach_all()  # tmux sessions go on for the next server
@@ -2277,6 +2285,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     )
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.model_scanner import SCAN_PROVIDERS as model_scanner_providers
     from leafgit.model_scanner import ModelScanner, context_window_for
     from leafgit.registry import get_default_config_dir
 
@@ -2315,9 +2324,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         }
 
     @fastapi_app.get("/api/agent/scanner")
-    def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
-        """Scan claude/codex/agy/gemini/ollama CLI availability, auth state, and 429 cooldowns."""
-        return model_scanner.scan(refresh=refresh)
+    def agent_scanner(refresh: bool = Query(False), wait: bool = Query(True)) -> dict[str, Any]:
+        """Scan claude/codex/agy/gemini/ollama CLI availability, auth state, and 429 cooldowns.
+
+        The page asks with ``wait=false``: it gets the last answer (``stale`` when old) or
+        ``loading`` and asks again, so the first scan after the server starts (10-15 s) never
+        holds a request.
+        """
+        return model_scanner.scan(refresh=refresh, wait=wait)
 
     @fastapi_app.get("/api/settings/ai")
     def get_ai_settings() -> dict[str, Any]:
@@ -2327,13 +2341,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.put("/api/settings/ai")
     def update_ai_settings(req: AiSettingsUpdateRequest) -> dict[str, Any]:
         """Update persisted AI runtime timeouts and Ollama URL override."""
-        updated = save_ai_settings(
-            effective_cfg_dir,
-            idle_timeout_seconds=req.idle_timeout_seconds,
-            max_wall_seconds=req.max_wall_seconds,
-            ollama_url=req.ollama_url,
-            ollama_num_ctx=req.ollama_num_ctx,
-        )
+        try:
+            updated = save_ai_settings(
+                effective_cfg_dir,
+                idle_timeout_seconds=req.idle_timeout_seconds,
+                max_wall_seconds=req.max_wall_seconds,
+                ollama_url=req.ollama_url,
+                ollama_num_ctx=req.ollama_num_ctx,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         model_scanner._cached_at = 0.0
         return updated
 
@@ -2589,7 +2606,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     ) -> dict[str, Any]:
         if session_store.get_session_detail(session_id) is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
-        provider = "agy" if req.agent_name == "antigravity" else req.agent_name.strip().lower()
+        provider = req.agent_name.strip().lower()
+        provider = "agy" if provider == "antigravity" else provider
+        if provider not in model_scanner_providers:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown provider {req.agent_name!r}. Use one of: "
+                + ", ".join(model_scanner_providers),
+            )
         active = _registry().get_active()
         session_store.update_session_model(
             session_id,
@@ -3955,4 +3979,4 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     return fastapi_app
 
 
-app = create_app()
+app = create_app(warm_scanner=True)

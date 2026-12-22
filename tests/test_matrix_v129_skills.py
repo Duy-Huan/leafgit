@@ -366,6 +366,37 @@ def test_skills_reach_the_turn_as_instructions(
         assert "### Skill:" not in instructions
 
 
+@pytest.mark.parametrize("provider", ("claude", "ollama"))
+@pytest.mark.parametrize("skill_id", CORE)
+def test_every_core_skill_reaches_the_turn_with_its_whole_text(
+    world: dict[str, Any], provider: str, skill_id: str
+) -> None:
+    """RA: each of the Core skills (not just a sample) is loaded and injected on its own."""
+    client: TestClient = world["client"]
+    sid = _session(client, provider)
+    argv_before = len(_argv_lines(world["root"]))
+    ollama_before = len(_FakeOllama.seen)
+    reply = client.post(
+        "/api/remote-sync/dispatch",
+        json={
+            "provider": provider,
+            "model_name": "tiny:1b" if provider == "ollama" else None,
+            "prompt": "use it",
+            "run": True,
+            "session_id": sid,
+            "skills": [{"id": skill_id}],
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["skills"] == [skill_id]
+    assert _wait_reply(client, sid)["reply"]["content"] == REPLY
+    instructions, message = _instructions_and_text(
+        provider, world["root"], argv_before, ollama_before
+    )
+    assert load_core_skills()[skill_id].content.strip() in instructions
+    assert "### Skill:" not in message
+
+
 def test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat(world: dict[str, Any]) -> None:
     client: TestClient = world["client"]
     sid = _session(client, "claude")

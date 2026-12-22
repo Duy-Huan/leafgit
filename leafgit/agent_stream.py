@@ -16,6 +16,7 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -89,6 +90,18 @@ def load_ai_settings(config_dir: Path) -> dict[str, Any]:
     }
 
 
+def _valid_ollama_url(raw: str) -> bool:
+    """An http(s) address, or a bare host[:port] as ``normalize_ollama_url`` accepts."""
+    if "://" in raw and not raw.startswith(("http://", "https://")):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(raw if "://" in raw else f"http://{raw}")
+        parts.port  # noqa: B018  (raises on a port that is not a number)
+    except ValueError:
+        return False
+    return bool(parts.hostname)
+
+
 def save_ai_settings(
     config_dir: Path,
     *,
@@ -108,7 +121,10 @@ def save_ai_settings(
             max_wall_seconds, DEFAULT_MAX_WALL, MIN_MAX_WALL, MAX_MAX_WALL
         )
     if ollama_url is not None:
-        current["ollama_url"] = ollama_url.strip()
+        wanted = ollama_url.strip()
+        if wanted and not _valid_ollama_url(wanted):
+            raise ValueError("The Ollama address must look like http://127.0.0.1:11434.")
+        current["ollama_url"] = wanted
     if ollama_num_ctx is not None:
         current["ollama_num_ctx"] = _clamp_num_ctx(ollama_num_ctx)
     config_dir.mkdir(parents=True, exist_ok=True)
