@@ -45,6 +45,8 @@ class ProjectConfig(BaseModel):
     language: Language = "en"  # what the paper is written in
     highlight_links: bool = False  # coloured, clickable citations and bookmarks in the PDF
     protect_main_branch: bool = True  # block direct AI writes on main unless disabled
+    # Files (relative paths, e.g. refs.bib) that AI agents may not change; see file_locks.py.
+    locked_files: list[str] = Field(default_factory=list)
 
     @property
     def path(self) -> Path:

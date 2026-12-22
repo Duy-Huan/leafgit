@@ -505,6 +505,20 @@ Skills are written rules that agents follow.
 
 Google Scholar and Semantic Scholar may limit requests; LeafGit says so.
 
+#### Lock a .bib against AI agents
+
+When you are done with `refs.bib`, press **🔒 Lock** next to the file list in **Research → References**. The badge "🔒 Locked for AI" appears, and the file has a lock icon in the file tree. From then on no AI agent can change that file: MCP tools (`write_latex_file`, `normalize_references`, `enrich_bib_metadata`, Edit with AI and the like) refuse it, the chat puts the file back at the end of a turn and says "Locked by you, put back", and the Claude terminals that LeafGit opens deny `Edit` and `Write` on it. Agents are told which files are locked and should propose entries in their reply instead.
+
+You can still do everything yourself: the editor, Save, Paste, Sync and Delete in the Reference Manager, and pulls from Overleaf (a co-author's changes still arrive). Only a person can unlock, with **🔓 Unlock** or in a terminal. The lock follows the same file in every worktree of the paper.
+
+| Command | What it does |
+|---|---|
+| `lgit bib lock [--bib FILE]` | Lock the file (default `refs.bib`) |
+| `lgit bib unlock [--bib FILE]` | Unlock it; needs a terminal, so an agent's shell cannot |
+| `lgit bib locks [--json]` | List the locked files |
+
+While a file is locked, `lgit bib normalize`, `enrich` and `search --add` on it also need a terminal. The lock is a guard against agents, not access control: anything that can write your files or call the Web API as you can still change them.
+
 ### NotebookLM
 
 **Research → NotebookLM** has the paper's notebook in three columns: sources, chat with citations, and studio notes. Link a notebook first. From a terminal: `lgit nlm status`, `lgit nlm sync`, `lgit nlm ask "question"`. When NotebookLM is unavailable, answers come from your `.bib` files and `REFERENCES.md`, and say so.

@@ -2256,6 +2256,22 @@ def references(ui: UI, paths: Paths) -> None:
             ui.toast(needs)
     ui.page.locator("#bibFileSelect").select_option("refs.bib")
     ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "lock refs.bib: badge and button"):
+        ui.click("#btnBibLock")
+        ui.toast("is locked")
+        ui.shown("#bibLockedBadge")
+        ui.has("#btnBibLock", "Unlock")
+        ui.api("GET", "/api/files", 200, 20)
+    with ui.case("References", "a locked file has a lock icon in the file tree"):
+        ui.true("document.querySelectorAll('#fileList [data-lock-icon]').length === 1")
+        ui.true(
+            "document.querySelector('#fileList [data-lock-icon]').closest('button').title === 'refs.bib'"
+        )
+    with ui.case("References", "the lock stays when the file is chosen again"):
+        ui.page.locator("#bibFileSelect").select_option("extra.bib")
+        ui.true("document.getElementById('bibLockedBadge').classList.contains('hidden')")
+        ui.page.locator("#bibFileSelect").select_option("refs.bib")
+        ui.true("!document.getElementById('bibLockedBadge').classList.contains('hidden')")
     with ui.case("References", "select a card and copy its key"):
         ui.click('[onclick^="selectBibByKey"]')
         ui.has("#bibDetailTitle", "Attention")
@@ -2287,6 +2303,12 @@ def references(ui: UI, paths: Paths) -> None:
         ui.click("#btnBibVerify")
         ui.api("GET", "/api/bib/verify", 200, 60)
         ui.shown("#bibVerifyBox")
+    with ui.case("References", "unlock refs.bib"):
+        ui.click("#btnBibLock")
+        ui.toast("is unlocked")
+        ui.true("document.getElementById('bibLockedBadge').classList.contains('hidden')")
+        ui.has("#btnBibLock", "Lock")
+        ui.true("document.querySelectorAll('#fileList [data-lock-icon]').length === 0")
     with ui.case("References", "Scholar search needs a query", NO):
         ui.fill("#scholarQueryInput", "")
         ui.page.locator("#scholarQueryInput").press("Enter")

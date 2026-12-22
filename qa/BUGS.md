@@ -183,3 +183,13 @@ Found by re-checking every user-facing feature of 1.14 to 1.30.1 outside the AI 
 | RG06 | C | The CLI matrix failed on `lgit sync --no-github`: the `bib normalize` / `bib paste` cases before it rewrote `refs.bib`, so the first sync saw a file different from the fake Overleaf copy and stopped in the resolver (correct behaviour, wrong test set-up) | Fixed in `tests/qa/cli_cases.py` (restores `refs.bib` and `main.tex`) |
 | RG07 | C | Soft wrap, LaTeX colouring, Simple/Pro mode hiding the developer controls, and the `build/` output location had no matrix case | Added: Editor, Layout and Compile cases of the `regression_audit` UI flow |
 | RG08 | C | The user guide and ARCHITECTURE.md still said the editor loads from a CDN and has no completion offline (true before 1.26.0) | Fixed in both |
+
+## Locked .bib (BL, 1.31.0)
+
+Found while building the lock that keeps AI agents away from a finished `.bib`.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| BL01 | A | Without a lock, any AI path could rewrite `refs.bib`: MCP `write_latex_file`, `normalize_references`, `enrich_bib_metadata`, scoped edits (create, propose, accept), a chat turn editing files directly, and a Claude terminal | Fixed: `file_locks.py`; MCP and scoped-edit guards; `chat_changes.record(..., locked)` puts the file back from the locks read at the start of the turn; `permissions.deny` rules in the Claude terminal `--settings` (`tests/test_file_locks.py`) |
+| BL02 | B | `lgit bib normalize`, `enrich` and `search --add` run from an agent's shell would have bypassed the lock | Fixed: they refuse a locked file when stdin is not a terminal |
+| BL03 | C | Known limit, not closed: an agent that writes with its own tools in a terminal LeafGit did not open is stopped by nothing before the fact (chat turns are put back afterwards; Claude terminals opened by LeafGit deny the write) | Documented in `docs/ARCHITECTURE.md` section 6.3 |
