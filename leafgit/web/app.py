@@ -1439,6 +1439,8 @@ def create_app(
 
     @fastapi_app.get("/api/git/status")
     def git_status() -> dict[str, Any]:
+        from leafgit.worktree_merge import pending_merge
+
         proj = _active_project()
         ws, wid, _branch, is_main = _workspace_info(proj)
         gm = GitManager(ws)
@@ -1450,6 +1452,8 @@ def create_app(
             "remote": gm.remote_state(),
             "diff": gm.diff(),
             "log": gm.log(limit=15),
+            # merged files nobody has committed yet: the commit box ticks them
+            "pending_merge": pending_merge(ws),
         }
 
     @fastapi_app.get("/api/git/tree")
@@ -4324,7 +4328,9 @@ def create_app(
         proj = _active_project()
         gm = GitManager(_workspace_root(proj))
         wts = gm.list_worktrees()
-        attention = sum(1 for w in wts if not w["is_current"] and w["freshness"] != "synced")
+        attention = sum(
+            1 for w in wts if not w["is_current"] and w["freshness"] not in ("synced", "merged")
+        )
         return {"project": proj.name, "worktrees": wts, "attention_count": attention}
 
     @fastapi_app.get("/api/git/file-freshness")
@@ -4399,7 +4405,7 @@ def create_app(
             SyncEvent(
                 event_type="worktree_merged",
                 project=proj.name,
-                message=f"[worktree] Merged branch '{req.branch}' -> HEAD {res['head_sha']}",
+                message=f"[worktree] Merged branch '{req.branch}' into the files; not committed",
                 payload=res,
             )
         )

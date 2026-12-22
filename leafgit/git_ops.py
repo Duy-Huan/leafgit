@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -152,7 +153,14 @@ class GitManager:
         staged_check = self.run_raw([*literal, "diff", "--cached", "--quiet", *only])
         if staged_check.returncode == 0:
             return None
+        before = self.run_raw(["rev-parse", "--verify", "--quiet", "HEAD"]).stdout.strip()
         self._run([*literal, "commit", "-m", message, *only])
+        from leafgit.worktree_manager import WorktreeError
+        from leafgit.worktree_merge import record_merged_commit
+
+        # A worktree merged into these files is recorded as merged once they are all in.
+        with contextlib.suppress(WorktreeError):
+            record_merged_commit(self.repo_path, before or None)
         return self._run(["rev-parse", "--short", "HEAD"])
 
     def remote_state(self) -> dict[str, object]:
@@ -336,24 +344,35 @@ class GitManager:
         return ahead, behind, changed
 
     def list_worktrees(self) -> list[dict[str, object]]:
-        """Inspect attached Git worktrees with ahead/behind counts and changed .tex files."""
+        """Inspect attached Git worktrees with ahead/behind counts and changed .tex files.
+
+        A worktree whose commit this checkout's files hold from a merge not committed yet is
+        `merged` (`merged_pending`), not ahead.
+        """
+        from leafgit.worktree_manager import WorktreeError
+        from leafgit.worktree_merge import pending_merge
+
         raw = self._run(["worktree", "list", "--porcelain"])
         current_branch = self.current_branch()
+        held: dict[str, str] = {}
+        with contextlib.suppress(WorktreeError):
+            pm = pending_merge(self.repo_path)
+            held = {m["branch"]: m["full"] for m in (pm or {}).get("merges", []) if m["full"]}
         entries: list[dict[str, object]] = []
         blocks = [b.strip() for b in raw.split("\n\n") if b.strip()]
         for idx, block in enumerate(blocks):
             wt_path_str = ""
-            head_sha = ""
+            head_full = ""
             branch_name = ""
             for line in block.splitlines():
                 if line.startswith("worktree "):
                     wt_path_str = line[len("worktree ") :].strip()
                 elif line.startswith("HEAD "):
-                    head_sha = line[len("HEAD ") :].strip()[:7]
+                    head_full = line[len("HEAD ") :].strip()
                 elif line.startswith("branch refs/heads/"):
                     branch_name = line[len("branch refs/heads/") :].strip()
                 elif line == "detached":
-                    branch_name = f"detached@{head_sha}"
+                    branch_name = f"detached@{head_full[:7]}"
             wt_path = Path(wt_path_str).resolve()
             is_current = wt_path == self.repo_path
             dirty_files = self._dirty_files(wt_path)
@@ -364,9 +383,12 @@ class GitManager:
                 ahead, behind, changed_files = self._compare_with_head(branch_name)
 
             last_msg = self.run_raw(["log", "-1", "--pretty=format:%s"], cwd=wt_path)
+            merged_pending = bool(head_full) and held.get(branch_name) == head_full
 
             if dirty_files:
                 freshness = "dirty"
+            elif merged_pending:
+                freshness = "merged"
             elif ahead > 0 and behind > 0:
                 freshness = "diverged"
             elif ahead > 0:
@@ -379,7 +401,7 @@ class GitManager:
                     "path": str(wt_path),
                     "name": wt_path.name,
                     "branch": branch_name or current_branch,
-                    "head_sha": head_sha,
+                    "head_sha": head_full[:7],
                     "is_main": idx == 0,
                     "is_current": is_current,
                     "ahead": ahead,
@@ -390,6 +412,7 @@ class GitManager:
                     "changed_tex_files": _latex_only(changed_files),
                     "last_commit": last_msg.stdout.strip() if last_msg.returncode == 0 else "",
                     "freshness": freshness,
+                    "merged_pending": merged_pending,
                 }
             )
         return entries
@@ -408,7 +431,8 @@ class GitManager:
             )
             ahead_cnt = int(wt["ahead"]) if isinstance(wt["ahead"], int) else 0
             in_dirty = norm in dirty_list
-            in_ahead = ahead_cnt > 0 and norm in changed_list
+            # a merge not committed yet: this checkout's files already hold the worktree's edits
+            in_ahead = ahead_cnt > 0 and norm in changed_list and not wt["merged_pending"]
             if in_dirty or in_ahead:
                 warnings.append(
                     {
@@ -438,12 +462,13 @@ class GitManager:
     def merge_branch(
         self, branch: str, local_resolutions: dict[str, object] | None = None
     ) -> dict[str, object]:
-        """Merge a sibling worktree branch into the active branch.
+        """Write the merge of a sibling worktree branch into the files of this checkout.
 
-        Uncommitted work in the checkout is never committed or stashed: it stays as it is, and
-        is merged with the incoming change only on files the branch also changes. A conflict
-        with it is returned (`merged` False, `local_conflicts`) until `local_resolutions`
-        settles it, and nothing is written meanwhile.
+        Nothing is committed: the merged files wait for the author's commit, which then records
+        the branch as merged. Uncommitted work in the checkout is never committed or stashed:
+        it stays as it is, and is merged with the incoming change only on files the branch
+        also changes. A conflict with it is returned (`merged` False, `local_conflicts`) until
+        `local_resolutions` settles it, and nothing is written meanwhile.
         """
         from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import (
@@ -451,6 +476,7 @@ class GitManager:
             _merge_lock,
             merge_branch_into_main,
         )
+        from leafgit.worktree_registry import WorktreeRegistry
 
         clean_branch = branch.strip()
         if not clean_branch:
@@ -460,11 +486,19 @@ class GitManager:
             ["rev-parse", "--verify", "--quiet", f"{clean_branch}^{{commit}}"]
         ).returncode:
             raise GitError(f"No such branch: '{clean_branch}'.")
-        message = f"merge(leafgit): integrate worktree branch '{clean_branch}'"
+        rec = next(
+            (
+                r
+                for r in WorktreeRegistry(self.repo_path).list_records()
+                if r.branch == clean_branch
+            ),
+            None,
+        )
+        what = f"worktree {rec.name}" if rec else f"branch {clean_branch}"
         try:
             with _merge_lock(self.repo_path):  # one merge into this checkout at a time
                 res = merge_branch_into_main(
-                    self.repo_path, clean_branch, message, local_resolutions
+                    self.repo_path, clean_branch, local_resolutions, what=what
                 )
         except CommittedConflict as exc:
             raise GitError(
@@ -474,13 +508,22 @@ class GitManager:
             raise GitError(str(exc)) from exc
         if not res["merged"]:
             return {"merged": False, "merged_branch": clean_branch, **res}
-        new_sha = self._run(["rev-parse", "--short", "HEAD"])
+        head = self._run(["rev-parse", "--short", "HEAD"])
+        landed = list(res["landed_files"])
+        summary = (
+            f"Merged '{clean_branch}' into the files of the current branch; not committed."
+            if landed
+            else f"The files of the current branch already hold '{clean_branch}'."
+        )
         return {
             "merged_branch": clean_branch,
             "backup_sha": None,
-            "head_sha": new_sha,
-            "summary": f"Merged '{clean_branch}' into the current branch.",
+            "head_sha": head,
+            "summary": summary,
             "merged": True,
+            "committed": False,
+            "landed_files": landed,
+            "commit_message": res["commit_message"],
             "kept_local": res["kept_local"],
             "merged_local": res["merged_local"],
             "backup": res["backup"],

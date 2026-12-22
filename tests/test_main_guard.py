@@ -130,3 +130,27 @@ def test_web_saves_during_a_protected_turn_are_kept(
 
 def _broken_snapshot(_repo: Path) -> chat_changes.Snapshot:
     raise ValueError("no Git")
+
+
+def test_a_merge_during_a_protected_turn_is_kept(config_dir: Path, sample_git_repo: Path) -> None:
+    """1.31.1: a merge writes into main's files without a commit; the guard keeps them."""
+    repo = sample_git_repo
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=repo, overleaf_id="local_only")
+    reg.set_active("paper")
+    _git(repo, "checkout", "-q", "-b", "side")
+    (repo / "side.tex").write_text("from the branch\n", "utf-8")
+    _git(repo, "add", "side.tex")
+    _git(repo, "commit", "-q", "-m", "side")
+    _git(repo, "checkout", "-q", "-")
+    head = _git(repo, "rev-parse", "HEAD")
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        watch = agent_context.watch_main(repo)
+        res = client.post("/api/git/merge-branch", json={"branch": "side"})
+        assert res.status_code == 200 and res.json()["committed"] is False
+        assert _git(repo, "rev-parse", "HEAD") == head
+        (repo / "leak.tex").write_text("agent leak\n", "utf-8")
+    agent_context.unwatch_main(watch)
+    assert agent_context.revert_main_leaks(repo, watch.before, watch.head) == ["leak.tex"]
+    assert (repo / "side.tex").read_text("utf-8") == "from the branch\n"
+    assert not (repo / "leak.tex").exists()

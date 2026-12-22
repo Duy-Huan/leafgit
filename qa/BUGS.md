@@ -248,3 +248,13 @@ Found while building the feature; each is covered by a test.
 | ID | Level | Description | Status |
 |---|---|---|---|
 | WL01 | A | An agent in the chat could not look anything up on the web while writing. At the default level **Accept edits**, and at **Approve for me**, Claude ran with `--allowedTools` without `WebSearch`/`WebFetch`, and `claude -p` refuses an unlisted tool since nobody can approve it: the agent said "WebSearch was blocked by a permission prompt" and answered from memory (checked with a real Claude Haiku turn). **Ask** and `/leafgit-ask` allowed only `Read,Grep,Glob`. Codex chat turns never asked for its web search. Terminals at Approve for me ran Claude with `dontAsk` and no list, which refuses web search and edits alike | Fixed (`agent_runner._CLAUDE_SAFE_TOOLS`, `_CLAUDE_READ_ONLY`, `_CODEX_WEB`, `chat_terminal.interactive_cli_args`; `tests/test_web_lookup.py`; a real `run_agent` turn with Claude Haiku now calls WebSearch at Accept edits, Approve for me and Ask). Not run: a real Codex turn (Codex was not signed in on the test machine; the option was checked against its config parser) |
+
+## Merging into main without a commit (NC series, 1.31.1)
+
+Found while building the feature (the author asked that a merge leave main's history alone until they commit); each is covered by a test.
+
+| ID | Level | What | Status |
+|---|---|---|---|
+| NC01 | B | Found by the 1.31.1 UI matrix ("the Git tab ticks only the merged files" got three parents): a merge whose files had been put back, not committed, was still taken as committed at the next LeafGit commit, which then got that worktree branch as one more parent although it held none of its changes | Fixed (each pending merge keeps `base`, main's commit it was written on; `record_merged_commit` adds the branch only when history changed the merge's files since; test "a merge put back is dropped without recording the branch") |
+| NC02 | C | Found by the 1.31.1 UI matrix: after every part of a worktree was merged, the Merge Center still listed its files (marked *in main*) instead of "Nothing to merge", since no commit moves the merge base any more | Fixed (`merge-preview` lists `held_uncommitted`, which the picker leaves out and explains; UI case "dedicated tab with per-file Unified/Split diff ...") |
+| NC03 | C | A merged, uncommitted worktree showed as "+N ahead", counted as "newer than yours", and editing a merged file in main warned that a worktree had newer commits of it | Fixed (`list_worktrees` gives `merged` freshness and `merged_pending`; the attention counts and `file_freshness` skip it; test "the worktree list shows a merge waiting for its commit", UI case checks the *merged · not committed* badge) |

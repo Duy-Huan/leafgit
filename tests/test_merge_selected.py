@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leafgit import worktree_merge
+from leafgit.git_ops import GitManager
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 from leafgit.worktree_manager import WorktreeError, create_worktree
@@ -41,6 +42,12 @@ def _text(lines: list[str]) -> str:
 def _commit(cwd: Path, msg: str) -> None:
     _git(cwd, "add", "-A")
     _git(cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
+
+
+def _commit_merge(repo: Path, res: dict[str, Any]) -> None:
+    """Commit what a merge wrote into main, as the author does in the Git tab."""
+    assert res["commit"] is None
+    GitManager(repo).commit(res["commit_message"], paths=res["landed_files"])
 
 
 def _setup(repo: Path) -> tuple[str, Path]:
@@ -131,19 +138,25 @@ def test_every_hunk_subset_against_every_main_state(
     assert res["merged"] and res["into"] == preview["into"]
     full = len(subset) == 3 and state == "untouched"
     assert res["partial"] is not full
-    parents = _git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()
-    assert len(parents) == (3 if full else 2)
-    assert parents[1] == before
-    assert _git(repo, "status", "--porcelain", "--", "body.tex") == ""
+    # Nothing is committed: the merge waits in main's files for the author's commit.
+    assert _git(repo, "rev-parse", "HEAD") == before and res["head"] == before
+    assert res["landed_files"] == ["body.tex"]
+    assert _git(repo, "status", "--porcelain", "--", "body.tex") == "M body.tex"
+    whole = "" if full else "selected changes of "
+    assert res["commit_message"] == f"Merge {whole}worktree sel into {res['into']}"
     assert res["skipped_hunks"] == 3 - len(subset)
     # The worktree itself is untouched.
     assert (wt / "body.tex").read_text(encoding="utf-8").count("WT ") == 3
-    if not full:
-        assert "body.tex: " in _git(repo, "log", "-1", "--format=%B")
-        after = merge_preview(repo, wid)
-        flags = [h["in_main"] for h in after["files"][0]["hunks"]]
-        for hid in subset:
-            assert flags[hid] is True
+    # What main's files hold is in main, committed or not.
+    after = merge_preview(repo, wid)
+    flags = [h["in_main"] for h in after["files"][0]["hunks"]]
+    for hid in subset:
+        assert flags[hid] is True
+    _commit_merge(repo, res)
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    assert len(parents) == (3 if full else 2)  # a whole merge records the branch as merged
+    assert parents[1] == before
+    assert _git(repo, "status", "--porcelain", "--", "body.tex") == ""
 
 
 def test_partial_merges_until_nothing_is_left_then_full_merge_is_clean(project: Path) -> None:
@@ -155,24 +168,16 @@ def test_partial_merges_until_nothing_is_left_then_full_merge_is_clean(project: 
     assert [h["in_main"] for h in pv["files"][0]["hunks"]] == [True, False, True]
     with pytest.raises(WorktreeError, match="already in"):
         merge_selected(repo, wid, {"body.tex": [0, 2]})
+    # main's commit still has none of the worktree: taking all of it is the whole merge,
+    # on top of the hunks main's files took already.
     res = merge_selected(repo, wid, {"body.tex": "all"})
-    assert res["partial"] is True and res["skipped_hunks"] == 0
+    assert res["partial"] is False and res["skipped_hunks"] == 0
     assert (repo / "body.tex").read_bytes() == (wt / "body.tex").read_bytes()
     assert merge_preview(repo, wid)["files"][0]["in_main"] is True
-    # git can still merge the branch for real afterwards: same changes on both sides.
-    _git(
-        repo,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "merge",
-        "--no-ff",
-        "-q",
-        "-m",
-        "real",
-        f"leafgit/wt/{wid.removeprefix('wt-')}",
-    )
+    _commit_merge(repo, res)
+    # The commit records the branch as merged: git has nothing left to merge.
+    branch = f"leafgit/wt/{wid.removeprefix('wt-')}"
+    assert _git(repo, "merge-base", "--is-ancestor", branch, "HEAD") == ""
     assert (repo / "body.tex").read_bytes() == (wt / "body.tex").read_bytes()
 
 
@@ -349,13 +354,22 @@ def test_route_full_pick_records_a_real_merge(project: Path, config_dir: Path) -
     repo = project
     wid, _wt = _setup(repo)
     with TestClient(create_app(config_dir=config_dir)) as client:
+        assert client.post("/api/worktrees/main/activate").status_code == 200
         res = client.post(
             f"/api/worktrees/{wid}/merge-selected", json={"selection": {"body.tex": "all"}}
         )
-    assert res.status_code == 200 and res.json()["partial"] is False
+        assert res.status_code == 200 and res.json()["partial"] is False
+        assert len(_git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 2
+        status = client.get("/api/git/status").json()
+        assert status["pending_merge"]["files"] == ["body.tex"]
+        committed = client.post(
+            "/api/git/commit", json={"message": status["pending_merge"]["message"]}
+        )
+        assert committed.status_code == 200 and committed.json()["commit"]
+        assert client.get("/api/git/status").json()["pending_merge"] is None
     assert len(_git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split()) == 3
     events = (config_dir / "events.jsonl").read_text(encoding="utf-8")
-    assert f"Merged {wid} into" in events
+    assert f"Merged {wid} into main's files; not committed" in events
 
 
 # ── Settling conflicts region by region ──
@@ -453,8 +467,7 @@ def test_merge_selected_settles_a_conflicting_hunk(project: Path, take: str) -> 
     region = _expect(take, "MAIN three\n", "line 3\n", "WT three\n")
     want = _text(expected).replace("MAIN three\n", region, 1)
     assert got == want
-    assert "Conflicts settled in: body.tex" in _git(repo, "log", "-1", "--format=%B")
-    assert out["partial"]
+    assert out["partial"] and out["commit"] is None and out["landed_files"] == ["body.tex"]
 
 
 def test_merge_selected_take_a_whole_side_of_a_hunked_file(project: Path) -> None:

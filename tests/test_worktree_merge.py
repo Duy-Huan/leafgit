@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leafgit import mcp_server, worktree_merge
+from leafgit.git_ops import GitManager
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 from leafgit.worktree_manager import WorktreeError, create_worktree
@@ -358,6 +359,10 @@ def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
         mrg = client.post(f"/api/worktrees/{wid}/merge", json={"auto_commit": True}).json()
         assert mrg["merged"] is True and mrg["auto_committed"] is True
         assert (repo / "draft2.tex").read_text(encoding="utf-8") == "auto committed\n"
+        # nothing is committed in main until the author commits the merged files
+        assert mrg["commit"] is None and "draft2.tex" in mrg["landed_files"]
+        assert "draft2.tex" in _git(repo, "status", "--porcelain")
+        GitManager(repo).commit(mrg["commit_message"], paths=mrg["landed_files"])
 
         # An untracked file on main that collides is kept and asked about, never a refusal (MD01)
         (wt / "collide.tex").write_text("from wt\n", encoding="utf-8")

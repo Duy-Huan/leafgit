@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from leafgit.git_ops import GitManager
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 
@@ -237,7 +238,14 @@ def act_merge(c: TestClient, m: Model, rng: random.Random) -> None:
     res = c.post(f"/api/worktrees/{wid}/merge", json={"auto_commit": True})
     body = _ok(m, res)
     if res.status_code == 200 and body.get("merged", True) and not body.get("conflicts"):
+        # A merge commits nothing; the author commits the merged files in the Git tab, and
+        # that commit records the worktree as merged.
+        before = _git(m.repo, "rev-parse", "HEAD")
+        assert body.get("commit") is None, "\n".join(m.log)
+        if body.get("landed_files"):
+            GitManager(m.repo).commit(body["commit_message"], paths=body["landed_files"])
         head = _git(m.repo, "rev-parse", "HEAD")
+        assert _git(m.repo, "rev-parse", f"{head}^1") == before or head == before
         for sha in m.commits[wid]:
             assert (
                 subprocess.run(

@@ -1913,6 +1913,7 @@
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
         <h2 class="text-sm font-semibold text-emerald-400">GitHub Commit &amp; Push</h2>
         <div id="gitSummary" class="text-xs text-slate-300 space-y-1">Loading git status...</div>
+        <div id="gitPendingMerge" class="hidden text-xs rounded border border-sky-800 bg-sky-950/60 text-sky-200 px-2 py-1 break-words"></div>
         <div id="gitFiles" class="max-h-40 overflow-y-auto text-xs space-y-0.5"></div>
         <input id="commitMessage" type="text" placeholder="Commit message (e.g., Refine Section 3)" class="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500" />
         <div id="repoRow" class="hidden flex flex-wrap items-center gap-2 text-xs text-slate-300">
@@ -6144,9 +6145,23 @@
       const ahead = Number(remote.ahead || 0), behind = Number(remote.behind || 0);
       document.getElementById('gitSummary').innerHTML =
         `<div>Branch: <strong class="text-slate-100">${escHtml(st.branch)}</strong> (${st.clean ? 'clean' : files.length + ' changed'})${widLabel}</div>`;
+      // A merge from a worktree waits uncommitted: tick only its files and offer its message.
+      const pm = data.pending_merge || null;
+      const merged = f => !pm || pm.files.includes(f) || (f.endsWith('/') && pm.files.some(p => p.startsWith(f)));
       document.getElementById('gitFiles').innerHTML = files.length
-        ? files.map(f => `<label class="flex items-center gap-2"><input type="checkbox" class="git-file accent-emerald-500" value="${escHtml(f)}" checked /> <span class="truncate">${escHtml(f)}</span></label>`).join('')
+        ? files.map(f => `<label class="flex items-center gap-2"><input type="checkbox" class="git-file accent-emerald-500" value="${escHtml(f)}" ${merged(f) ? 'checked' : ''} /> <span class="truncate">${escHtml(f)}</span></label>`).join('')
         : '<div class="text-slate-500">Nothing to commit</div>';
+      const pmBox = document.getElementById('gitPendingMerge');
+      pmBox.classList.toggle('hidden', !pm);
+      pmBox.textContent = pm
+        ? `Merged, not committed yet: the ${pm.files.length} file(s) of ${pm.merges.map(m => m.what).join(', ')} are ticked. Commit them to record the merge; untick what you want to leave out.`
+        : '';
+      const msgBox = document.getElementById('commitMessage');
+      if (!pm) delete msgBox.dataset.offered;
+      else if (!msgBox.value.trim() && msgBox.dataset.offered !== pm.message) {
+        msgBox.value = pm.message;  // offered once: clearing it is not undone by the next refresh
+        msgBox.dataset.offered = pm.message;
+      }
       let note = 'No remote: add an origin to push.';
       if (!isMainWs) {
         note = 'Local worktree branch — commit here, then merge into main to push.';
@@ -12178,6 +12193,8 @@
           ? '<span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60 text-[10px] font-semibold">YOU · Active IDE</span>'
           : f === 'dirty'
           ? `<span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-600/70 text-[10px] font-semibold">✎ editing live</span>`
+          : f === 'merged'
+          ? '<span data-wt-merged class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/60 text-[10px] font-semibold" title="Your files hold this worktree; commit them in the Git tab">⇢ merged · not committed</span>'
           : f === 'diverged'
           ? `<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-600/70 text-[10px] font-semibold">⚠ diverged (+${wt.ahead}/-${wt.behind})</span>`
           : f === 'ahead'
@@ -12194,7 +12211,7 @@
               <button type="button" onclick="mergeWorktreeBranch(${jsArg(wt.branch)})" class="px-2 py-0.5 rounded bg-emerald-800 hover:bg-emerald-700 text-[11px] text-white font-medium">🔀 Merge into Mine</button>
             </div>`;
         return `
-          <div class="p-3 rounded-lg bg-slate-950 border ${!isYou && f !== 'synced' ? 'border-amber-600/60' : 'border-slate-800'} space-y-1.5">
+          <div class="p-3 rounded-lg bg-slate-950 border ${!isYou && f !== 'synced' && f !== 'merged' ? 'border-amber-600/60' : 'border-slate-800'} space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono font-semibold text-slate-100 truncate" title="${escHtml(wt.path)}">⎇ ${escHtml(wt.branch)}</span>
               ${statusPill}
@@ -12331,9 +12348,10 @@
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Merge failed', true);
       if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => mergeWorktreeBranch(branch, r));
-      showToast(`Merged '${branch}' -> HEAD ${d.head_sha}${_mergeNote(d)}`);
+      showToast(`${_mergedWhat(d, `'${branch}'`)}${_mergeNote(d)}`);
       await loadWorktreesMonitor();
       await loadGitTree();
+      if (typeof loadGitStatus === 'function') loadGitStatus();  // the commit box offers the merge
       await _reloadOpenFileAfterMerge();
     }
 
@@ -13855,8 +13873,8 @@
         return showToast(d.detail || 'Merge failed', true);
       }
       if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => wtTabMergeIntoMain(r));
-      setWtTabStatus(`✓ Merged into ${d.into} (${d.commit})${d.auto_committed ? ' · auto-committed' : ''}${_mergeNote(d)}`);
-      showToast(`Merged into ${d.into} (${d.commit})${_mergeNote(d)}`);
+      setWtTabStatus(`✓ ${_mergedWhat(d)}${d.auto_committed ? ' · worktree auto-committed' : ''}${_mergeNote(d)}`);
+      showToast(`${_mergedWhat(d)}${_mergeNote(d)}`);
       await loadWorktreesTab(window.wtTabSelectedId);
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadFiles === 'function') loadFiles();
@@ -13984,6 +14002,10 @@
         if (status) status.textContent = d.detail || 'Could not list the worktree changes';
         return;
       }
+      // Files main's uncommitted files already hold whole (a merge not committed yet) have
+      // nothing left to merge: they wait for the commit in the Git tab.
+      const held = new Set(d.held_uncommitted || []);
+      d.files = (d.files || []).filter(f => !held.has(f.path));
       const sel = {};
       for (const f of d.files || []) {
         sel[f.path] = f.whole_file
@@ -14001,7 +14023,9 @@
         const n = (d.files || []).length;
         status.textContent = n
           ? `${n} file(s) changed in ${d.branch} vs ${d.into}`
-          : `(No committed change against ${d.into || 'main'} yet)`;
+          : held.size
+            ? `${d.into || 'main'}'s files already hold this worktree's changes, not committed yet`
+            : `(No committed change against ${d.into || 'main'} yet)`;
       }
       const dirty = document.getElementById('mergePickDirty');
       dirty?.classList.toggle('hidden', !d.dirty);
@@ -14097,7 +14121,10 @@
       const mp = window.mergePick;
       const files = mp?.preview?.files || [];
       if (!files.length) {
-        filesEl.innerHTML = '<div class="p-2 text-zinc-500">Nothing to merge.</div>';
+        const held = (mp?.preview?.held_uncommitted || []).length;
+        filesEl.innerHTML = '<div class="p-2 text-zinc-500">Nothing to merge.' +
+          (held ? ` ${escHtml(mp.preview.into || 'main')}'s files hold ${held} file(s) of it, not committed yet: commit them in the Git tab.` : '') +
+          '</div>';
         hunksEl.innerHTML = '';
         if (countEl) countEl.textContent = '';
         if (btn) btn.disabled = true;
@@ -14311,6 +14338,14 @@
     }
 
     // What the author is told after a merge: the commit, what stayed uncommitted, where the copies are.
+    // A merge writes files into main and commits nothing: say so, and where to commit.
+    function _mergedWhat(d, what = '') {
+      const into = d.into || 'main';
+      const n = (d.landed_files || []).length;
+      if (!n) return `Nothing new: ${into}'s files already hold ${what || 'this worktree'}`;
+      return `Merged ${what ? `${what} ` : ''}into ${into}'s files (${n} file(s)), not committed: commit them in the Git tab`;
+    }
+
     function _mergeNote(d) {
       const kept = (d.kept_local || []).length;
       return `${kept ? ` · kept ${kept} uncommitted file(s)` : ''}${d.backup ? ` · replaced files copied to ${d.backup}` : ''}`;
@@ -14357,10 +14392,10 @@
         return openLocalMerge(d.local_conflicts || [], r => mergeSelectedParts(r));
       }
       const left = d.skipped_hunks ? ` · ${d.skipped_hunks} part(s) left in the worktree` : '';
-      showToast(`Merged ${d.files.length} file(s) into ${d.into} (${d.commit})${left}${_mergeNote(d)}`);
+      showToast(`${_mergedWhat(d)}${left}${_mergeNote(d)}`);
       await loadMergePicker();
       const st = document.getElementById('mergeCenterStatus');
-      if (st) st.textContent = `✓ Merged into ${d.into} (${d.commit})${left}${_mergeNote(d)}`;
+      if (st) st.textContent = `✓ ${_mergedWhat(d)}${left}${_mergeNote(d)}`;
       await loadNativeWorktrees();
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadFiles === 'function') loadFiles();
@@ -14514,7 +14549,7 @@
         return showToast(d.detail || 'Merge failed', true);
       }
       if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => executeWorktreeMerge(r));
-      showToast(`Merged into ${d.into} (${d.commit})${_mergeNote(d)}`);
+      showToast(`${_mergedWhat(d)}${_mergeNote(d)}`);
       closeMergeCenter();
       await loadNativeWorktrees();
       if (typeof loadGitStatus === 'function') loadGitStatus();
