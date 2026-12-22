@@ -60,8 +60,17 @@ _RATE_LIMIT_RE = re.compile(
     re.IGNORECASE,
 )
 _VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+# Codex's own web search tool, live results (values: disabled, cached, indexed, live). It is
+# not a shell command, so the sandbox of a level does not stop it.
+_CODEX_WEB = ["-c", 'web_search="live"']
+# Looking things up on the web only reads: every level that lets an agent work on the paper
+# may search and fetch pages (WebSearch, WebFetch). Without them in the list, `claude -p`
+# refuses both, since nobody is there to approve.
+_CLAUDE_WEB_TOOLS = "WebSearch,WebFetch"
+_CLAUDE_READ_ONLY = ["--tools", f"Read,Grep,Glob,{_CLAUDE_WEB_TOOLS}"]
+_CLAUDE_READ_ONLY += ["--allowedTools", _CLAUDE_WEB_TOOLS, "--strict-mcp-config"]
 _CLAUDE_SAFE_TOOLS = (
-    "Edit,Write,Read,Grep,Glob,"
+    f"Edit,Write,Read,Grep,Glob,{_CLAUDE_WEB_TOOLS},"
     "mcp__leafgit__*,"
     "Bash(lgit:*),Bash(notebooklm:*),"
     "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
@@ -88,7 +97,7 @@ _LIMITS: dict[str, dict[str, list[str]]] = {
     "claude": {
         "text": ["--tools", "", "--strict-mcp-config", "--no-session-persistence"],
         "suggest": ["--tools", "", "--strict-mcp-config", "--no-session-persistence"],
-        "ask": ["--tools", "Read,Grep,Glob", "--strict-mcp-config"],
+        "ask": _CLAUDE_READ_ONLY,
         "agent": ["--dangerously-skip-permissions"],
     },
     "codex": {
@@ -214,7 +223,7 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
     level = permission.strip().lower()
     if provider == "claude":
         if level == "ask":
-            return ["--tools", "Read,Grep,Glob", "--strict-mcp-config"]
+            return list(_CLAUDE_READ_ONLY)
         if level == "accept_edits":
             return ["--permission-mode", "acceptEdits", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         if level == "approve_safe":
@@ -278,6 +287,7 @@ def _commands(
         for d in dirs:
             extra += ["--add-dir", d]
         mcp_cfg = ["-c", f'mcp_servers.leafgit.url="{mcp_url}"'] if use_mcp else []
+        mcp_cfg += _CODEX_WEB  # the paper's chat may look things up on the web
         fresh = [
             "codex",
             "exec",

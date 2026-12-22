@@ -4095,6 +4095,18 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
     with ui.case(
         "Control bar", "the ring shows the context, turns amber and compacts on request", STUB
     ):
+        # The ring is red while the scanner says the model is rate-limited, and earlier chat
+        # cases leave a fake rate limit behind for a while: give the ring an available Claude.
+        stub(
+            ui,
+            "**/api/agent/scanner*",
+            {"providers": {"claude": {"provider": "claude", "status": "available", "models": []}}},
+        )
+        ui.js("scanAgentModels(true)")
+        ui.true(
+            "window.v17ScannerData?.providers?.claude?.status === 'available'"
+            " && !window.v17ScannerData?.providers?.codex"
+        )
         ui.js(
             """async () => {
               const s = await fetch('/api/agent/sessions', {
@@ -4130,6 +4142,8 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("refreshUsageRing()")
         ui.has("#usageRingPct", "—")
         ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#10b981'")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.js("scanAgentModels(true)")
     with ui.case("Settings", "the account badges stay on one line after the status refresh"):
         settings(ui, "accounts")
         ui.has("#authGithubBadge", "Connected")
