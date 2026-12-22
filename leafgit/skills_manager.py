@@ -76,7 +76,7 @@ STAGE_SUGGESTIONS: dict[str, tuple[str, ...]] = {
     "outline": ("orchestra_outline_graph",),
     "plotting_and_lit": ("orchestra_plot_lit_sync", "notebooklm_research", "tikz_diagram"),
     "writing": ("orchestra_section_dispatch", "ieee-academic-style"),
-    "refinement": ("orchestra_review_rollback", "leafgit_revise"),
+    "refinement": ("orchestra_review_rollback", "leafgit_revise", "self-review-orchestrator"),
 }
 _WORKTREE_WORDS = {
     "material": "materials",

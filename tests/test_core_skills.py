@@ -25,8 +25,9 @@ CATEGORIES = {
     "03-visuals-tikz",
     "04-table-figures",
     "05-qa-and-review",
-    "06-venues-and-templates",
-    "07-system-tools",
+    "06-self-review",
+    "07-venues-and-templates",
+    "08-system-tools",
 }
 
 
@@ -204,3 +205,52 @@ def test_skills_reach_every_provider_and_are_logged(
         assert queued["skills"] == ["ieee-academic-style"]
         none = send("claude", [], run=False).json()
         assert none["skills"] == [] and none["warnings"] == []
+
+
+SELF_REVIEW = (
+    "self-review-orchestrator",
+    "self-review-literature-novelty",
+    "self-review-methodology-soundness",
+    "self-review-clarity-and-framing",
+    "self-review-verdict-and-action",
+)
+SOURCE = Path("/home/lecoo/ShareWorkspace/sandbox/leafgit-core-skills/06-self-review")
+
+
+def test_self_review_skills_load_with_their_text_and_leafgit_rules() -> None:
+    skills = load_core_skills()
+    folder = Path(__file__).parents[1] / "leafgit" / "core_skills" / "06-self-review"
+    for name in SELF_REVIEW:
+        skill = skills[name]
+        assert skill.category == "06-self-review"
+        assert skill.description and skill.title
+        original = (folder / name / "SKILL.md").read_text(encoding="utf-8")
+        assert skill.content.startswith(original.rstrip())
+        rules = folder / name / "LEAFGIT.md"
+        if rules.exists():
+            assert rules.read_text(encoding="utf-8").strip() in skill.content
+        else:
+            assert "LeafGit Rules" not in skill.content
+    with_rules = {n for n in SELF_REVIEW if (folder / n / "LEAFGIT.md").exists()}
+    assert with_rules == {
+        "self-review-orchestrator",
+        "self-review-literature-novelty",
+        "self-review-methodology-soundness",
+        "self-review-verdict-and-action",
+    }
+
+
+@pytest.mark.skipif(not SOURCE.is_dir(), reason="the author's source folder is not here")
+def test_self_review_skills_are_the_authors_files_unchanged() -> None:
+    for name in SELF_REVIEW:
+        original = (SOURCE / f"{name}.md").read_text(encoding="utf-8")
+        assert load_core_skills()[name].content.startswith(original.rstrip())
+
+
+def test_self_review_orchestrator_names_resolve() -> None:
+    text = load_core_skills()["self-review-orchestrator"].content
+    for name in (*SELF_REVIEW[1:], "orchestra_review_rollback"):
+        assert name in text
+        assert core_skill(name) is not None
+    assert STAGE_SUGGESTIONS["refinement"][0] == "orchestra_review_rollback"
+    assert STAGE_SUGGESTIONS["refinement"][-1] == "self-review-orchestrator"
