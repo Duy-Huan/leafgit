@@ -446,7 +446,11 @@ class GitManager:
         settles it, and nothing is written meanwhile.
         """
         from leafgit.worktree_manager import WorktreeError
-        from leafgit.worktree_merge import CommittedConflict, merge_branch_into_main
+        from leafgit.worktree_merge import (
+            CommittedConflict,
+            _merge_lock,
+            merge_branch_into_main,
+        )
 
         clean_branch = branch.strip()
         if not clean_branch:
@@ -458,7 +462,10 @@ class GitManager:
             raise GitError(f"No such branch: '{clean_branch}'.")
         message = f"merge(leafgit): integrate worktree branch '{clean_branch}'"
         try:
-            res = merge_branch_into_main(self.repo_path, clean_branch, message, local_resolutions)
+            with _merge_lock(self.repo_path):  # one merge into this checkout at a time
+                res = merge_branch_into_main(
+                    self.repo_path, clean_branch, message, local_resolutions
+                )
         except CommittedConflict as exc:
             raise GitError(
                 f"Merge conflict while integrating '{clean_branch}' (auto-aborted cleanly): {exc}"
