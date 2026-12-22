@@ -466,8 +466,15 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
         "scoped_inline_edit",
         "leafgit_revise",
     }
+    self_review = {
+        "self-review-orchestrator",
+        "self-review-literature-novelty",
+        "self-review-methodology-soundness",
+        "self-review-clarity-and-framing",
+        "self-review-verdict-and-action",
+    }  # added after 1.29, not in the zip
     assert legacy <= set(core)
-    assert set(core) == seen | legacy
+    assert set(core) == seen | legacy | self_review
 
 
 @pytest.mark.parametrize("skill_id", CORE)
@@ -507,14 +514,18 @@ STAGES = [
     ("outline", "", ["orchestra_outline_graph"]),
     ("plotting_and_lit", "", ["orchestra_plot_lit_sync", "notebooklm_research", "tikz_diagram"]),
     ("writing", "", ["orchestra_section_dispatch", "ieee-academic-style"]),
-    ("refinement", "", ["orchestra_review_rollback", "leafgit_revise"]),
+    ("refinement", "", ["orchestra_review_rollback", "leafgit_revise", "self-review-orchestrator"]),
     ("", "wt-outline", ["orchestra_outline_graph"]),
     (
         "materials",
         "plotting_and_lit",
         ["orchestra_plot_lit_sync", "notebooklm_research", "tikz_diagram"],
     ),
-    ("writing", "wt-review-r2", ["orchestra_review_rollback", "leafgit_revise"]),
+    (
+        "writing",
+        "wt-review-r2",
+        ["orchestra_review_rollback", "leafgit_revise", "self-review-orchestrator"],
+    ),
     ("", "", []),
     ("unknown-stage", "chat-1", []),
 ]

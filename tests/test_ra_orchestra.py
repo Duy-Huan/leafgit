@@ -19,7 +19,11 @@ PLOT = ("orchestra_plot_lit_sync", "notebooklm_research", "tikz_diagram")
         ("plotting", "plotting_and_lit", PLOT),
         ("literature", "plotting_and_lit", PLOT),
         ("writing", "writing", ("orchestra_section_dispatch", "ieee-academic-style")),
-        ("refinement", "refinement", ("orchestra_review_rollback", "leafgit_revise")),
+        (
+            "refinement",
+            "refinement",
+            ("orchestra_review_rollback", "leafgit_revise", "self-review-orchestrator"),
+        ),
     ],
 )
 def test_asking_for_a_stage_prompt_starts_that_stage(
