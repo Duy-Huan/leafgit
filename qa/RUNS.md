@@ -448,3 +448,8 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 | E2E | venv | `tests/e2e_playwright.py` | 22/22 PASS |
 
 Bugs: AI05, AI06, PV01, PV02 (all fixed on `dev`). Not verified: Codex/Gemini live, GPU VRAM reading, the installed 1.29.1 (after its release).
+## W2 branch: diff popup + UI audit (before release, from source)
+
+- Where: worktree `w2-diff-ui`, sandbox with fake accounts. `pytest` 1986 passed, 100% lines and branches; `ruff`, `ruff format --check`, `mypy leafgit` clean; E2E 22/22 PASS; matrix: cli 333, api 680, ui 461, audit 4 (one per screen size), 0 failed, 0 gaps.
+- New: `openDiffModal` (`#diffModal`), `leafgit/diff_parse.py`, `tests/qa/ui_audit.py` (surface `audit`). Bugs UX04-UX07 in BUGS.md.
+- Not checked: installed package, real accounts, browsers other than Chromium, clicks inside terminals / editor / PDF.

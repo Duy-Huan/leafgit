@@ -132,3 +132,17 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | WM02 | C | The Merge Center's diff was one plain text block; AI conflict proposals replaced it | Fixed on `dev` (coloured hunks per file; proposals show in their own block) |
 | WM03 | B | A conflict could only be settled for a whole file (AI proposal or hand-written file); there was no way to choose per conflict region, neither when merging into `main` nor after Update from main | Fixed on `dev` (per-region choices in the Merge Center; `conflicts` / `resolve-regions`; `tests/test_merge_selected.py`, UI case "Merge Center conflicts") |
 | WM04 | B | Update from main failed with "Committer identity unknown" on a computer with no Git name and email: the `git merge` step did not get LeafGit's fallback identity (found by the browser check of WM03) | Fixed on `dev` (`test_update_from_main_works_without_a_git_identity`) |
+
+## UI audit (`tests/qa/ui_audit.py`, W2 branch)
+
+Found by clicking every control at 1920x1080, 1366x768, 1024x768 and 390x844. The ids continue the `UX` series above (UX01-UX03 are older).
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| UX04 | B | "Show diff" / "View diff" (stale-file banner), "Diff vs Mine" (Git & Sync) and "Diff <sha>" (agent sessions) only showed a toast or filled a hidden `<pre>`: no diff was on screen | Fixed: `openDiffModal` (`#diffModal`), file list with +/- counts, unified/side-by-side, Esc, focus trap. `/api/git/worktree-diff` and `/api/git/commit/{sha}/diff` now also return `files` (parsed in `leafgit/diff_parse.py`) |
+| UX05 | C | A toast (fixed, bottom right, 3.5 s) sat over the NotebookLM "Ask NotebookLM" send button and swallowed its click | Fixed: the toast ignores the pointer (`pointer-events-none`) and sits above modals (`z-[70]`) |
+| UX06 | C | `/api/pdf` answers 404 on every page load of a paper that was never compiled, a red line in the browser console | Fixed on `dev` by PV02 (the page asks `/api/pdf?missing_ok=1`, answered 204) |
+| UX07 | C | Overlap findings of an early audit version (starter cards cut by the chat composer, sticky skill-tree heading, boxes inside a closed `<details>`) | Not bugs: those lists scroll; the audit now measures the visible part only |
+
+Audit result on this branch: 4 screen sizes, 0 findings left. What the audit does not do: click inside terminals, the editor and the PDF; type into fields; run with real accounts.
+

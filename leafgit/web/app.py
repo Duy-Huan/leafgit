@@ -2638,7 +2638,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"actions": [a.model_dump() for a in actions]}
 
     @fastapi_app.get("/api/git/commit/{sha}/diff")
-    def git_commit_diff(sha: str) -> dict[str, str]:
+    def git_commit_diff(sha: str) -> dict[str, Any]:
         proj = _active_project()
         gm = GitManager(proj.path)
         if not re.fullmatch(r"[0-9a-fA-F]{4,64}", sha):
@@ -2647,7 +2647,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             diff_text = gm._run(["show", "--stat", "--patch", sha])
         except GitError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"sha": sha, "diff": diff_text}
+        from leafgit.diff_parse import split_unified_diff
+
+        return {"sha": sha, "diff": diff_text, "files": split_unified_diff(diff_text)}
 
     @fastapi_app.get("/api/pty/sessions")
     def list_pty_sessions() -> dict[str, Any]:
@@ -3831,6 +3833,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     "branch": branch,
                     "path": path,
                     "diff": diff_text,
+                    "files": [f for f in live["files"] if not path or f["path"] == path],
                 }
         try:
             diff_text = GitManager(_workspace_root(proj)).worktree_diff(
@@ -3838,7 +3841,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         except GitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, "branch": branch, "path": path, "diff": diff_text}
+        from leafgit.diff_parse import split_unified_diff
+
+        return {
+            "project": proj.name,
+            "branch": branch,
+            "path": path,
+            "diff": diff_text,
+            "files": split_unified_diff(diff_text),
+        }
 
     @fastapi_app.post("/api/git/merge-branch")
     async def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:

@@ -24,6 +24,7 @@ SURFACES = {
     "api": ("api_cases.py", "HTTP, WebSocket and MCP"),
     "ui": ("ui_cases.py", "Web IDE (Playwright)"),
     "combo": ("combo_cases.py", "Combinations (spec criteria x their inputs)"),
+    "audit": ("ui_audit.py", "UI audit: overlap, errors, dead buttons at 4 screen sizes"),
 }
 
 # Said out loud, so that a green matrix is never read as covering these.
@@ -35,7 +36,7 @@ NOT_COVERED = [
     "Connecting two real machines over SSH, Tailscale, ZeroTier.",
     "Real agents (`claude`, `codex`, `agy`): see `tests/evals/`; "
     "`codex` and `agy` have no eval yet.",
-    "Combinations of concurrent actions, heavy load, browsers other than Chromium, narrow screens.",
+    "Combinations of concurrent actions, heavy load, browsers other than Chromium.",
 ]
 
 
@@ -56,6 +57,8 @@ def inventory(name: str, data: dict[str, Any]) -> str:
         return f"{len(data['routes'])} route, {len(data['tools'])} MCP tool"
     if name == "combo":
         return f"{len(data['inventory'])} spec criteria"
+    if name == "audit":
+        return "screen sizes " + ", ".join(data["inventory"])
     return f"{len(data['inventory'])} `on*` handlers and the listeners attached from JS"
 
 

@@ -328,8 +328,11 @@ def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
             "/api/git/worktree-diff", params={"branch": rec.branch, "path": "new_section.tex"}
         ).json()
         assert "+\\section{New}" in gd_one["diff"]
+        assert [f["path"] for f in gd_one["files"]] == ["new_section.tex"]
+        assert any(f["path"] == "new_section.tex" for f in gd_all["files"])
         # Non-worktree branch falls through to GitManager.worktree_diff
-        assert client.get("/api/git/worktree-diff", params={"branch": "HEAD"}).status_code == 200
+        plain = client.get("/api/git/worktree-diff", params={"branch": "HEAD"})
+        assert plain.status_code == 200 and plain.json()["files"] == []
 
         # Committing inside active worktree with push=True commits locally and explains why no push
         gc = client.post("/api/git/commit", json={"message": "wt commit", "push": True}).json()

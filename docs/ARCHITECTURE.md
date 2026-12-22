@@ -104,7 +104,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | Installation | `server.py`, `updates.py` | Background server (`up`/`down`), check for and install new versions |
 | Writing | `compiler.py`, `synctex_mapper.py` | Compile, map PDF ↔ source |
 | | `spelling.py` | Spell check of the prose with `hunspell` (English, Vietnamese by word), the paper's own dictionary; `/api/spelling`, `lgit latex spell`; no MCP tool |
-| | `scoped_edit.py`, `diff_hunks.py` | Edits within a selected range, per-hunk diffs |
+| | `scoped_edit.py`, `diff_hunks.py`, `diff_parse.py` | Edits within a selected range, per-hunk diffs; `diff_parse` splits a unified diff into per-file entries for the page's `openDiffModal` |
 | | `agent_usage.py` | Usage-limit windows of Claude (stream `rate_limit_event`, session-only `statusLine`), Codex (`codex app-server`) and agy (`agy usage --json`); unknown is never 0% |
 | | `agent_runner.py` | The Web UI runs `claude`/`agy`/`codex` for one turn (chat, editing a selection); when editing a selection, `claude` has no tools and the file changes only after the author approves |
 | | `latex_tools.py` | LaTeX Workshop style: outline, problems from the compile log, word count, `\ref`/`\cite` keys, forward SyncTeX |

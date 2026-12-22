@@ -1489,7 +1489,24 @@
   </div>
 
   <!-- Toast Status Bar -->
-  <div id="toast" class="hidden fixed bottom-4 right-4 z-50 px-4 py-2 rounded-xl shadow-xl text-xs font-medium bg-[#1c1c22] border border-zinc-700 text-zinc-100"></div>
+  <div id="diffModal" role="dialog" aria-modal="true" aria-labelledby="diffModalTitle" tabindex="-1" class="hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeDiffModal()">
+    <div class="w-full h-full max-w-[1400px] max-h-[92vh] flex flex-col rounded-xl border border-zinc-700 bg-[#111113] text-zinc-100 shadow-2xl overflow-hidden">
+      <header class="flex items-center gap-2 flex-wrap px-3 py-2 border-b border-zinc-800 bg-[#18181c]">
+        <h2 id="diffModalTitle" class="text-sm font-semibold truncate min-w-0 flex-1">Diff</h2>
+        <span id="diffModalSummary" class="font-mono text-[11px] text-zinc-400"></span>
+        <div class="flex items-center gap-0.5 bg-[#0e0e12] border border-zinc-800 rounded-lg p-0.5 text-[11px]" role="group" aria-label="Diff layout">
+          <button id="btnDiffUnified" type="button" onclick="setDiffModalMode('unified')" class="px-2 py-1 rounded-md bg-zinc-800 text-zinc-100 font-medium" aria-pressed="true">Unified</button>
+          <button id="btnDiffSplit" type="button" onclick="setDiffModalMode('split')" class="px-2 py-1 rounded-md text-zinc-400 hover:text-zinc-100 font-medium" aria-pressed="false">Side by side</button>
+        </div>
+        <button id="btnDiffClose" type="button" onclick="closeDiffModal()" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200" aria-label="Close diff" title="Close (Esc)">✕ Close</button>
+      </header>
+      <div class="flex-1 min-h-0 flex flex-col md:flex-row">
+        <nav id="diffModalFiles" aria-label="Changed files" class="md:w-64 shrink-0 max-h-32 md:max-h-none overflow-y-auto border-b md:border-b-0 md:border-r border-zinc-800 p-2 space-y-1 bg-[#141418]"></nav>
+        <div id="diffModalBody" class="flex-1 min-w-0 overflow-auto p-3 space-y-3"></div>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="hidden pointer-events-none fixed bottom-4 right-4 z-[70] px-4 py-2 rounded-xl shadow-xl text-xs font-medium bg-[#1c1c22] border border-zinc-700 text-zinc-100"></div>
 
   <!-- TAB 1: Overleaf-like Split-Pane LaTeX IDE + Overleaf AI-Mode Inline Scoped Edit -->
   <main id="tabIde" data-layout-mode="both" class="flex-1 flex flex-col min-h-0 relative">
@@ -3393,7 +3410,7 @@
       const el = document.getElementById('toast');
       el.textContent = msg;
       const err = isError === true || isError === 'error' || isError === 'warning';
-      el.className = `fixed bottom-4 right-4 z-50 px-4 py-2 rounded-lg shadow-lg text-sm font-medium border ${
+      el.className = `pointer-events-none fixed bottom-4 right-4 z-[70] px-4 py-2 rounded-lg shadow-lg text-sm font-medium border ${
         err ? 'bg-rose-950 border-rose-700 text-rose-200' : 'bg-emerald-950 border-emerald-700 text-emerald-200'
       }`;
       clearTimeout(window._toastTimer);
@@ -9403,6 +9420,7 @@
       const res = await fetch(`/api/git/commit/${encodeURIComponent(sha)}/diff`);
       const data = await res.json();
       box.textContent = res.ok ? data.diff : (data.detail || 'Could not load diff');
+      if (res.ok) openDiffModal({ title: `Commit ${sha.slice(0, 7)}`, files: _diffFilesOf(data) });
     }
 
     function xtermThemeForMode() {
@@ -11495,15 +11513,95 @@
       banner.classList.remove('hidden');
     }
 
+    // Reusable diff viewer: openDiffModal({title, files:[{path,status,added,deleted,patch}], mode, file}).
+    let _diffModal = { files: [], file: '__all__', mode: 'unified', opener: null };
+
+    function _diffStatusBadge(st) {
+      const cls = st === 'A' ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60' : (st === 'D' ? 'bg-rose-950 text-rose-300 border-rose-700/60' : 'bg-amber-950 text-amber-300 border-amber-700/60');
+      return `<span class="w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center border shrink-0 ${cls}">${escHtml(st || 'M')}</span>`;
+    }
+
+    function renderDiffModal() {
+      const m = _diffModal;
+      const files = m.files;
+      const added = files.reduce((n, f) => n + (f.added || 0), 0);
+      const deleted = files.reduce((n, f) => n + (f.deleted || 0), 0);
+      document.getElementById('diffModalSummary').innerHTML = `${files.length} file${files.length === 1 ? '' : 's'} · <span class="text-emerald-400">+${added}</span> <span class="text-rose-400">-${deleted}</span>`;
+      const on = 'px-2 py-1 rounded-md bg-zinc-800 text-zinc-100 font-medium';
+      const off = 'px-2 py-1 rounded-md text-zinc-400 hover:text-zinc-100 font-medium';
+      for (const [id, mode] of [['btnDiffUnified', 'unified'], ['btnDiffSplit', 'split']]) {
+        const b = document.getElementById(id);
+        b.className = m.mode === mode ? on : off;
+        b.setAttribute('aria-pressed', m.mode === mode ? 'true' : 'false');
+      }
+      const item = (path, inner, active) => `<button type="button" data-diff-file="${escHtml(path)}" onclick="selectDiffModalFile(${jsArg(path)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] ${active ? 'bg-emerald-950/50 border border-emerald-600/50 text-zinc-100 font-medium' : 'text-zinc-300 hover:bg-zinc-800/60 border border-transparent'}">${inner}</button>`;
+      document.getElementById('diffModalFiles').innerHTML =
+        item('__all__', `<span>All changed files</span><span class="font-mono text-[10px] text-zinc-500">${files.length}</span>`, m.file === '__all__') +
+        files.map(f => item(f.path, `<span class="flex items-center gap-1.5 min-w-0">${_diffStatusBadge(f.status)}<span class="font-mono truncate" title="${escHtml(f.path)}">${escHtml(f.path)}</span></span><span class="font-mono text-[10px] shrink-0"><span class="text-emerald-400">+${f.added || 0}</span> <span class="text-rose-400">-${f.deleted || 0}</span></span>`, m.file === f.path)).join('');
+      const shown = m.file === '__all__' ? files : files.filter(f => f.path === m.file);
+      document.getElementById('diffModalBody').innerHTML = shown.length ? shown.map(f => `
+        <article class="rounded-xl border border-zinc-800 bg-[#141418] overflow-hidden">
+          <div class="px-3 py-2 bg-[#18181c] border-b border-zinc-800 flex items-center gap-2 min-w-0">
+            ${_diffStatusBadge(f.status)}
+            <span class="font-mono font-semibold text-xs truncate">${escHtml(f.path)}</span>
+            <span class="font-mono text-[11px] shrink-0"><span class="text-emerald-400">+${f.added || 0}</span> <span class="text-rose-400">-${f.deleted || 0}</span></span>
+          </div>
+          ${diffBodyHtml(f.patch || '', m.mode)}
+        </article>`).join('') : '<div class="text-center text-zinc-500 py-16 text-sm">No changes to show.</div>';
+    }
+
+    function selectDiffModalFile(path) { _diffModal.file = path; renderDiffModal(); document.getElementById('diffModalBody').scrollTop = 0; }
+    function setDiffModalMode(mode) { _diffModal.mode = mode === 'split' ? 'split' : 'unified'; renderDiffModal(); }
+
+    function openDiffModal({ title = 'Diff', files = [], mode = 'unified', file = '__all__' } = {}) {
+      const modal = document.getElementById('diffModal');
+      if (modal.classList.contains('hidden')) _diffModal.opener = document.activeElement;
+      _diffModal.files = files;
+      _diffModal.mode = mode === 'split' ? 'split' : 'unified';
+      _diffModal.file = files.some(f => f.path === file) ? file : '__all__';
+      document.getElementById('diffModalTitle').textContent = title;
+      renderDiffModal();
+      modal.classList.remove('hidden');
+      document.getElementById('btnDiffClose').focus();
+    }
+
+    function closeDiffModal() {
+      const modal = document.getElementById('diffModal');
+      if (modal.classList.contains('hidden')) return;
+      modal.classList.add('hidden');
+      const opener = _diffModal.opener;
+      _diffModal.opener = null;
+      if (opener && opener.focus && document.contains(opener)) opener.focus();
+    }
+    window.openDiffModal = openDiffModal;
+    window.closeDiffModal = closeDiffModal;
+
+    document.addEventListener('keydown', e => {
+      const modal = document.getElementById('diffModal');
+      if (modal.classList.contains('hidden')) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closeDiffModal(); }
+      if (e.key !== 'Tab') return;
+      const items = [...modal.querySelectorAll('button, [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (!modal.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }, true);
+
+    // Files of an API answer: the parsed list, or the whole text as one entry.
+    function _diffFilesOf(d) {
+      return d.files && d.files.length ? d.files : (d.diff ? [{ path: 'diff', status: 'M', added: 0, deleted: 0, patch: d.diff }] : []);
+    }
+
     async function previewWorktreeDiff(branch, filePath = null) {
       const qs = `branch=${encodeURIComponent(branch)}${filePath ? `&path=${encodeURIComponent(filePath)}` : ''}`;
       const res = await fetch(`/api/git/worktree-diff?${qs}`);
       if (!res.ok) return showToast('Could not load worktree diff', true);
       const d = await res.json();
-      switchTab('sync');
       const diffEl = document.getElementById('gitDiff');
       if (diffEl) diffEl.textContent = d.diff || `(no diff vs ${branch})`;
-      showToast(`Showing diff: HEAD vs ${branch}`);
+      openDiffModal({ title: `HEAD vs ${branch}${filePath ? ` · ${filePath}` : ''}`, files: _diffFilesOf(d), file: filePath || '__all__' });
     }
 
     function viewStaleWorktreeDiff() {
@@ -12709,12 +12807,12 @@
       return rows;
     }
 
-    function renderFileDiffCard(f) {
-      const rows = parseUnifiedPatchLines(f.patch || '');
+    function diffBodyHtml(patch, mode) {
+      const rows = parseUnifiedPatchLines(patch || '');
       let body = '';
       if (!rows.length) {
         body = '<div class="p-4 text-[11px] text-zinc-500 font-mono">(Binary or empty diff)</div>';
-      } else if (window.wtTabDiffMode === 'split') {
+      } else if (mode === 'split') {
         const pairs = [];
         let i = 0;
         while (i < rows.length) {
@@ -12746,6 +12844,11 @@
           return `<div class="flex ${cls}"><span class="w-10 shrink-0 text-right pr-2 select-none text-zinc-600 text-[11px]">${r.oldLn}</span><span class="w-10 shrink-0 text-right pr-2 select-none text-zinc-600 text-[11px] border-r border-zinc-800/70">${r.newLn}</span><span class="w-5 shrink-0 select-none text-center font-bold">${sign}</span><span class="px-1 whitespace-pre-wrap break-all flex-1">${escHtml(r.text)}</span></div>`;
         }).join('') + '</div>';
       }
+      return body;
+    }
+
+    function renderFileDiffCard(f) {
+      const body = diffBodyHtml(f.patch || '', window.wtTabDiffMode);
       const stCls = f.status === 'A' ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60' : (f.status === 'D' ? 'bg-rose-950 text-rose-300 border-rose-700/60' : 'bg-amber-950 text-amber-300 border-amber-700/60');
       return `
         <article class="rounded-xl border border-zinc-800 bg-[#141418] overflow-hidden shadow-sm">
