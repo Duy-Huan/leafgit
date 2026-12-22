@@ -690,6 +690,42 @@ def create_app(
             return _trusted_host(websocket.headers)
         return _token_matches(token, resolved_token) or _cookie_valid(websocket)
 
+    def _main_snapshot(repo: Path) -> dict[str, bytes | str] | None:
+        from leafgit import chat_changes
+
+        try:
+            return chat_changes.snapshot(repo)
+        except (ValueError, OSError):
+            return None
+
+    @fastapi_app.middleware("http")  # added first, so it runs inside the auth checks below
+    async def author_changes_middleware(request: Request, call_next: Any) -> Any:
+        """Keep what the author changes in a protected main while an agent turn runs there.
+
+        The protect-main guard puts back what changed in the main folder during a turn; the
+        author's own saves, merges, syncs and ticket edits made meanwhile through the Web IDE
+        are taken into the turn's starting point instead (`agent_context.author_changed`).
+        Requests that run agents (`/api/agent/`) or MCP tools are not the author's.
+        """
+        from leafgit import agent_context
+
+        path = request.url.path
+        mains = agent_context.watched_mains()
+        if (
+            not mains
+            or request.method in _SAFE_METHODS
+            or not path.startswith("/api/")
+            or path.startswith(("/api/agent/", "/api/mcp/"))
+        ):
+            return await call_next(request)
+        befores = [(repo, await asyncio.to_thread(_main_snapshot, repo)) for repo in mains]
+        response = await call_next(request)
+        for repo, before in befores:
+            after = await asyncio.to_thread(_main_snapshot, repo)
+            if before is not None and after is not None:
+                agent_context.author_changed(repo, before, after)
+        return response
+
     @fastapi_app.middleware("http")
     async def auth_middleware(request: Request, call_next: Any) -> Any:
         # With a token set, a rebinding page cannot authenticate, so any host name is fine.
@@ -3007,6 +3043,7 @@ def create_app(
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
+        main_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
@@ -3099,7 +3136,6 @@ def create_app(
                     fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
                     async with fixing if mode == "agent" else contextlib.nullcontext():
                         before = None  # what to show as changes; a folder without Git has none
-                        before_main = None
                         checkpoint_sha = ""
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
@@ -3108,7 +3144,7 @@ def create_app(
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
                             with contextlib.suppress(ValueError):
-                                before_main = chat_changes.snapshot(proj.path)
+                                main_watch = agent_context.watch_main(proj.path)
                         # The native session this chat continues, kept per chat and CLI.
                         known = session_store.native_session(sid, provider)
                         conversations = {req.session_uid: known} if known else {}
@@ -3217,9 +3253,10 @@ def create_app(
                                 done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
-                            if before_main is not None:
+                            if main_watch is not None:
+                                agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
-                                    proj.path, before_main
+                                    proj.path, main_watch.before, main_watch.head
                                 )
                             if checkpoint_sha and sid not in session_context_tokens:
                                 session_context_tokens[sid] = {
@@ -3238,6 +3275,7 @@ def create_app(
                     turn_failed = True
                     reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
+            agent_context.unwatch_main(main_watch)
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         if not turn_failed and not str(reply or "").strip():

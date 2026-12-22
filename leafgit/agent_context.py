@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from leafgit import chat_changes, file_locks
@@ -182,13 +183,112 @@ def build_agent_context(
     return "\n".join(lines)
 
 
-def revert_main_leaks(repo_path: Path, before_main: chat_changes.Snapshot) -> list[str]:
-    """Detect and immediately revert any file edits that leaked onto protected ``main``."""
+# LeafGit's own state in the main folder, written through LeafGit by the author and by agents
+# reporting back (ticket files, review items, materials): never a leak to put back.
+LEAFGIT_STATE = (".agents/", ".paper_materials/")
+
+
+@dataclass(slots=True, eq=False)
+class MainWatch:
+    """What protected ``main`` held when a chat turn started.
+
+    ``before`` follows the author: a change they make in the main folder through the Web IDE
+    while the turn runs (`author_changed`) becomes part of it, so the turn never puts it back.
+    """
+
+    repo: Path
+    before: chat_changes.Snapshot
+    head: str
+    _key: Path = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._key = self.repo.resolve()
+
+
+_WATCHES: list[MainWatch] = []
+_WATCH_LOCK = threading.Lock()
+
+
+def _head(repo: Path) -> str:
+    proc = subprocess.run(
+        ["git", "--no-optional-locks", "rev-parse", "-q", "--verify", "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip()
+
+
+def watch_main(repo: Path) -> MainWatch:
+    """Start watching protected ``main`` for one turn (ValueError without Git)."""
+    watch = MainWatch(repo, chat_changes.snapshot(repo), _head(repo))
+    with _WATCH_LOCK:
+        _WATCHES.append(watch)
+    return watch
+
+
+def unwatch_main(watch: MainWatch | None) -> None:
+    with _WATCH_LOCK:
+        if watch in _WATCHES:
+            _WATCHES.remove(watch)
+
+
+def watched_mains() -> list[Path]:
+    """The main folders a running turn watches, each once."""
+    with _WATCH_LOCK:
+        return list(dict.fromkeys(w.repo for w in _WATCHES))
+
+
+def author_changed(
+    repo: Path, before: chat_changes.Snapshot, after: chat_changes.Snapshot
+) -> list[str]:
+    """Take what the author changed in ``repo`` (a Web request) into every watch of it."""
+    changed = [n for n in sorted(set(before) | set(after)) if before.get(n) != after.get(n)]
+    key = repo.resolve()
+    with _WATCH_LOCK:
+        for watch in _WATCHES:
+            if watch._key != key:
+                continue
+            for name in changed:
+                if name in after:
+                    watch.before[name] = after[name]
+                else:
+                    watch.before.pop(name, None)
+    return changed
+
+
+def _moved_paths(repo: Path, head_before: str) -> set[str]:
+    """Paths a commit that landed on ``main`` during the turn changed (merge, sync, pull)."""
+    head_now = _head(repo) if head_before else ""
+    if not head_now or head_now == head_before:
+        return set()
+    proc = subprocess.run(
+        ["git", "--no-optional-locks", "diff", "--name-only", "--no-renames", "-z"]
+        + [head_before, head_now],
+        cwd=repo,
+        capture_output=True,
+        check=False,
+    )
+    names = proc.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return {n for n in names if n}
+
+
+def revert_main_leaks(
+    repo_path: Path, before_main: chat_changes.Snapshot, head_before: str = ""
+) -> list[str]:
+    """Put back the files an agent changed on protected ``main`` during its turn.
+
+    Not put back: LeafGit's own state (`LEAFGIT_STATE`), what the author changed through the
+    Web IDE meanwhile (already in ``before_main``, see `MainWatch`), and the files a commit
+    that landed on ``main`` meanwhile changed (``head_before`` is HEAD at the start).
+    """
     after = chat_changes.snapshot(repo_path)
+    moved = _moved_paths(repo_path, head_before)
     reverted: list[str] = []
     for name in sorted(set(before_main) | set(after)):
         old, new = before_main.get(name), after.get(name)
-        if old == new:
+        if old == new or name.startswith(LEAFGIT_STATE) or name in moved:
             continue
         if not isinstance(old, str):
             chat_changes._put(repo_path, name, old)
