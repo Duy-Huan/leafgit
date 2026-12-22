@@ -2676,6 +2676,166 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"]')
         ui.click('#skillChipStrip [data-skill-remove="ieee-math-notation"]')
         ui.fill(composer, "")
+    # --- `?` review items and `!` tickets: chips for one message, read live by the agent ---
+    from leafgit.issues import IssueStore
+    from leafgit.reviews_manager import ReviewsManager
+
+    ReviewsManager(paper).save_review(
+        "chatref.md",
+        "1. The proof of Theorem 1 has a gap that needs the Lipschitz assumption.\n"
+        "2. Figure 2 is hard to read in grayscale.\n",
+    )
+    ReviewsManager(paper).parse_review_markdown("chatref.md")
+    ticket = (
+        IssueStore(paper)
+        .create(
+            "Reviewer 2 - Comment 4", "figure", "main.tex#L3", "Please fix the legend of Figure 2."
+        )
+        .id
+    )
+    ref_strip, ref_menu = "#refChipStrip", "#refMenu"
+    with ui.case("Chat", "? lists the review items and picking one adds a chip"):
+        ui.fill(composer, "please handle ?")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C1"]')
+        ui.has(ref_menu, "CHATREF")
+        ui.has(ref_menu, "Lipschitz")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.click(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C2"][data-kind="review"]')
+        ui.has(ref_strip, "💬 CHATREF-C2")
+        ui.gone(ref_menu)
+        ui.true("document.getElementById('chatComposerInput').value === 'please handle '")
+    with ui.case("Chat", "the ✕ on a chip removes it"):
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C2"]')
+        ui.gone(f"{ref_strip} [data-ref-chip]")
+        ui.fill(composer, "")
+    with ui.case("Chat", "? filters by words of the comment; arrows and Enter pick"):
+        ui.fill(composer, "?lipschitz")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C1"]')
+        ui.gone(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.fill(composer, "?chatref")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("ArrowUp")
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("Enter")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C2"]')
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C2"]')
+    with ui.case("Chat", "! lists the tickets and picking one adds a chip"):
+        ui.fill(composer, "now !")
+        ui.shown(f'{ref_menu} [data-ref-pick="{ticket}"]')
+        ui.has(ref_menu, "Please fix the legend")
+        ui.click(f'{ref_menu} [data-ref-pick="{ticket}"]')
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"][data-kind="ticket"]')
+        ui.has(ref_strip, f"🎫 {ticket}")
+        ui.true("document.getElementById('chatComposerInput').value === 'now '")
+        ui.click(f'{ref_strip} [data-ref-remove="{ticket}"]')
+        ui.fill(composer, "")
+    with ui.case("Chat", "Escape closes the ref menu and the typing stays"):
+        ui.fill(composer, "!")
+        ui.shown(ref_menu)
+        ui.page.locator(composer).press("Escape")
+        ui.gone(ref_menu)
+        ui.true("document.getElementById('chatComposerInput').value === '!'")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a ? or ! right after a word, or matching nothing, opens nothing", NO):
+        for typed in ("sao vậy?", "Hi!", "a?b", "x!REV", "!=", "a != b", "!zzzzqqq", "?zzzzqqq"):
+            ui.fill(composer, typed)
+            ui.page.wait_for_timeout(250)
+            ui.gone(ref_menu)
+        ui.fill(composer, "")
+        ui.true("composerRefs.length === 0")
+    with ui.case("Chat", "a typed full id and a space becomes a chip"):
+        ui.fill(composer, "look at !" + ticket + " ")
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"]')
+        ui.true("document.getElementById('chatComposerInput').value === 'look at '")
+        ui.fill(composer, "and ?chatref-c1 ")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C1"]')
+        ui.true("document.getElementById('chatComposerInput').value === 'and '")
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C1"]')
+        ui.click(f'{ref_strip} [data-ref-remove="{ticket}"]')
+        ui.fill(composer, "")
+    with ui.case("Chat", "an id the paper does not have stays as text", NO):
+        ui.fill(composer, "!REV-777 ")
+        ui.page.wait_for_timeout(300)
+        ui.true(
+            "composerRefs.length === 0 && document.getElementById('chatComposerInput').value === '!REV-777 '"
+        )
+        ui.fill(composer, "")
+    with ui.case("Chat", "the ref menu, its chips and the skill menu do not overlap the composer"):
+        for width, height in ((1366, 768), (390, 844)):
+            ui.page.set_viewport_size({"width": width, "height": height})
+            ui.js(
+                f"attachRefChip('ticket', {json.dumps(ticket)}); attachRefChip('review', 'CHATREF-C1')"
+            )
+            ui.fill(composer, "now ?")
+            ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+            boxes = ui.js(
+                "(() => { const r = id => document.getElementById(id).getBoundingClientRect();"
+                " const m = r('refMenu'), c = r('chatComposerInput'), s = r('refChipStrip');"
+                " const doc = document.documentElement;"
+                " return { menuBottom: m.bottom, composerTop: c.top, stripBottom: s.bottom,"
+                " stripOk: s.right <= doc.clientWidth + 1 && s.left >= -1, menuOk: m.left >= -1 && m.right <= doc.clientWidth + 1,"
+                " skillHidden: document.getElementById('skillMenu').classList.contains('hidden'),"
+                " slashHidden: document.getElementById('slashCommandMenu').classList.contains('hidden'),"
+                " sideways: doc.scrollWidth > doc.clientWidth + 1 }; })()"
+            )
+            assert boxes["menuBottom"] <= boxes["composerTop"] + 1, (width, boxes)
+            assert boxes["stripBottom"] <= boxes["composerTop"] + 1, (width, boxes)
+            assert boxes["stripOk"] and boxes["menuOk"], (width, boxes)
+            assert boxes["skillHidden"] and boxes["slashHidden"], (width, boxes)
+            assert not boxes["sideways"], (width, boxes)
+            ui.page.locator(composer).press("Escape")
+            ui.js("clearRefChips()")
+            ui.fill(composer, "")
+        ui.page.set_viewport_size({"width": 1600, "height": 950})
+    with ui.case("Chat", "Enter after a bare ? at the end of a message sends it, not a pick"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.fill(composer, "/leafgit-ask is this clear ?")
+        ui.shown(ref_menu)
+        ui.mark = len(ui.responses)
+        ui.page.locator(composer).press("Enter")
+        ui.api("POST", "/api/remote-sync/dispatch")
+        ui.true("composerRefs.length === 0")
+        ui.gone(ref_menu)
+    with ui.case("Chat", "the dispatch carries the refs, the saved message shows the chips"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        seen: list[str] = []
+
+        def listen(request: Any) -> None:
+            if request.url.endswith("/api/remote-sync/dispatch"):
+                seen.append(request.post_data or "")
+
+        ui.page.on("request", listen)
+        ui.fill(composer, "!" + ticket + " ")
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"]')
+        ui.fill(composer, "/leafgit-ask what is wanted? ?CHATREF-C1 ")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C1"]')
+        ui.mark = len(ui.responses)
+        ui.click("#btnSendChatMessage")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.page.remove_listener("request", listen)
+        refs = json.loads(seen[-1])["refs"]
+        assert refs == [{"kind": "ticket", "id": ticket}, {"kind": "review", "id": "CHATREF-C1"}], (
+            seen
+        )
+        ui.gone(f"{ref_strip} [data-ref-chip]", 15)
+        ui.has("#agentChatTimeline", f"🎫 {ticket}", 20)
+        ui.has("#agentChatTimeline", "💬 CHATREF-C1")
+        ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
+    with ui.case("Chat", "a chip alone, without words, still sends"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.js(f"attachRefChip('ticket', {json.dumps(ticket)})")
+        ui.fill(composer, "")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSendChatMessage")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.gone(f"{ref_strip} [data-ref-chip]", 15)
+    ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    (paper / ".paper_materials" / "reviews" / "chatref.md").unlink()
+    (paper / ".paper_materials" / "reviews" / "chatref_matrix.json").unlink()
+    IssueStore(paper).path(ticket).unlink()
     with ui.case("Chat", "an empty message does nothing", NO):
         before = len(ui.responses)
         send("")
@@ -2813,6 +2973,34 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click(f'{card}:has-text("to remove") [data-queue-act="remove"]')
         ui.api("DELETE", "/api/agent/sessions/.*/queue/.*")
         ui.until(lambda: "to remove" not in ui.page.locator("#chatQueueList").inner_text(), "gone")
+    with ui.case(
+        "Chat queue", "a ? or ! chip typed while the agent runs is queued with the message"
+    ):
+        queued_ticket = (
+            IssueStore(paper)
+            .create("Reviewer 3 - Comment 1", "figure", "main.tex", "Queued while running.")
+            .id
+        )
+        ui.js(f"attachRefChip('ticket', {json.dumps(queued_ticket)})")
+        ui.shown(f'{ref_strip} [data-ref-chip="{queued_ticket}"]')
+        ui.mark = len(ui.responses)
+        queue("check the ticket")
+        ui.api("POST", "/api/agent/sessions/.*/queue", 201)
+        ui.gone(f"{ref_strip} [data-ref-chip]")
+        ui.has(f'{card}:has-text("check the ticket")', f"🎫 {queued_ticket}")
+        ui.until(
+            lambda: ui.js(
+                "(async () => { const q = await (await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue`)).json();"
+                " const it = q.queue.find(i => i.prompt === 'check the ticket');"
+                f" return JSON.stringify(it.refs) === JSON.stringify([{{kind: 'ticket', id: {json.dumps(queued_ticket)}}}]); }})()"
+            ),
+            "the queue item keeps the ref",
+        )
+        ui.click(f'{card}:has-text("check the ticket") [data-queue-act="remove"]')
+        ui.until(
+            lambda: "check the ticket" not in ui.page.locator("#chatQueueList").inner_text(), "gone"
+        )
+        IssueStore(paper).path(queued_ticket).unlink()
     with ui.case("Chat queue", "the cards fit at 390 px wide and at 1366 px wide"):
         queue(("a long message " + "that wraps and has to be cut with an ellipsis " * 4).strip())
         shown_size = ui.page.viewport_size

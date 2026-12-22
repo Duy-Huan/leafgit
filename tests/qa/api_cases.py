@@ -770,14 +770,17 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/remote-sync/dispatch", json={"prompt": "queued"})
     g("GET", "/api/remote-sync/pending")
 
-    def reply_to(prompt: str, label: str, want: str = OK, expect: str = "") -> dict[str, Any]:
+    def reply_to(
+        prompt: str, label: str, want: str = OK, expect: str = "", **extra: Any
+    ) -> dict[str, Any]:
         before = len(api.http.get(s).json()["messages"])
-        g(
+        sent = g(
             "POST",
             "/api/remote-sync/dispatch",
             name=f"chat {label}: sent",
-            json={"prompt": prompt, "run": True, "session_id": sid},
+            json={"prompt": prompt, "run": True, "session_id": sid, **extra},
         )
+        reply_to.sent = sent  # type: ignore[attr-defined]
         for _ in range(200):
             messages = api.http.get(s).json()["messages"]
             if len(messages) > before:
@@ -802,6 +805,48 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/chat/changes/zzz/undo", NO)
     reply_to(
         "/leafgit-ask", "/leafgit-ask with nothing to ask is refused", NO, "write what you want"
+    )
+    # --- `?` review items and `!` tickets attached to a message ---
+    reviews = g("GET", "/api/agent/refs", params={"kind": "review"})
+    api.check(
+        "GET /api/agent/refs",
+        "lists the review items of the paper",
+        any(r["id"] == item_id for r in reviews["refs"]),
+        detail=str(reviews),
+    )
+    tickets = g("GET", "/api/agent/refs", params={"kind": "ticket", "q": "rev-001"})
+    api.check(
+        "GET /api/agent/refs",
+        "finds a ticket by id",
+        [r["id"] for r in tickets["refs"]] == ["REV-001"],
+        detail=str(tickets),
+    )
+    g("GET", "/api/agent/refs", NO, params={"kind": "bogus"})
+    attached = [{"kind": "ticket", "id": "REV-001"}, {"kind": "review", "id": item_id}]
+    reply_to(
+        "/leafgit-ask what do they want?", "refs are attached", expect="fake agent", refs=attached
+    )
+    api.check(
+        "POST /api/remote-sync/dispatch",
+        "the dispatch answers with the refs it read",
+        reply_to.sent["refs"] == attached and reply_to.sent["warnings"] == [],  # type: ignore[attr-defined]
+        detail=str(reply_to.sent),  # type: ignore[attr-defined]
+    )
+    unknown = [{"kind": "ticket", "id": "REV-998"}]
+    reply_to(
+        "/leafgit-ask and now?", "an unknown ref is not sent", expect="fake agent", refs=unknown
+    )
+    api.check(
+        "POST /api/remote-sync/dispatch",
+        "an unknown ref is a warning",
+        reply_to.sent["refs"] == [] and "REV-998" in str(reply_to.sent["warnings"]),  # type: ignore[attr-defined]
+        detail=str(reply_to.sent),  # type: ignore[attr-defined]
+    )
+    g(
+        "POST",
+        "/api/remote-sync/dispatch",
+        NO,
+        json={"prompt": "x", "run": True, "session_id": sid, "refs": [{"kind": "note", "id": "x"}]},
     )
     reply_to("boom", "a failing agent says why", NO, "fake agent failure")
     g("POST", "/api/remote-sync/dispatch", NO, json={"prompt": "x", "run": True})

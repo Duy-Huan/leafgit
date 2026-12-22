@@ -226,6 +226,11 @@ class SkillRef(BaseModel):
     mode: Literal["once", "pinned"] = "once"
 
 
+class ChatRef(BaseModel):
+    kind: Literal["review", "ticket"]
+    id: str = Field(min_length=1, max_length=160)
+
+
 class RemoteDispatchRequest(BaseModel):
     provider: str = "claude"
     session_uid: str = ""
@@ -239,6 +244,7 @@ class RemoteDispatchRequest(BaseModel):
     popup: bool = False
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+    refs: list[ChatRef] = Field(default_factory=list, max_length=24)
 
 
 class ChatQueueRequest(BaseModel):
@@ -252,7 +258,7 @@ class ChatQueueRequest(BaseModel):
     worktree_id: str | None = None
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
-    refs: list[dict[str, Any]] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
+    refs: list[ChatRef] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
 
 
@@ -1616,6 +1622,23 @@ def create_app(
             "locked": file_locks.is_locked(proj, bib_file),
             "locked_files": file_locks.locked_paths(proj),
             "entries": enriched_entries,
+        }
+
+    @fastapi_app.get("/api/agent/refs")
+    def agent_refs_api(
+        kind: Literal["review", "ticket"], q: str = Query("", max_length=200)
+    ) -> Any:
+        """Review items (`?`) or tickets (`!`) of the active workspace, for the chat composer."""
+        from leafgit.chat_refs import list_refs
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        return {
+            "project": proj.name,
+            "worktree_id": wid,
+            "branch": branch,
+            "kind": kind,
+            "refs": list_refs(ws, kind, q),
         }
 
     @fastapi_app.post("/api/bib/lock")
@@ -3050,6 +3073,12 @@ def create_app(
                         # Spec 1.29: skills go into this turn's instruction block, so a resumed
                         # chat does not keep a copy of a pinned skill for every message sent.
                         ctx_rules = f"{ctx_rules}\n\n{skill_block}"
+                    if req.refs:
+                        # Read now, after waiting for this chat's turn: a queued message sees
+                        # the review items and tickets as they are when it starts.
+                        ref_block = _ref_context(proj, req, workspace_path)["block"]
+                        if ref_block:
+                            ctx_rules = f"{ctx_rules}\n\n{ref_block}"
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,
@@ -3333,6 +3362,48 @@ def create_app(
             )
         )
 
+    def _ref_context(
+        proj: ProjectConfig, req: RemoteDispatchRequest, workspace: Path | None = None
+    ) -> dict[str, Any]:
+        """Read the review items and tickets attached to a message, from the files as they are now.
+
+        Unknown ids are not sent: they come back as warnings for the author.
+        """
+        from leafgit.chat_refs import resolve_refs
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+
+        if workspace is None:
+            try:
+                workspace = resolve_workspace_path(proj.path, req.worktree_id)[0]
+            except WorktreeError:
+                workspace = Path(proj.path)
+        ctx = resolve_refs(workspace, [(r.kind, r.id) for r in req.refs], Path(proj.path))
+        ctx["warnings"] = [f"Not found, not sent: {ident}" for ident in ctx["missing"]]
+        if ctx["block"] and ctx["missing"]:
+            ctx["block"] = ctx["block"].replace(
+                "\n\n[End of attached references]",
+                f"\n\nNot found when this turn started: {', '.join(ctx['missing'])}."
+                "\n\n[End of attached references]",
+            )
+        return ctx
+
+    async def _announce_refs(proj: ProjectConfig, ctx: dict[str, Any]) -> None:
+        if not ctx["attached"]:
+            return
+        names = [r["id"] for r in ctx["attached"]]
+        await bus.publish(
+            SyncEvent(
+                event_type="refs_attached",
+                project=proj.name,
+                message=f"Attached {len(names)} reference(s): {', '.join(names)}",
+                payload={
+                    "event": "refs_attached",
+                    "refs": ctx["attached"],
+                    "estimated_tokens": ctx["estimated_tokens"],
+                },
+            )
+        )
+
     def _remember_mcp_url(request: Request) -> str:
         port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
         mcp_state["url"] = f"http://127.0.0.1:{port}/mcp"
@@ -3350,6 +3421,23 @@ def create_app(
                 _chat_turn(proj, req, sid, mcp_url=mcp_url, skill_block=skill_block),
             )
         )
+
+    def _queued_refs(proj: ProjectConfig, item: dict[str, Any]) -> dict[str, Any]:
+        """The review items and tickets a queued message carries, read now."""
+        return _ref_context(
+            proj,
+            RemoteDispatchRequest(
+                prompt="",
+                worktree_id=item["worktree_id"],
+                refs=[ChatRef(**r) for r in item["refs"]],
+            ),
+        )
+
+    def _queued_label(item: dict[str, Any]) -> str:
+        """The chips of a queued message, as the chat shows them in front of its text."""
+        icons = {"review": "💬", "ticket": "🎫"}
+        label = "  ".join(f"{icons[r['kind']]} {r['id']}" for r in item["refs"])
+        return f"{label}\n" if label else ""
 
     def _queued_text(item: dict[str, Any]) -> str:
         """What the agent is told for a queued message: its text and the attached files."""
@@ -3384,7 +3472,7 @@ def create_app(
             worktree_id=item["worktree_id"],
             pending_handoff=bool(item["pending_handoff"]),
             skills=[SkillRef(**sk) for sk in item["skills"]],
-            **{"refs": item["refs"]},  # the dispatch request's own field once it has one
+            refs=[ChatRef(**r) for r in item["refs"]],
         )
         native = "agy" if provider == "antigravity" else provider
         held = holds_session(pty_manager, native, req.session_uid)
@@ -3400,7 +3488,7 @@ def create_app(
         msg = session_store.add_message(
             sid,
             "user",
-            item["prompt"] or "(Attached files)",
+            _queued_label(item) + (item["prompt"] or "(Attached files)"),
             attachments=item["attachments"],
             repo_path=proj.path,
         )
@@ -3409,6 +3497,7 @@ def create_app(
         )
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
+        await _announce_refs(proj, _queued_refs(proj, item))
         return True
 
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
@@ -3495,7 +3584,10 @@ def create_app(
             chat_queue.remove(session_id, item_id)
             started = await _start_queued(proj, session_id, item)
             return {"status": "started" if started else "queued", "mode": mode}
-        outcome = run_registry.steer(session_id, _queued_text(item))
+        outcome = run_registry.steer(
+            session_id,
+            "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
+        )
         if outcome == "restart":
             chat_queue.remove(session_id, item_id)
             restart_items[session_id] = item
@@ -3507,7 +3599,7 @@ def create_app(
             msg = session_store.add_message(
                 session_id,
                 "user",
-                item["prompt"] or "(Attached files)",
+                _queued_label(item) + (item["prompt"] or "(Attached files)"),
                 attachments=item["attachments"],
                 repo_path=proj.path,
             )
@@ -3521,6 +3613,8 @@ def create_app(
 
         proj = _active_project()
         skill_ctx = _skill_context(proj, req)
+        ref_ctx = _ref_context(proj, req)
+        skill_ctx["warnings"] = [*skill_ctx["warnings"], *ref_ctx["warnings"]]
         if req.run:
             detail = None
             if req.session_id is not None:
@@ -3539,16 +3633,18 @@ def create_app(
             )
             _launch_turn(proj, req, req.session_id, _remember_mcp_url(request), skill_ctx["block"])
             await _announce_skills(proj, skill_ctx)
+            await _announce_refs(proj, ref_ctx)
             return {
                 "project": proj.name,
                 "running": True,
+                "refs": ref_ctx["attached"],
                 "skills": skill_ctx["skills"],
                 "warnings": skill_ctx["warnings"],
             }
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
             provider=req.provider,
-            prompt=f"{skill_ctx['block']}\n\n{req.prompt}" if skill_ctx["block"] else req.prompt,
+            prompt="\n\n".join(b for b in (skill_ctx["block"], ref_ctx["block"], req.prompt) if b),
             session_uid=req.session_uid,
             model_name=req.model_name,
         )
@@ -3561,9 +3657,11 @@ def create_app(
             )
         )
         await _announce_skills(proj, skill_ctx)
+        await _announce_refs(proj, ref_ctx)
         return {
             "project": proj.name,
             "queued": entry,
+            "refs": ref_ctx["attached"],
             "skills": skill_ctx["skills"],
             "warnings": skill_ctx["warnings"],
         }

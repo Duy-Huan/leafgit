@@ -86,6 +86,16 @@ PAPER_SKILLS: dict[str, tuple[str, str]] = {
 
 COMMANDS: dict[str, tuple[str, str]] = {
     "/leafgit-ask": ("Answers only, changes no file (/ask still works).", "In the chat."),
+    "?": (
+        "Attaches a reviewer's review item (for example ROUND_1_IEEE-C3) to the message: "
+        "the agent reads it as it is when the turn starts.",
+        "In the chat, at the start of the message or after a space.",
+    ),
+    "!": (
+        "Attaches a revision ticket (for example REV-004) to the message: the agent reads it "
+        "as it is when the turn starts and hands the fix in with leafgit_issue_submit_fix.",
+        "In the chat, at the start of the message or after a space.",
+    ),
     "/leafgit-remote": (
         "Lets LeafGit follow a Claude, agy or codex session you started elsewhere.",
         "In the agent's terminal.",
