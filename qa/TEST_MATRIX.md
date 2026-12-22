@@ -8,9 +8,10 @@ route, MCP tool or page handler has no case.
 | Surface | Inventory taken from the code | Cases | Passed | Failed | Without a case |
 | --- | --- | --- | --- | --- | --- |
 | CLI (`lgit`) | 137 commands | 333 | 333 | 0 | 0 |
-| HTTP, WebSocket and MCP | 272 route, 65 MCP tool | 679 | 679 | 0 | 0 |
-| Web IDE (Playwright) | 522 `on*` handlers and the listeners attached from JS | 458 | 458 | 0 | 0 |
-| Combinations (spec criteria x their inputs) | 13 spec criteria | 2501 | 2501 | 0 | 0 |
+| HTTP, WebSocket and MCP | 276 route, 65 MCP tool | 688 | 688 | 0 | 0 |
+| Web IDE (Playwright) | 541 `on*` handlers and the listeners attached from JS | 463 | 463 | 0 | 0 |
+| Combinations (spec criteria x their inputs) | 17 spec criteria | 2593 | 2593 | 0 | 0 |
+| UI audit: overlap, errors, dead buttons at 4 screen sizes | screen sizes 1920x1080, 1366x768, 1024x768, 390x844 | 4 | 4 | 0 | 0 |
 
 ## Not in the matrix (does not count as passing)
 
@@ -19,7 +20,7 @@ route, MCP tool or page handler has no case.
 - Commands that need `sudo`: `lgit update`, real plugin updates (CI only installs/removes the RPM in the `install` job).
 - Connecting two real machines over SSH, Tailscale, ZeroTier.
 - Real agents (`claude`, `codex`, `agy`): see `tests/evals/`; `codex` and `agy` have no eval yet.
-- Combinations of concurrent actions, heavy load, browsers other than Chromium, narrow screens.
+- Combinations of concurrent actions, heavy load, browsers other than Chromium.
 
 "100% covered" means every item in the inventory ran in at least one case,
 not every possible input. Branch column: `ok` is the success path,
@@ -333,7 +334,7 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 32963` | ok | passed |
+| up | `lgit up --port 57707` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
@@ -374,14 +375,14 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/files | `DELETE /api/files -> 404` | refused | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/pc -> 200` | ok | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/ghost -> 400` | refused | passed |
-| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
+| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/b5f399aeaa60 -> 200` | ok | passed |
 | DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/missing -> 404` | refused | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/overleaf/lock -> 200` | ok | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/dropbox/lock -> 422` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_0842dfa3 -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_64c49d17 -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
@@ -392,7 +393,7 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/gh-imp -> 200` | ok | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_fbca04335d824b15b1ae383835998060 -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_4b3a9f1a37914ab7b9bd195c51dd37ac -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/pty/sessions/{session_id} | `clean launched terminal` | ok | passed |
@@ -407,7 +408,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/60b5cadd_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ecf98ec2_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/context/{session_id} | `GET /api/agent/context/999 -> 200` | ok | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
@@ -454,7 +455,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/raw | `GET /api/files/raw -> 404` | refused | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 200` | ok | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 400` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/62a09d73b069ff5cb310e519e163438ed9c0b9e0/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/ae05b9fc96abe63d772c8c2f3d8c3857f6bbda37/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -494,8 +495,8 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: follow-up` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: question only` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: agent failure` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/b5f399aeaa60 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/b5f399aeaa60 -> 200` | ok | passed |
 | GET /api/import-jobs/{job_id} | `GET /api/import-jobs/missing -> 404` | refused | passed |
 | GET /api/issues | `GET /api/issues -> 200` | ok | passed |
 | GET /api/issues | `GET /api/issues -> 400` | refused | passed |
@@ -578,8 +579,12 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/vscode/info | `GET /api/vscode/info -> 200` | ok | passed |
 | GET /api/vscode/server | `GET /api/vscode/server -> 200` | ok | passed |
 | GET /api/worktrees | `GET /api/worktrees -> 200` | ok | passed |
+| GET /api/worktrees/{worktree_id}/conflicts | `GET /api/worktrees/wt-qa-api-wt/conflicts -> 200` | ok | passed |
+| GET /api/worktrees/{worktree_id}/conflicts | `GET /api/worktrees/main/conflicts -> 400` | refused | passed |
 | GET /api/worktrees/{worktree_id}/diff | `GET /api/worktrees/wt-qa-api-wt/diff -> 200` | ok | passed |
 | GET /api/worktrees/{worktree_id}/diff | `GET /api/worktrees/main/diff -> 400` | refused | passed |
+| GET /api/worktrees/{worktree_id}/merge-preview | `GET /api/worktrees/wt-qa-api-wt/merge-preview -> 200` | ok | passed |
+| GET /api/worktrees/{worktree_id}/merge-preview | `GET /api/worktrees/main/merge-preview -> 400` | refused | passed |
 | GET /vendor/{asset_path:path} | `GET /vendor/tailwindcss.js -> 200` | ok | passed |
 | GET /vendor/{asset_path:path} | `GET /vendor/missing.js -> 404` | refused | passed |
 | GET /vscode | `GET /vscode -> 307` | ok | passed |
@@ -647,8 +652,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/339557a2ef9b/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/339557a2ef9b/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/decf60d08ce5/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/decf60d08ce5/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
@@ -715,14 +720,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_85b2c4e805/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_c8515c89e9/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_e79ca50923/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_c90c0d2834/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_a0e2cedf7d/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_ba3ca5688d/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_c8515c89e9/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_615a41d7a9/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_a0e2cedf7d/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_c90c0d2834/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_951542d024/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_ba3ca5688d/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -889,8 +894,13 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/worktrees/{worktree_id}/commit | `POST /api/worktrees/main/commit -> 400` | refused | passed |
 | POST /api/worktrees/{worktree_id}/merge | `POST /api/worktrees/wt-qa-api-wt/merge -> 200` | ok | passed |
 | POST /api/worktrees/{worktree_id}/merge | `POST /api/worktrees/wt-nope/merge -> 400` | refused | passed |
+| POST /api/worktrees/{worktree_id}/merge-selected | `POST /api/worktrees/wt-qa-api-wt/merge-selected -> 400` | refused | passed |
+| POST /api/worktrees/{worktree_id}/merge-selected | `POST /api/worktrees/wt-qa-api-wt/merge-selected -> 400` | refused | passed |
+| POST /api/worktrees/{worktree_id}/merge-selected | `POST /api/worktrees/wt-nope/merge-selected -> 400` | refused | passed |
 | POST /api/worktrees/{worktree_id}/resolve-conflicts | `POST /api/worktrees/wt-qa-api-wt/resolve-conflicts -> 200` | ok | passed |
 | POST /api/worktrees/{worktree_id}/resolve-conflicts | `POST /api/worktrees/main/resolve-conflicts -> 400` | refused | passed |
+| POST /api/worktrees/{worktree_id}/resolve-regions | `POST /api/worktrees/wt-qa-api-wt/resolve-regions -> 200` | ok | passed |
+| POST /api/worktrees/{worktree_id}/resolve-regions | `POST /api/worktrees/wt-qa-api-wt/resolve-regions -> 400` | refused | passed |
 | POST /api/worktrees/{worktree_id}/sync-from-main | `POST /api/worktrees/wt-qa-api-wt/sync-from-main -> 200` | ok | passed |
 | POST /api/worktrees/{worktree_id}/sync-from-main | `POST /api/worktrees/main/sync-from-main -> 400` | refused | passed |
 | POST /api/worktrees/{worktree_id}/validate | `POST /api/worktrees/wt-qa-api-wt/validate -> 200` | ok | passed |
@@ -917,7 +927,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_dd995d10da', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_64df27baf7', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -947,7 +957,7 @@ not every possible input. Branch column: `ok` is the success path,
 | generate_paper_presentation | `generate_paper_presentation(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_dd995d10da')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_64df27baf7')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -977,8 +987,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='f62698203554f8a08fb3', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='f62698203554f8a08fb3', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='c2752b6f3363d6c5702e', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='c2752b6f3363d6c5702e', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='r1.md', item_id='R1-C1')` | ok | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='ghost.md', item_id='C1')` | refused | passed |
@@ -1020,8 +1030,8 @@ not every possible input. Branch column: `ok` is the success path,
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
 | pre_submit_check | `pre_submit_check(venue_preset='custom')` | ok | passed |
 | pre_submit_check | `pre_submit_check(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='a9978b5183f44c8ea8d3', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='a9978b5183f44c8ea8d3', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='39af9178f5364a82b584', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='39af9178f5364a82b584', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
@@ -1181,6 +1191,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Conflicts | `the other source is a link away` | ok | passed |
 | Conflicts | `unsaved text in the editor must be saved first` | refused | passed |
 | Control bar | `2-col Model Picker, search, refresh, effort and usage ring` | ok | passed |
+| Diff popup | `side by side, one file, unified again` | ok | passed |
+| Diff popup | `Tab stays inside; Esc closes and returns the focus` | ok | passed |
+| Diff popup | `the close button and a click outside close it` | ok | passed |
 | Editor | `undo and redo keep to the file on screen` | ok | passed |
 | Editor | `a misspelt word is underlined, fixed and added to the dictionary` | ok | passed |
 | Editor | `spell checking can be switched off and on` | ok | passed |
@@ -1274,6 +1287,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Memory | `refresh picks up a new entry` | ok | passed |
 | Memory | `open a memory file in the editor` | ok | passed |
 | Memory | `open a project skill` | ok | passed |
+| Merge Center conflicts | `settle each conflict region when merging into main and after Update from main` | ok | passed |
 | Navigation | `tab Sync` | ok | passed |
 | Navigation | `tab Mcp` | ok | passed |
 | Navigation | `tab Bib` | ok | passed |
@@ -1340,6 +1354,7 @@ not every possible input. Branch column: `ok` is the success path,
 | PDF | `scrolling updates the page number` | ok | passed |
 | PDF | `a fitted page follows the size of the pane` | ok | passed |
 | PDF | `double click jumps to the source` | ok | passed |
+| PDF | `click puts the cursor on the word` | ok | passed |
 | PDF | `selected text on the page offers an AI edit` | ok | passed |
 | Permissions | `protect_main_branch toggle, Direct Mode badge and Undo Run` | ok | passed |
 | Popup Chat | `open floating IDE Popup Chat, pick model/effort, and send a message` | ok | passed |
@@ -1534,7 +1549,35 @@ not every possible input. Branch column: `ok` is the success path,
 | 1.28 Ollama context length: value x model facts x RAM x VRAM | `test_matrix_v128::test_context_setting_is_clamped` | 12 | 0 |
 | Workflows: random walks of author actions keep files, PDF, worktrees and Git consistent | `test_workflow_walk::test_walk` | 24 | 0 |
 | Workflows: switching between a Git paper with a worktree, one without Git, one gone | `test_workflow_projects::test_every_route_answers_for_the_active_paper` | 6 | 0 |
-| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_clean_can_keep_what_the_preview_shows` | 2 | 0 |
-| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_a_branch_switch_keeps_the_pdf_and_drops_stale_aux` | 1 | 0 |
-| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_no_pdf_yet_is_204_for_the_preview_and_404_otherwise` | 1 | 0 |
+| 1.30.0 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_clean_can_keep_what_the_preview_shows` | 2 | 0 |
+| 1.30.0 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_a_branch_switch_keeps_the_pdf_and_drops_stale_aux` | 1 | 0 |
+| 1.30.0 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_no_pdf_yet_is_204_for_the_preview_and_404_otherwise` | 1 | 0 |
+| 1.29.1 a PDF click lands on the clicked word, line and column: file x word x mode (PV03) | `test_synctex_click::test_real_compile_click_lands_on_the_word` | 3 | 0 |
+| 1.29.1 a PDF click lands on the clicked word, line and column: file x word x mode (PV03) | `test_synctex_click::test_locate_word_prefers_exact_whole_word_nearest_the_anchor` | 1 | 0 |
+| 1.29.1 a PDF click lands on the clicked word, line and column: file x word x mode (PV03) | `test_synctex_click::test_inverse_paths` | 1 | 0 |
+| 1.29.1 a PDF click lands on the clicked word, line and column: file x word x mode (PV03) | `test_synctex_click::test_inverse_revise_pdf_maps_back_to_the_author_source_with_a_column` | 1 | 0 |
 | 1.28 agy JSON envelope x mode | `test_matrix_v128::test_agy_envelope_matrix` | 12 | 0 |
+| Selective merge: every hunk subset x main untouched/elsewhere/same/conflicting | `test_merge_selected::test_every_hunk_subset_against_every_main_state` | 32 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_partial_merges_until_nothing_is_left_then_full_merge_is_clean` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_adjacent_hunk_merged_earlier_does_not_block_the_rest` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_whole_file_kinds_and_file_level_selection` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_whole_file_conflicts_with_main` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_whole_text_file_merges_with_main_edits` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_refusals_leave_main_alone` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_routes_preview_and_merge` | 1 | 0 |
+| Selective merge: whole files, repeated partial merges, refusals, routes | `test_merge_selected::test_route_full_pick_records_a_real_merge` | 1 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_resolve_segments_every_pair_of_choices` | 36 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_merge_selected_settles_a_conflicting_hunk` | 6 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_merge_selected_settles_whole_files` | 1 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_update_from_main_conflicts_are_settled_region_by_region` | 1 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_conflict_routes` | 1 | 0 |
+| Conflicts settled per region: every pair of choices, hunks, whole files, Update from main | `test_merge_selected::test_update_from_main_works_without_a_git_identity` | 1 | 0 |
+
+## UI audit: overlap, errors, dead buttons at 4 screen sizes
+
+| Item | Case | Branch | Result |
+| --- | --- | --- | --- |
+| run | `1920x1080: 89 clicks` | ok | passed |
+| run | `1366x768: 83 clicks` | ok | passed |
+| run | `1024x768: 81 clicks` | ok | passed |
+| run | `390x844: 68 clicks` | ok | passed |

@@ -453,3 +453,15 @@ Bugs: AI05, AI06, PV01, PV02 (all fixed on `dev`). Not verified: Codex/Gemini li
 - Where: worktree `w2-diff-ui`, sandbox with fake accounts. `pytest` 1986 passed, 100% lines and branches; `ruff`, `ruff format --check`, `mypy leafgit` clean; E2E 22/22 PASS; matrix: cli 333, api 680, ui 461, audit 4 (one per screen size), 0 failed, 0 gaps.
 - New: `openDiffModal` (`#diffModal`), `leafgit/diff_parse.py`, `tests/qa/ui_audit.py` (surface `audit`). Bugs UX04-UX07 in BUGS.md.
 - Not checked: installed package, real accounts, browsers other than Chromium, clicks inside terminals / editor / PDF.
+
+## v1.30.0: selective merge, per-region conflicts, SyncTeX word click, diff popup (from source, 2026-12-22)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4110 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py` | venv | cli 333, api 688, ui 463, combo 2593, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| Selective merge | venv | `tests/test_merge_selected.py`: 16 hunk subsets x 4 states of main, whole-file kinds, repeated partial merges, 36 pairs of region choices, Update from main per region, no Git identity | 0 failed |
+| Merge Center in a browser | Playwright, 1366x900 and 390x844 | 3-hunk paper, 2 conflicts settled (both, hand text), then Update from main with 4 regions settled alternately | main and worktree hold exactly the chosen text; no overlap of controls; 0 console errors |
+
+Bugs: WM01-WM04 (merge), PV03 (SyncTeX), UX04-UX07 (UI audit). WM04 (Update from main without a Git identity) was found by the browser check. Not verified yet: the installed 1.30.0 (after its release), Codex/Gemini live.
