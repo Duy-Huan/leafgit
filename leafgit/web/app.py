@@ -247,6 +247,7 @@ class ResolveSelectionRequest(BaseModel):
     x_pt: float = 72.0
     y_pt: float = 72.0
     selected_text: str = ""
+    word: str = ""
 
 
 class LanguageRequest(BaseModel):
@@ -353,6 +354,7 @@ class SynctexInverseRequest(BaseModel):
     y_pt: float
     mode: Literal["auto", "clean", "revise"] = "auto"
     selected_text: str = ""
+    word: str = ""
 
 
 class NotebookLMBindRequest(BaseModel):
@@ -1221,6 +1223,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             req.y_pt,
             mode=req.mode,
             selected_text=req.selected_text,
+            word=req.word,
         )
 
     @fastapi_app.post("/api/latex/ocr")
@@ -3204,6 +3207,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             x_pt=req.x_pt,
             y_pt=req.y_pt,
             selected_text=req.selected_text,
+            word=req.word,
         )
         return {"project": proj.name, **resolved.model_dump()}
 

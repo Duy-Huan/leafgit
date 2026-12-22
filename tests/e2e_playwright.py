@@ -214,6 +214,49 @@ def run_e2e(screenshots_dir: Path) -> None:
                 page.screenshot(path=str(shot_ide), full_page=False)
                 print(f"[PASS] Tab 1 IDE + Live PDF rendered -> {shot_ide}")
 
+                # 2b. A click and a double click in the PDF put the editor cursor on the word
+                # (line and column), not just on the line.
+                for target, gesture in (("divergence", "dblclick"), ("bidirectional", "click")):
+                    page.evaluate("() => window.cmView.dispatch({selection: {anchor: 0}})")
+                    box = page.evaluate(
+                        """(word) => {
+                          const spans = [...document.querySelectorAll(
+                            '#pdfCanvasContainer .pdf-text-layer span')];
+                          for (const sp of spans) {
+                            const i = sp.textContent.indexOf(word);
+                            if (i < 0) continue;
+                            const r = document.createRange();
+                            r.setStart(sp.firstChild, i); r.setEnd(sp.firstChild, i + word.length);
+                            const b = r.getBoundingClientRect();
+                            sp.scrollIntoView({block: 'center'});
+                            const b2 = r.getBoundingClientRect();
+                            return {x: b2.x + b2.width / 2, y: b2.y + b2.height / 2};
+                          }
+                          return null;
+                        }""",
+                        target,
+                    )
+                    assert box, f"{target} is not in the PDF text layer"
+                    getattr(page.mouse, gesture if gesture == "dblclick" else "click")(
+                        box["x"], box["y"]
+                    )
+                    page.wait_for_function(
+                        "(w) => { const s = window.cmView.state; const r = s.selection.main;"
+                        " return s.sliceDoc(r.from, r.to) === w; }",
+                        arg=target,
+                        timeout=8000,
+                    )
+                    got = page.evaluate(
+                        """() => { const s = window.cmView.state; const r = s.selection.main;
+                          const ln = s.doc.lineAt(r.from);
+                          return {line: ln.number, col: r.from - ln.from}; }"""
+                    )
+                    src = updated_tex.splitlines()
+                    want_line = next(i for i, t in enumerate(src, 1) if target in t)
+                    assert got["line"] == want_line, (target, got, want_line)
+                    assert got["col"] == src[want_line - 1].index(target), (target, got)
+                    print(f"[PASS] PDF {gesture} on {target!r} -> L{got['line']}:{got['col'] + 1}")
+
                 # 3b. Test Overleaf-style Find, Grep Project & Replace
                 page.click("#btnToggleFind")
                 page.fill("#findQueryInput", "LeafGit")

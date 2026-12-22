@@ -439,7 +439,9 @@ class TestOcrPresentationRebuttalAndSynctex:
             "/api/latex/synctex-inverse", json={"page": 1, "x_pt": 100, "y_pt": 100}
         )
         assert r_inv1.status_code == 200
-        assert r_inv1.json() == {"file": "main.tex", "line": 5, "method": "synctex"}
+        inv1 = r_inv1.json()
+        assert (inv1["file"], inv1["line"], inv1["method"]) == ("main.tex", 5, "synctex")
+        assert inv1["column"] is None
 
         rev_tex = proj.path / "build" / "main_revise.tex"
         rev_tex.parent.mkdir(parents=True, exist_ok=True)

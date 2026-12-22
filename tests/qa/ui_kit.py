@@ -66,6 +66,7 @@ LISTENERS = [
     "file tree: click on empty space",
     "entry menu: items",
     "PDF: mouse up on the page",
+    "PDF: click puts the cursor on the word",
     "PDF: double click jumps to the source",
     "PDF: Ctrl + wheel zooms around the pointer",
     "PDF: Ctrl +, - and 0 zoom while the pointer is over it",
