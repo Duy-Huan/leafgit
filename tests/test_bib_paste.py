@@ -345,3 +345,31 @@ def test_sync_with_scholar_skips_a_lookup_that_found_another_paper(tmp_path: Pat
     )
     assert report["skipped_other_paper"] == ["draft1"] and report["renamed_keys"] == {}
     assert "\\cite{draft1}" in tex.read_text("utf-8")
+
+
+def test_sync_keeps_the_key_when_the_unique_form_of_the_new_key_is_its_own(
+    tmp_path: Path,
+) -> None:
+    # The lookup's key `smith2020` belongs to another paper; its unique form `smith2020a` is
+    # the entry's own key, so nothing is renamed and \cite{smith2020a} stays.
+    bib = tmp_path / "refs.bib"
+    bib.write_text(
+        "@article{smith2020, title={Another study of graphs}, author={Smith, A}, year={2020}}\n"
+        "@article{smith2020a, title={Deep nets for maps}, author={Smith, B}, year={2020}}\n",
+        "utf-8",
+    )
+    tex = tmp_path / "main.tex"
+    tex.write_text("\\cite{smith2020a} \\cite{smith2020}\n", "utf-8")
+    fake = MagicMock(spec=ScholarBibClient)
+    fake.search_and_fetch_bibtex.return_value = ScholarResult(
+        title="Deep nets for maps",
+        bibtex="@article{smith2020, title={Deep nets for maps}, author={Smith, B}, year={2020}}",
+        scholar_url="u",
+    )
+    report = BibManager(scholar_client=fake).normalize_file(
+        bib, cite_key="smith2020a", sync_cite_keys=True, repo_path=tmp_path
+    )
+    assert report["renamed_keys"] == {}
+    assert tex.read_text("utf-8") == "\\cite{smith2020a} \\cite{smith2020}\n"
+    text = bib.read_text("utf-8")
+    assert "@article{smith2020a," in text and "@article{smith2020," in text
