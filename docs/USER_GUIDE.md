@@ -257,7 +257,7 @@ Completion works in `.tex`, `.sty` and `.cls` files, as in Overleaf:
 - Choose with `Tab` or `Enter`; `Tab` and `Shift-Tab` move between the fields of an inserted snippet. `Tab` otherwise indents.
 - `\ref{`, `\cite{`, file and image paths and package names are completed from your project. `Ctrl+Space` opens the list again.
 
-The editor loads from a CDN; without a network you get a plain text box without completion.
+The editor and its completion are bundled with LeafGit, so they work without a network.
 
 ### AI suggest
 

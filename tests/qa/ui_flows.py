@@ -2283,6 +2283,24 @@ def references(ui: UI, paths: Paths) -> None:
     git(paper, "checkout", "-q", "--", "refs.bib")
     ui.click(ui.on("loadBibEntries()"))
     main_before = (paper / "main.tex").read_text("utf-8")
+    with ui.case("References", "a reference's Paste Scholar BibTeX button opens the box for it"):
+        ui.click('[onclick^="selectBibByKey"]')
+        ui.click(ui.on("openBibPaste(selectedBibEntry, true)"))
+        ui.shown("#bibPasteModal")
+        ui.has("#bibPasteTitle", "Paste Scholar BibTeX for")
+        ui.true(
+            "document.getElementById('bibPasteScholarLink').href.startsWith('https://scholar.google.com/')"
+        )
+    with ui.case("References", "Paste clipboard fills the box, the ✕ and Close buttons close it"):
+        ui.js("(text) => navigator.clipboard.writeText(text)", "@misc{clip2020, title={Clip}}")
+        ui.click("#btnBibPasteClipboard")
+        ui.true("document.getElementById('bibPasteText').value.includes('clip2020')")
+        ui.click('#bibPasteModal header [onclick="closeBibPaste()"]')
+        ui.gone("#bibPasteModal")
+        ui.click("#btnBibPasteScholar")
+        ui.shown("#bibPasteModal")
+        ui.click('#bibPasteModal footer [onclick="closeBibPaste()"]')
+        ui.gone("#bibPasteModal")
     with ui.case("References", "a paste with no BibTeX is refused", NO):
         ui.click("#btnBibPasteScholar")
         ui.shown("#bibPasteModal")
@@ -4338,3 +4356,121 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         )
         ui.click("#btnSessionViewChat")
         tab(ui, "Ide")
+
+
+# Visible controls whose box leaves the page sideways, outside a scrolling container.
+OFF_SCREEN = """() => { const W = innerWidth; const bad = [];
+  for (const e of document.querySelectorAll('button, a, input, select, textarea, h2, h3')) {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    let p = e, hidden = false;
+    while ((p = p.parentElement)) {
+      const o = getComputedStyle(p);
+      if (o.display === 'none' || o.visibility === 'hidden') { hidden = true; break; }
+      if (/(auto|scroll)/.test(o.overflowX) && p !== document.body
+          && p.scrollWidth > p.clientWidth + 1) { hidden = true; break; }
+    }
+    if (hidden) continue;
+    if (r.right > W + 1 || r.left < -1)
+      bad.push((e.id || e.textContent.trim().slice(0, 25) || e.tagName) + ':' + Math.round(r.left));
+  }
+  return bad.slice(0, 8); }"""
+
+
+@flow
+def regression_audit(ui: UI, paths: Paths) -> None:
+    """Features of earlier releases that no other case watched (qa/REGRESSION_AUDIT.md)."""
+    paper = paths["paper"]
+    long_line = "word " * 120
+    (paper / "wrapcheck.tex").write_text(long_line + "\n\\section{Colours}\n", "utf-8")
+    ui.click(ui.on("loadFiles()"))
+    open_file(ui, "wrapcheck.tex")
+    with ui.case("Editor", "a long line wraps inside the pane, with no sideways scroll"):
+        ui.true("document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")
+        ui.true(
+            """(() => { const s = document.querySelector('.cm-scroller');
+            const line = document.querySelector('.cm-line');
+            return s.scrollWidth <= s.clientWidth + 1 && line.getBoundingClientRect().height > 40; })()"""
+        )
+    with ui.case("Editor", "LaTeX is coloured: a command differs from plain text"):
+        ui.true(
+            """(() => { const lines = [...document.querySelectorAll('.cm-line')];
+            const cmd = lines.find(l => l.textContent.includes('\\\\section'));
+            const spans = cmd ? [...cmd.querySelectorAll('span')] : [];
+            const colours = new Set(spans.map(s => getComputedStyle(s).color));
+            const plain = getComputedStyle(lines[0]).color;
+            return colours.size > 0 && [...colours].some(c => c !== plain); })()"""
+        )
+    open_file(ui, "main.tex")
+    (paper / "wrapcheck.tex").unlink()
+    with ui.case("Layout", "Simple mode hides the developer controls, Pro mode brings them back"):
+        settings(ui, "appearance")
+        ui.click("#btnUiModeSimple")
+        ui.true("document.documentElement.dataset.uiMode === 'simple'")
+        ui.true("getComputedStyle(document.getElementById('btnTikz')).display === 'none'")
+        ui.true("getComputedStyle(document.getElementById('tabBtnWorktrees')).display === 'none'")
+        ui.true("document.getElementById('btnCompile') !== null")
+        ui.page.reload(wait_until="domcontentloaded")
+        ui.true("document.documentElement.dataset.uiMode === 'simple'")
+        settings(ui, "appearance")
+        ui.click("#btnUiModePro")
+        ui.true("getComputedStyle(document.getElementById('btnTikz')).display !== 'none'")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+    with ui.case(
+        "Compile", "outputs go to build/: the paper's root stays clean and Git ignores them"
+    ):
+        ui.click("#btnCompile")
+        ui.until(lambda: (paper / "build" / "main.pdf").exists(), "build/main.pdf", 90)
+        ui.until(lambda: (paper / "build" / "main.synctex.gz").exists(), "build/main.synctex.gz")
+        stray = [p.name for p in paper.glob("main.*") if p.suffix not in (".tex",)]
+        assert not stray, f"build files in the paper's root: {stray}"
+        assert "build" not in git(paper, "status", "--porcelain"), "build/ shows in git status"
+    with ui.case(
+        "Layout", "on a phone every tab fits the width, the titles and Git buttons stay on one line"
+    ):
+        ui.page.set_viewport_size({"width": 390, "height": 844})
+        try:
+            tab(ui, "Bib")
+            ui.shown("#bibFileSelect")
+            ui.true(
+                """(() => { const h = document.querySelector('#bibFileSelect').parentElement
+                  .querySelector('h2'); return h.getBoundingClientRect().height < 50; })()"""
+            )
+            for name in (
+                "Sync",
+                "Worktrees",
+                "Vscode",
+                "Bib",
+                "NotebookLM",
+                "Issues",
+                "Memory",
+                "Mcp",
+            ):
+                tab(ui, name)
+                ui.page.wait_for_timeout(500)
+                off = ui.js(OFF_SCREEN)
+                assert not off, f"{name}: controls off the screen on a phone: {off}"
+            tab(ui, "Sync")
+            ui.true(
+                """['btnGitPull', 'btnGitPush', 'btnGitCommit', 'btnGitCommitPush'].every(
+                  id => document.getElementById(id).getBoundingClientRect().height < 40)"""
+            )
+        finally:
+            ui.page.set_viewport_size({"width": 1600, "height": 950})
+            ui.home()
+    with ui.case("Issues", "without a PDF the tab says so instead of showing a white page"):
+        ui.page.route("**/api/pdf?*missing_ok=1*", lambda route: route.fulfill(status=204))
+        tab(ui, "Bib")
+        tab(ui, "Issues")
+        ui.shown("#issuePdfEmpty")
+        ui.true("document.getElementById('issuePdfFrame').classList.contains('hidden')")
+        ui.page.unroute("**/api/pdf?*missing_ok=1*")
+    with ui.case("Issues", "with a compiled PDF the frame shows it"):
+        ui.home()
+        tab(ui, "Issues")
+        ui.until(
+            lambda: (
+                not ui.js("document.getElementById('issuePdfFrame').classList.contains('hidden')")
+            ),
+            "frame shown",
+        )
+        ui.gone("#issuePdfEmpty")
