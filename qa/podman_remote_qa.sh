@@ -14,12 +14,14 @@ IMAGE="${LEAFGIT_QA_IMAGE:-registry.fedoraproject.org/fedora-toolbox:45}"
 NET="leafgit-qa-net-$$"
 HOST_CT="leafgit-qa-host-$$"
 CLIENT_CT="leafgit-qa-client-$$"
+BUILD_CT="leafgit-qa-build-$$"
 RPM_PATH="${1:-}"
-TMP_DIR="$(mktemp -d -t lgit-podman-qa-XXXXXX)"
+# In a Toolbx, podman may run on the host, which sees /tmp but not a TMPDIR inside the toolbox.
+TMP_DIR="$(mktemp -d /tmp/lgit-podman-qa-XXXXXX)"
 
 cleanup() {
   echo "=== Teardown Podman QA containers & network ==="
-  podman rm -f "$HOST_CT" "$CLIENT_CT" >/dev/null 2>&1 || true
+  podman rm -f "$HOST_CT" "$CLIENT_CT" "$BUILD_CT" >/dev/null 2>&1 || true
   podman network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$TMP_DIR"
 }
@@ -37,7 +39,9 @@ echo "=== [R01] Preparing cached Podman QA base image & isolated network ==="
 RPM_TAG="$(basename "$RPM_PATH" .rpm | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._-' '-')"
 BASE_IMG="localhost/leafgit-qa-base:${RPM_TAG}"
 if ! podman image exists "$BASE_IMG"; then
-  BUILD_CT="leafgit-qa-build-$$"
+  # Keep one cached base image: drop those of older RPMs (4-5 GB each).
+  podman images --format '{{.Repository}}:{{.Tag}}' | grep '^localhost/leafgit-qa-base:' |
+    grep -vxF "$BASE_IMG" | xargs -r podman rmi -f >/dev/null 2>&1 || true
   podman run -d --name "$BUILD_CT" "$IMAGE" sleep infinity >/dev/null
   podman cp "$RPM_PATH" "$BUILD_CT:/tmp/leafgit.rpm"
   podman exec "$BUILD_CT" bash -c '

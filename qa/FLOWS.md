@@ -19,7 +19,7 @@ Each flow goes from start to finish like a real user.
 | F09 | Submitting while Overleaf is down | Compile, commit, `lgit export-zip`, upload the zip to Overleaf | PASS (except the upload step) | - |
 | F10 | NotebookLM is down | `lgit nlm ask` answers from `.bib` and `REFERENCES.md`, stating why | PASS | - |
 | F11 | Second machine | `bootstrap`, hydrate agent sessions, node role | - | - |
-| F12 | Update | Settings reports a new release, `lgit update`, the server restarts, data stays | - | - |
+| F12 | Update | Settings reports a new release, `lgit update`, the server restarts, data stays | - | PASS (1.31.0: `lgit update` from 1.30.0 in the `ai-agents` toolbox, TeX Live and plugins up to date, projects kept; no server was running, so the restart was not seen) |
 | F13 | Uninstall and reinstall | Follow the Uninstall section of the README exactly, then reinstall | - | WAIT |
 
 ## 2. Branches by feature group

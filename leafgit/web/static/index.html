@@ -3831,12 +3831,19 @@
       await refreshPdf();
     }
 
+    // Bumped by the author's click: a read of the options that began before it answers with the
+    // old value, which must not tick the box back (NC06).
+    let compileOptionsEpoch = 0;
     async function loadCompileOptions() {
+      const epoch = compileOptionsEpoch;
       const res = await fetch('/api/compile/options');
-      if (res.ok) document.getElementById('chkHighlight').checked = (await res.json()).highlight;
+      if (!res.ok) return;
+      const highlight = (await res.json()).highlight;
+      if (epoch === compileOptionsEpoch) document.getElementById('chkHighlight').checked = highlight;
     }
 
     async function setHighlight(highlight) {
+      compileOptionsEpoch++;
       const res = await fetch('/api/compile/options', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -11070,10 +11077,15 @@
       if (addPackages) await loadFiles();
     }
 
+    // Bumped by each load: a load that began before the author picked another project in the
+    // list answers late and must not put the active project back, or Remove would take it (NC07).
+    let projectLinksSeq = 0;
     async function loadProjectLinks(name = '') {
+      const seq = ++projectLinksSeq;
       // The rows of the last visit go at once: they may belong to another project.
       for (const service of Object.keys(LINK_LABELS)) renderLinkRow(service, null);
       const list = await fetch('/api/projects').then(r => r.json()).catch(() => null);
+      if (seq !== projectLinksSeq) return;
       const select = document.getElementById('settingsProject');
       settingsProject = name || list?.active_project || '';
       select.replaceChildren(...(list?.projects || []).map(p => new Option(p.name, p.name)));

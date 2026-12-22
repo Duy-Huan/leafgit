@@ -665,7 +665,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.31.1", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.31.2", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1439,12 +1439,13 @@ def create_app(
 
     @fastapi_app.get("/api/git/status")
     def git_status() -> dict[str, Any]:
+        from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import pending_merge
 
         proj = _active_project()
         ws, wid, _branch, is_main = _workspace_info(proj)
         gm = GitManager(ws)
-        return {
+        data = {
             "project": proj.name,
             "worktree_id": wid,
             "is_main": is_main,
@@ -1453,8 +1454,12 @@ def create_app(
             "diff": gm.diff(),
             "log": gm.log(limit=15),
             # merged files nobody has committed yet: the commit box ticks them
-            "pending_merge": pending_merge(ws),
+            "pending_merge": None,
         }
+        # A worktree deleted while the page polls it: the status still answers (NC05).
+        with contextlib.suppress(WorktreeError):
+            data["pending_merge"] = pending_merge(ws)
+        return data
 
     @fastapi_app.get("/api/git/tree")
     def git_tree(limit: int = Query(150, ge=1, le=2000)) -> dict[str, Any]:
