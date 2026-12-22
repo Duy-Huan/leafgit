@@ -130,7 +130,22 @@ if "-p" not in sys.argv and sys.argv[1:2] != ["exec"]:  # a terminal: draw the C
     fake = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fake)
     sys.exit(fake.main())
-prompt = sys.argv[sys.argv.index("-p") + 1] if Path(sys.argv[0]).name == "agy" else sys.argv[-1]
+import time
+steers = []  # a Claude chat turn: stream-json on stdin, echoed back as the real CLI does
+live = "--input-format" in sys.argv
+def take(raw):
+    steers.append(json.loads(raw)["message"]["content"])
+    echo = {"type": "user", "isReplay": True, "message": {"content": steers[-1]}}
+    print(json.dumps(echo), flush=True)
+if live:
+    import threading
+    take(sys.stdin.readline())
+    prompt = steers[0]
+    threading.Thread(target=lambda: [take(raw) for raw in sys.stdin], daemon=True).start()
+elif Path(sys.argv[0]).name == "agy":
+    prompt = sys.argv[sys.argv.index("-p") + 1]
+else:
+    prompt = sys.argv[-1]
 asked = prompt.split("Instruction from the author:")[-1]  # not the earlier turns
 if "boom" in asked:
     sys.exit("fake agent failure")
@@ -142,14 +157,40 @@ elif "<selected" in prompt:
     selected = prompt.split("<selected", 1)[1].split(">\\n", 1)[1].split("\\n</selected>")[0]
     reply = ("<note>Only an answer</note>" if "question" in asked else
              "<replacement>\\n" + selected + " Revised.\\n</replacement><note>Revised</note>")
+elif "live edit" in asked and Path(sys.argv[0]).name == "claude":
+    import time
+    def emit(obj):
+        print(json.dumps(obj), flush=True)
+    target = Path("main.tex").resolve()
+    tool = {"type": "tool_use", "id": "toolu_live", "name": "Edit"}
+    emit({"type": "stream_event", "event": {"type": "content_block_start",
+          "content_block": {**tool, "input": {}}}})
+    time.sleep(1.5)
+    named = {**tool, "input": {"file_path": str(target)}}
+    emit({"type": "assistant", "message": {"content": [named]}})
+    time.sleep(1.5)
+    target.write_text(target.read_text() + "% live edit by fake agent\\n")
+    done = {"type": "tool_result", "tool_use_id": "toolu_live", "content": "ok"}
+    emit({"type": "user", "message": {"content": [done]}})
+    time.sleep(6)
+    emit({"type": "result", "result": "Edited main.tex live."})
+    sys.exit(0)
 elif "add a comment" in asked or "Revise the paper" in asked:
     Path("main.tex").write_text(Path("main.tex").read_text() + "% fixed by fake agent\\n")
     reply = "I changed main.tex."
+elif "HOLDTURN" in asked:  # a long turn: Claude ends as soon as it is steered, others when stopped
+    started = time.time()
+    while time.time() - started < 20 and not (live and len(steers) > 1):
+        time.sleep(0.05)
+    reply = "Held turn done." + (" Steered: " + steers[1] if len(steers) > 1 else "")
 else:
     reply = "Reply from the fake agent."
 if Path(sys.argv[0]).name == "agy":
     reply = json.dumps({"response": reply, "conversation_id": "c1"})
-print(reply)
+if live:
+    print(json.dumps({"type": "result", "subtype": "success", "result": reply}), flush=True)
+else:
+    print(reply)
 """
 
 # Everything that would leave the sandbox answers with a refusal.

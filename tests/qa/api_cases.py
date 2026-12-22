@@ -515,8 +515,42 @@ def cases(api: Api, paper: Path) -> None:
     pasted = "@article{doe2020, title={t}, author={Doe, J}, booktitle={X}, year={2020}}"
     g("POST", "/api/bib/paste", json={"raw_bibtex": pasted}, name="Scholar BibTeX replaces")
     g("POST", "/api/bib/paste", NO, json={"raw_bibtex": "not bibtex"})
+    g("GET", "/api/bib/sync-cites")
+    g("GET", "/api/bib/sync-cites?bib_file=../x.bib", NO)
+    g("POST", "/api/bib/sync-cites", json={})
+    g("POST", "/api/bib/sync-cites", NO, json={"mapping": {"a": "not-in-bib"}})
     g("DELETE", "/api/bib/doe2020")
     g("DELETE", "/api/bib/doe2020", NO)
+    # A .bib locked against AI agents: the author's own screens keep working
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "ghost.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "../x.bib", "locked": True})
+    shown = g("GET", "/api/bib")
+    api.check(
+        "GET /api/bib", "says refs.bib is locked", shown.get("locked") is True, OK, str(shown)
+    )
+    tree = g("GET", "/api/files")
+    api.check(
+        "GET /api/files", "lists the locked files", "refs.bib" in tree.get("locked_files", [])
+    )
+    edit = {"file_path": "refs.bib", "start_line": 1, "end_line": 1, "instruction": "x"}
+    said = g(
+        "POST", "/api/ide/scoped-edit/request", NO, json=edit, name="Edit with AI on a locked .bib"
+    )
+    api.check(
+        "POST /api/ide/scoped-edit/request",
+        "Edit with AI says the file is locked",
+        "locked by the author" in str(said),
+        NO,
+        str(said),
+    )
+    g(
+        "POST",
+        "/api/bib/normalize",
+        json={"sync_scholar": False},
+        name="the author can still normalize",
+    )
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False})
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})
     g("POST", "/api/materials/text", NO, json={"kind": "nonsense", "name": "i.md", "content": ""})
     g(
@@ -674,6 +708,7 @@ def cases(api: Api, paper: Path) -> None:
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
     g("GET", "/api/agent/scanner")
+    g("GET", "/api/agent/scanner?wait=false")
     g("GET", "/api/agent/context/999")
     g("GET", "/api/ide/dirty-files")
     g("POST", "/api/ide/dirty-files", json={"files": ["main.tex"]})
@@ -708,6 +743,7 @@ def cases(api: Api, paper: Path) -> None:
     g("PATCH", s + "/remote", NO, json={"remote_url": "javascript:alert(1)"})
     g("PATCH", s + "/model", json={"agent_name": "agy", "model_name": "gemini-4-neon-medium"})
     g("PATCH", missing + "/model", NO, json={"agent_name": "agy", "model_name": "m1"})
+    g("PATCH", s + "/model", NO, json={"agent_name": "not-a-provider"})
     g("PATCH", s + "/title", json={"session_title": "Renamed Matrix Chat"})
     g("PATCH", s + "/title", NO, json={"session_title": "   "})
     g("PATCH", missing + "/title", NO, json={"session_title": "Ghost"})
@@ -814,6 +850,92 @@ def cases(api: Api, paper: Path) -> None:
     )
     reply_to("boom", "a failing agent says why", NO, "fake agent failure")
     g("POST", "/api/remote-sync/dispatch", NO, json={"prompt": "x", "run": True})
+
+    # --- messages written while an agent works wait in a queue; Steer hands one over (1.31.0) ---
+    def hold(agent: str) -> tuple[int, str]:
+        """A chat whose agent is busy with a long turn; returns its id and queue URL."""
+        made = {**session, "agent_name": agent, "session_title": f"queue {agent}"}
+        chat_id = g("POST", "/api/agent/sessions", json=made)["id"]
+        url = f"/api/agent/sessions/{chat_id}/queue"
+        g("POST", f"/api/agent/sessions/{chat_id}/messages", json={"content": "HOLDTURN"})
+        g(
+            "POST",
+            "/api/remote-sync/dispatch",
+            name=f"queue: a long {agent} turn starts",
+            json={"prompt": "HOLDTURN", "run": True, "session_id": chat_id, "provider": agent},
+        )
+        for _ in range(100):
+            if g("GET", url, name=f"queue: {agent} turn is running").get("running"):
+                break
+            time.sleep(0.1)
+        return int(chat_id), url
+
+    def last_message(chat_id: int, want: str) -> str:
+        for _ in range(150):
+            texts = [
+                m["content"]
+                for m in api.http.get(f"/api/agent/sessions/{chat_id}").json()["messages"]
+            ]
+            if any(want in t for t in texts):
+                return want
+            time.sleep(0.1)
+        return ""
+
+    qchat, q = hold("claude")
+    g("GET", "/api/agent/sessions/999999/queue", NO)
+    g("POST", "/api/agent/sessions/999999/queue", NO, json={"prompt": "x"})
+    g("POST", q, NO, json={"prompt": "   "})
+    g("POST", q, NO, json={"prompt": "x", "skills": [{"id": "no-such-skill"}]})
+    first = g("POST", q, json={"prompt": "second message", "provider": "claude"})["item"]
+    other = g("POST", q, json={"prompt": "third message", "provider": "claude"})["item"]
+    g("PATCH", f"{q}/{other['id']}", json={"prompt": "third, edited", "position": 0})
+    g("PATCH", f"{q}/{other['id']}", NO, json={"prompt": "  "})
+    g("PATCH", f"{q}/ghost", NO, json={"prompt": "x"})
+    g("DELETE", f"{q}/{other['id']}")
+    g("DELETE", f"{q}/{other['id']}", NO)
+    g("POST", f"{q}/ghost/steer", NO)
+    g("POST", "/api/agent/sessions/999999/queue/x/steer", NO)
+    taken = g("POST", f"{q}/{first['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "Claude takes the message into the running turn (mode live)",
+        (taken.get("status"), taken.get("mode")) == ("steered", "live"),
+        detail=str(taken),
+    )
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "the steered message is in the same turn's answer",
+        bool(last_message(qchat, "Steered: second message")),
+    )
+    cchat, cq = hold("codex")
+    redo = g("POST", cq, json={"prompt": "do this instead", "provider": "codex"})["item"]
+    swapped = g("POST", f"{cq}/{redo['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "codex cannot take live input: the turn stops and the message goes next (restart)",
+        (swapped.get("status"), swapped.get("mode")) == ("steered", "restart"),
+        detail=str(swapped),
+    )
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "the restarted turn answers the steered message",
+        bool(last_message(cchat, "Reply from the fake agent")),
+    )
+    bchat, bq = hold("claude")
+    g("POST", bq, json={"prompt": "runs when the turn ends", "provider": "claude"})
+    g("POST", f"/api/agent/sessions/{bchat}/stop")
+    for _ in range(100):
+        if not g("GET", bq, name="queue: stopped turn is over").get("running"):
+            break
+        time.sleep(0.1)
+    kept = g("GET", bq, name="queue: a stopped turn leaves the queue alone")
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "a stopped turn does not start the queue",
+        len(kept.get("queue", [])) == 1,
+        detail=str(kept),
+    )
+    g("POST", f"{bq}/{kept['queue'][0]['id']}/steer", name="queue: steer on an idle chat starts it")
 
     # --- interactive commands in the chat's terminal (/api/chat-terminal) ---
     body = {"agent_name": "claude", "session_title": "Terminal", "user_intent": ""}
@@ -1068,6 +1190,9 @@ def cases(api: Api, paper: Path) -> None:
         "/api/settings/ai",
         json={"idle_timeout_seconds": 600, "max_wall_seconds": 14400, "ollama_url": ""},
     )
+    g("PUT", "/api/settings/ai", NO, json={"ollama_url": "javascript:alert(1)"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 8192, "ollama_url": "127.0.0.1:11434"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 0, "ollama_url": ""})
     g("GET", "/api/agent/ollama/diagnose")
     g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
     g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)
@@ -1129,6 +1254,13 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("normalize_references", NO, bib_file="../x.bib", sync_scholar=False)
     tool("enrich_bib_metadata")
     tool("enrich_bib_metadata", NO, bib_file="../x.bib")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True}, name="lock")
+    lock_says = "locked by the author"
+    tool("write_latex_file", NO, lock_says, rel_path="refs.bib", content="x")
+    tool("normalize_references", NO, lock_says, sync_scholar=False)
+    tool("enrich_bib_metadata", NO, lock_says)
+    tool("list_references", says="locked")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False}, name="unlock")
     tool("read_cited_paper", NO, cite_key="vaswani2017", says="could not be reached")
     tool("read_cited_paper", NO, cite_key="ghost", says="is not in")
     tool("verify_citations")

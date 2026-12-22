@@ -126,6 +126,7 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.30.0 (`/api/pdf?missing_ok=1` answers 204) |
 | PV03 | B | A click or double click in the PDF preview put the editor cursor on the whole line (or the wrong line), never on the clicked word: SyncTeX gives no column (`Column:-1` with pdfTeX), the word was only used to pick a line (the first match in a 40-line window, not the nearest to the click), `/api/ide/resolve-selection` and `synctex-inverse` returned no column, the PDF.js text layer was not stretched to the page text so the browser picked the wrong word, a single click did nothing, and `Input:` paths recorded in a moved worktree were refused | Fixed on `dev` (`synctex_mapper.locate_word` finds the word nearest to the SyncTeX line, both routes return `column`/`end_column`/`stale`, text layer scaled to the PDF width, click and double click select the word; `tests/test_synctex_click.py`, E2E step "PDF dblclick/click on a word") |
 | PV04 | B | Two compiles of one paper could run at once in the same `build/` folder (a second click on Compile, Ctrl+S right after it, an agent compiling meanwhile) and spoil each other's files; the UI matrix once saw "Compilation failed" with no log, then every compile after it fail | Fixed on `dev` for 1.30.1 (one compile per folder at a time; `tests/test_v1301_fixes.py`) |
+| PV05 | C | Auto-compile waited for a running compile only when the label read exactly "Compiling...", so during a Revise, Clean or from-scratch compile an edit started another one. Auto-compile itself still works; it is off by default (checked in the browser for 1.30.1 after the author asked whether it was gone) | Fixed on `dev` for 1.30.1 (`window.compileInFlight`; UI case "waits while any compile runs, then compiles once") |
 
 ## Worktree merge (reported by the author, 1.29.0)
 
@@ -158,6 +159,69 @@ Audit result on this branch: 4 screen sizes, 0 findings left. What the audit doe
 | RF02 | B | After a sync the keys in `\cite{}` did not follow the new BibTeX keys from the CLI and MCP (`lgit bib normalize`, `normalize_references` never renamed), and pasting BibTeX without selecting the entry first added a duplicate instead of replacing it | Fixed on `dev` for 1.30.1 (all front ends rename by default, `--keep-keys` / `sync_cite_keys=false` to opt out; paste matches the entry) |
 | RF03 | C | The `\cite{}` rename missed `\Citep`, `\Textcite` and the later groups of biblatex `\parencites{a}{b}`, and keys from Crossref (`Vaswani_2017`) or with accents did not look like Scholar's | Fixed on `dev` for 1.30.1 (`rewrite_cite_keys_in_tex`, `scholar_style_key`) |
 
+| RF04 | A | Save in the References editor replaced the selected entry with whatever BibTeX was in the editor, even another paper, and renamed every `\cite{}` of it to the other paper's key. The first entry is selected when the tab opens, so pasting a new paper and pressing Save made the paper cite the wrong work (found by the coordinator's browser check of RF02). Also: adding BibTeX under a key already in use overwrote that entry, and replacing an entry with a key held by another entry deleted that other entry | Fixed on `dev` for 1.30.1 (`same_paper`: same DOI, or same title / title plus subtitle with matching years; another paper is added beside the old one under its own key and nothing is renamed; a key in use is never taken over; `tests/test_bib_paste.py`, `tests/test_cite_sync.py`, UI case "Save with another paper's BibTeX keeps the selected entry") |
+| RF05 | B | Sync with Scholar took whatever the lookup returned, so a search that found another paper replaced the entry and renamed its `\cite{}` | Fixed on `dev` for 1.30.1 (such entries are left as they were and listed in `skipped_other_paper`) |
+| RF06 | C | Verify Citations only read `\cite…`: keys in `\parencite`, `\textcite`, `\Citep` and multicite commands were never checked | Fixed on `dev` for 1.30.1 (`cited_key_counts`) |
+
+## Live tool steps (reported by the author, 1.30.1)
+
+| ID | Level | What | Status |
+|---|---|---|---|
+| AS01 | B | While an agent edited files in a chat, the step list said only the tool name and then `ok` / `error`: the end of a step **replaced** its label (parser, `_on_stream_event` in `web/app.py`, `handleAgentStreamEvent` in the page) and no diff was shown until the whole turn was over. Introduced in 1.27.0 (`257755f`, "overhaul streaming", 2026-12-20: Claude's `tool_result` was emitted as `ok`/`error`, Gemini's as its status) | Fixed on this branch for 1.30.1: steps keep their label (`Edit · main.tex`), show ✓/✗ with the error excerpt, and an edit shows `+N −M` and its diff as soon as the file changed (`chat_changes.live_diffs`, `track_step`, `relative_step`); the saved message replays them. `tests/test_live_steps.py`, UI case "an edit shows as a live step with its diff" |
+| AS02 | C | A step's label showed the agent's absolute path cut to its last three parts (`worktrees/chat-1/main.tex`) instead of the file in the paper | Fixed (`chat_changes.relative_step`) |
+
+## Regression audit, IDE side (`qa/REGRESSION_AUDIT.md`, branch `Duy-Huan/regress-ide`)
+
+Found by re-checking every user-facing feature of 1.14 to 1.30.1 outside the AI chat, in a real browser at 1366 px and 390 px and against the matrix. No feature was found gone: every function, element id, route, CLI command and MCP tool of 1.15 to 1.29 still exists except the ones removed on purpose (Orca in 1.17, the share toggles in 1.26.1, the provider tabs in 1.27.3). What follows was broken or unwatched.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| RG01 | B | On a phone (390 px) the Worktrees & Merge tab kept its two columns: the diff pane and every action (Merge into main, Update from main, Validate, Delete) were pushed off the right edge | Fixed on this branch (the panes stack below 768 px); UI case "on a phone every tab fits the width..." |
+| RG02 | B | On a phone the NotebookLM tab kept three columns: the chat and the Studio notes were off screen, only Sources showed | Fixed on this branch (same case) |
+| RG03 | C | The Issues tab showed a large blank white page where the PDF goes when the paper has no PDF yet (an empty iframe) | Fixed: "No PDF yet. Press Compile..." on the dark background; UI cases "without a PDF the tab says so..." and "with a compiled PDF the frame shows it" |
+| RG04 | C | On a phone the Reference Manager title was squeezed into six lines by the file picker and badges beside it, and "Pull from GitHub" wrapped onto three lines | Fixed (`flex-wrap`, `whitespace-nowrap`); same UI case |
+| RG05 | C | The matrix had no case for the Scholar paste box's handlers (`closeBibPaste()` x2, `bibPasteFromClipboard()`, the per-reference `openBibPaste(selectedBibEntry, true)`): the UI surface reported 4 gaps and failed (1.30.1 work in progress) | Fixed: two References cases |
+| RG06 | C | The CLI matrix failed on `lgit sync --no-github`: the `bib normalize` / `bib paste` cases before it rewrote `refs.bib`, so the first sync saw a file different from the fake Overleaf copy and stopped in the resolver (correct behaviour, wrong test set-up) | Fixed in `tests/qa/cli_cases.py` (restores `refs.bib` and `main.tex`) |
+| RG07 | C | Soft wrap, LaTeX colouring, Simple/Pro mode hiding the developer controls, and the `build/` output location had no matrix case | Added: Editor, Layout and Compile cases of the `regression_audit` UI flow |
+| RG08 | C | The user guide and ARCHITECTURE.md still said the editor loads from a CDN and has no completion offline (true before 1.26.0) | Fixed in both |
+
+## Locked .bib (BL, 1.31.0)
+
+Found while building the lock that keeps AI agents away from a finished `.bib`.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| BL01 | A | Without a lock, any AI path could rewrite `refs.bib`: MCP `write_latex_file`, `normalize_references`, `enrich_bib_metadata`, scoped edits (create, propose, accept), a chat turn editing files directly, and a Claude terminal | Fixed: `file_locks.py`; MCP and scoped-edit guards; `chat_changes.record(..., locked)` puts the file back from the locks read at the start of the turn; `permissions.deny` rules in the Claude terminal `--settings` (`tests/test_file_locks.py`) |
+| BL02 | B | `lgit bib normalize`, `enrich` and `search --add` run from an agent's shell would have bypassed the lock | Fixed: they refuse a locked file when stdin is not a terminal |
+| BL03 | C | Known limit, not closed: an agent that writes with its own tools in a terminal LeafGit did not open is stopped by nothing before the fact (chat turns are put back afterwards; Claude terminals opened by LeafGit deny the write) | Documented in `docs/ARCHITECTURE.md` section 6.3 |
+
+## Message queue and Steer (reported by the author, 1.31.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| CQ01 | B | While an agent worked, the send button turned into Stop: pressing Enter or Send killed the turn, and a new message could not be written down for later | Fixed (1.31.0): Enter/`↑` queues the message in a card above the composer (`chat_queue.py`, `/api/agent/sessions/{id}/queue`), `■` is its own button, Esc still stops. Tests: `tests/test_chat_queue.py`, API matrix "queue" cases, UI flow "Chat queue" |
+| CQ02 | B | A Claude chat message travelled as a command-line argument: over 120 KB (a long pasted text plus attachments) the turn was refused | Fixed: a Claude chat turn sends its prompt as the first stream-json line on stdin (`--input-format stream-json --replay-user-messages`); only the instructions still count against `MAX_ARG_BYTES` (`test_long_claude_message_goes_through_stdin`) |
+| CQ03 | B | Found while building the queue: a page reloaded during a running turn forgot it was running, so Enter would have started a second turn on the same native session | Fixed: `GET /api/agent/sessions/{id}/queue` returns `running` and the page restores its state; a started turn is also counted server-side (`turn_counts`), so the queue never starts a second process on a session |
+| CQ04 | C | Found while building the queue: a Claude turn whose stdin never closes would hang until the idle timeout if the CLI did not echo a steered message | Fixed: `LiveInput` closes stdin `STEER_ECHO_GRACE` seconds after a `result` whose echo is missing (`test_live_input_a_broken_pipe_refuses_and_gives_up_after_the_grace`) |
+
+## Request audit, AI side (`qa/REQUEST_AUDIT.md`, branch `Duy-Huan/regress-ai`)
+
+Found while checking every spec and chat request of the author against the running app. Fixed on this branch with tests.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| RA01 | B | The model list of Edit with AI, the chat picker and the ghost-text bar came from a 5-minute cache: a model pulled with `ollama pull` (or an Ollama started after the page) did not show up for minutes, and a list left open never updated | Fixed (Ollama is looked at again every 10 s, 30 s while its daemon is off, the open list asks every 12 s; `tests/test_ra_model_list.py`) |
+| RA02 | C | A chat answered as `antigravity` and then as `agy` (two spellings of one provider) showed an "antigravity -> agy · handoff" divider and was given a hand-off block | Fixed (`last_assistant_model` and the timeline treat them as one; `tests/test_ra_model_list.py`) |
+| RA03 | C | Settings > AI saved any text as the Ollama address (`javascript:x`, `ftp://...`) | Fixed (400 "The Ollama address must look like http://127.0.0.1:11434."; `tests/test_ra_model_list.py`, matrix API case) |
+| RA04 | B | `PATCH /api/agent/sessions/{id}/model` accepted any provider name: the chat was left with a provider (`nope`) that cannot run and the timeline showed a handoff to it | Fixed (400 "Unknown provider"; `Antigravity`/`OLLAMA` are accepted in any case; matrix API case) |
+| RA05 | B | PaperOrchestra never reached the stages Outline and Writing: the stepper never lit "1. Outline Agent" or "4. Writing Agent", the stage-based skill suggestions of those stages never appeared, and saving the outline again moved a later stage back to Plot & Lit | Fixed (asking for a stage's prompt starts it; forward only; `tests/test_ra_orchestra.py`) |
+| RA06 | C | UX02 came back: the page script replaced the class of the GitHub/Overleaf/NotebookLM badges on every status refresh and dropped `whitespace-nowrap`, so "Connected (user)" wrapped into two lines at 390 px | Fixed (matrix UI case "the account badges stay on one line") |
+| RA07 | C | `docs/ARCHITECTURE.md` still listed the `orca_*` MCP tools and `orca_pool.py` removed in 1.17.0 | Fixed (docs) |
+| RA08 | C | The picker showed a coloured dot only; Not logged in / Missing CLI / Rate-limited (spec 1.17) were only in a tooltip, and the Edit with AI list showed raw codes such as `(broken_cli)` | Fixed (words under each provider; matrix UI case) |
+| RA09 | B | The usage ring was only filled when its popover was opened, kept the previous chat's percentage after switching chats, never changed colour with the percentage or the model's quota, and had no Compact button (spec 1.17 2.2) | Fixed (refresh on opening a chat, after a turn and on a model change; amber 75%, red 90% or quota used; Compact context button; matrix UI case) |
+| RA10 | C | At 390 px the model picker and the usage popover ran past the right edge of the screen (text cut off); the Edit with AI header squeezed the file badge to "m…" | Fixed (`max-w-[calc(100vw-5rem)]`, wrapping header; checked in the browser at 1366 and 390) |
+| RA11 | A | **Edit with AI offered only three models** (`claude\|`, `agy\|`, `codex\|`) for 8-15 s after the page loaded, and no Gemini or Ollama: the fallback list was drawn while the scanner had not answered (its first scan after a server start takes that long and the page waited for it), and every dropdown (popup chat, terminal pre-launch, AI-suggest bar) had its own idea of the list | Fixed (scan started with the server; `wait=false` answers at once with the last result or `loading`; the page loads it in the background and every picker shows "Loading models…" until it is complete; `tests/test_ra_model_list.py`, matrix UI cases in flow `ai_popup`) |
+
 ## Chat references `?` and `!` (CR series, 1.31.0)
 
 Found while building the feature; each is covered by a test.
@@ -168,3 +232,4 @@ Found while building the feature; each is covered by a test.
 | CR02 | C | A full id typed in lower case (`?round_1_ieee-c3 `) made no chip: the id check only knew `-C` | Fixed (case-insensitive; UI case "a typed full id and a space becomes a chip") |
 | CR03 | C | Design risk: `ok ?` + Enter would have picked the first review item instead of sending the message | Prevented: after other text, a bare `?` or `!` takes no pick with Enter until the author moves in the list or types a letter (Tab always picks); UI case "Enter after a bare ? ... sends it" |
 | CR04 | - | Not CR: the UI case "@ and / after typed text list skills anywhere in the message" failed once in four runs (Enter pressed before the skill menu had refreshed); it passed on the next runs | Noted for the regress-ai worker; timing in the existing case |
+| CR05 | A? | Seen by the test of a queued message, not fixed (not in this area): on a protected `main`, `agent_context.revert_main_leaks` puts back **every** change made to the main folder while a chat turn runs, including `.agents/issues/REV-*.md`. The author's guidance written in the Issues tab during a turn was lost in the test. The `leafgit_issue_submit_fix` / `update_review_item` tools the new reference blocks tell the agent to call also write in the main folder; not run with a real agent, so whether their write is reverted is unverified | Open: coordinator to decide (exclude `.agents/issues/` and `.paper_materials/reviews/` from the leak revert, or snapshot them separately) |

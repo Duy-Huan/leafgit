@@ -374,6 +374,21 @@ def project_delete(
         console.print(f"[yellow]Deleted project '{name}' ({mode})[/yellow]")
 
 
+def _bib_write_allowed(proj: ProjectConfig, bib_file: str) -> None:
+    """A locked .bib is written from a terminal only: an agent's shell has none."""
+    from leafgit import file_locks
+
+    if file_locks.is_locked(proj, bib_file) and not sys.stdin.isatty():
+        console.print(
+            Text(
+                f"Error: {bib_file} is locked by the author; propose the change in your "
+                "reply instead.",
+                style="red",
+            )
+        )
+        raise typer.Exit(code=1)
+
+
 @bib_app.command("list")
 def bib_list(
     bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Relative path to .bib file."),
@@ -397,6 +412,59 @@ def bib_list(
     for e in entries:
         table.add_row(e.cite_key, e.year, e.title, e.venue, e.scholar_url)
     console.print(table)
+
+
+@bib_app.command("lock")
+def bib_lock(
+    bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="The .bib file to lock."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Lock a .bib file: AI agents may no longer change it (you still can)."""
+    from leafgit import file_locks
+
+    proj = _get_project(project)
+    path = _named_bib(proj.path, bib_file)
+    if not path.is_file():
+        console.print(Text(f"Error: no such file: {bib_file}", style="red"))
+        raise typer.Exit(code=1)
+    with _cli_errors(ValueError):
+        file_locks.lock(ProjectRegistry(), proj.name, bib_file)
+    console.print(f"Locked {bib_file}: AI agents may not change it. Unlock: lgit bib unlock")
+
+
+@bib_app.command("unlock")
+def bib_unlock(
+    bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="The .bib file to unlock."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Let AI agents change a .bib file again (needs a terminal)."""
+    from leafgit import file_locks
+
+    _require_person()
+    proj = _get_project(project)
+    with _cli_errors(ValueError):
+        file_locks.unlock(ProjectRegistry(), proj.name, bib_file)
+    console.print(f"Unlocked {bib_file}.")
+
+
+@bib_app.command("locks")
+def bib_locks(
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output for agents."),
+) -> None:
+    """List the files locked against AI agents."""
+    from leafgit import file_locks
+
+    proj = _get_project(project)
+    names = file_locks.locked_paths(proj)
+    if as_json:
+        typer.echo(json.dumps({"project": proj.name, "locked": names}, ensure_ascii=False))
+        return
+    if not names:
+        console.print("No locked files.")
+        return
+    for name in names:
+        console.print(name, markup=False)
 
 
 @bib_app.command("search")
@@ -427,6 +495,7 @@ def bib_search(
     )
     if add:
         proj = _get_project(project)
+        _bib_write_allowed(proj, bib_file)
         bib_path = _safe_repo_path(proj.path, bib_file)
         with _cli_errors(ValueError):
             entry = BibManager(scholar_client=client).add_entry(bib_path, res.bibtex)
@@ -448,6 +517,7 @@ def bib_normalize(
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
 
     proj = _get_project(project)
+    _bib_write_allowed(proj, bib_file)
     bib_path = _named_bib(proj.path, bib_file)
     mgr = BibManager(scholar_client=ScholarBibClient(proxy=proxy))
     try:
@@ -487,6 +557,50 @@ def _print_cite_renames(report: dict[str, Any]) -> None:
     if tex:
         hits = sum(int(n) for n in tex.values())
         console.print(f"[green]Updated {hits} \\cite{{}} key(s) in {', '.join(tex)}[/green]")
+
+
+@bib_app.command("sync-cites")
+def bib_sync_cites(
+    bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Target .bib file."),
+    mapping: list[str] = typer.Option(
+        [], "--map", "-m", help="OLD=NEW: rename this key too (repeat for more)."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only show what would change."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Make every \\cite{} in the paper use the keys of the .bib file.
+
+    Applies the key changes LeafGit made (Save, Paste, Sync) and the `--map` pairs you give;
+    lists close keys as suggestions and keys found nowhere.
+    """
+    from leafgit.bib_manager import cite_sync_plan, sync_cites
+
+    proj = _get_project(project)
+    bib_path = _named_bib(proj.path, bib_file)
+    plan = cite_sync_plan(proj.path, bib_path)
+    chosen = dict(plan["renames"])
+    for pair in mapping:
+        old, sep, new = pair.partition("=")
+        if not sep or not old.strip() or not new.strip():
+            console.print(f"[red]--map needs OLD=NEW, got {pair!r}[/red]")
+            raise typer.Exit(code=1)
+        chosen[old.strip()] = new.strip()
+    uses = plan["uses"]
+    for old, new in chosen.items():
+        console.print(f"  {old} -> {new}  ({uses.get(old, 0)} use(s))")
+    for old, close in plan["suggestions"].items():
+        if old not in chosen:
+            console.print(f"[yellow]  {old}: close to {', '.join(close)} (use --map)[/yellow]")
+    for old in plan["missing"]:
+        console.print(f"[yellow]  {old}: not in {bib_file}[/yellow]")
+    if plan["in_sync"]:
+        console.print(f"[green]Every \\cite{{}} key is in {bib_file}.[/green]")
+        return
+    if dry_run or not chosen:
+        return
+    with _cli_errors(ValueError):
+        report = sync_cites(proj.path, bib_path, chosen)
+    _print_cite_renames({"tex_updates": report["tex_updates"]})
 
 
 @bib_app.command("paste")
@@ -537,6 +651,7 @@ def bib_enrich(
     from leafgit.bib_manager import PaperReader
 
     proj = _get_project(project)
+    _bib_write_allowed(proj, bib_file)
     bib_path = _named_bib(proj.path, bib_file)
     report = PaperReader(proj.path).enrich_bib(bib_path, cite_key=cite_key)
     console.print(

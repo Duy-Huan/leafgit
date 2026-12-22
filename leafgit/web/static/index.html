@@ -406,6 +406,17 @@
       #tabIssues { flex-direction: column; overflow-y: auto; }
       #tabIssues > aside { width: 100%; max-height: 40vh; border-right: 0; border-bottom: 1px solid rgb(30 41 59); }
       #tabIssues > section { width: 100%; min-width: 0; flex: none; border-left: 0; }
+      /* Worktrees & Merge: list, actions and diff stack too (the detail pane used to be pushed off screen) */
+      #tabWorktrees { flex-direction: column; overflow-y: auto; }
+      #tabWorktrees > aside { width: 100%; max-height: 36vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
+      #tabWorktrees > section { flex: none; width: 100%; }
+      #tabWorktrees > section > div:last-child { flex-direction: column; overflow: visible; }
+      #tabWorktrees > section > div:last-child > div:first-child { width: 100%; max-height: 28vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
+      #wtTabDiffViewer { min-height: 40vh; overflow-y: visible; }
+      /* NotebookLM: sources, chat and studio stack (the chat was off screen) */
+      #tabNotebookLM { flex-direction: column; overflow-y: auto; }
+      #tabNotebookLM > aside { width: 100%; max-height: 45vh; }
+      #tabNotebookLM > section { flex: none; width: 100%; min-height: 70vh; }
     }
     @media (max-width: 639px) {
       :root { --layout-rail-w: 40px; }
@@ -1807,8 +1818,8 @@
 
     <!-- Mini chat on a selection: ask, read the diff, approve or reject -->
     <div id="inlineAiPopup" class="hidden fixed z-50 w-[480px] max-w-[94vw] max-h-[76vh] flex flex-col bg-[#16161b] border border-zinc-700 rounded-2xl shadow-2xl text-xs text-zinc-100">
-      <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-zinc-800">
-        <div class="flex items-center gap-2 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2 border-b border-zinc-800">
+        <div class="flex items-center gap-2 min-w-[11rem] flex-1">
           <span class="text-[#f2a68d] font-semibold shrink-0">✨ Edit with AI</span>
           <span id="inlineAiScopeBadge" class="px-2 py-0.5 rounded-lg bg-zinc-800 font-mono text-[10px] text-zinc-300 truncate" title="Only these lines can change"></span>
         </div>
@@ -1904,11 +1915,11 @@
             <button type="button" id="btnConfigKeep" onclick="chooseConfig('keep')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Keep mine</button>
           </div>
         </div>
-        <div class="flex items-center justify-end gap-2">
-          <button id="btnGitPull" onclick="gitPull()" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-xs font-semibold text-white" title="Merge what other computers pushed; Overleaf is not touched">Pull from GitHub</button>
-          <button id="btnGitPush" onclick="gitPush()" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white">Push</button>
-          <button id="btnGitCommit" onclick="gitCommit(false)" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Commit</button>
-          <button id="btnGitCommitPush" onclick="gitCommit(true)" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Commit &amp; Push</button>
+        <div class="flex items-center justify-end gap-2 flex-wrap">
+          <button id="btnGitPull" onclick="gitPull()" class="whitespace-nowrap px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-xs font-semibold text-white" title="Merge what other computers pushed; Overleaf is not touched">Pull from GitHub</button>
+          <button id="btnGitPush" onclick="gitPush()" class="whitespace-nowrap px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white">Push</button>
+          <button id="btnGitCommit" onclick="gitCommit(false)" class="whitespace-nowrap px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white">Commit</button>
+          <button id="btnGitCommitPush" onclick="gitCommit(true)" class="whitespace-nowrap px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Commit &amp; Push</button>
         </div>
       </div>
 
@@ -2304,11 +2315,13 @@
     <!-- Top Controls: Scholar Fetch & Normalize -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-3">
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-x-3 gap-y-1.5 flex-wrap min-w-0">
           <h2 class="text-sm font-semibold text-emerald-400">📚 Reference Manager — Google Scholar BibTeX Sync</h2>
           <select id="bibFileSelect" onchange="loadBibEntries()" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs font-mono text-slate-200">
             <option value="refs.bib">refs.bib</option>
           </select>
+          <button id="btnBibLock" onclick="toggleBibLock()" class="px-2.5 py-1 rounded bg-slate-950 border border-slate-700 hover:border-amber-500 text-xs font-semibold text-slate-200" title="Lock this .bib: AI agents may not edit it. You can still edit, save, paste, sync and delete here.">🔒 Lock</button>
+          <span id="bibLockedBadge" class="hidden text-[11px] px-2 py-0.5 rounded bg-amber-950/70 border border-amber-600/60 text-amber-300" title="AI agents may not change this file. Overleaf pulls and your own edits still work.">🔒 Locked for AI</span>
           <span id="bibWorkspaceBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300" title="Active IDE workspace (worktree or branch) that BibTeX and \\cite{} sync targets">🌿 main</span>
           <span id="bibCountBadge" class="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">0 entries</span>
         </div>
@@ -2319,6 +2332,9 @@
           </label>
           <button id="btnBibEnrich" onclick="enrichBibScholar()" class="px-3 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 text-xs font-semibold text-white">
             🔬 Enrich (OpenAlex / S2)
+          </button>
+          <button id="btnBibSyncCites" onclick="openCiteSync()" title="Make every \cite{} in the paper use the keys of this .bib (after a key changed)" class="px-3 py-1.5 rounded bg-amber-700 hover:bg-amber-600 text-xs font-semibold text-white">
+            🔄 Sync \cite{} with paper
           </button>
           <button id="btnBibVerify" onclick="verifyCitationsUi()" class="px-3 py-1.5 rounded bg-teal-700 hover:bg-teal-600 text-xs font-semibold text-white">
             ✓ Verify Citations
@@ -2344,6 +2360,7 @@
         </button>
       </div>
       <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono"></div>
+      <div id="bibCiteSyncBox" class="hidden bg-slate-950 border border-amber-800/60 rounded p-3 text-xs space-y-2"></div>
     </div>
 
     <!-- Split Layout: Reference Cards (Left) + Inspector & BibTeX Editor (Right) -->
@@ -2521,7 +2538,7 @@
               <summary class="cursor-pointer select-none text-amber-300 font-medium">Thinking…</summary>
               <pre id="chatLiveThinkingText" class="mt-1.5 whitespace-pre-wrap text-[11px] font-mono text-zinc-400 max-h-48 overflow-y-auto"></pre>
             </details>
-            <div id="chatLiveToolsList" class="hidden space-y-1 pt-0.5"></div>
+            <div id="chatLiveToolsList" class="hidden space-y-1 pt-0.5 max-h-72 overflow-y-auto"></div>
             <div id="chatLiveStreamText" class="hidden text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap"></div>
           </div>
           <pre id="agentCommitDiffBox" class="hidden max-h-60 overflow-auto bg-[#18181b] border border-zinc-800 rounded-xl p-3.5 text-[11px] font-mono text-zinc-200"></pre>
@@ -2555,7 +2572,7 @@
                   <span id="usageRingPct">—</span>
                 </button>
                 <!-- 2-Column Model & Agent Picker Popover -->
-                <div id="modelPickerPopover" class="hidden absolute left-0 bottom-9 z-50 w-[460px] max-w-[90vw] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-2.5 space-y-2 text-[11px]">
+                <div id="modelPickerPopover" class="hidden absolute left-0 bottom-9 z-50 w-[460px] max-w-[calc(100vw-5rem)] sm:max-w-[90vw] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-2.5 space-y-2 text-[11px]">
                   <div class="flex items-center justify-between gap-2">
                     <input id="modelPickerSearch" type="text" oninput="renderModelPicker()" placeholder="Search models..." class="flex-1 bg-[#0c0c10] border border-zinc-800 rounded-lg px-2.5 py-1 text-zinc-200 focus:outline-none focus:border-zinc-600" />
                     <button id="btnRefreshScanner" type="button" onclick="scanAgentModels(true)" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200">↻ Refresh</button>
@@ -2576,7 +2593,7 @@
                   </div>
                 </div>
                 <!-- Usage Popover -->
-                <div id="usageRingPopover" class="hidden absolute left-28 bottom-9 z-50 w-64 bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
+                <div id="usageRingPopover" class="hidden absolute left-0 sm:left-28 bottom-9 z-50 w-64 max-w-[calc(100vw-5rem)] bg-[#141418] border border-zinc-700 rounded-xl shadow-2xl p-3 space-y-2 text-[11px]">
                   <div class="font-semibold text-zinc-200">Context &amp; Quota Usage</div>
                   <div id="usagePopoverBody" class="text-zinc-400 space-y-1">Context: unknown</div>
                 </div>
@@ -2592,6 +2609,9 @@
                 </select>
               </div>
             </div>
+
+            <!-- Messages written while the agent works: they wait here (server-side queue) -->
+            <div id="chatQueueList" class="hidden px-3 pt-2.5 flex flex-col gap-1.5" aria-label="Queued messages"></div>
 
             <!-- Pending Attachments Preview Strip (Images + Files) -->
             <div id="chatAttachmentStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-2"></div>
@@ -2628,6 +2648,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <span id="chatForwardPtyHint" class="text-[11px] text-zinc-500 hidden sm:inline">Enter</span>
+                <button id="btnStopChatTurn" type="button" onclick="stopChatTurn(selectedAgentSessionId)" class="hidden w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white items-center justify-center font-bold text-sm transition shadow" title="Stop running turn (Esc)" aria-label="Stop running turn">■</button>
                 <button id="btnSendChatMessage" data-state="idle" onclick="sendChatMessage()" class="w-8 h-8 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center font-bold text-sm transition shadow" title="Send message or /command (Enter)">
                   ↑
                 </button>
@@ -3247,8 +3268,9 @@
       </form>
       <div id="issueDetail"><div class="text-slate-400">Select a ticket.</div></div>
     </section>
-    <section class="w-[40%] min-w-[260px] border-l border-slate-800 bg-slate-800">
-      <iframe id="issuePdfFrame" class="w-full h-full border-0" title="Compiled PDF"></iframe>
+    <section class="w-[40%] min-w-[260px] border-l border-slate-800 bg-slate-900">
+      <div id="issuePdfEmpty" class="p-4 text-slate-400">No PDF yet. Press Compile to see the paper here.</div>
+      <iframe id="issuePdfFrame" class="hidden w-full h-full border-0" title="Compiled PDF"></iframe>
     </section>
   </main>
 
@@ -4451,6 +4473,7 @@
           <span class="w-3 text-[10px] text-slate-500">${isFolder ? (open ? '▼' : '▶') : ''}</span>
           ${isFolder ? folderIcon(open) : fileIcon(path)}
           <span class="truncate">${escHtml(nameOf(path))}</span>
+          ${!isFolder && (treeData.locked_files || []).includes(path) ? '<span data-lock-icon title="Locked for AI agents" class="text-[10px]">🔒</span>' : ''}
         </button>
         <button data-menu="${escHtml(path)}" title="Actions" class="px-1.5 text-slate-500 hover:text-slate-100 opacity-0 group-hover:opacity-100 focus:opacity-100">⋮</button>`;
       const [main, menu] = li.querySelectorAll('button');
@@ -4920,7 +4943,18 @@
 
     let pdfPreviewMode = 'auto';  // 'auto' | 'revise' | 'clean'
 
+    // Auto-compile waits while any compile runs (normal, Revise, Clean or from scratch).
+    window.compileInFlight = 0;
     async function saveAndCompile(fromScratch = false, explicitMode = null) {
+      window.compileInFlight += 1;
+      try {
+        return await saveAndCompileNow(fromScratch, explicitMode);
+      } finally {
+        window.compileInFlight -= 1;
+      }
+    }
+
+    async function saveAndCompileNow(fromScratch, explicitMode) {
       if (currentFile) {
         const curVal = window.getEditorValue();
         const isDirty = curVal !== window.ideBaseline;
@@ -5334,21 +5368,26 @@
       const sel = document.getElementById('inlineAiModel');
       if (!sel) return;
       const value = wanted || sel.value || 'claude|';
-      const found = Object.values(window.v17ScannerData?.providers || {});
-      const providers = found.length ? found : ['claude', 'agy', 'codex'].map(provider => ({ provider, models: [] }));
-      sel.replaceChildren(...providers.filter(p => p.status !== 'missing_cli').map(p => {
+      const loading = !window.v17ScannerData;
+      const groups = scannerPickable().map(p => {
         const group = document.createElement('optgroup');
-        group.label = `${providerMeta(p.provider).name}${p.status && p.status !== 'available' ? ` (${p.status})` : ''}`;
+        group.label = `${providerMeta(p.provider).name}${p.status && p.status !== 'available' ? ` (${PROVIDER_STATUS_TEXT[p.status] || p.status})` : ''}`;
         if (p.provider !== 'ollama') group.append(new Option(`${p.provider} · default`, `${p.provider}|`));
         for (const m of p.models || []) {
           const limited = m.status === 'rate_limited' ? ' [0% quota]' : '';
           group.append(new Option(`${m.label || m.id}${limited}`, `${p.provider}|${m.id}`));
         }
         return group;
-      }).filter(group => group.children.length));
-      if (![...sel.options].some(o => o.value === value)) {
+      }).filter(group => group.children.length);
+      // An unchanged list is left alone, so a menu the author has open is not closed under them.
+      const signature = `${loading ? 'loading' : 'ready'}\u0004${groups.map(g => `${g.label}\u0001${[...g.children].map(o => o.value + o.text).join('\u0002')}`).join('\u0003')}`;
+      if (!wanted && sel.dataset.signature === signature) return;
+      sel.dataset.signature = signature;
+      sel.replaceChildren(...(loading ? [loadingOption()] : []), ...groups);
+      if (![...sel.options].some(o => o.value === value && !o.disabled)) {
+        // Still loading, or the model is no longer listed: the current choice stays selectable.
         const provider = value.split('|')[0];
-        sel.append(new Option(value.replace('|', ' · '), value.endsWith('|') ? `${provider}|` : value));
+        sel.append(new Option(value.endsWith('|') ? `${provider} · default` : value.replace('|', ' · '), value.endsWith('|') ? `${provider}|` : value));
       }
       sel.value = value;
     }
@@ -7124,6 +7163,7 @@
         .map(f => `<option value="${escHtml(f)}" ${f === data.bib_file ? 'selected' : ''}>${escHtml(f)}</option>`)
         .join('');
       document.getElementById('bibCountBadge').textContent = `${bibEntriesCache.length} entries`;
+      showBibLock(!!data.locked);
       renderBibCards();
       if (bibEntriesCache.length) {
         const keep = selectedBibEntry && bibEntriesCache.find(e => e.cite_key === selectedBibEntry.cite_key);
@@ -7140,20 +7180,48 @@
       }
     }
 
+    function showBibLock(locked) {
+      const btn = document.getElementById('btnBibLock');
+      btn.dataset.locked = locked ? '1' : '';
+      btn.textContent = locked ? '🔓 Unlock' : '🔒 Lock';
+      document.getElementById('bibLockedBadge').classList.toggle('hidden', !locked);
+    }
+
+    // The author locks a .bib against AI agents (or unlocks it); agents have no way to do this.
+    async function toggleBibLock() {
+      const btn = document.getElementById('btnBibLock');
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const locked = !btn.dataset.locked;
+      const res = await fetch('/api/bib/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bib_file, locked }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || 'Could not change the lock', true);
+        return;
+      }
+      showBibLock(locked);
+      showToast(locked ? `${bib_file} is locked: AI agents cannot edit it` : `${bib_file} is unlocked`);
+      loadFiles();
+    }
+
     // Links from .bib files and external APIs: escape, and never allow javascript: URLs.
     const safeUrl = url => /^https?:\/\//i.test(url || '') ? escHtml(url) : '#';
 
     function renderBibCards() {
       const q = (document.getElementById('bibFilterInput').value || '').toLowerCase();
       const box = document.getElementById('bibCardList');
-      const filtered = bibEntriesCache.filter(e =>
+      // Numbered by their place in the .bib file, so #7 stays #7 while filtering.
+      const filtered = bibEntriesCache.map((e, i) => ({ e, no: i + 1 })).filter(({ e }) =>
         `${e.cite_key} ${e.title} ${e.author} ${e.venue} ${e.year}`.toLowerCase().includes(q)
       );
       if (!filtered.length) {
         box.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">No references found.</div>';
         return;
       }
-      box.innerHTML = filtered.map(e => {
+      box.innerHTML = filtered.map(({ e, no }) => {
         const active = selectedBibEntry && selectedBibEntry.cite_key === e.cite_key;
         const cleanTitle = (e.title || e.cite_key).replace(/[{}]/g, '');
         return `<div data-bib-key="${escHtml(e.cite_key)}" onclick="selectBibByKey(${jsArg(e.cite_key)})" class="p-3 rounded-lg border cursor-pointer transition ${
@@ -7163,6 +7231,7 @@
         }">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
+              <span data-bib-no="${no}" title="Entry ${no} of ${bibEntriesCache.length} in the .bib file" class="min-w-[2rem] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-[11px] font-semibold text-right tabular-nums">${no}.</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700/60 text-emerald-300 font-mono text-[11px] font-semibold">\\cite{${escHtml(e.cite_key)}}</span>
               <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">@${escHtml(e.entry_type)}</span>
               ${e.year ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 text-[10px]">${escHtml(e.year)}</span>` : ''}
@@ -7260,6 +7329,26 @@
       if (!raw_bibtex) return showToast('BibTeX editor is empty', true);
       const sync_tex = Boolean(document.getElementById('chkBibSyncCiteKeys')?.checked);
       const replace_cite_key = (!bibEditorFromSearch && selectedBibEntry) ? selectedBibEntry.cite_key : null;
+      if (!replace_cite_key) {
+        // Pasted or fetched without a selected entry: replace the matching one (DOI, title,
+        // key) instead of adding a duplicate, as Paste from Scholar does.
+        const pres = await fetch('/api/bib/paste', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, raw_bibtex, sync_cite_keys: sync_tex }),
+        });
+        const pdata = await pres.json();
+        if (!pres.ok) return showToast(pdata.detail || 'Invalid BibTeX', true);
+        bibEditorFromSearch = false;
+        const ren = Object.entries(pdata.renamed_keys || {});
+        const hits = Object.values(pdata.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const keys = Object.values(pdata.replaced || {}).concat(pdata.added || []);
+        showToast(`Saved ${keys.join(', ')}${ren.length ? ` (renamed ${ren.map(([o, n]) => `${o} → ${n}`).join(', ')}${hits ? `, updated ${hits} \\cite{}` : ''})` : ''}`);
+        await loadBibEntries();
+        if (keys.length) selectBibByKey(keys[0]);
+        await openCiteSync(true);
+        return;
+      }
       const res = await fetch('/api/bib/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -7274,9 +7363,78 @@
       const syncNote = renEntries.length
         ? ` (renamed ${renEntries[0][0]} → ${renEntries[0][1]}${texHits ? `, synced ${texHits} \\cite{} in ${texFiles.join(', ')}` : ''})`
         : '';
-      showToast(`Saved reference '${data.cite_key}'${syncNote}`);
+      if (data.kept_separate) {
+        showToast(`This BibTeX is another paper than '${data.kept_separate}', so it was added as '${data.cite_key}'. '${data.kept_separate}' and its \\cite{} were not changed.`, true);
+      } else {
+        showToast(`Saved reference '${data.cite_key}'${syncNote}`);
+      }
       await loadBibEntries();
       selectBibByKey(data.cite_key);
+      await openCiteSync(true);  // a key change left in the paper shows its Sync button here
+    }
+
+    // "Sync \\cite{} with paper": the keys the .tex files cite that this .bib no longer has.
+    let citeSyncPlan = null;
+
+    async function openCiteSync(onlyIfNeeded = false) {
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const box = document.getElementById('bibCiteSyncBox');
+      const res = await fetch(`/api/bib/sync-cites?bib_file=${encodeURIComponent(bib_file)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return onlyIfNeeded ? null : showToast(data.detail || 'Could not read the citations', true);
+      citeSyncPlan = data;
+      if (data.in_sync) {
+        if (onlyIfNeeded) { box.classList.add('hidden'); return null; }
+        box.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="text-emerald-300">✓ Every \\cite{} key of the paper is in ${escHtml(bib_file)}.</span><button type="button" onclick="closeCiteSync()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button></div>`;
+        box.classList.remove('hidden');
+        return data;
+      }
+      const uses = data.uses || {};
+      const rows = [];
+      Object.entries(data.renames || {}).forEach(([o, n]) => rows.push(
+        `<label class="flex items-center gap-2 font-mono"><input type="checkbox" class="accent-amber-500" data-cite-old="${escHtml(o)}" data-cite-new="${escHtml(n)}" checked /> <span class="text-rose-300">${escHtml(o)}</span> → <span class="text-emerald-300">${escHtml(n)}</span> <span class="text-slate-500">(${Number(uses[o] || 0)} use(s), key changed in the .bib)</span></label>`));
+      Object.entries(data.suggestions || {}).forEach(([o, close]) => rows.push(
+        `<div class="flex items-center gap-2 flex-wrap font-mono"><input type="checkbox" class="accent-amber-500" data-cite-old="${escHtml(o)}" data-cite-pick="1" /> <span class="text-rose-300">${escHtml(o)}</span> → <select data-cite-select="${escHtml(o)}" class="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100">${close.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('')}</select> <span class="text-slate-500">(${Number(uses[o] || 0)} use(s), close key: tick to use it)</span></div>`));
+      (data.missing || []).forEach(o => rows.push(
+        `<div class="font-mono text-amber-300">${escHtml(o)} <span class="text-slate-500">(${Number(uses[o] || 0)} use(s)): not in ${escHtml(bib_file)}, add its BibTeX</span></div>`));
+      box.innerHTML = `<div class="text-amber-200 font-semibold">🔄 \\cite{} keys of the paper that ${escHtml(bib_file)} does not have</div>${rows.join('')}` +
+        `<div class="flex items-center justify-end gap-2 pt-1"><button type="button" onclick="closeCiteSync()" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button>` +
+        `<button id="btnBibCiteSyncApply" type="button" onclick="applyCiteSync()" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 font-semibold text-white">Replace in the paper</button></div>`;
+      box.classList.remove('hidden');
+      return data;
+    }
+
+    function closeCiteSync() {
+      document.getElementById('bibCiteSyncBox').classList.add('hidden');
+    }
+
+    async function applyCiteSync() {
+      const box = document.getElementById('bibCiteSyncBox');
+      const mapping = {};
+      box.querySelectorAll('input[data-cite-old]:checked').forEach(cb => {
+        const old = cb.dataset.citeOld;
+        const sel = cb.dataset.citePick ? box.querySelector(`select[data-cite-select="${CSS.escape(old)}"]`) : null;
+        mapping[old] = sel ? sel.value : cb.dataset.citeNew;
+      });
+      if (!Object.keys(mapping).length) return showToast('Tick at least one key to replace', true);
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const btn = document.getElementById('btnBibCiteSyncApply');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/bib/sync-cites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, mapping }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return showToast(data.detail || 'Could not update the paper', true);
+        const files = Object.entries(data.tex_updates || {});
+        const hits = files.reduce((a, [, n]) => a + Number(n || 0), 0);
+        showToast(hits ? `Updated ${hits} \\cite{} in ${files.map(([f]) => f).join(', ')}` : 'No \\cite{} needed a change');
+        await openCiteSync(true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function normalizeBib(syncScholar, citeKey = null) {
@@ -7305,6 +7463,9 @@
           : '';
         showToast(`Normalized ${data.total} reference(s) (synced: ${(data.updated || []).length}${via}${citeNote})`);
         showBibScholarBlocked(Boolean(data.scholar_blocked));
+        if ((data.skipped_other_paper || []).length) {
+          showToast(`Left as they were (the lookup found another paper): ${data.skipped_other_paper.join(', ')}`, true);
+        }
         await loadBibEntries();
         const nextKey = citeKey ? (renMap[citeKey] || citeKey) : null;
         if (nextKey) selectBibByKey(nextKey);
@@ -7699,6 +7860,8 @@
       if (issuePdfUrl) URL.revokeObjectURL(issuePdfUrl);
       issuePdfUrl = res.ok && res.status !== 204 ? URL.createObjectURL(await res.blob()) : null;
       frame.src = issuePdfUrl || 'about:blank';
+      frame.classList.toggle('hidden', !issuePdfUrl);
+      document.getElementById('issuePdfEmpty').classList.toggle('hidden', !!issuePdfUrl);
     }
 
     function openImageLightbox(url) {
@@ -7952,18 +8115,48 @@
 
     const undoneChanges = new Set();
 
+    function diffLineHtml(text) {
+      const tone = text.startsWith('+') && !text.startsWith('+++') ? 'bg-emerald-950/60 text-emerald-300'
+        : text.startsWith('-') && !text.startsWith('---') ? 'bg-rose-950/60 text-rose-300' : 'text-zinc-500';
+      return `<div class="px-2 ${tone}">${escHtml(text) || '&nbsp;'}</div>`;
+    }
+
+    // One tool step of a turn, live or saved: its label, how it ended, and the diff of each file it edited.
+    // `openIdx` is the step whose diff starts open (the latest edit); `toggle` names the handler that remembers the author's choice.
+    function renderStepRow(step, openIdx, idx, toggle) {
+      const running = step.status === 'running';
+      const failed = step.status === 'error';
+      const tone = running ? 'border-amber-800/50 text-amber-200' : failed ? 'border-rose-800/60 text-rose-300' : 'border-zinc-800 text-emerald-300/90';
+      const mark = running ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>' : `<span class="shrink-0">${failed ? '✗' : '✓'}</span>`;
+      const label = `<span class="truncate min-w-0 flex-1" title="${escHtml(step.label || '')}">${escHtml(step.label || '')}</span>`;
+      const err = failed && step.error ? `<div class="px-2 pb-1 text-[10px] text-rose-300/80 whitespace-pre-wrap break-words" data-step-error>${escHtml(String(step.error).slice(0, 300))}</div>` : '';
+      const diffs = Array.isArray(step.diffs) ? step.diffs : [];
+      if (!diffs.length) {
+        return `<div class="rounded-lg bg-[#141418] border ${tone} font-mono text-[11px]" data-step="${step.status}"><div class="flex items-center gap-2 px-2 py-1">${mark}${label}</div>${err}</div>`;
+      }
+      const userOpen = step.open;
+      const open = userOpen === undefined ? idx === openIdx : userOpen;
+      const added = diffs.reduce((n, d) => n + (d.added || 0), 0);
+      const removed = diffs.reduce((n, d) => n + (d.removed || 0), 0);
+      const files = diffs.map(d => `<div class="border-t border-zinc-800/80">
+          <div class="flex items-center gap-2 px-2 py-0.5 bg-[#1c1c21] text-zinc-300"><span class="truncate min-w-0 flex-1">${escHtml(d.path)}</span>
+            <span class="shrink-0"><span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">−${d.removed || 0}</span></span>
+            <button type="button" data-open-file="${escHtml(d.path)}" onclick="openFile(${jsArg(d.path)})" class="shrink-0 px-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">Open</button></div>
+          <div class="max-h-48 overflow-auto whitespace-pre-wrap break-words bg-[#0b0b0e] py-1" data-step-diff>${String(d.diff || '').split('\n').map(diffLineHtml).join('')}</div></div>`).join('');
+      const onToggle = toggle ? ` ontoggle="${toggle}(${idx}, this.open)"` : '';
+      return `<details class="rounded-lg bg-[#141418] border ${tone} font-mono text-[11px]" data-step="${step.status}" data-step-edit${open ? ' open' : ''}${onToggle}>
+        <summary class="flex items-center gap-2 px-2 py-1 cursor-pointer">${mark}${label}<span class="shrink-0"><span class="text-emerald-400">+${added}</span> <span class="text-rose-400">−${removed}</span></span></summary>${files}${err}</details>`;
+    }
+
     function renderChangeCard(change) {
       const undone = change.undone || undoneChanges.has(change.change_id);
-      const line = text => {
-        const tone = text.startsWith('+') && !text.startsWith('+++') ? 'bg-emerald-950/60 text-emerald-300'
-          : text.startsWith('-') && !text.startsWith('---') ? 'bg-rose-950/60 text-rose-300' : 'text-zinc-500';
-        return `<div class="px-2 ${tone}">${escHtml(text) || '&nbsp;'}</div>`;
-      };
+      const line = diffLineHtml;
       const refused = (change.refused || []).map(p => `<div class="px-3 py-1 text-amber-300">Not allowed, put back: ${escHtml(p)}</div>`).join('');
+      const lockedBack = (change.locked_back || []).map(p => `<div class="px-3 py-1 text-amber-300">Locked by you, put back: ${escHtml(p)}</div>`).join('');
       return `<div class="w-full rounded-xl border border-zinc-700 overflow-hidden text-[11px]">
         ${change.files.map(f => `<details open><summary class="cursor-pointer px-3 py-1.5 bg-[#1c1c21] font-mono text-zinc-200">${escHtml(f.path)}</summary>
           <div class="max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words bg-[#0b0b0e] py-1">${f.diff.split('\n').map(line).join('')}</div></details>`).join('')}
-        ${refused}
+        ${refused}${lockedBack}
         <div class="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#101015] border-t border-zinc-800">
           <span class="text-zinc-400">${undone ? 'Undone.' : 'Applied to the files.'}</span>
           ${undone || !change.files.some(f => f.undoable) ? '' : `<button type="button" data-undo="${escHtml(change.change_id)}" onclick="undoChatChange(${jsArg(change.change_id)})" class="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">↶ Undo</button>`}
@@ -7991,12 +8184,9 @@
       if (!attachments || !attachments.length) return '';
       return `<div class="flex flex-wrap gap-2 mb-2.5">${attachments.map(a => {
         if (a.kind === 'process_steps' && Array.isArray(a.steps) && a.steps.length) {
-          const rows = a.steps.map(st => {
-            const ok = st.status !== 'error';
-            const cls = ok ? 'text-emerald-300/90' : 'text-rose-300';
-            const glyph = ok ? '✓' : '✗';
-            return `<div class="flex items-center gap-2 font-mono text-[11px] ${cls}"><span class="shrink-0">${glyph}</span><span class="truncate">${escHtml(st.label || '')}</span></div>`;
-          }).join('');
+          let lastEdit = -1;
+          a.steps.forEach((st, i) => { if (Array.isArray(st.diffs) && st.diffs.length) lastEdit = i; });
+          const rows = a.steps.map((st, i) => renderStepRow(st, lastEdit, i, '')).join('');
           return `<details class="w-full rounded-xl bg-[#141418] border border-zinc-800/80 px-3 py-2 text-xs"><summary class="cursor-pointer select-none text-sky-300 font-medium">⚡ Model Process · ${a.steps.length} step${a.steps.length > 1 ? 's' : ''}</summary><div class="mt-1.5 space-y-1 max-h-48 overflow-y-auto">${rows}</div></details>`;
         }
         if (a.kind === 'thinking' && a.text) {
@@ -8202,6 +8392,7 @@
       const lbl = document.getElementById('modelPickerLabel');
       if (lbl) lbl.textContent = `${pm.icon} ${pm.name} · ${human}`;
       renderPopupModelSelect();
+      refreshUsageRing();  // the quota state belongs to the chosen model
     }
 
     async function selectAgentSession(id) {
@@ -8224,6 +8415,7 @@
       const messages = data.messages || [];
       currentRemoteUrl = s.remote_url || '';
       currentSessionUid = s.session_uid || '';
+      refreshUsageRing();
 
       const pm = providerMeta(s.agent_name);
       if (!keepArmedModel) {
@@ -8311,11 +8503,12 @@
               </div>
             </div>`;
         } else {
-          const mProv = m.provider || s.agent_name || 'claude';
+          const sameProv = p => (p === 'antigravity' ? 'agy' : p);  // one provider, two spellings
+          const mProv = sameProv(m.provider || s.agent_name || 'claude');
           const mModel = m.model_name || '';
           const mpm = providerMeta(mProv);
           const mSpeaker = mModel ? `${mpm.name} · ${mModel}` : (m.provider ? mpm.name : speakerLabel);
-          const prevProv = lastAsstProv || (m.provider && s.agent_name && m.provider !== s.agent_name ? s.agent_name : '');
+          const prevProv = lastAsstProv || (m.provider && s.agent_name && sameProv(m.provider) !== sameProv(s.agent_name) ? sameProv(s.agent_name) : '');
           // Handoff badge/divider is strictly for cross-provider switches (e.g. claude -> agy), never same-provider model switches.
           const handedOff = Boolean(prevProv && mProv !== prevProv);
           let handoffBadgeHtml = '';
@@ -9233,10 +9426,6 @@
 
     async function sendChatMessage() {
       hideSlashMenu();
-      if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
-        await stopChatTurn(selectedAgentSessionId);
-        return;
-      }
       const input = document.getElementById('chatComposerInput');
       const rawText = input.value.trim();
       if (!rawText && !pendingAttachments.length && !composerRefs.length) return;
@@ -9275,6 +9464,9 @@
         movePinnedToSession();
       }
 
+      if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
+        return queueChatMessage(selectedAgentSessionId, content, agent, modelId, skillsToSend, refsToSend);
+      }
       if (chatSending.has(selectedAgentSessionId || 0)) return;
       const sendingKey = selectedAgentSessionId || 0;
       chatSending.add(sendingKey);
@@ -9373,6 +9565,151 @@
       } finally {
         chatSending.delete(sendingKey);
       }
+    }
+
+    // --- Message queue: written while the agent works, kept by the server (chat_queue.py) ---
+    const chatQueues = new Map();  // chat id -> [{ id, prompt, provider, attachments }]
+    let chatQueueEditing = '';  // id of the card being edited
+
+    async function queueChatMessage(sessionId, content, agent, modelId, skills, refs = []) {
+      const input = document.getElementById('chatComposerInput');
+      const attachments = [...pendingAttachments];
+      const res = await fetch(`/api/agent/sessions/${sessionId}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: content,
+          provider: agent,
+          model_name: modelId,
+          effort: window.v17Effort || 'medium',
+          permission: window.v17Permission || 'ask',
+          worktree_id: window.v17ActiveWorktree || 'main',
+          skills,
+          refs,
+          attachments,
+        }),
+      }).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not queue the message: ${await apiError(res)}`, true);
+      const data = await res.json();
+      input.value = '';
+      pendingAttachments = [];
+      renderPendingAttachments();
+      dropOnceSkills();
+      clearRefChips();
+      chatQueues.set(sessionId, data.queue);
+      renderChatQueue(sessionId);
+      if (data.started) {  // the turn had ended meanwhile: this one is already running
+        chatWaiting.set(sessionId, agent);
+        chatStreamState.set(sessionId, { startedAt: Date.now(), thinking: '', text: '', tools: [], steps: [], status: `${agent} is working…` });
+        ensureChatElapsedTicker();
+        await selectAgentSession(sessionId);
+      } else {
+        showToast('Queued: it is sent when the agent finishes. Steer sends it now.');
+      }
+    }
+
+    async function loadChatQueue(id) {
+      if (!id) return renderChatQueue(0);
+      const res = await fetch(`/api/agent/sessions/${id}/queue`).catch(() => null);
+      if (!res || !res.ok) return;
+      const data = await res.json();
+      chatQueues.set(id, data.queue || []);
+      if (data.running && !chatWaiting.has(id)) {  // a reload while a turn runs
+        chatWaiting.set(id, 'agent');
+        ensureChatElapsedTicker();
+        syncSendButtonState(id);
+      }
+      renderChatQueue(id);
+    }
+
+    function renderChatQueue(id) {
+      const box = document.getElementById('chatQueueList');
+      if (!box || (id && id !== selectedAgentSessionId)) return;
+      const items = (id && chatQueues.get(id)) || [];
+      const draft = box.querySelector('textarea[data-queue-edit]');
+      const draftText = draft ? draft.value : null;
+      box.classList.toggle('hidden', !items.length);
+      box.innerHTML = items.map((it, i) => {
+        const iid = jsArg(it.id);
+        const live = (it.provider || 'claude') === 'claude';
+        const steerTip = live
+          ? 'Steer: give this to the running turn now. Claude reads it after its current tool.'
+          : 'Steer: stops the running turn (its partial reply is kept) and sends this message at once as the next turn.';
+        const files = (it.attachments || []).length ? ` · 📎${it.attachments.length}` : '';
+        const refChips = (it.refs || []).map(r => `${REF_ICONS[r.kind] || ''} ${r.id}`).join(' ');
+        const body = chatQueueEditing === it.id
+          ? `<textarea data-queue-edit rows="2" class="flex-1 min-w-0 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-100 resize-none focus:outline-none">${escHtml(draftText ?? it.prompt)}</textarea>`
+          : `<span class="flex-1 min-w-0 truncate text-xs text-zinc-200" title="${escHtml(it.prompt)}">${refChips ? `<span data-queue-refs class="font-mono text-sky-300">${escHtml(refChips)} </span>` : ''}${escHtml(it.prompt || '(attached files)')}<span class="text-zinc-500">${files}</span></span>`;
+        const buttons = chatQueueEditing === it.id
+          ? `<button type="button" data-queue-act="save" onclick="chatQueueSaveEdit(${iid})" class="shrink-0 w-6 h-6 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 text-emerald-200 text-xs" title="Save the change" aria-label="Save the change">✓</button>` +
+            `<button type="button" data-queue-act="cancel" onclick="chatQueueCancelEdit()" class="shrink-0 w-6 h-6 rounded-lg hover:bg-zinc-800 text-zinc-300 text-xs" title="Cancel editing" aria-label="Cancel editing">↩</button>`
+          : `<button type="button" data-queue-act="edit" onclick="chatQueueEdit(${iid})" class="shrink-0 w-6 h-6 rounded-lg hover:bg-zinc-800 text-zinc-300 text-xs" title="Edit this message" aria-label="Edit this message">✎</button>` +
+            `<button type="button" data-queue-act="remove" onclick="chatQueueRemove(${iid})" class="shrink-0 w-6 h-6 rounded-lg hover:bg-zinc-800 text-zinc-300 text-xs" title="Remove from the queue" aria-label="Remove from the queue">✕</button>` +
+            `<button type="button" data-queue-act="steer" onclick="chatQueueSteer(${iid})" class="shrink-0 px-2 h-6 rounded-lg bg-amber-900/60 hover:bg-amber-800 border border-amber-700/50 text-[11px] font-semibold text-amber-200" title="${escHtml(steerTip)}">Steer</button>`;
+        return `<div data-queue-item="${escHtml(it.id)}" class="flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-xl bg-[#141418] border border-zinc-800"><span class="shrink-0 text-[10px] font-mono text-zinc-500">${i + 1}</span>${body}${buttons}</div>`;
+      }).join('');
+    }
+
+    function chatQueueEdit(itemId) {
+      chatQueueEditing = itemId;
+      renderChatQueue(selectedAgentSessionId);
+      document.querySelector('#chatQueueList textarea[data-queue-edit]')?.focus();
+    }
+
+    function chatQueueCancelEdit() {
+      chatQueueEditing = '';
+      renderChatQueue(selectedAgentSessionId);
+    }
+
+    async function chatQueueSaveEdit(itemId) {
+      const text = document.querySelector('#chatQueueList textarea[data-queue-edit]')?.value ?? '';
+      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue/${encodeURIComponent(itemId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: text }),
+      }).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not change the message: ${await apiError(res)}`, true);
+      chatQueueEditing = '';
+      chatQueues.set(selectedAgentSessionId, (await res.json()).queue);
+      renderChatQueue(selectedAgentSessionId);
+    }
+
+    async function chatQueueRemove(itemId) {
+      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue/${encodeURIComponent(itemId)}`, { method: 'DELETE' }).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not remove the message: ${await apiError(res)}`, true);
+      chatQueues.set(selectedAgentSessionId, (await res.json()).queue);
+      renderChatQueue(selectedAgentSessionId);
+    }
+
+    async function chatQueueSteer(itemId) {
+      const sid = selectedAgentSessionId;
+      const res = await fetch(`/api/agent/sessions/${sid}/queue/${encodeURIComponent(itemId)}/steer`, { method: 'POST' }).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not steer: ${await apiError(res)}`, true);
+      const data = await res.json();
+      showToast({
+        steered: data.mode === 'restart' ? 'Stopping this turn: the message is sent next.' : 'Sent to the running turn.',
+        started: 'Sent.',
+        queued: 'The agent can no longer take it: it stays queued and is sent when the turn ends.',
+      }[data.status] || 'Done.');
+      await loadChatQueue(sid);
+      if (data.status !== 'queued') await selectAgentSession(sid);
+    }
+
+    // chat_queue event: the queue changed (any tab), a queued message started, or a steer was saved.
+    async function handleChatQueueEvent(p) {
+      if (!p || !p.session_id) return;
+      const sid = p.session_id;
+      chatQueues.set(sid, p.queue || []);
+      if (p.error) showToast(p.error, true);
+      if (p.started) {
+        chatWaiting.set(sid, p.provider || 'agent');
+        chatStreamState.set(sid, { startedAt: Date.now(), thinking: '', text: '', tools: [], steps: [], status: `${p.provider || 'agent'} is working…` });
+        ensureChatElapsedTicker();
+        syncSendButtonState(sid);
+        pollChatReply(sid, Number(p.message_id || 0));
+      }
+      renderChatQueue(sid);
+      if ((p.started || p.steered) && selectedAgentSessionId === sid) await selectAgentSession(sid);
     }
 
     async function apiError(res) {
@@ -9499,14 +9836,13 @@
       if (!btn) return;
       const running = Boolean(id && chatWaiting.has(id));
       btn.dataset.state = running ? 'running' : 'idle';
-      if (running) {
-        btn.textContent = '■';
-        btn.title = 'Stop running turn (Esc)';
-        btn.className = 'w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center font-bold text-sm transition shadow';
-      } else {
-        btn.textContent = '↑';
-        btn.title = 'Send message or /command (Enter)';
-        btn.className = 'w-8 h-8 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 flex items-center justify-center font-bold text-sm transition shadow';
+      // Running: Send adds the message to the queue; Stop is its own button.
+      btn.title = running ? 'Add to the queue, sent when this turn ends (Enter)' : 'Send message or /command (Enter)';
+      btn.setAttribute('aria-label', running ? 'Queue message' : 'Send message');
+      const stop = document.getElementById('btnStopChatTurn');
+      if (stop) {
+        stop.classList.toggle('hidden', !running);
+        stop.classList.toggle('flex', running);
       }
     }
 
@@ -9555,15 +9891,18 @@
         const steps = Array.isArray(st.steps) ? st.steps : [];
         toolsBox.classList.toggle('hidden', !steps.length);
         if (steps.length) {
-          toolsBox.innerHTML = steps.slice(-10).map(step => {
-            if (step.status === 'running') {
-              return `<div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-[#141418] border border-amber-800/50 font-mono text-[11px] text-amber-200"><span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span><span class="truncate">${escHtml(step.label)}</span></div>`;
-            }
-            const ok = step.status !== 'error';
-            const cls = ok ? 'border-zinc-800 text-emerald-300/90' : 'border-rose-800/60 text-rose-300';
-            const glyph = ok ? '✓' : '✗';
-            return `<div class="flex items-center gap-2 px-2 py-1 rounded-lg bg-[#141418] border ${cls} font-mono text-[11px]"><span class="shrink-0">${glyph}</span><span class="truncate">${escHtml(step.label)}</span></div>`;
-          }).join('');
+          let lastEdit = -1;
+          steps.forEach((step, i) => { if (Array.isArray(step.diffs) && step.diffs.length) lastEdit = i; });
+          const html = steps.slice(-60).map((step, i, arr) => renderStepRow(step, lastEdit, steps.length - arr.length + i, 'toggleLiveStep')).join('');
+          if (toolsBox.dataset.html !== html) { // re-drawing every second would close a diff and reset its scroll
+            const nearEnd = toolsBox.scrollHeight - toolsBox.scrollTop - toolsBox.clientHeight < 40;
+            const area = document.getElementById('agentChatScrollArea');
+            const areaEnd = !area || area.scrollHeight - area.scrollTop - area.clientHeight < 120;
+            toolsBox.innerHTML = html;
+            toolsBox.dataset.html = html;
+            if (nearEnd) toolsBox.scrollTop = toolsBox.scrollHeight;
+            if (area && areaEnd) area.scrollTop = area.scrollHeight; // a taller list must not slide under the composer
+          }
         }
       }
       const textEl = document.getElementById('chatLiveStreamText');
@@ -9571,6 +9910,16 @@
         textEl.classList.toggle('hidden', !st.text);
         if (st.text) textEl.textContent = st.text;
       }
+    }
+
+    // Remember a diff the author opened or closed; the browser also fires this when it draws the default.
+    function toggleLiveStep(idx, open) {
+      const st = chatStreamState.get(selectedAgentSessionId);
+      const step = st?.steps?.[idx];
+      if (!step) return;
+      let latest = -1;
+      st.steps.forEach((x, i) => { if (Array.isArray(x.diffs) && x.diffs.length) latest = i; });
+      if (open !== (idx === latest) || step.open !== undefined) step.open = open;
     }
 
     function handleAgentStreamEvent(payload) {
@@ -9592,27 +9941,44 @@
       if (kind === 'thinking' && payload.text) {
         st.thinking += payload.text;
         st.status = `${payload.provider || 'agent'} is thinking…`;
-      } else if (kind === 'tool_use' && payload.text) {
-        st.tools.push(`⚙ ${payload.text}`);
-        st.steps.push({ stepIndex: sidx, label: payload.text, status: 'running' });
-        st.status = `Running: ${payload.text}`;
-      } else if (kind === 'tool_result' && payload.text) {
-        st.tools.push(`✓ ${payload.text}`);
-        const doneState = payload.meta?.is_error ? 'error' : 'done';
-        let matched = null;
-        for (let i = st.steps.length - 1; i >= 0; i--) {
-          if (st.steps[i].status === 'running' && (sidx === null || st.steps[i].stepIndex === sidx)) {
-            matched = st.steps[i];
-            break;
+      } else if ((kind === 'tool_use' || kind === 'tool_result') && payload.text) {
+        const meta = payload.meta || {};
+        const tid = meta.id || '';
+        const find = running => {
+          for (const [key, want] of [['id', tid], ['stepIndex', sidx]]) {
+            if (want === '' || want === null) continue;
+            for (let i = st.steps.length - 1; i >= 0; i--) {
+              if (st.steps[i][key] === want && (!running || st.steps[i].status === 'running')) return st.steps[i];
+            }
           }
+          if (!running) return null;
+          for (let i = st.steps.length - 1; i >= 0; i--) if (st.steps[i].status === 'running') return st.steps[i];
+          return null;
+        };
+        let step = kind === 'tool_use' ? (meta.update ? find(false) : null) : find(true);
+        if (!step) {
+          step = { id: tid, stepIndex: sidx, label: payload.text, status: 'running' };
+          st.steps.push(step);
         }
-        if (matched) {
-          matched.status = doneState;
-          matched.label = payload.text;
+        if (kind === 'tool_use') {
+          step.label = payload.text;
+          st.tools.push(`⚙ ${payload.text}`);
+          st.status = `Running: ${payload.text}`;
         } else {
-          st.steps.push({ stepIndex: sidx, label: payload.text, status: doneState });
+          if (!['ok', 'error'].includes(payload.text)) step.label = payload.text;
+          step.status = meta.is_error ? 'error' : 'done';
+          if (meta.error) step.error = meta.error;
+          if (Array.isArray(meta.diffs) && meta.diffs.length) {
+            step.diffs = meta.diffs;
+            // an edit landed: the editor must show it, unless the author has typed something there
+            if (currentFile && meta.diffs.some(d => d.path === currentFile) && window.getEditorValue() === window.ideBaseline) {
+              openFile(currentFile);
+            }
+          }
+          st.tools.push(`✓ ${payload.text}`);
+          st.status = `${payload.provider || 'agent'} is reasoning…`;
         }
-        st.status = `${payload.provider || 'agent'} is reasoning…`;
+        if (Array.isArray(meta.paths) && meta.paths.length) step.paths = meta.paths;
       } else if (kind === 'text' && payload.text) {
         st.text += payload.text;
         st.status = `${payload.provider || 'agent'} is responding…`;
@@ -9650,6 +10016,7 @@
 
     function showChatWaiting(id) {
       renderLiveChatStream(id);
+      loadChatQueue(id);
     }
 
     // The WebSocket normally brings the reply first; this covers a dropped connection.
@@ -10556,12 +10923,12 @@
       const ghBadge = document.getElementById('authGithubBadge');
       if (ghBadge) {
         ghBadge.textContent = ghOk ? `Connected (${st.github.username || st.github.source})` : 'Not connected';
-        ghBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${ghOk ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        ghBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${ghOk ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
       const olBadge = document.getElementById('authOverleafBadge');
       if (olBadge) {
         olBadge.textContent = olOk ? `Connected (${st.overleaf.source})` : 'Not connected';
-        olBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${olOk ? 'bg-sky-950 text-sky-300 border border-sky-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        olBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${olOk ? 'bg-sky-950 text-sky-300 border border-sky-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
       const nlmBadge = document.getElementById('authNotebookLMBadge');
       if (nlmBadge && st.notebooklm !== undefined) {
@@ -10569,7 +10936,7 @@
         nlmBadge.textContent = nlmOk
           ? (st.notebooklm.source ? `Connected (${st.notebooklm.source})` : 'Connected')
           : 'Not connected';
-        nlmBadge.className = `text-[10px] px-2 py-0.5 rounded-full ${nlmOk ? 'bg-violet-950 text-violet-300 border border-violet-700/60' : 'bg-zinc-800 text-zinc-400'}`;
+        nlmBadge.className = `shrink-0 whitespace-nowrap text-[10px] px-2 py-0.5 rounded-full ${nlmOk ? 'bg-violet-950 text-violet-300 border border-violet-700/60' : 'bg-zinc-800 text-zinc-400'}`;
       }
     }
 
@@ -10715,7 +11082,7 @@
       const models = window.v17ScannerData?.providers?.ollama?.models || [];
       sel.replaceChildren(...(models.length
         ? models.map(m => new Option(m.label || m.id, m.id))
-        : [new Option('(no local model found)', '')]));
+        : [window.v17ScannerData ? new Option('(no local model found)', '') : loadingOption()]));
       if (models.some(m => m.id === prev)) sel.value = prev;
     }
 
@@ -11969,10 +12336,46 @@
     window.v17PickerProvider = 'claude';
     window.v17CheckpointSha = '';
 
+    // The first scan after the server starts takes 10-15 s: the page never waits for it. It asks
+    // for what the server knows now (`wait=false`), shows "Loading models…" until there is an
+    // answer and asks again; an answer the server marks stale is asked for once more.
+    let scannerPoll = 0;
+    let scannerTries = 0;
+    function scheduleScannerPoll() {
+      clearTimeout(scannerPoll);
+      if (++scannerTries > 40) return;  // about a minute; the Refresh button still works
+      scannerPoll = setTimeout(() => scanAgentModels(false), 1500);
+    }
+
+    function renderModelLists() {
+      renderModelPicker();
+      renderPopupModelSelect();
+      renderTerminalPreModelOptions();
+      renderInlineAiModels();
+      renderOllamaCtxModels();
+      window.lwAiRefreshModels?.();
+    }
+
     async function scanAgentModels(refresh = false) {
-      const res = await fetch(`/api/agent/scanner${refresh ? '?refresh=true' : ''}`).catch(() => null);
-      if (!res || !res.ok) return;
-      window.v17ScannerData = await res.json();
+      // Refresh looks at every CLI again (10-15 s): the button says so while it waits.
+      const refreshBtn = refresh ? document.getElementById('btnRefreshScanner') : null;
+      const refreshLabel = refreshBtn?.textContent;
+      if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = '↻ Scanning…'; }
+      const res = await fetch(`/api/agent/scanner?${refresh ? 'refresh=true' : 'wait=false'}`).catch(() => null);
+      if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = refreshLabel; }
+      if (!res || !res.ok) {
+        if (!window.v17ScannerData) scheduleScannerPoll();
+        return;
+      }
+      const answer = await res.json();
+      if (answer.loading) {
+        window.v17ScannerData = null;
+        renderModelLists();
+        scheduleScannerPoll();
+        return;
+      }
+      window.v17ScannerData = answer;
+      if (answer.stale) scheduleScannerPoll(); else scannerTries = 0;
       if (!selectedAgentSessionId) {
         const curProv = document.getElementById('activeChatAgentSelect')?.value || '';
         const curModel = document.getElementById('activeChatModelId')?.value || '';
@@ -11983,12 +12386,32 @@
           if (fb) selectScannerModel(fb.provider, fb.id, fb.label);
         }
       }
-      renderModelPicker();
-      renderPopupModelSelect();
-      renderTerminalPreModelOptions();
-      renderInlineAiModels();
-      window.lwAiRefreshModels?.();
+      renderModelLists();
+      refreshUsageRing();
     }
+
+    // Every dropdown that picks a model lists the same providers: those that can run (not Missing CLI).
+    // Until the first scan has answered each one says so, instead of offering a short default list.
+    const LOADING_MODELS = 'Loading models…';
+    function scannerPickable() {
+      return Object.values(window.v17ScannerData?.providers || {}).filter(p => p.status !== 'missing_cli');
+    }
+    function loadingOption() {
+      const option = new Option(LOADING_MODELS, '');
+      option.disabled = true;
+      option.dataset.loading = '1';
+      return option;
+    }
+
+    // What the scanner's provider states are called on screen.
+    const PROVIDER_STATUS_TEXT = { not_logged_in: 'Not logged in', missing_cli: 'Missing CLI', broken_cli: 'CLI broken', rate_limited: 'Rate-limited', offline: 'Offline', no_models: 'No models' };
+
+    // Edit with AI and the picker follow `ollama pull` / `ollama serve` while they are open: the
+    // server looks at Ollama again every few seconds, the page asks again while a list is on screen.
+    setInterval(() => {
+      const shown = id => { const el = document.getElementById(id); return Boolean(el) && !el.classList.contains('hidden'); };
+      if (!document.hidden && (shown('inlineAiPopup') || shown('modelPickerPopover'))) scanAgentModels(false);
+    }, 12000);
 
     function renderTerminalPreModelOptions() {
       const provSel = document.getElementById('termPreProvider');
@@ -12007,6 +12430,7 @@
       const pInfo = (window.v17ScannerData?.providers || {})[prov] || {};
       const models = Array.isArray(pInfo.models) ? pInfo.models : [];
       const opts = ['<option value="">default</option>'];
+      if (!window.v17ScannerData) opts.unshift(`<option value="" disabled data-loading="1">${LOADING_MODELS}</option>`);
       for (const m of models) {
         const id = String(m.id || '');
         const label = String(m.label || id);
@@ -12029,19 +12453,25 @@
 
     function renderPopupModelSelect() {
       const sel = document.getElementById('popupModelSelect');
-      if (!sel || !window.v17ScannerData) return;
-      const providers = window.v17ScannerData.providers || {};
+      if (!sel) return;
       const curProv = document.getElementById('activeChatAgentSelect')?.value || 'claude';
       const curModel = document.getElementById('activeChatModelId')?.value || '';
       const curVal = `${curProv}|${curModel}`;
-      const groups = Object.values(providers).map(p => {
+      if (!window.v17ScannerData) {
+        const keep = new Option(`${providerMeta(curProv).icon} ${providerMeta(curProv).name} · ${curModel || 'Auto'}`, curVal);
+        sel.replaceChildren(loadingOption(), keep);
+        sel.value = curVal;
+        return;
+      }
+      const providers = window.v17ScannerData.providers || {};
+      const groups = scannerPickable().map(p => {
         const pm = providerMeta(p.provider);
-        const statusTag = p.status === 'available' ? '' : ` [${p.status}]`;
+        const statusTag = p.status === 'available' ? '' : ` [${PROVIDER_STATUS_TEXT[p.status] || p.status}]`;
         const opts = (p.models || []).map(m => {
           const val = `${p.provider}|${m.id}`;
           return `<option value="${escHtml(val)}">${escHtml(pm.icon)} ${escHtml(m.label)}${escHtml(statusTag)}</option>`;
         }).join('');
-        return opts ? `<optgroup label="${escHtml(pm.name)} (${escHtml(p.status)})">${opts}</optgroup>` : '';
+        return opts ? `<optgroup label="${escHtml(pm.name)} (${escHtml(PROVIDER_STATUS_TEXT[p.status] || p.status)})">${opts}</optgroup>` : '';
       }).filter(Boolean).join('');
       if (groups) {
         sel.innerHTML = groups;
@@ -12089,12 +12519,19 @@
     function renderModelPicker() {
       const provBox = document.getElementById('modelPickerProviders');
       const modBox = document.getElementById('modelPickerModels');
-      if (!provBox || !modBox || !window.v17ScannerData) return;
+      if (!provBox || !modBox) return;
+      if (!window.v17ScannerData) {
+        provBox.innerHTML = '';
+        modBox.innerHTML = `<div data-loading="1" class="text-zinc-500 p-2 text-[11px]">${LOADING_MODELS}</div>`;
+        return;
+      }
       const providers = window.v17ScannerData.providers || {};
       const statusColor = s => s === 'available' ? 'bg-emerald-400' : (s === 'rate_limited' ? 'bg-rose-400' : 'bg-zinc-600');
+      // Spec 1.17: Available / Not logged in / Missing CLI / Rate-limited, written out (not only a dot).
       provBox.innerHTML = Object.values(providers).map(p => {
         const active = p.provider === window.v17PickerProvider;
-        return `<button type="button" onclick="pickScannerProvider(${jsArg(p.provider)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between ${active ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}"><span>${escHtml(p.provider)}</span><span class="w-2 h-2 rounded-full ${statusColor(p.status)}" title="${escHtml(p.status)}"></span></button>`;
+        const note = PROVIDER_STATUS_TEXT[p.status] || '';
+        return `<button type="button" data-picker-provider="${escHtml(p.provider)}" onclick="pickScannerProvider(${jsArg(p.provider)})" class="w-full text-left px-2 py-1.5 rounded-lg ${active ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}"><span class="flex items-center justify-between"><span>${escHtml(p.provider)}</span><span class="w-2 h-2 rounded-full ${statusColor(p.status)}" title="${escHtml(note || 'Available')}"></span></span>${note ? `<span data-picker-status class="block text-[9px] font-normal ${p.status === 'rate_limited' ? 'text-rose-400' : 'text-zinc-500'}">${escHtml(note)}</span>` : ''}</button>`;
       }).join('');
       const current = providers[window.v17PickerProvider] || { models: [], status: 'missing_cli' };
       const q = (document.getElementById('modelPickerSearch')?.value || '').trim().toLowerCase();
@@ -12274,24 +12711,51 @@
       if (!pop.classList.contains('hidden')) refreshUsageRing();
     }
 
+    // The ring: context window of the open chat (unknown until a turn reported it, never 0%),
+    // amber from 75%, red from 90% or when the chosen model has reached its quota.
     async function refreshUsageRing() {
-      if (!selectedAgentSessionId) return;
-      const res = await fetch(`/api/agent/context/${selectedAgentSessionId}`).catch(() => null);
-      if (!res || !res.ok) return;
-      const d = await res.json();
-      window.v17CheckpointSha = d.checkpoint_sha || '';
       const pctEl = document.getElementById('usageRingPct');
       const arc = document.getElementById('usageRingArc');
       const body = document.getElementById('usagePopoverBody');
-      if (d.percent === null || d.percent === undefined) {
-        if (pctEl) pctEl.textContent = '—';
-        if (arc) arc.setAttribute('stroke-dashoffset', '44');
-        if (body) body.textContent = 'Context: unknown (appears after a turn)';
-      } else {
-        if (pctEl) pctEl.textContent = `${Math.round(d.percent)}%`;
-        if (arc) arc.setAttribute('stroke-dashoffset', String(Math.max(0, 44 - (44 * d.percent) / 100)));
-        if (body) body.textContent = `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`;
+      const id = selectedAgentSessionId;
+      let d = { percent: null };
+      if (id) {
+        const res = await fetch(`/api/agent/context/${id}`).catch(() => null);
+        if (id !== selectedAgentSessionId) return;  // the author moved to another chat meanwhile
+        if (res && res.ok) d = await res.json();
       }
+      window.v17CheckpointSha = d.checkpoint_sha || '';
+      const known = d.percent !== null && d.percent !== undefined;
+      const prov = document.getElementById('activeChatAgentSelect')?.value || '';
+      const modelId = document.getElementById('activeChatModelId')?.value || '';
+      const pInfo = (window.v17ScannerData?.providers || {})[prov];
+      const mInfo = (pInfo?.models || []).find(m => m.id === modelId);
+      const limited = mInfo?.status === 'rate_limited' || (pInfo?.status === 'rate_limited' && !mInfo);
+      const reason = mInfo?.cooldown_reason || pInfo?.cooldown_reason || 'Quota reached';
+      const colour = limited || (known && d.percent >= 90) ? '#f43f5e' : (known && d.percent >= 75 ? '#f59e0b' : '#10b981');
+      if (pctEl) pctEl.textContent = known ? `${Math.round(d.percent)}%` : '—';
+      if (arc) {
+        arc.setAttribute('stroke', colour);
+        arc.setAttribute('stroke-dashoffset', String(known ? Math.max(0, 44 - (44 * d.percent) / 100) : 44));
+      }
+      document.getElementById('usageRingBtn')?.setAttribute('data-usage-state', limited ? 'limited' : (known ? 'known' : 'unknown'));
+      if (!body) return;
+      const line = (text, cls = '') => { const el = document.createElement('div'); el.className = cls; el.textContent = text; return el; };
+      const rows = [line(known
+        ? `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`
+        : 'Context: unknown (appears after a turn)')];
+      if (limited) rows.push(line(`Quota: ${reason}. Pick another model in the picker; the chat carries over.`, 'text-rose-300'));
+      else if (pInfo && prov) rows.push(line(pInfo.status === 'available' ? 'Quota: no limit reached' : `Status: ${String(pInfo.status).replace(/_/g, ' ')}`));
+      const compact = document.createElement('button');
+      compact.type = 'button';
+      compact.id = 'btnUsageCompact';
+      compact.disabled = !id;
+      compact.className = 'mt-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200';
+      compact.textContent = 'Compact context';
+      compact.title = 'Summarise the older turns; the summary and pinned files stay';
+      compact.onclick = async () => { document.getElementById('usageRingPopover')?.classList.add('hidden'); await compactCurrentSession(); refreshUsageRing(); };
+      rows.push(compact, line('Switching model hands the chat over automatically.', 'text-[10px] text-zinc-500'));
+      body.replaceChildren(...rows);
     }
 
     function triggerManualHandoff() {
@@ -14022,6 +14486,8 @@
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
         if (ev.event_type === 'agent_stream' && ev.payload) {
           handleAgentStreamEvent(ev.payload);
+        } else if (ev.event_type === 'chat_queue') {
+          handleChatQueueEvent(ev.payload);
         } else if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
           renderInlineAiDiff(ev.payload);
           loadAgentProcesses();
@@ -14687,7 +15153,7 @@
       if (lwInSet || !currentFile || !document.getElementById('lwAutoCompile').checked) return;
       clearTimeout(lwAutoTimer);
       lwAutoTimer = setTimeout(function run() {
-        if (document.getElementById('compileStatusLabel').textContent === 'Compiling...') {
+        if (window.compileInFlight > 0) {
           lwAutoTimer = setTimeout(run, 1000);
           return;
         }
@@ -14957,14 +15423,14 @@
     async function lwAiLoadModels() {
       const models = [['claude|haiku', 'Claude · haiku (fast)'], ['agy|', 'Antigravity · default'], ['codex|', 'Codex · default']];
       if (!window.v17ScannerData) await scanAgentModels(false);
-      for (const p of Object.values(window.v17ScannerData?.providers || {})) {
-        if (p.status === 'missing_cli') continue;
+      for (const p of scannerPickable()) {
         for (const m of p.models || []) models.push([`${p.provider}|${m.id}`, `${p.provider} · ${m.label || m.id}`]);
       }
       const saved = lwAiModel();
       if (!models.some(([value]) => value === saved)) models.push([saved, saved.replace('|', ' · ')]);
-      document.getElementById('aiSuggestModel')
-        .replaceChildren(...models.map(([value, label]) => new Option(label, value, value === saved, value === saved)));
+      const options = models.map(([value, label]) => new Option(label, value, value === saved, value === saved));
+      if (!window.v17ScannerData) options.push(loadingOption());
+      document.getElementById('aiSuggestModel').replaceChildren(...options);
     }
 
     // Called after the author changed the text; asks once the typing pauses.
@@ -15018,6 +15484,9 @@
     lwAiOn = lwSafeStorage('lwAiSuggest') === '1';
     lwAiShowState();
     if (lwAiOn) lwAiLoadModels();
+    // The model lists are filled in the background right after the page loads (the server has been
+    // scanning since it started), so every picker is complete by the time one is opened.
+    scanAgentModels(false);
   </script>
 
   <!-- Sync conflict resolver -->

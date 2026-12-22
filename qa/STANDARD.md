@@ -90,7 +90,7 @@ No measurement proves that "no combination of actions was missed" or that "no bu
 - `index.lock` is held right after a status refresh: `git --no-optional-locks` in `run_raw`.
 - CI has no git identity: the sandbox sets the environment variables; CI needs `latexdiff`.
 - A branch that depends on the machine (e.g. whether `agy` is installed) punches a hole in coverage on CI: test it with a prepared test that does not depend on the environment.
-- Code inside embedded strings (`remote_bridge.py`, `orca_pool.py`) cannot be imported; do not count it as module functions.
+- Code inside embedded strings (`remote_bridge.py`) cannot be imported; do not count it as module functions.
 - A script that edits files with `assert` stops if `ruff format` has changed the string: read again before replacing.
 - Running evals on the installed package may hit the 5-hour limit of the Pro plan: that is not a product bug; wait and run the rest again.
 - Evals: the command is `coder-eval` (with a hyphen); it needs `TELEMETRY_ENABLED=false`; the directory option is `--run-dir`.

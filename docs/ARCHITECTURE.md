@@ -90,7 +90,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `overleaf_wrapper.py` | Calls `overleaf-cli`; defines which files may go to Overleaf |
 | | `conflicts.py`, `cli_conflicts.py`, `web/conflict_routes.py` | Conflict resolver: scan, preview and apply from Git objects (`merge-tree`, `merge-file --diff3`); `lgit conflicts`/`resolve`, `/api/conflicts` |
 | | `git_ops.py` | Git operations; `commit(paths)` picks files, `remote_state()` counts unpushed/unpulled commits (no network), `publish()` pushes the branch to `origin` (no force, no password prompt, passwords masked in errors). Front ends: `lgit git commit/push`, `/api/git/commit` (`paths`, `push` defaults to false), `/api/git/push`. The MCP tool `git_commit_and_push` is unchanged |
-| | `chat_changes.py`, `memory_view.py` | Diff and Undo for an agent's chat turn; the `.agents/` overview for `lgit memory` and the Memory tab |
+| | `chat_changes.py`, `memory_view.py` | Diff and Undo for an agent's chat turn, and the live step list (`track_step`, `live_diffs`: each finished edit step carries the diff of its files against the start of the turn); the `.agents/` overview for `lgit memory` and the Memory tab |
 | | `tests/qa/`, `tests/evals/` | Test matrix that measures coverage by running things (CLI, HTTP/MCP, Playwright) and agent evals with coder_eval; CI: `test-matrix`, `agent-evals` |
 | Projects | `registry.py` | This machine's project list |
 | | `links.py` | Pick and lock the Overleaf project and notebook |
@@ -129,12 +129,12 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `export.py` | Pack a zip for manual upload to Overleaf; read local references when NotebookLM is broken |
 | Agent | `agent_sessions.py` | Work session log |
 | | `chat_terminal.py`, `web/chat_terminal_routes.py` | A chat's native CLI session and its terminal: interactive commands, Remote Control |
-| | `remote_bridge.py`, `orca_pool.py`, `model_pool.py` | Connect external agent sessions, model list |
+| | `remote_bridge.py`, `model_pool.py` | Connect external agent sessions, model list |
 | Base | `event_bus.py`, `fsutil.py` | Events, file locks, atomic file writes |
 
 `tikz.py` runs `pdflatex -no-shell-escape` and `pdftoppm` with argument lists (no shell), in a temporary directory that is always deleted, with a 30-second limit, at most 2 compiles in parallel, and at most 200,000 characters of code. There is no MCP tool: the preview is only for Web IDE users and writes nothing into the repo.
 
-`remote_bridge.py` and `orca_pool.py` hold standalone scripts as strings, which are written out elsewhere to run.
+`remote_bridge.py` holds standalone scripts as strings, which are written out elsewhere to run.
 
 ## 3. Where data lives
 
@@ -236,7 +236,11 @@ Laptop: `browser → relay 127.0.0.1:880x → ssh -L → LeafGit on the PC`. The
 
 A chat turn always ends in a stored answer: a failure anywhere in the turn becomes a `⚠️` reply and a `remote_sync_turn` event with `error`, never a silent task. Non-streaming turns (`mode` `text`/`suggest`: editing a selection, ghost text, merge proposals) return only what the model wrote, so `agy`'s JSON envelope is unwrapped and a reasoning or tool summary is never used as their answer. Ollama turns send `options.num_ctx` from `ai_settings.json` (`ollama_num_ctx`, 0 = model default); `GET /api/agent/ollama/context` estimates memory against RAM/VRAM from `platforms.py`.
 
+**Message queue and Steer** (`chat_queue.py`, routes in `web/app.py`; no MCP tool). A message written while a turn runs is stored per chat in `chat_queue.json` of the config directory (text, provider, model, effort, permission, worktree, skills, refs, attachments; never a token). Routes: `GET`/`POST /api/agent/sessions/{id}/queue`, `PATCH`/`DELETE /api/agent/sessions/{id}/queue/{item}` (edit the text or move it with `position`), `POST /api/agent/sessions/{id}/queue/{item}/steer`. Every change publishes a `chat_queue` event (`queue`, plus `started`/`steered`/`error`). When a turn ends normally (`_chat_turn` returns `True`: not failed, not stopped) `_guarded_chat_turn` starts the next item through `_start_queued`, which saves the user message and launches the turn like the dispatch route; a held session or a lost skill puts the item back at the front. `turn_counts` and `RunRegistry` tell whether a turn is active, so the queue never starts a second process on a native session. Claude chat turns run with `--input-format stream-json --replay-user-messages`: the first prompt is the first stdin line (no argument size limit for the message), and `LiveInput` (`agent_stream.py`) keeps stdin open for steers, counts the `isReplay` echoes and closes stdin at the first `result` with no echo missing (or `STEER_ECHO_GRACE` seconds after a result whose echo never comes). Steer answers `{status, mode}`: `live` writes the message to the running Claude turn (saved as a user message of that turn, `steered` in the event); `restart` (Codex, Agy, Gemini, Ollama) stops the turn as Stop does, keeps its partial reply and starts the message at once (`restart_items`); a closed stdin leaves it queued (`status` `queued`); with nothing running it starts as the next turn (`started`). Codex still runs through `codex exec`; `turn/steer` of `codex app-server` is a possible follow-up.
+
 Each chat keeps a native session per provider (`native_sessions` in `agent_sessions.db`). An interactive command, `/remote-control` or Connect Remote opens the terminal `native_<provider>_<uid>` on that session (`POST /api/chat-terminal/run`); text is typed only when the input box is visibly empty. One writer per session: the chat answers 409 while that terminal is alive, and the terminal is refused while a chat turn runs. `/leafgit-remote` (Claude) asks before installing its command and hooks.
+
+**Model lists.** `ModelScanner` (`model_scanner.py`) probes every agent CLI and Ollama; a full scan takes 10-15 s, so the real server starts one at start-up (`create_app(warm_scanner=True)`) and `GET /api/agent/scanner?wait=false`, which the page uses, never waits: it answers the last result (`stale` when older than the 5-minute TTL, a fresh scan then runs in the background) or `loading` with no providers. Only one full scan runs at a time; `refresh=true` (the picker's Refresh) waits for a new one. Ollama alone is looked at again after 10 s (30 s while its daemon is off). The page loads the scan right after it loads, and every dropdown that picks a model (chat picker, popup chat, Edit with AI, terminal pre-launch, AI-suggest bar, Ollama context) shows "Loading models…" until it has the answer and lists the same providers (all but Missing CLI) from it.
 
 ### 4.8a. Merging a worktree into main (`worktree_merge.py`, `web/worktree_routes.py`)
 
@@ -262,7 +266,8 @@ Each chat keeps a native session per provider (`native_sessions` in `agent_sessi
 | PaperOrchestra | `orchestra_status`, `orchestra_get_materials`, `orchestra_get_stage_prompt`, `orchestra_save_outline`, `orchestra_register_figure`, `orchestra_record_review` |
 | Skills and figures | `list_paper_skills`, `get_paper_skill`, `save_paper_skill`, `create_and_compile_tikz_figure` |
 | Agent sessions | `log_agent_session`, `get_session_context`, `get_session_handoff`, `compact_session_context`, `update_session_pins`, `bind_remote_session`, `push_remote_turn`, `poll_pending_prompts` |
-| Orca | `orca_pool_status`, `orca_dispatch`, `orca_dispatch_fleet`, `orca_send_followup`, `orca_sync_and_merge` |
+
+PaperOrchestra's stage follows the agent: `orchestra_get_stage_prompt` for a stage (and `orchestra_save_outline`, `orchestra_register_figure`, an improving review) moves the pipeline forward to it and never back; only a reset goes back. The stepper and the `@skill` suggestions read that stage.
 
 No tool creates, links or unlocks an Overleaf project or notebook, approves a ticket or resolves a conflict.
 
@@ -319,6 +324,7 @@ Besides the per-repo skills (`skills/`), the package has 7 shared skills for pap
 
 - code-server runs with `--auth none` on a 0600 socket in a 0700 folder, so every route to it must keep the `/api` checks (the HTTP middleware covers `/vscode`, the WebSocket calls `_websocket_allowed`). The token, cookie and `Authorization` header are stripped from forwarded requests and its environment. Its port proxy stays on for the PDF viewer, so a local web app opened through it runs on LeafGit's origin. Workspace trust stays enabled. `lgit vscode install`/`remove` need a terminal and confirmation; the Web UI and MCP cannot run them.
 - The chat terminal has no MCP tool.
+- A locked file (`ProjectConfig.locked_files` in `projects.yaml`, `file_locks.py`, `POST /api/bib/lock`, `lgit bib lock|unlock|locks`) is a guard against AI agents only: the editor, the Reference Manager and Overleaf sync pulls still write it. Only a person locks or unlocks (the Web UI, or a terminal for `lgit bib unlock`); there is no MCP tool for either, and `list_references` only reports `locked`. Every MCP write (`write_latex_file`, `normalize_references`, `enrich_bib_metadata`, `apply_reviewer_revision`, `apply_scoped_edit`, `create_review_scoped_edit`, `create_and_compile_tikz_figure`, `save_paper_skill`) and every scoped-edit route (create, propose, accept) refuses it. A chat turn reads the locks at its start, names them in the agent context, and `chat_changes.record(..., locked)` puts a changed locked file back at the end (the card says "Locked by you, put back"), so unlocking mid-turn does not help. Claude terminals that LeafGit opens get `permissions.deny` rules `Edit(<abs path>)`/`Write(<abs path>)` for each locked file in the main checkout and every worktree, passed with `--settings` (the author's `~/.claude/settings.json` is never edited). The lock cannot stop an agent that writes with its own tools in a terminal LeafGit did not open; the put-back in chat and `lgit bib` refusals without a terminal are the other layers.
 
 ## 7. Environment variables
 
@@ -363,6 +369,6 @@ Besides the per-repo skills (`skills/`), the package has 7 shared skills for pap
 - **Outline**: follows `\input`/`\include`/`\subfile` from the main file (at most 200 files, not leaving the repo, skipping `IGNORED_DIRS`), and collects `\section`…`\paragraph`, figures, tables (with `\caption`) and `\label`, with file:line. It reads saved files, not unsaved editor content.
 - **Problems**: `parse_problems` reads the `.log` of the last compile, tracks the `(file` stack to assign files to warnings (a heuristic, because the log wraps at 79 characters), and collects `file:line:` and `!` errors, warnings (including `(pkg)` continuation lines) and overfull/underfull boxes. The older `compiler.parse_latex_log` is still used for the `/api/compile` result.
 - **Forward SyncTeX** runs `synctex view`; with `synctex` missing, no PDF or no position, it returns `available: false` with the reason and the interface only shows a message. Reverse SyncTeX is a double-click on the PDF (`/api/ide/resolve-selection`, already existing).
-- **Completion**: commands, environments and `\ref`/`\cite` keys are handled in the browser (`lwCompletionContext`, `lwCompleteOptions`); the keys come from `/api/latex/completions`. The CodeMirror integration needs `@codemirror/autocomplete` from the CDN; offline, the editor still works, only without completion.
+- **Completion**: commands, environments and `\ref`/`\cite` keys are handled in the browser (`lwCompletionContext`, `lwCompleteOptions`); the keys come from `/api/latex/completions`. The CodeMirror integration (with `@codemirror/autocomplete`) is part of the bundled `static/vendor/codemirror.mjs`, so completion works offline.
 - **Compile on edit** is off by default and remembered in the browser's `localStorage`; when on, 2 seconds after the last edit it runs the save + compile flow as `Ctrl+S` does.
 - **Word count** is built in (`method: builtin`): it drops what precedes `\begin{document}`, comments, math, math/verbatim environments, and the arguments of `\cite`/`\ref`/`\label`…; it is an approximation, not `texcount`.

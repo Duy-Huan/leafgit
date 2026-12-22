@@ -75,7 +75,7 @@ CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the glo
 
 - **MCP**: a tool needs both the `@mcp.tool()` decorator and an entry in `MCP_TOOL_FUNCTIONS`. The dict drives the Web UI manifest and `/api/mcp/call`, which goes through `invoke_mcp_tool` for audit logging. The same `mcp` object serves stdio, SSE (`/mcp/sse?agent=...`), and Streamable HTTP (`/mcp` and `/mcp/http?agent=...`), mounted inside the web app.
 - **Web**: all routes are closures inside `create_app(config_dir, auth_token)`. `LEAFGIT_AUTH_TOKEN` protects `/api/*`, `/mcp`, and `/mcp/*` through HTTP middleware. That middleware does not cover WebSockets: `/ws/pty` and `/ws/events` check the token and the `Origin` header themselves. The middleware also rejects cross-origin state-changing requests and, without a token, unknown public host names (`LEAFGIT_ALLOWED_HOSTS`).
-- **Frontend**: one file, `web/static/index.html`, with no build step. Tailwind, CodeMirror, PDF.js and xterm load from CDNs.
+- **Frontend**: one file, `web/static/index.html`, with no build step. Tailwind, CodeMirror, PDF.js, xterm and KaTeX are bundled in `web/static/vendor/` and served at `/vendor/` (no network needed).
 
 ### Graceful degradation (`tests/test_degradation.py`)
 

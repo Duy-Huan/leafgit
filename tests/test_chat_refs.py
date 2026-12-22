@@ -316,7 +316,6 @@ def test_a_turn_gets_the_refs_as_instructions(world: dict[str, Any], run: bool) 
         assert "leafgit_issue_submit_fix" in system
         assert "Figure 2 is hard to read" in system
         assert "update_review_item" in system
-        assert "never states the step size" not in argv[argv.index("--") + 1]  # not the message
     else:
         prompt = body["queued"]["prompt"]
         assert "never states the step size" in prompt

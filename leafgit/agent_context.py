@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from leafgit import chat_changes
+from leafgit import chat_changes, file_locks
 from leafgit.language import writing_rule
 from leafgit.worktree_manager import (
     WorktreeError,
@@ -146,6 +146,7 @@ def build_agent_context(
     language: str = "en",
     protect_main_branch: bool = True,
     mcp_url: str = "",
+    locked: list[str] | None = None,
 ) -> str:
     """Build the compact per-turn system rule/context block injected into every CLI turn."""
     root = repo_path.resolve()
@@ -173,6 +174,8 @@ def build_agent_context(
             + (f" (endpoint: {mcp_url})" if mcp_url else ""),
         ]
     )
+    if locked:
+        lines.append(file_locks.context_notice(locked))
     skills = list_project_skills(allowed) or list_project_skills(root)
     if skills:
         lines.append(f"- Local paper skills: {', '.join(skills)}")

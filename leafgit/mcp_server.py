@@ -19,7 +19,7 @@ import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-from leafgit import __version__
+from leafgit import __version__, file_locks
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.fsutil import atomic_write_text
@@ -150,6 +150,16 @@ def _safe_project_path(root: Path, rel_path: str) -> Path:
     return target
 
 
+def _refuse_locked(proj: ProjectConfig, rel_path: str) -> None:
+    """Agents may not change a file the author locked (see file_locks.py)."""
+    file_locks.refuse_if_locked(proj, rel_path)
+
+
+def _refuse_locked_target(proj: ProjectConfig, root: Path, target: Path) -> None:
+    """Same, for a resolved path inside a workspace (`./refs.bib`, symlinks and so on)."""
+    _refuse_locked(proj, target.relative_to(root.resolve()).as_posix())
+
+
 def _redact_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
     redacted: dict[str, Any] = {}
     for key, val in arguments.items():
@@ -254,6 +264,7 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
     parts = [part.lower() for part in target.relative_to(ws_root.resolve()).parts]
     if parts[:2] == [".agents", "issues"]:
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
+    _refuse_locked_target(proj, ws_root, target)
     atomic_write_text(target, content)
     EventBus().publish_sync(
         SyncEvent(
@@ -458,6 +469,7 @@ def list_references(bib_file: str = "refs.bib", project: str | None = None) -> d
     return {
         "project": proj.name,
         "bib_file": bib_file,
+        "locked": file_locks.is_locked(proj, bib_file),
         "count": len(entries),
         "entries": [e.model_dump() for e in entries],
     }
@@ -480,6 +492,7 @@ def normalize_references(
 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
+    _refuse_locked_target(proj, proj.path, bib_path)
     report = BibManager().normalize_file(
         bib_path,
         sync_scholar=sync_scholar,
@@ -597,7 +610,10 @@ def orchestra_register_figure(
 
 @mcp.tool()
 def orchestra_get_stage_prompt(stage: str, project: str | None = None) -> dict[str, str]:
-    """Return official PaperOrchestra prompt for outline|plotting|literature|writing|refinement."""
+    """Official PaperOrchestra prompt for outline|plotting|literature|writing|refinement.
+
+    Asking for a stage's prompt starts that stage (the pipeline moves forward, never back).
+    """
     from leafgit.orchestra import PaperOrchestra
 
     proj = _resolve_project(project)
@@ -635,6 +651,7 @@ def enrich_bib_metadata(
 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
+    _refuse_locked_target(proj, proj.path, bib_path)
     report = PaperReader(proj.path).enrich_bib(bib_path, cite_key=cite_key)
     return {"project": proj.name, "bib_file": bib_file, **report}
 
@@ -692,6 +709,7 @@ def save_paper_skill(skill_name: str, content: str, project: str | None = None) 
     from leafgit.skills_manager import SkillsManager
 
     proj = _resolve_project(project)
+    _refuse_locked(proj, f"skills/{skill_name.removesuffix('.md').strip()}.md")
     return {"project": proj.name, **SkillsManager(proj.path).save_skill(skill_name, content)}
 
 
@@ -709,6 +727,7 @@ def create_and_compile_tikz_figure(
     )
 
     proj = _resolve_project(project)
+    _refuse_locked(proj, f"images/{figure_name.removesuffix('.tex').strip()}.tex")
     return {
         "project": proj.name,
         **_create_tikz(
@@ -732,6 +751,9 @@ def apply_reviewer_revision(
     from leafgit.reviews_manager import ReviewsManager
 
     proj = _resolve_project(paper_name)
+    for row in revision_matrix or []:
+        # "refs.bib:L10-L20": the file part of the span the revision is going to change
+        _refuse_locked(proj, str(row.get("target_location", "")).split(":L", 1)[0])
     res = ReviewsManager(proj.path).apply_revision(
         review_file=review_file, revision_matrix=revision_matrix
     )
@@ -1051,6 +1073,9 @@ def apply_scoped_edit(
     from leafgit.scoped_edit import ScopedEditStore
 
     proj = _resolve_project(project)
+    pending = ScopedEditStore(proj.path).get_task(edit_id)
+    if pending is not None:
+        _refuse_locked(proj, pending.file_path)
     task = ScopedEditStore(proj.path).submit_proposal(
         edit_id=edit_id,
         replacement_latex=replacement_latex,
@@ -1138,6 +1163,7 @@ def create_review_scoped_edit(
     from leafgit.scoped_edit import ScopedEditStore
 
     proj = _resolve_project(project)
+    _refuse_locked(proj, file_path)
     reviews = ReviewsManager(proj.path)
     row = next((r for r in reviews.get_matrix(review_file) if r.get("item_id") == item_id), None)
     if row is None:
