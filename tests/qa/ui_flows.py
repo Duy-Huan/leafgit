@@ -747,7 +747,18 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.page.locator("#pdfCanvasContainer .pdf-page-wrap").first.dblclick(
             position={"x": 200, "y": 150}
         )
-        ui.api("POST", "/api/ide/resolve-selection")
+        ui.api("POST", "/api/latex/synctex-inverse")
+    with ui.case(
+        "PDF",
+        "click puts the cursor on the word",
+        listener="PDF: click puts the cursor on the word",
+    ):
+        ui.shown("#pdfCanvasContainer canvas", 30)
+        ui.page.evaluate("() => getSelection().removeAllRanges()")
+        ui.page.locator("#pdfCanvasContainer .pdf-page-wrap").first.click(
+            position={"x": 200, "y": 150}
+        )
+        ui.api("POST", "/api/latex/synctex-inverse")
     with ui.case(
         "PDF", "selected text on the page offers an AI edit", listener="PDF: mouse up on the page"
     ):
@@ -1540,6 +1551,34 @@ def diff_and_stale(ui: UI, paths: Paths) -> None:
         ui.shown("#staleTexBanner", 20)
         ui.click("#btnStaleViewDiff")
         ui.api("GET", "/api/git/worktree-diff")
+        ui.shown("#diffModal")
+        ui.has("#diffModalFiles", "main.tex")
+        ui.true("document.querySelectorAll('#diffModalBody article').length >= 1")
+    with ui.case("Diff popup", "side by side, one file, unified again"):
+        ui.click("#btnDiffSplit")
+        ui.shown("#diffModalBody .grid-cols-2")
+        ui.click('#diffModalFiles [data-diff-file="main.tex"]')
+        ui.true("document.querySelectorAll('#diffModalBody article').length === 1")
+        ui.click("#btnDiffUnified")
+        ui.gone("#diffModalBody .grid-cols-2")
+    with ui.case("Diff popup", "Tab stays inside; Esc closes and returns the focus"):
+        ui.page.keyboard.press("Tab")
+        ui.page.keyboard.press("Tab")
+        ui.page.keyboard.press("Tab")
+        ui.page.keyboard.press("Tab")
+        ui.page.keyboard.press("Tab")
+        ui.true("document.getElementById('diffModal').contains(document.activeElement)")
+        ui.page.keyboard.press("Escape")
+        ui.gone("#diffModal")
+    with ui.case("Diff popup", "the close button and a click outside close it"):
+        ui.js("openDiffModal({title: 'x', files: [{path: 'a.tex', patch: ''}]})")
+        ui.shown("#diffModal")
+        ui.has("#diffModalBody", "Binary or empty diff")
+        ui.click("#btnDiffClose")
+        ui.gone("#diffModal")
+        ui.js("openDiffModal({title: 'x', files: []})")
+        ui.page.locator("#diffModal").click(position={"x": 2, "y": 2})
+        ui.gone("#diffModal")
     with ui.case("Stale warning", "the header pill leads to Git & Sync"):
         ui.home()
         ui.shown("#worktreeAlertPill", 20)
@@ -1676,7 +1715,8 @@ def git_and_sync(ui: UI, paths: Paths) -> None:
         ui.click("#btnRefreshWorktrees")
         ui.api("GET", "/api/git/worktrees")
         ui.click('[onclick^="previewWorktreeDiff"]')
-        ui.toast("Showing diff")
+        ui.shown("#diffModal")
+        ui.click("#btnDiffClose")
     with ui.case("Sync", "dry run reports without changing"):
         head = git(paper, "rev-parse", "HEAD")
         ui.click("#btnDryRun")
@@ -2553,6 +2593,8 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click('[onclick^="viewCommitDiff"]')
         ui.api("GET", f"/api/git/commit/{sha[:7]}.*/diff")
         ui.shown("#agentCommitDiffBox")
+        ui.shown("#diffModal")
+        ui.click("#btnDiffClose")
     with ui.case("Sessions", "the palette compacts the selected session"):
         ui.click("#btnCommandPalette")
         ui.fill("#cmdPaletteInput", "compact")
@@ -3437,7 +3479,8 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.toast("Switched workspace to wt-ui-wt")
         ui.click("#btnOpenMergeCenter")
         ui.shown("#mergeCenterModal")
-        ui.api("GET", "/api/worktrees/wt-ui-wt/diff")
+        ui.api("GET", "/api/worktrees/wt-ui-wt/merge-preview")
+        ui.has("#mergePickFiles", "Nothing to merge")
         ui.click("#btnSyncFromMain")
         ui.api("POST", "/api/worktrees/wt-ui-wt/sync-from-main")
         ui.js("document.getElementById('btnAiResolveConflicts').classList.remove('hidden')")
@@ -3552,6 +3595,38 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#btnWtTabCommit")
         ui.api("POST", "/api/worktrees/wt-diff-tab/commit", 200)
         ui.gone("#wtTabDirtyBar")
+        # Choose parts: untick everything, tick the one hunk back and merge only that.
+        ui.click("#btnWtTabMergePick")
+        ui.shown("#mergeCenterModal")
+        ui.api("GET", "/api/worktrees/wt-diff-tab/merge-preview")
+        ui.has("#mergePickFiles", "main.tex")
+        ui.has("#mergePickHunks", "% tab-diff-line")
+        ui.js("document.getElementById('mergePickDirty').classList.remove('hidden')")
+        ui.click("#btnMergePickCommit")
+        ui.api("POST", "/api/worktrees/wt-diff-tab/commit", 200)
+        ui.page.locator('#mergePickFiles [data-merge-file="main.tex"]').click()
+        ui.page.locator("#mergePickFiles [data-merge-file-check]").first.uncheck()
+        ui.has("#mergePickCount", "0 of 1 part")
+        ui.click("#btnMergePickAll")
+        ui.has("#mergePickCount", "1 of 1 part")
+        ui.click("#btnMergePickNone")
+        ui.until(
+            lambda: ui.js("document.getElementById('btnMergeSelected').disabled"),
+            "Merge selected is disabled when nothing is picked",
+        )
+        ui.page.locator('#mergePickHunks [data-merge-hunk-check="0"]').check()
+        ui.has("#mergePickCount", "1 of 1 part")
+        ui.click("#btnMergeSelected")
+        ui.api("POST", "/api/worktrees/wt-diff-tab/merge-selected", 200)
+        ui.until(
+            lambda: "% tab-diff-line" in (paths["paper"] / "main.tex").read_text("utf-8"),
+            "picked hunk merged into main.tex",
+        )
+        ui.has("#mergePickFiles", "Nothing to merge")
+        ui.click("#btnCloseMergeCenter")
+        ui.gone("#mergeCenterModal")
+        tab(ui, "Worktrees")
+        ui.page.locator('#wtTabList > div:has-text("diff-tab")').first.click()
         ui.click("#btnWtTabSync")
         ui.api("POST", "/api/worktrees/wt-diff-tab/sync-from-main")
         ui.js("document.getElementById('btnWtTabAiResolve').classList.remove('hidden')")
@@ -3576,6 +3651,93 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("window.confirm = window.__origConfirm;")
         ui.api("DELETE", "/api/worktrees/wt-diff-tab")
         git(paths["paper"], "checkout", "-q", "--", "main.tex")
+    with ui.case(
+        "Merge Center conflicts",
+        "settle each conflict region when merging into main and after Update from main",
+    ):
+        repo = paths["paper"]
+        lines = [f"line {i}" for i in range(1, 21)]
+        (repo / "conf.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        git(repo, "add", "conf.tex")
+        git(repo, "commit", "-q", "-m", "conf base")
+        ui.js(
+            "fetch('/api/worktrees', {method:'POST', headers:{'Content-Type':'application/json'},"
+            " body: JSON.stringify({name:'conf-wt', activate:false})})"
+        )
+        ui.api("POST", "/api/worktrees")
+        wt = repo / ".leafgit" / "worktrees" / "conf-wt"
+        ui.until(lambda: (wt / "conf.tex").is_file(), "worktree conf-wt checked out")
+
+        def edit(where: Path, changes: dict[int, str], msg: str) -> None:
+            text = (where / "conf.tex").read_text(encoding="utf-8").splitlines()
+            for idx, value in changes.items():
+                text[idx] = value
+            (where / "conf.tex").write_text("\n".join(text) + "\n", encoding="utf-8")
+            git(where, "commit", "-q", "-am", msg)
+
+        edit(wt, {1: "WT two", 15: "WT sixteen"}, "wt edits")
+        edit(repo, {1: "MAIN two"}, "main edit")
+        ui.js("switchActiveWorktree('wt-conf-wt').then(() => openMergeCenter())")
+        ui.shown("#mergeCenterModal")
+        ui.api("GET", "/api/worktrees/wt-conf-wt/merge-preview")
+        ui.has("#mergePickHunks", "Conflict 1")
+        side = ui.page.locator('#mergePickHunks [data-side-take="theirs"]').first
+        side.click()
+        ui.has("#mergePickCount", "2 of 2 part")
+        ui.page.locator('#mergePickHunks [data-side-take="theirs"]').first.click()
+        hunk = '#mergePickHunks [data-merge-hunk="0"]'
+        ui.page.locator(f'{hunk} [data-region-take="custom"]').click()
+        ui.page.locator(f"{hunk} textarea").fill("HAND two")
+        ui.click("#btnMergeSelected")
+        ui.api("POST", "/api/worktrees/wt-conf-wt/merge-selected", 200)
+        ui.until(
+            lambda: (
+                (repo / "conf.tex").read_text("utf-8").splitlines()[1:2] == ["HAND two"]
+                and "WT sixteen" in (repo / "conf.tex").read_text("utf-8")
+            ),
+            "hand-settled conflict and the clean hunk are in main",
+        )
+        edit(wt, {5: "WT six", 18: "WT nineteen"}, "wt six")
+        edit(repo, {5: "MAIN six", 18: "MAIN nineteen"}, "main six")
+        ui.click("#btnSyncFromMain")
+        ui.api("POST", "/api/worktrees/wt-conf-wt/sync-from-main")
+        ui.shown("#mergeConflictBox")
+        ui.api("GET", "/api/worktrees/wt-conf-wt/conflicts")
+        ui.click("#btnAbortSyncMerge")
+        ui.api("POST", "/api/worktrees/wt-conf-wt/abort-merge", 200)
+        ui.gone("#mergeConflictBox")
+        ui.click("#btnSyncFromMain")
+        ui.api("POST", "/api/worktrees/wt-conf-wt/sync-from-main")
+        ui.shown("#mergeConflictBox")
+        ui.has("#mergeConflictCount", "left to settle")
+        regions = "#mergeConflictList [data-region]"
+        # Line 2 clashes too: the worktree still has its own text, main the hand-made one.
+        ui.until(lambda: ui.page.locator(regions).count() == 3, "three conflict regions listed")
+        for i, take in enumerate(("theirs", "theirs", "ours")):
+            ui.page.locator(regions).nth(i).locator(f'[data-region-take="{take}"]').click()
+        ui.has("#mergeConflictCount", "all settled")
+        ui.click("#btnApplyConflictChoices")
+        ui.api("POST", "/api/worktrees/wt-conf-wt/resolve-regions", 200)
+        ui.gone("#mergeConflictBox")
+        ui.until(
+            lambda: (
+                (wt / "conf.tex").read_text("utf-8").splitlines()[1:2] == ["HAND two"]
+                and "MAIN six" in (wt / "conf.tex").read_text("utf-8")
+                and "WT nineteen" in (wt / "conf.tex").read_text("utf-8")
+            ),
+            "each region settled as picked in the worktree",
+        )
+        ui.click("#btnCloseMergeCenter")
+        tab(ui, "Worktrees")
+        ui.page.locator('#wtTabList > div:has-text("conf-wt")').first.click()
+        ui.js("document.getElementById('btnWtTabPickConflicts').classList.remove('hidden')")
+        ui.click("#btnWtTabPickConflicts")
+        ui.shown("#mergeCenterModal")
+        ui.click("#btnCloseMergeCenter")
+        ui.js("fetch('/api/worktrees/main/activate', {method:'POST'})")
+        ui.api("POST", "/api/worktrees/main/activate")
+        ui.js("fetch('/api/worktrees/wt-conf-wt?force=true', {method:'DELETE'})")
+        ui.api("DELETE", "/api/worktrees/wt-conf-wt")
     with ui.case(
         "Gemini, Ollama & MCP port",
         "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",

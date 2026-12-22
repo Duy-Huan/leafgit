@@ -21,7 +21,11 @@ from leafgit.worktree_merge import (
     ai_resolve_conflicts,
     apply_conflict_resolutions,
     commit_worktree,
+    list_conflicts,
+    merge_preview,
+    merge_selected,
     merge_to_main,
+    resolve_conflict_regions,
     sync_from_main,
     validate_merge,
     worktree_diff,
@@ -48,6 +52,22 @@ class ApplyResolutionsRequest(BaseModel):
 class MergeWorktreeRequest(BaseModel):
     compile_check: bool = False
     auto_commit: bool = False
+
+
+class MergeSelectedRequest(BaseModel):
+    # path -> "all" or the hunk ids taken from GET .../merge-preview
+    selection: dict[str, Any]
+    # path -> how to settle its conflicts with main (see worktree_merge.merge_selected)
+    resolutions: dict[str, Any] = Field(default_factory=dict)
+    expect_head: str | None = Field(None, max_length=64)
+    expect_main: str | None = Field(None, max_length=64)
+    compile_check: bool = False
+
+
+class ResolveRegionsRequest(BaseModel):
+    # path -> one choice per conflict region, or {"take": "ours" | "theirs"}
+    choices: dict[str, Any]
+    commit: bool = True
 
 
 class CommitWorktreeRequest(BaseModel):
@@ -236,6 +256,61 @@ def worktree_router(
                 event_type="worktree_merged",
                 project=proj.name,
                 message=f"Merged {worktree_id} into {res['into']}",
+                payload=res,
+            )
+        )
+        return {"project": proj.name, **res}
+
+    @router.get("/api/worktrees/{worktree_id}/conflicts")
+    def list_conflicts_api(worktree_id: str) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = list_conflicts(proj.path, worktree_id)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/resolve-regions")
+    def resolve_regions_api(worktree_id: str, req: ResolveRegionsRequest) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = resolve_conflict_regions(proj.path, worktree_id, req.choices, commit=req.commit)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.get("/api/worktrees/{worktree_id}/merge-preview")
+    def merge_preview_api(worktree_id: str) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = merge_preview(proj.path, worktree_id)
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project": proj.name, **res}
+
+    @router.post("/api/worktrees/{worktree_id}/merge-selected")
+    async def merge_selected_api(worktree_id: str, req: MergeSelectedRequest) -> dict[str, Any]:
+        proj = active_project()
+        try:
+            res = merge_selected(
+                proj.path,
+                worktree_id,
+                req.selection,
+                resolutions=req.resolutions,
+                expect_head=req.expect_head,
+                expect_main=req.expect_main,
+                compile_check=req.compile_check,
+                main_tex=proj.main_tex,
+                engine=proj.engine,
+            )
+        except WorktreeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        what = "selected changes of" if res["partial"] else ""
+        await bus.publish(
+            SyncEvent(
+                event_type="worktree_merged",
+                project=proj.name,
+                message=f"Merged {what} {worktree_id} into {res['into']}".replace("  ", " "),
                 payload=res,
             )
         )

@@ -461,7 +461,14 @@ def run_agent(
             cancel_event=cancel_event,
             clock=clock,
         )
-    for label, text in (("message", prompt), ("instructions", system_prompt)):
+    # Claude takes the instructions as their own argument; the others get one argument holding
+    # both (see _commands), so it is the sum that must fit.
+    parts = (
+        (("message", prompt), ("instructions", system_prompt))
+        if name == "claude"
+        else (("message with its instructions", f"{system_prompt}\n\n{prompt}"),)
+    )
+    for label, text in parts:
         if len(text.encode("utf-8", "replace")) > MAX_ARG_BYTES:
             raise AgentError(
                 f"The {label} is too long for {name}'s command line "

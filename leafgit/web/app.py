@@ -247,6 +247,7 @@ class ResolveSelectionRequest(BaseModel):
     x_pt: float = 72.0
     y_pt: float = 72.0
     selected_text: str = ""
+    word: str = ""
 
 
 class LanguageRequest(BaseModel):
@@ -353,6 +354,7 @@ class SynctexInverseRequest(BaseModel):
     y_pt: float
     mode: Literal["auto", "clean", "revise"] = "auto"
     selected_text: str = ""
+    word: str = ""
 
 
 class NotebookLMBindRequest(BaseModel):
@@ -590,7 +592,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.29.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.30.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1221,6 +1223,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             req.y_pt,
             mode=req.mode,
             selected_text=req.selected_text,
+            word=req.word,
         )
 
     @fastapi_app.post("/api/latex/ocr")
@@ -1266,7 +1269,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
 
     @fastapi_app.get("/api/pdf")
-    def get_pdf(mode: Literal["auto", "revise", "clean"] = Query("auto")) -> Response:
+    def get_pdf(
+        mode: Literal["auto", "revise", "clean"] = Query("auto"),
+        missing_ok: bool = Query(False),
+    ) -> Response:
         proj = _active_project()
         from leafgit import submissions
         from leafgit.compiler import pdf_path_for, revise_pdf_path_for
@@ -1297,6 +1303,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 f"{proj.name}_revised{round_suffix}.pdf" if use_revise else clean_pdf.name
             )
         if not pdf_path.exists():
+            if missing_ok:  # the preview asking whether there is one yet: not an error
+                return Response(status_code=204, headers={"Cache-Control": "no-store"})
             detail = (
                 "Compiled Revise PDF not found. Compile in Revise Mode first."
                 if mode == "revise"
@@ -2630,7 +2638,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         return {"actions": [a.model_dump() for a in actions]}
 
     @fastapi_app.get("/api/git/commit/{sha}/diff")
-    def git_commit_diff(sha: str) -> dict[str, str]:
+    def git_commit_diff(sha: str) -> dict[str, Any]:
         proj = _active_project()
         gm = GitManager(proj.path)
         if not re.fullmatch(r"[0-9a-fA-F]{4,64}", sha):
@@ -2639,7 +2647,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             diff_text = gm._run(["show", "--stat", "--patch", sha])
         except GitError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"sha": sha, "diff": diff_text}
+        from leafgit.diff_parse import split_unified_diff
+
+        return {"sha": sha, "diff": diff_text, "files": split_unified_diff(diff_text)}
 
     @fastapi_app.get("/api/pty/sessions")
     def list_pty_sessions() -> dict[str, Any]:
@@ -2821,8 +2831,6 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt)
-                    if skill_block:
-                        prompt = f"{skill_block}\n\n{prompt}"
                     if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
@@ -2836,6 +2844,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         protect_main_branch=proj.protect_main_branch,
                         mcp_url=mcp_url,
                     )
+                    if skill_block:
+                        # Spec 1.29: skills go into this turn's instruction block, so a resumed
+                        # chat does not keep a copy of a pinned skill for every message sent.
+                        ctx_rules = f"{ctx_rules}\n\n{skill_block}"
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,
@@ -3197,6 +3209,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             x_pt=req.x_pt,
             y_pt=req.y_pt,
             selected_text=req.selected_text,
+            word=req.word,
         )
         return {"project": proj.name, **resolved.model_dump()}
 
@@ -3820,6 +3833,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     "branch": branch,
                     "path": path,
                     "diff": diff_text,
+                    "files": [f for f in live["files"] if not path or f["path"] == path],
                 }
         try:
             diff_text = GitManager(_workspace_root(proj)).worktree_diff(
@@ -3827,7 +3841,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         except GitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, "branch": branch, "path": path, "diff": diff_text}
+        from leafgit.diff_parse import split_unified_diff
+
+        return {
+            "project": proj.name,
+            "branch": branch,
+            "path": path,
+            "diff": diff_text,
+            "files": split_unified_diff(diff_text),
+        }
 
     @fastapi_app.post("/api/git/merge-branch")
     async def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:

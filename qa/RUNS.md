@@ -432,3 +432,36 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 | AI session matrix (`tests/test_ai_session_matrix.py`) | 627 cases with the HTTP layer: 25 CLI behaviours x claude/codex/agy/gemini x ask/agent (4 permissions) x new/resumed, oversized prompts, missing or unstartable CLI, recorded real output, exceptions in every provider incl. Ollama, blank replies, odd requests, 3 messages at once | 0 failed after the fixes (119 of 593 failed on 1.27.5 code, 59 on 1.28.0) |
 | Real CLIs (temporary repo) | claude: ask/agent x 4 permissions x 2-turn resume; agy: quota error shown cleanly | PASS; codex, gemini not signed in |
 | `tests/qa/run_matrix.py` | cli 333, api 680, ui 458 | 0 failed, 0 gaps |
+
+## v1.29.1: spec verification by combination matrices, workflow walks, installed 1.29.0 QA (2026-12-22)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| Installed 1.29.0 (`lgit update` from 1.27.5) | `ai-agents` toolbox, `/usr/bin/lgit` | `qa/run_installed_qa.py --expected-version 1.29.0` | 59/60: console error `404 GET /api/pdf` right after U03 (branch switch) -> PV01, PV02. Needed `libatomic` for Playwright's driver (installed with dnf) |
+| Installed 1.29.0 stress | same | `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | 8/8 PASS (S01-S08), CERTIFIED |
+| Installed 1.29.0 `@skill` with a real Ollama | qwen2.5:0.5b on CPU, source tree of 1.29.0 | `/api/skills` (31 skills, 8 folders), dispatch with 1 and 3 skills, old names, unknown skill | PASS; found AI06 (skills in the message, not the instructions) while reading the turn |
+| Combination matrices (new `combo` surface) | venv | Auto-Fix 1041, skills 698, 1.28 Ollama/agy 240, AI session 480+11, workflows 30, PV fixes 5 | 0 failed after the fixes; found AI05 |
+| Workflow random walks | venv | `tests/test_workflow_walk.py` 24 seeds x 30 steps in CI (write, compile, preview, worktree create/activate/commit/merge/delete, branch create/switch, lint/outline, rename, delete, agent turn); 300 seeds x 60 steps once, before rename/delete/agent turns were added (18,000 actions) | 0 invariant broken |
+| Paper switching | venv | `tests/test_workflow_projects.py`: Git paper with a worktree open, paper without Git, vanished folder, 6 orders x 12 IDE routes | 0 x 5xx; the worktree stays active when coming back |
+| `pytest` | venv | 3968 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py` | venv | cli 333, api 679, ui 458, combo 2501 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 22/22 PASS |
+
+Bugs: AI05, AI06, PV01, PV02 (all fixed on `dev`). Not verified: Codex/Gemini live, GPU VRAM reading, the installed 1.29.1 (after its release).
+## W2 branch: diff popup + UI audit (before release, from source)
+
+- Where: worktree `w2-diff-ui`, sandbox with fake accounts. `pytest` 1986 passed, 100% lines and branches; `ruff`, `ruff format --check`, `mypy leafgit` clean; E2E 22/22 PASS; matrix: cli 333, api 680, ui 461, audit 4 (one per screen size), 0 failed, 0 gaps.
+- New: `openDiffModal` (`#diffModal`), `leafgit/diff_parse.py`, `tests/qa/ui_audit.py` (surface `audit`). Bugs UX04-UX07 in BUGS.md.
+- Not checked: installed package, real accounts, browsers other than Chromium, clicks inside terminals / editor / PDF.
+
+## v1.30.0: selective merge, per-region conflicts, SyncTeX word click, diff popup (from source, 2026-12-22)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4110 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py` | venv | cli 333, api 688, ui 463, combo 2593, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| Selective merge | venv | `tests/test_merge_selected.py`: 16 hunk subsets x 4 states of main, whole-file kinds, repeated partial merges, 36 pairs of region choices, Update from main per region, no Git identity | 0 failed |
+| Merge Center in a browser | Playwright, 1366x900 and 390x844 | 3-hunk paper, 2 conflicts settled (both, hand text), then Update from main with 4 regions settled alternately | main and worktree hold exactly the chosen text; no overlap of controls; 0 console errors |
+
+Bugs: WM01-WM04 (merge), PV03 (SyncTeX), UX04-UX07 (UI audit). WM04 (Update from main without a Git identity) was found by the browser check. Not verified yet: the installed 1.30.0 (after its release), Codex/Gemini live.

@@ -382,6 +382,7 @@ def main() -> int:
         console_errors: list[str] = []
         page_errors: list[str] = []
         http_5xx: list[str] = []
+        http_4xx: list[str] = []  # "Failed to load resource" in the console does not say which
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
@@ -396,6 +397,17 @@ def main() -> int:
                 ),
             )
             page.on("pageerror", lambda e: page_errors.append(str(e)))
+            page.on(
+                "response",
+                lambda r: (
+                    http_4xx.append(
+                        f"{r.status} {r.request.method} {r.url} "
+                        f"(after {qa.results[-1]['group'] if qa.results else 'start'})"
+                    )
+                    if 400 <= r.status < 500
+                    else None
+                ),
+            )
             page.on(
                 "response",
                 lambda r: (
@@ -1547,7 +1559,7 @@ def main() -> int:
             "Gate",
             "Zero browser console.error",
             len(console_errors) == 0,
-            f"count={len(console_errors)} {console_errors[:2]}",
+            f"count={len(console_errors)} {console_errors[:2]} 4xx={http_4xx[:6]}",
         )
         qa.record(
             "Gate",

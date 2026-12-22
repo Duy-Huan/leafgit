@@ -213,6 +213,7 @@ def test_agent_sessions_rest_and_commit_diff_api(config_dir: Path, sample_git_re
     diff_res = client.get(f"/api/git/commit/{sha}/diff")
     assert diff_res.status_code == 200
     assert "Updated by claude" in diff_res.json()["diff"]
+    assert diff_res.json()["files"] and diff_res.json()["files"][0]["added"] >= 1
     assert client.get("/api/git/commit/0000000bad/diff").status_code == 404
 
     # /api/mcp/tools includes SSE/HTTP config for claude & agy

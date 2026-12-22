@@ -924,6 +924,20 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/worktrees/main/abort-merge", NO)
     g("POST", "/api/worktrees/wt-qa-api-wt/validate", json={"compile_check": False})
     g("POST", "/api/worktrees/main/validate", NO, json={"compile_check": False})
+    g("GET", "/api/worktrees/wt-qa-api-wt/conflicts")
+    g("GET", "/api/worktrees/main/conflicts", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/resolve-regions", json={"choices": {}, "commit": False})
+    g("POST", "/api/worktrees/wt-qa-api-wt/resolve-regions", NO, json={"choices": {"x": []}})
+    g("GET", "/api/worktrees/wt-qa-api-wt/merge-preview")
+    g("GET", "/api/worktrees/main/merge-preview", NO)
+    g("POST", "/api/worktrees/wt-qa-api-wt/merge-selected", NO, json={"selection": {}})
+    g(
+        "POST",
+        "/api/worktrees/wt-qa-api-wt/merge-selected",
+        NO,
+        json={"selection": {"ghost.tex": "all"}},
+    )
+    g("POST", "/api/worktrees/wt-nope/merge-selected", NO, json={"selection": {"a": "all"}})
     g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
     g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
     g("POST", "/api/worktrees/main/activate")

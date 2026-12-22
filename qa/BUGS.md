@@ -113,3 +113,36 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | AI02 | B | A cut-off JSON line was shown as the reply | Fixed in 1.29.0 |
 | AI03 | B | A prompt over 128 KB failed with `[Errno 7] Argument list too long` | Fixed in 1.29.0 (clear "too long" message) |
 | AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |
+| AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.30.0 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
+| AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.30.0 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
+
+## Build and preview (found by the installed-package QA of 1.29.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| PV01 | B | Switching branch in the header deleted the whole `build/` folder, the compiled PDF included (1.28.0 cleaned stale `.aux`/`.bbl` on a switch and took the outputs with them): the preview went blank until the next compile. Found by the zero-console-error gate of `qa/run_installed_qa.py` (`404 GET /api/pdf` right after U03) | Fixed on `dev` for 1.30.0 (a switch keeps PDFs and SyncTeX maps; `tests/test_v1291_fixes.py`) |
+| PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.30.0 (`/api/pdf?missing_ok=1` answers 204) |
+| PV03 | B | A click or double click in the PDF preview put the editor cursor on the whole line (or the wrong line), never on the clicked word: SyncTeX gives no column (`Column:-1` with pdfTeX), the word was only used to pick a line (the first match in a 40-line window, not the nearest to the click), `/api/ide/resolve-selection` and `synctex-inverse` returned no column, the PDF.js text layer was not stretched to the page text so the browser picked the wrong word, a single click did nothing, and `Input:` paths recorded in a moved worktree were refused | Fixed on `dev` (`synctex_mapper.locate_word` finds the word nearest to the SyncTeX line, both routes return `column`/`end_column`/`stale`, text layer scaled to the PDF width, click and double click select the word; `tests/test_synctex_click.py`, E2E step "PDF dblclick/click on a word") |
+
+## Worktree merge (reported by the author, 1.29.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| WM01 | B | Merging a worktree into `main` took the whole branch: there was no way to pick files or hunks and leave the rest in the worktree | Fixed on `dev` (Merge Center file and hunk picker, `merge-preview` / `merge-selected`; `tests/test_merge_selected.py`, UI flow "Worktrees & Merge Tab") |
+| WM02 | C | The Merge Center's diff was one plain text block; AI conflict proposals replaced it | Fixed on `dev` (coloured hunks per file; proposals show in their own block) |
+| WM03 | B | A conflict could only be settled for a whole file (AI proposal or hand-written file); there was no way to choose per conflict region, neither when merging into `main` nor after Update from main | Fixed on `dev` (per-region choices in the Merge Center; `conflicts` / `resolve-regions`; `tests/test_merge_selected.py`, UI case "Merge Center conflicts") |
+| WM04 | B | Update from main failed with "Committer identity unknown" on a computer with no Git name and email: the `git merge` step did not get LeafGit's fallback identity (found by the browser check of WM03) | Fixed on `dev` (`test_update_from_main_works_without_a_git_identity`) |
+
+## UI audit (`tests/qa/ui_audit.py`, W2 branch)
+
+Found by clicking every control at 1920x1080, 1366x768, 1024x768 and 390x844. The ids continue the `UX` series above (UX01-UX03 are older).
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| UX04 | B | "Show diff" / "View diff" (stale-file banner), "Diff vs Mine" (Git & Sync) and "Diff <sha>" (agent sessions) only showed a toast or filled a hidden `<pre>`: no diff was on screen | Fixed: `openDiffModal` (`#diffModal`), file list with +/- counts, unified/side-by-side, Esc, focus trap. `/api/git/worktree-diff` and `/api/git/commit/{sha}/diff` now also return `files` (parsed in `leafgit/diff_parse.py`) |
+| UX05 | C | A toast (fixed, bottom right, 3.5 s) sat over the NotebookLM "Ask NotebookLM" send button and swallowed its click | Fixed: the toast ignores the pointer (`pointer-events-none`) and sits above modals (`z-[70]`) |
+| UX06 | C | `/api/pdf` answers 404 on every page load of a paper that was never compiled, a red line in the browser console | Fixed on `dev` by PV02 (the page asks `/api/pdf?missing_ok=1`, answered 204) |
+| UX07 | C | Overlap findings of an early audit version (starter cards cut by the chat composer, sticky skill-tree heading, boxes inside a closed `<details>`) | Not bugs: those lists scroll; the audit now measures the visible part only |
+
+Audit result on this branch: 4 screen sizes, 0 findings left. What the audit does not do: click inside terminals, the editor and the PDF; type into fields; run with real accounts.
+
