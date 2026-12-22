@@ -64,7 +64,7 @@ def read_transcript(
 
 def _git_output(cwd: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", *args],
+        ["git", "--no-optional-locks", *args],  # read-only: never hold index.lock
         cwd=str(cwd),
         text=True,
         errors="replace",

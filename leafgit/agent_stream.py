@@ -278,6 +278,68 @@ def _suffix_delta(prev: str, full: str) -> str:
     return full
 
 
+_PATH_KEYS = (
+    "file_path",
+    "notebook_path",
+    "filePath",
+    "TargetFile",
+    "AbsolutePath",
+    "path",
+    "Path",
+    "file",
+)
+_DETAIL_KEYS = (
+    "command",
+    "CommandLine",
+    "pattern",
+    "Pattern",
+    "query",
+    "Query",
+    "url",
+    "Url",
+    "description",
+)
+
+
+def tool_step(tool_name: str, params: Any) -> tuple[str, list[str]]:
+    """`Edit · sections/intro.tex` or `Bash · latexmk main.tex`, and the files the tool touches.
+
+    The label is what the chat shows while the step runs and after it ends; the paths let the
+    server show the diff of each file as soon as the step is done.
+    """
+    name = tool_name.removeprefix("mcp__").replace("__", " · ") or "tool"
+    if not isinstance(params, dict):
+        return name, []
+    paths = [
+        str(params[k]).strip() for k in _PATH_KEYS if isinstance(params.get(k), str) and params[k]
+    ][:1]
+    for edit in params.get("edits") or []:  # MultiEdit-style lists
+        if isinstance(edit, dict) and isinstance(edit.get("file_path"), str):
+            paths.append(edit["file_path"])
+    if paths:
+        shown = ", ".join(dict.fromkeys(_short_path(p) for p in paths))
+        return f"{name} · {shown}", list(dict.fromkeys(paths))
+    for key in _DETAIL_KEYS:
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            short = " ".join(val.strip().split())
+            return f"{name} · {short[:61] + '…' if len(short) > 64 else short}", []
+    return name, []
+
+
+def _result_text(content: Any) -> str:
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text") or "") for part in content if isinstance(part, dict)
+        ).strip()
+    return str(content or "").strip()
+
+
+def _short_path(path: str) -> str:
+    parts = Path(path).parts
+    return "/".join(parts[-3:]) if len(parts) > 3 else path
+
+
 def _agy_tool_label(tool_name: str, tool_info: Any) -> str:
     """Build a concise Orca-style tool step label from agy's ``tool_info`` payload."""
     if not isinstance(tool_info, dict):
@@ -340,6 +402,7 @@ class StreamParser:
         self._saw_thinking_delta = False
         self._saw_text_delta = False
         self._seen_tool_ids: set[str] = set()
+        self._tool_steps: dict[str, tuple[str, list[str], str]] = {}  # id -> label, paths, tool
         self._codex_item_text: dict[str, str] = {}
         self._rate_windows: list[dict[str, Any]] = []
         self._tokens: dict[str, int] | None = None
@@ -356,6 +419,27 @@ class StreamParser:
         if self.on_event is not None:
             self.on_event(ev)
         return [ev]
+
+    def _tool_started(
+        self, tid: str, tool: str, params: Any, *, update: bool = False
+    ) -> list[AgentEvent]:
+        label, paths = tool_step(tool, params)
+        if tid:
+            self._tool_steps[tid] = (label, paths, tool)
+        meta: dict[str, Any] = {"id": tid, "tool": tool, "paths": paths}
+        if update:
+            meta["update"] = True
+        return self._emit("tool_use", label, meta)
+
+    def _tool_done(
+        self, tid: str, is_error: bool, *, fallback: str = "", error: str = "", **extra: Any
+    ) -> list[AgentEvent]:
+        label, paths, tool = self._tool_steps.get(tid, (fallback or "tool", [], ""))
+        meta: dict[str, Any] = {"id": tid, "tool": tool, "paths": paths, "is_error": is_error}
+        if is_error and error:
+            meta["error"] = " ".join(error.split())[:300]
+        meta.update(extra)
+        return self._emit("tool_result", label, meta)
 
     def _record_conversation(self, cid: str) -> None:
         if self.conversations is not None and self.session_uid and cid[:1] not in ("", "-"):
@@ -415,7 +499,8 @@ class StreamParser:
                     name = str(block.get("name") or "tool")
                     if tid:
                         self._seen_tool_ids.add(tid)
-                    return self._emit("tool_use", name, {"id": tid})
+                    # the input streams in afterwards; the `assistant` event names the file
+                    return self._tool_started(tid, name, block.get("input"))
                 return self._emit("heartbeat")
             if itype == "content_block_delta":
                 delta = inner.get("delta")
@@ -465,12 +550,13 @@ class StreamParser:
                                     emitted.extend(self._emit("text", text))
                         elif btype == "tool_use":
                             tid = str(block.get("id") or "")
-                            if not tid or tid not in self._seen_tool_ids:
-                                if tid:
-                                    self._seen_tool_ids.add(tid)
-                                emitted.extend(
-                                    self._emit("tool_use", str(block.get("name") or "tool"))
-                                )
+                            name = str(block.get("name") or "tool")
+                            seen = bool(tid) and tid in self._seen_tool_ids
+                            if tid:
+                                self._seen_tool_ids.add(tid)
+                            emitted.extend(
+                                self._tool_started(tid, name, block.get("input"), update=seen)
+                            )
             return emitted or self._emit("heartbeat")
 
         if etype == "user":
@@ -481,10 +567,11 @@ class StreamParser:
                         tid = str(block.get("tool_use_id") or "")
                         is_err = bool(block.get("is_error"))
                         emitted.extend(
-                            self._emit(
-                                "tool_result",
-                                "error" if is_err else "ok",
-                                {"id": tid, "is_error": is_err},
+                            self._tool_done(
+                                tid,
+                                is_err,
+                                fallback="error" if is_err else "ok",
+                                error=_result_text(block.get("content")),
                             )
                         )
             return emitted or self._emit("heartbeat")
@@ -539,14 +626,31 @@ class StreamParser:
                     self.assistant_messages.append(text.strip())
                 return self._emit("text", delta) if delta else self._emit("heartbeat")
             if itype in ("command_execution", "mcp_tool_call", "file_change"):
-                label = str(
-                    item.get("command") or item.get("tool") or item.get("name") or itype
-                ).strip()
+                status = str(item.get("status") or "")
+                failed = status in ("failed", "declined", "error")
+                if itype == "file_change":
+                    raw_changes = item.get("changes")
+                    changes: list[Any] = raw_changes if isinstance(raw_changes, list) else []
+                    paths = [
+                        str(c["path"]) for c in changes if isinstance(c, dict) and c.get("path")
+                    ]
+                    params: dict[str, Any] = {"edits": [{"file_path": p} for p in paths]}
+                    tool = "Edit"
+                elif itype == "command_execution":
+                    params, tool = {"command": str(item.get("command") or "")}, "Bash"
+                else:
+                    tool = str(item.get("tool") or item.get("name") or itype)
+                    server = str(item.get("server") or "")
+                    tool = f"{server} · {tool}" if server else tool
+                    args = item.get("arguments")
+                    params = args if isinstance(args, dict) else {}
                 if etype == "item.completed":
-                    status = str(item.get("status") or "ok")
-                    return self._emit("tool_result", f"{label}: {status}", {"tool": label})
+                    if item_id not in self._tool_steps:
+                        self._tool_started(item_id, tool, params)
+                    output = str(item.get("aggregated_output") or item.get("error") or "")
+                    return self._tool_done(item_id, failed, error=output or status)
                 if etype == "item.started":
-                    return self._emit("tool_use", label, {"id": item_id})
+                    return self._tool_started(item_id, tool, params)
             return self._emit("heartbeat")
 
         if etype == "turn.completed":
@@ -618,9 +722,16 @@ class StreamParser:
                     label = _agy_tool_label(tname, step.get("tool_info"))
                     sidx = step.get("step_index")
                     state = str(step.get("state") or "").upper()
+                    info = step.get("tool_info")
+                    params = info.get("parameters") if isinstance(info, dict) else None
+                    _, paths = tool_step(tname, params)
                     if state == "ACTIVE":
                         emitted.extend(
-                            self._emit("tool_use", label, {"tool": tname, "step_index": sidx})
+                            self._emit(
+                                "tool_use",
+                                label,
+                                {"tool": tname, "step_index": sidx, "paths": paths},
+                            )
                         )
                     elif state in ("DONE", "ERROR"):
                         dur = _format_duration_short(step.get("duration_seconds"))
@@ -633,6 +744,7 @@ class StreamParser:
                                     "tool": tname,
                                     "step_index": sidx,
                                     "is_error": state == "ERROR",
+                                    "paths": paths,
                                 },
                             )
                         )
@@ -676,9 +788,15 @@ class StreamParser:
                 emitted.extend(self._emit("thinking", thought))
         elif etype in ("tool_use", "tool_call"):
             name = str(obj.get("name") or obj.get("tool") or "tool")
-            emitted.extend(self._emit("tool_use", name))
+            tid = str(obj.get("id") or obj.get("tool_id") or "")
+            emitted.extend(self._tool_started(tid, name, obj.get("parameters") or obj.get("input")))
         elif etype == "tool_result":
-            emitted.extend(self._emit("tool_result", str(obj.get("status") or "ok")))
+            status = str(obj.get("status") or "ok")
+            tid = str(obj.get("id") or obj.get("tool_id") or "")
+            failed = status.lower() in ("error", "failed")
+            emitted.extend(
+                self._tool_done(tid, failed, fallback=status, error=_result_text(obj.get("output")))
+            )
         elif etype == "error":
             msg = str(obj.get("message") or obj.get("error") or "").strip()
             if msg:
@@ -717,9 +835,15 @@ class StreamParser:
                 emitted.extend(self._emit("thinking", thought))
         elif etype in ("tool_use", "tool_call"):
             name = str(obj.get("tool_name") or obj.get("name") or "tool")
-            emitted.extend(self._emit("tool_use", name))
+            tid = str(obj.get("tool_id") or obj.get("id") or "")
+            emitted.extend(self._tool_started(tid, name, obj.get("parameters") or obj.get("args")))
         elif etype == "tool_result":
-            emitted.extend(self._emit("tool_result", str(obj.get("status") or "ok")))
+            status = str(obj.get("status") or "ok")
+            tid = str(obj.get("tool_id") or obj.get("id") or "")
+            failed = status.lower() in ("error", "failed")
+            out = obj.get("output") or obj.get("error")
+            err = out.get("message") if isinstance(out, dict) else out
+            emitted.extend(self._tool_done(tid, failed, fallback=status, error=_result_text(err)))
         elif etype == "error":
             msg = str(obj.get("message") or obj.get("error") or "").strip()
             if msg:

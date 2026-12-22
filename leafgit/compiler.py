@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -413,6 +414,16 @@ def _has_stale_aux_error(text: str) -> bool:
     return bool(_STALE_AUX_RE.search(text))
 
 
+_LOCKS_GUARD = threading.Lock()
+_BUILD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _build_lock(project_dir: Path) -> threading.Lock:
+    key = str(project_dir.resolve())
+    with _LOCKS_GUARD:
+        return _BUILD_LOCKS.setdefault(key, threading.Lock())
+
+
 class LatexCompiler:
     """Executes TeX Live engines (pdflatex, xelatex, lualatex, latexmk) locally."""
 
@@ -521,6 +532,23 @@ class LatexCompiler:
         clean: bool = False,
         highlight: bool = False,
         revise_diff: ReviseDiffOptions | None = None,
+    ) -> CompileResult:
+        """Compile one folder at a time: two runs in one `build/` spoil each other's files
+        (a second click on Compile, Ctrl+S right after it, an agent compiling meanwhile)."""
+        with _build_lock(project_dir):
+            return self._compile(
+                project_dir, main_tex, engine, timeout, clean, highlight, revise_diff
+            )
+
+    def _compile(
+        self,
+        project_dir: Path,
+        main_tex: str,
+        engine: str,
+        timeout: int,
+        clean: bool,
+        highlight: bool,
+        revise_diff: ReviseDiffOptions | None,
     ) -> CompileResult:
         """Compile main_tex inside project_dir and return structured diagnostics.
 

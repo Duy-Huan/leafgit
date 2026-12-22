@@ -440,6 +440,9 @@ def bib_normalize(
     cite_key: str | None = typer.Option(None, "--key", "-k", help="Only normalize this cite key."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
     proxy: str | None = typer.Option(None, "--proxy", help="Optional HTTP/SOCKS proxy URL."),
+    keep_keys: bool = typer.Option(
+        False, "--keep-keys", help="Keep the current keys (do not rename \\cite{} in .tex)."
+    ),
 ) -> None:
     """Normalize and synchronize .bib references against Google Scholar."""
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
@@ -452,6 +455,8 @@ def bib_normalize(
             bib_path,
             sync_scholar=not no_scholar,
             cite_key=cite_key,
+            sync_cite_keys=not keep_keys,
+            repo_path=proj.path,
         )
     except ScholarError as exc:
         console.print(f"[red]Google Scholar error:[/red] {exc}")
@@ -462,6 +467,64 @@ def bib_normalize(
         f"[green]Normalized {report['total']} reference(s)[/green] "
         f"(synced: {len(report['updated'])}{via})"
     )
+    _print_cite_renames(report)
+    if report.get("scholar_blocked"):
+        console.print(
+            "[yellow]Google Scholar blocked the automatic request (robot check), so Crossref / "
+            "OpenAlex / arXiv were used. For Scholar's own BibTeX: Cite -> BibTeX on "
+            "scholar.google.com, copy, then `lgit bib paste`.[/yellow]"
+        )
+
+
+def _stdin_is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _print_cite_renames(report: dict[str, Any]) -> None:
+    for old, new in (report.get("renamed_keys") or {}).items():
+        console.print(f"  {old} -> {new}")
+    tex = report.get("tex_updates") or {}
+    if tex:
+        hits = sum(int(n) for n in tex.values())
+        console.print(f"[green]Updated {hits} \\cite{{}} key(s) in {', '.join(tex)}[/green]")
+
+
+@bib_app.command("paste")
+def bib_paste(
+    bib_file: str = typer.Option("refs.bib", "--bib", "-b", help="Target .bib file."),
+    from_file: str | None = typer.Option(
+        None, "--file", "-f", help="Read the BibTeX from this file instead of standard input."
+    ),
+    keep_keys: bool = typer.Option(
+        False, "--keep-keys", help="Keep the current keys (do not rename \\cite{} in .tex)."
+    ),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Replace entries with BibTeX copied from Google Scholar (Cite -> BibTeX).
+
+    Paste one or many entries on standard input (end with Ctrl+D). Each replaces the entry with
+    the same DOI or title (else it is added), and `\\cite{}` in the .tex files follow its key.
+    """
+    from leafgit.bib_manager import BibManager
+
+    proj = _get_project(project)
+    bib_path = _named_bib(proj.path, bib_file)
+    if from_file:
+        with _cli_errors(OSError):
+            raw = Path(from_file).expanduser().read_text(encoding="utf-8")
+    else:
+        if _stdin_is_tty():
+            console.print("Paste the BibTeX from Google Scholar, then press Ctrl+D:")
+        raw = sys.stdin.read()
+    with _cli_errors(ValueError):
+        report = BibManager().apply_pasted(
+            bib_path, raw, sync_cite_keys=not keep_keys, repo_path=proj.path
+        )
+    console.print(
+        f"[green]{len(report['replaced'])} replaced, {len(report['added'])} added[/green] "
+        f"in {bib_file}"
+    )
+    _print_cite_renames(report)
 
 
 @bib_app.command("enrich")

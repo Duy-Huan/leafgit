@@ -1274,6 +1274,9 @@ def completion_typing(ui: UI, paths: Paths) -> None:
         type_("\\begin{center}")
         keys.press("Enter")
         type_("x")
+        # The editor adds the \end itself; remove it only once it is there (a slow CI runner
+        # could otherwise delete other text).
+        ui.until(lambda: "\\end{center}" in typed(), "\\end{center} added by the editor")
         ui.js(
             "() => { const v = window.cmView, at = v.state.selection.main.head;"
             " v.dispatch({changes: {from: at, to: at + '\\n\\\\end{center}'.length}}); }"
@@ -2278,6 +2281,34 @@ def references(ui: UI, paths: Paths) -> None:
         ui.toast("Deleted")
         ui.until(lambda: "vaswani2017" not in (paper / "refs.bib").read_text("utf-8"), "removed")
     git(paper, "checkout", "-q", "--", "refs.bib")
+    ui.click(ui.on("loadBibEntries()"))
+    main_before = (paper / "main.tex").read_text("utf-8")
+    with ui.case("References", "a paste with no BibTeX is refused", NO):
+        ui.click("#btnBibPasteScholar")
+        ui.shown("#bibPasteModal")
+        ui.fill("#bibPasteText", "")
+        ui.click("#btnBibPasteApply")
+        ui.toast("Paste the BibTeX")
+        ui.fill("#bibPasteText", "just words")
+        ui.click("#btnBibPasteApply")
+        ui.toast("No BibTeX entry")
+    with ui.case("References", "Scholar BibTeX pasted replaces the entry and renames \\cite{}"):
+        ui.fill(
+            "#bibPasteText",
+            "@inproceedings{vaswani2017attention,\n  title={Attention is all you need},\n"
+            "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        )
+        ui.click("#btnBibPasteApply")
+        ui.has("#bibPasteResult", "vaswani2017 → vaswani2017attention")
+        ui.has("#bibCardList", "vaswani2017attention")
+        ui.until(
+            lambda: "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8"),
+            "cite renamed",
+        )
+        ui.page.locator("#bibPasteText").press("Escape")
+        ui.gone("#bibPasteModal")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    (paper / "main.tex").write_text(main_before, "utf-8")
 
 
 @flow
@@ -2349,6 +2380,8 @@ def chat(ui: UI, paths: Paths) -> None:
             "xin chào@ieee-acad",
             "polish this,@ieee-acad",
             "polish this /ieee-acad",
+            "xin chào/ieee-acad",
+            "fix this,/ieee-acad",
             "line one\n/ieee-acad",
             "/ieee-acad",
         ):
@@ -2366,6 +2399,10 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.page.locator(composer).press("Enter")
         ui.true("document.getElementById('chatComposerInput').value === 'polish this and more'")
         ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        for typed in ("viết lại đoạn này/", "abc/"):
+            ui.fill(composer, typed)
+            ui.shown("#skillMenu [data-skill-pick]")
+        ui.page.locator(composer).press("Escape")
         ui.fill(composer, "/le")
         ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
         ui.gone("#skillMenu")
