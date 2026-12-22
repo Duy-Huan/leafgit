@@ -491,3 +491,20 @@ Seven workers (live-steps, queue-steer, bib-lock, chat-refs, dirty-main, regress
 | Ref menus, queue, lock, live steps | worker Playwright runs, 1366 and 390 px | screenshots | no overlap, 0 console errors |
 
 Bugs: AS01-AS02, RG01-RG08, RA01-RA14, BL01-BL03, CQ01-CQ04, CR01-CR05, MD01-MD02, WL01 (`qa/BUGS.md`). CR05 (the protect-main guard put back the author's own saves, merges, syncs and ticket files made during a turn) was found by the chat-refs worker and fixed by the coordinator. Flaky case: "the ring shows the context, turns amber" failed now and then (also in CI run 51077907964): two ring refreshes finished out of order and the older answer painted over the newer one (RA12, a page bug, fixed; a new case makes the first answer come last). The case also gives the ring an available Claude in the scanner. The full run after that fix failed once on "an agent without live input stops its turn": a chat reload that answered after the switch to Codex put Claude back in the picker (RA13, a page bug, fixed; the new case fails on the old page and passes on the fixed one). CI run 51093590567 on 7a7aeb0 then failed the UI matrix twice (all other jobs green): "@ and / after typed text list skills anywhere" both times, which is a page race (RA14, fixed: a blur timer closed the skill menu the author had just opened again), and a Completion case each time, where Tab or Enter came while CodeMirror's list was disabled for one refresh (the cases now wait for the live list).
+
+## v1.31.1: merging into main without a commit, 06-self-review core skills (from source, 2026-12-23)
+
+The no-commit merge was built by the coordinator. The self-review skills came from the self-review worker (c116fed, merged into `Duy-Huan/packaging`). The gate was run on the merged branch.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4389 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 346, api 782, ui 521, combo 2598, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| Merge without a commit | Playwright, 1366 and 390 px, sandbox repo whose main has an edited `keep.tex`, a staged `notes.tex` and an untracked `others/data/result.json` | 1366: Merge Center, merge all, picker, Git tab, Commit. 390: two hunks with one merged, Git tab, Commit; then the monitor's Merge into Mine, Git tab, Commit | HEAD unchanged after each merge. The picker said "Nothing to merge … commit them in the Git tab". The Git tab ticked only the merged files with the message "Merge worktree nc into main" / "Merge selected changes of worktree sel into main", and the monitor showed *merged · not committed* until the commit. A whole-branch commit had 2 parents (the worktree tip) and the selection 1. `keep.tex` stayed edited, `notes.tex` staged and `result.json` untracked. 0 console errors |
+| Self-review skills | venv | `/api/skills`; `test_every_core_skill_reaches_the_turn_with_its_whole_text` | 5 locked skills in `06-self-review`, categories `00-grounding` … `08-system-tools`; each reaches a Claude and an Ollama turn with its whole text (10 passed); the five `SKILL.md` files are byte-identical to the author's |
+
+Bugs: NC01-NC04 (`qa/BUGS.md`).
+- NC01 (a merge put back was recorded as merged at the next commit) and NC02 (the Merge Center still listed fully merged files) were found by the first UI matrix run of the new merge.
+- NC03 (a merged worktree showed as ahead) was found while checking the plan.
+- NC04 was found by CI run 51105934699 on 8af2397, the 1.31.0 candidate: its layout audit took a late tab switch for a covered button. It is a race in the audit, fixed in the audit. The rerun of that job passed: cli 346, api 781, ui 520, combo 2593, audit 4.

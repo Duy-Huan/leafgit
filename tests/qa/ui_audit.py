@@ -267,6 +267,19 @@ class Audit:
         if self.panel != "ide":
             self.open_panel(self.panel)
 
+    def still_covered(self, loc: Any) -> bool:
+        """Whether a control another element took the click from is still under it.
+
+        A click before may change the page a moment later (Open in IDE switches the tab once
+        main is active): the control is then hidden or free, which is not a layout bug.
+        """
+        self.page.wait_for_timeout(SETTLE_MS)
+        try:
+            loc.click(timeout=700, no_wait_after=True, trial=True)
+        except Exception as exc:
+            return "intercepts pointer events" in str(exc)
+        return False
+
     def click_all(self, items: list[dict[str, Any]], what: str, scoped: bool = False) -> None:
         """Click each control once. A modal it opens is checked in place, then closed.
 
@@ -287,7 +300,7 @@ class Audit:
             try:
                 loc.click(timeout=700, no_wait_after=True)
             except Exception as exc:
-                if "intercepts pointer events" in str(exc):
+                if "intercepts pointer events" in str(exc) and self.still_covered(loc):
                     line = next(x for x in str(exc).splitlines() if "intercepts pointer" in x)
                     tag = re.search(r"<\w+[^>]*>", line)
                     self.add(
