@@ -32,7 +32,9 @@ class WorktreeError(Exception):
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
-        ["git", *args],
+        # --no-optional-locks: the status and diff the page polls must not hold index.lock
+        # while Update from main or a merge runs in the same worktree.
+        ["git", "--no-optional-locks", *args],
         cwd=str(cwd),
         text=True,
         errors="replace",

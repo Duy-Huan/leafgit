@@ -115,6 +115,8 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |
 | AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.30.0 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
 | AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.30.0 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
+| AI08 | B | After AI07, `/` right after a word (`xin chào/`, `abc/`) still opened no skill menu: only `@` worked there (reported by the author) | Fixed on `dev` for 1.30.1 (`/` after a word lists every skill, then only names starting with 3+ typed letters; UI case "@ and / after typed text list skills anywhere in the message") |
+| AI07 | B | In the chat, `@` opened the skill menu only after a space and `/` only when the message started with it, so after some text (`xin chào@`, `polish this,@ieee`, `see /ieee`, a `/` on a new line) no skill was offered (reported by the author) | Fixed on `dev` for 1.30.1 (UI cases "@ and / after typed text list skills anywhere in the message" and "a / in a path, and/or or an e-mail address opens nothing") |
 
 ## Build and preview (found by the installed-package QA of 1.29.0)
 
@@ -123,6 +125,7 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | PV01 | B | Switching branch in the header deleted the whole `build/` folder, the compiled PDF included (1.28.0 cleaned stale `.aux`/`.bbl` on a switch and took the outputs with them): the preview went blank until the next compile. Found by the zero-console-error gate of `qa/run_installed_qa.py` (`404 GET /api/pdf` right after U03) | Fixed on `dev` for 1.30.0 (a switch keeps PDFs and SyncTeX maps; `tests/test_v1291_fixes.py`) |
 | PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.30.0 (`/api/pdf?missing_ok=1` answers 204) |
 | PV03 | B | A click or double click in the PDF preview put the editor cursor on the whole line (or the wrong line), never on the clicked word: SyncTeX gives no column (`Column:-1` with pdfTeX), the word was only used to pick a line (the first match in a 40-line window, not the nearest to the click), `/api/ide/resolve-selection` and `synctex-inverse` returned no column, the PDF.js text layer was not stretched to the page text so the browser picked the wrong word, a single click did nothing, and `Input:` paths recorded in a moved worktree were refused | Fixed on `dev` (`synctex_mapper.locate_word` finds the word nearest to the SyncTeX line, both routes return `column`/`end_column`/`stale`, text layer scaled to the PDF width, click and double click select the word; `tests/test_synctex_click.py`, E2E step "PDF dblclick/click on a word") |
+| PV04 | B | Two compiles of one paper could run at once in the same `build/` folder (a second click on Compile, Ctrl+S right after it, an agent compiling meanwhile) and spoil each other's files; the UI matrix once saw "Compilation failed" with no log, then every compile after it fail | Fixed on `dev` for 1.30.1 (one compile per folder at a time; `tests/test_v1301_fixes.py`) |
 
 ## Worktree merge (reported by the author, 1.29.0)
 
@@ -132,6 +135,7 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | WM02 | C | The Merge Center's diff was one plain text block; AI conflict proposals replaced it | Fixed on `dev` (coloured hunks per file; proposals show in their own block) |
 | WM03 | B | A conflict could only be settled for a whole file (AI proposal or hand-written file); there was no way to choose per conflict region, neither when merging into `main` nor after Update from main | Fixed on `dev` (per-region choices in the Merge Center; `conflicts` / `resolve-regions`; `tests/test_merge_selected.py`, UI case "Merge Center conflicts") |
 | WM04 | B | Update from main failed with "Committer identity unknown" on a computer with no Git name and email: the `git merge` step did not get LeafGit's fallback identity (found by the browser check of WM03) | Fixed on `dev` (`test_update_from_main_works_without_a_git_identity`) |
+| WM05 | B | Update from main or a merge could fail with `fatal: Unable to create '.../index.lock'` while the Worktrees tab refreshed: the status and diff calls the page polls took Git's index lock in the same worktree (found by the UI matrix, Worktrees & Merge Tab) | Fixed on `dev` for 1.30.1 (read-only Git calls run with `--no-optional-locks`; `tests/test_v1301_fixes.py`) |
 
 ## UI audit (`tests/qa/ui_audit.py`, W2 branch)
 
@@ -146,3 +150,10 @@ Found by clicking every control at 1920x1080, 1366x768, 1024x768 and 390x844. Th
 
 Audit result on this branch: 4 screen sizes, 0 findings left. What the audit does not do: click inside terminals, the editor and the PDF; type into fields; run with real accounts.
 
+## References (reported by the author, 1.30.0)
+
+| ID | Level | What | Status |
+|---|---|---|---|
+| RF01 | A | "Sync with Google Scholar" never got Scholar's BibTeX: Google answers LeafGit's first request with HTTP 429 and its robot check (`google.com/sorry`), so every sync silently used Crossref/OpenAlex/arXiv and said nothing. Copying Cite -> BibTeX works only in the author's own browser | Fixed on `dev` for 1.30.1 (Sync and Fetch say when Scholar blocked them; **📋 Paste from Scholar** / `lgit bib paste` take BibTeX copied in the browser and replace the matching entries by DOI, title or key; `tests/test_bib_paste.py`) |
+| RF02 | B | After a sync the keys in `\cite{}` did not follow the new BibTeX keys from the CLI and MCP (`lgit bib normalize`, `normalize_references` never renamed), and pasting BibTeX without selecting the entry first added a duplicate instead of replacing it | Fixed on `dev` for 1.30.1 (all front ends rename by default, `--keep-keys` / `sync_cite_keys=false` to opt out; paste matches the entry) |
+| RF03 | C | The `\cite{}` rename missed `\Citep`, `\Textcite` and the later groups of biblatex `\parencites{a}{b}`, and keys from Crossref (`Vaswani_2017`) or with accents did not look like Scholar's | Fixed on `dev` for 1.30.1 (`rewrite_cite_keys_in_tex`, `scholar_style_key`) |

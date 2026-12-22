@@ -33,7 +33,9 @@ def _merge_lock(repo_path: Path) -> threading.Lock:
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
-        ["git", *args],
+        # --no-optional-locks: the status and diff the page polls must not hold index.lock
+        # while Update from main or a merge runs in the same worktree.
+        ["git", "--no-optional-locks", *args],
         cwd=str(cwd),
         text=True,
         errors="replace",
@@ -551,7 +553,12 @@ def _git_bytes(
     cwd: Path, *args: str, data: bytes | None = None, env: dict[str, str] | None = None
 ) -> bytes:
     proc = subprocess.run(
-        ["git", *args], cwd=str(cwd), input=data, capture_output=True, env=env, check=False
+        ["git", "--no-optional-locks", *args],
+        cwd=str(cwd),
+        input=data,
+        capture_output=True,
+        env=env,
+        check=False,
     )
     if proc.returncode != 0:
         msg = proc.stderr.decode("utf-8", "replace").strip()

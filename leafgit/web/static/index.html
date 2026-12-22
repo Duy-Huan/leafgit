@@ -1489,6 +1489,31 @@
   </div>
 
   <!-- Toast Status Bar -->
+  <div id="bibPasteModal" role="dialog" aria-modal="true" aria-labelledby="bibPasteTitle" tabindex="-1" class="hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeBibPaste()" onkeydown="if(event.key==='Escape') closeBibPaste()">
+    <div class="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+      <header class="flex items-center gap-2 px-4 py-2.5 border-b border-slate-800">
+        <h2 id="bibPasteTitle" class="text-sm font-semibold text-sky-300 flex-1 min-w-0 truncate">📋 Paste BibTeX from Google Scholar</h2>
+        <button type="button" onclick="closeBibPaste()" aria-label="Close" class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400">✕</button>
+      </header>
+      <div class="p-4 space-y-3 overflow-y-auto">
+        <ol class="text-xs text-slate-300 list-decimal pl-5 space-y-1">
+          <li>On Google Scholar, click <b>Cite</b> under the paper, then <b>BibTeX</b>. <a id="bibPasteScholarLink" href="https://scholar.google.com/" target="_blank" rel="noopener" class="text-sky-300 underline">Open Google Scholar ↗</a></li>
+          <li>Copy the BibTeX page (Ctrl+A, Ctrl+C). You can collect several entries and paste them together.</li>
+          <li>Paste below and click <b>Replace matching references</b>.</li>
+        </ol>
+        <p class="text-[11px] text-slate-400">Each entry replaces the reference with the same DOI or title (or is added), and every <code>\cite{}</code> in the .tex files of this workspace takes its new key.</p>
+        <textarea id="bibPasteText" rows="10" class="w-full bg-slate-950 border border-slate-700 rounded p-3 text-xs font-mono text-emerald-200 focus:outline-none focus:border-sky-500" placeholder="@article{vaswani2017attention,&#10;  title={Attention is all you need},&#10;  ..."></textarea>
+        <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300"><input id="chkBibPasteKeys" type="checkbox" class="accent-emerald-500" checked /> Rename \cite{} to the pasted keys</label>
+        <div id="bibPasteResult" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono space-y-0.5"></div>
+      </div>
+      <footer class="flex items-center justify-end gap-2 flex-wrap px-4 py-2.5 border-t border-slate-800">
+        <button id="btnBibPasteClipboard" type="button" onclick="bibPasteFromClipboard()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">📥 Paste clipboard</button>
+        <button type="button" onclick="closeBibPaste()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">Close</button>
+        <button id="btnBibPasteApply" type="button" onclick="applyBibPaste()" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Replace matching references</button>
+      </footer>
+    </div>
+  </div>
+
   <div id="diffModal" role="dialog" aria-modal="true" aria-labelledby="diffModalTitle" tabindex="-1" class="hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeDiffModal()">
     <div class="w-full h-full max-w-[1400px] max-h-[92vh] flex flex-col rounded-xl border border-zinc-700 bg-[#111113] text-zinc-100 shadow-2xl overflow-hidden">
       <header class="flex items-center gap-2 flex-wrap px-3 py-2 border-b border-zinc-800 bg-[#18181c]">
@@ -2292,6 +2317,9 @@
           </button>
           <button id="btnBibNormalizeScholar" onclick="normalizeBib(true)" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
             ✨ Sync All (Official / Scholar)
+          </button>
+          <button id="btnBibPasteScholar" onclick="openBibPaste()" title="Google Scholar blocks automatic requests: copy Cite → BibTeX in your browser and paste it here" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">
+            📋 Paste from Scholar
           </button>
         </div>
       </div>
@@ -7158,6 +7186,7 @@
       document.getElementById('bibDetailMeta').textContent = `${entry.author || 'Unknown author'} (${entry.year || 'n.d.'}) • ${entry.venue || entry.entry_type}`;
       const links = [
         `<a href="${safeUrl(entry.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>`,
+        `<button onclick="openBibPaste(selectedBibEntry, true)" title="Opens Scholar for this paper: click Cite → BibTeX, copy, paste" class="px-2.5 py-1 rounded bg-sky-900 hover:bg-sky-800 border border-sky-700/60 text-xs font-semibold text-sky-100">📋 Paste Scholar BibTeX</button>`,
         `<button onclick="copyCiteKey(${jsArg(entry.cite_key)})" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">📋 Copy \\cite{${escHtml(entry.cite_key)}}</button>`,
       ];
       if (entry.url) {
@@ -7194,7 +7223,9 @@
         if (!res.ok) return showToast(data.detail || 'Reference lookup failed', true);
         const srcName = (data.source || 'google_scholar').replace(/_/g, ' ');
         document.getElementById('bibDetailTitle').textContent = data.title || query;
-        document.getElementById('bibDetailMeta').textContent = `Fetched via ${srcName} — click Save to store in .bib`;
+        document.getElementById('bibDetailMeta').textContent = data.scholar_blocked
+          ? `Google Scholar blocked the automatic request, so this came via ${srcName}. For Scholar's own BibTeX use 📋 Paste from Scholar. Click Save to store it.`
+          : `Fetched via ${srcName} — click Save to store in .bib`;
         document.getElementById('bibDetailLinks').innerHTML =
           `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-[11px] font-mono text-emerald-300">✓ ${escHtml(srcName)}</span>` +
           `<a href="${safeUrl(data.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>` +
@@ -7259,11 +7290,84 @@
           ? ` · renamed ${Object.keys(renMap).length} key(s)${texHits ? `, updated ${texHits} \\cite{} in ${texFiles.join(', ')}` : ''}`
           : '';
         showToast(`Normalized ${data.total} reference(s) (synced: ${(data.updated || []).length}${via}${citeNote})`);
+        showBibScholarBlocked(Boolean(data.scholar_blocked));
         await loadBibEntries();
         const nextKey = citeKey ? (renMap[citeKey] || citeKey) : null;
         if (nextKey) selectBibByKey(nextKey);
       } finally {
         if (btn) btn.disabled = false;
+      }
+    }
+
+    function showBibScholarBlocked(blocked) {
+      const box = document.getElementById('bibVerifyBox');
+      if (!box || !blocked) return;
+      box.classList.remove('hidden');
+      box.innerHTML = `<div class="text-amber-300">Google Scholar blocked LeafGit's automatic request (robot check), so Crossref / OpenAlex / arXiv BibTeX was used. ` +
+        `For Scholar's exact BibTeX: <button onclick="openBibPaste()" class="underline text-sky-300">📋 Paste from Scholar</button></div>`;
+    }
+
+    function openBibPaste(entry = null, openScholar = false) {
+      const modal = document.getElementById('bibPasteModal');
+      const link = document.getElementById('bibPasteScholarLink');
+      const given = entry && entry.scholar_url ? entry.scholar_url : '';
+      const url = /^https:\/\/scholar\.google\.com\//.test(given) ? given : 'https://scholar.google.com/';
+      link.href = url;
+      document.getElementById('bibPasteTitle').textContent = entry
+        ? `📋 Paste Scholar BibTeX for ${entry.cite_key}`
+        : '📋 Paste BibTeX from Google Scholar';
+      const result = document.getElementById('bibPasteResult');
+      result.classList.add('hidden'); result.innerHTML = '';
+      modal.classList.remove('hidden');
+      document.getElementById('bibPasteText').focus();
+      if (openScholar) window.open(url, '_blank', 'noopener');
+    }
+
+    function closeBibPaste() {
+      document.getElementById('bibPasteModal').classList.add('hidden');
+    }
+
+    async function bibPasteFromClipboard() {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text.trim()) return showToast('The clipboard is empty', true);
+        document.getElementById('bibPasteText').value = text;
+      } catch (_) {
+        showToast('The browser did not allow reading the clipboard: press Ctrl+V in the box', true);
+        document.getElementById('bibPasteText').focus();
+      }
+    }
+
+    async function applyBibPaste() {
+      const raw_bibtex = document.getElementById('bibPasteText').value.trim();
+      if (!raw_bibtex) return showToast('Paste the BibTeX from Google Scholar first', true);
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const sync_cite_keys = document.getElementById('chkBibPasteKeys').checked;
+      const btn = document.getElementById('btnBibPasteApply');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/bib/paste', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bib_file, raw_bibtex, sync_cite_keys }),
+        });
+        const data = await res.json();
+        if (!res.ok) return showToast(data.detail || 'No BibTeX found in the pasted text', true);
+        const rows = Object.entries(data.replaced || {}).map(([o, n]) =>
+          `<div class="text-emerald-300">✓ ${escHtml(o)}${o !== n ? ` → ${escHtml(n)}` : ''} replaced</div>`);
+        (data.added || []).forEach(k => rows.push(`<div class="text-sky-300">+ ${escHtml(k)} added (no matching reference)</div>`));
+        const tex = Object.entries(data.tex_updates || {});
+        if (tex.length) rows.push(`<div class="text-amber-300">\\cite{} updated: ${tex.map(([f, n]) => `${escHtml(f)} (${Number(n)})`).join(', ')}</div>`);
+        const result = document.getElementById('bibPasteResult');
+        result.innerHTML = rows.join('');
+        result.classList.remove('hidden');
+        document.getElementById('bibPasteText').value = '';
+        showToast(`${Object.keys(data.replaced || {}).length} replaced, ${(data.added || []).length} added`);
+        await loadBibEntries();
+        const keys = Object.values(data.replaced || {}).concat(data.added || []);
+        if (keys.length) selectBibByKey(keys[0]);
+      } finally {
+        btn.disabled = false;
       }
     }
 
@@ -8594,6 +8698,17 @@
       updateSlashMenu();
     }
 
+    // Commands the chat offers for a message starting with `query` ("/", "/le", ...).
+    function slashCommandMatches(query) {
+      const provider = document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      const list = [
+        { cmd: '/leafgit-ask', desc: 'Only answer: the agent reads the paper and changes nothing (anything else, the agent may edit)' },
+        ...(NATIVE_SLASH_COMMANDS[provider] || NATIVE_SLASH_COMMANDS.claude),
+      ];
+      const q = String(query || '').trim().toLowerCase();
+      return list.filter(c => c.cmd.toLowerCase().startsWith(q));
+    }
+
     function updateSlashMenu() {
       const input = document.getElementById('chatComposerInput');
       const menu = document.getElementById('slashCommandMenu');
@@ -8603,13 +8718,8 @@
         menu.classList.add('hidden');
         return;
       }
-      const query = val.trim().toLowerCase();
       const provider = document.getElementById('activeChatAgentSelect').value || 'claude';
-      const list = [
-        { cmd: '/leafgit-ask', desc: 'Only answer: the agent reads the paper and changes nothing (anything else, the agent may edit)' },
-        ...(NATIVE_SLASH_COMMANDS[provider] || NATIVE_SLASH_COMMANDS.claude),
-      ];
-      const matches = list.filter(c => c.cmd.toLowerCase().startsWith(query));
+      const matches = slashCommandMatches(val);
       if (!matches.length) {
         menu.classList.add('hidden');
         return;
@@ -8738,6 +8848,24 @@
       return at === q.length ? 20 : 0;
     }
 
+    // Where the skill menu opens: `@` after any character (an e-mail address simply matches no
+    // skill), `/` anywhere in the message, also right after typed text. At the very start of
+    // the message `/` lists commands first and skills only when no command matches.
+    function skillTrigger(input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const head = input.value.slice(0, caret);
+      const m = /([@/])([\w.\-]*)$/.exec(head);
+      if (!m) return null;
+      const at = head.length - m[0].length;
+      const prev = at > 0 ? head[at - 1] : '';
+      // `/` right after a letter (`abc/`) lists the skills too, but only names that start with
+      // at least three letters that follow, so `and/or` or `sections/intro.tex` opens no menu
+      // that would take Enter.
+      const inWord = m[1] === '/' && Boolean(prev) && !/\s/.test(prev);
+      if (m[1] === '/' && !inWord && !head.slice(0, at).trim() && slashCommandMatches(head.slice(at)).length) return null;
+      return { start: at, end: caret, q: m[2].toLowerCase(), sign: m[1], inWord };
+    }
+
     function closeSkillMenu() {
       document.getElementById('skillMenu')?.classList.add('hidden');
       skillMenuItems = [];
@@ -8748,22 +8876,21 @@
       const input = document.getElementById('chatComposerInput');
       const menu = document.getElementById('skillMenu');
       if (!input || !menu) return;
-      const caret = input.selectionStart ?? input.value.length;
-      const m = /(^|\s)@([\w.\-]*)$/.exec(input.value.slice(0, caret));
-      if (!m) return closeSkillMenu();
+      if (!skillTrigger(input)) return closeSkillMenu();
       await ensureSkillCatalog();
-      const now = /(^|\s)@([\w.\-]*)$/.exec(input.value.slice(0, input.selectionStart ?? input.value.length));
+      const now = skillTrigger(input);  // the text may have changed while the list loaded
       if (!now) return closeSkillMenu();
-      const q = now[2].toLowerCase();
+      const q = now.q;
       const taken = new Set(composerSkills.map(c => c.id));
       skillMenuItems = skillCatalog
         .map(s => ({ s, score: skillScore(s, q) }))
         .filter(x => x.score > 0 && !taken.has(x.s.name))
+        // `abc/` lists every skill; `abc/iee` only names starting so (`and/or` stays quiet)
+        .filter(x => !now.inWord || !q || (q.length >= 3 && x.s.name.toLowerCase().startsWith(q)))
         .sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name))
         .slice(0, 8).map(x => x.s);
       if (!skillMenuItems.length) return closeSkillMenu();
-      const end = input.selectionStart ?? input.value.length;
-      skillMenuRange = { start: end - now[2].length - 1, end };
+      skillMenuRange = { start: now.start, end: now.end };
       skillMenuIndex = Math.min(skillMenuIndex, skillMenuItems.length - 1);
       menu.innerHTML =
         `<div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center justify-between"><span>Skills</span><span class="font-mono text-zinc-600">↑↓ Enter · Esc</span></div>` +
@@ -8808,7 +8935,9 @@
       closeSkillMenu();
       if (!skill || !range || !input) return;
       const before = input.value.slice(0, range.start).replace(/[ \t]+$/, range.start > 0 ? ' ' : '');
-      input.value = before + input.value.slice(range.end).replace(/^[ \t]+/, before && !before.endsWith('\n') ? ' ' : '');
+      const after = input.value.slice(range.end).replace(/^[ \t]+/, '');
+      const gap = before && after && !/\s$/.test(before) && !after.startsWith('\n') ? ' ' : '';
+      input.value = before + gap + after;
       input.setSelectionRange(before.length, before.length);
       input.focus();
       attachSkillChip(skill.name, 'once');

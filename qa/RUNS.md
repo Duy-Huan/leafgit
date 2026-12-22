@@ -465,3 +465,14 @@ Bugs: AI05, AI06, PV01, PV02 (all fixed on `dev`). Not verified: Codex/Gemini li
 | Merge Center in a browser | Playwright, 1366x900 and 390x844 | 3-hunk paper, 2 conflicts settled (both, hand text), then Update from main with 4 regions settled alternately | main and worktree hold exactly the chosen text; no overlap of controls; 0 console errors |
 
 Bugs: WM01-WM04 (merge), PV03 (SyncTeX), UX04-UX07 (UI audit). WM04 (Update from main without a Git identity) was found by the browser check. Not verified yet: the installed 1.30.0 (after its release), Codex/Gemini live.
+
+## v1.30.1: skill menu after typed text (from source, 2026-12-22)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| Composer in a browser | Playwright, 1366x900 | 15 typed inputs (`@` and `/` after text, punctuation, a new line, mid-sentence caret; paths, `and/or`, e-mail) | the menu opens exactly where intended; the pick leaves clean text; 0 console errors |
+| `pytest` | venv | 4110 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py` | venv | cli 333, api 689, ui 465, combo 2593, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+
+Bugs: AI07 (fixed). Also: the UI case "the split is remembered after a reload" raced two navigations (`net::ERR_ABORTED` on PR #44); it now loads the page once. The chat cases now wait for the previous turn to end before sending (CI run 50989396720 clicked the Stop button right after a reply).

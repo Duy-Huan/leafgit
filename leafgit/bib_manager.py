@@ -10,6 +10,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -91,11 +92,22 @@ def _title_similarity(query: str, candidate: str) -> float:
     return max(seq, 0.5 * jaccard + 0.5 * contain)
 
 
+_TEX_ACCENT_RE = re.compile(r"\\[a-zA-Z]+\s*|\\.")
+
+
+def _ascii_fold(text: str) -> str:
+    """`Nguy{\\~e}n`, `Nguyễn` and `Đặng` -> `Nguyen`, `Dang` (how Scholar writes its keys)."""
+    text = _TEX_ACCENT_RE.sub("", text).replace("{", "").replace("}", "")
+    text = text.replace("đ", "d").replace("Đ", "D")
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
 def _make_cite_key(first_author: str, year: str, title: str) -> str:
+    first_author = _ascii_fold(first_author)
     tokens = first_author.split(",")[0].split() if first_author.strip() else []
     surname = _NON_ALNUM_RE.sub("", tokens[-1].lower()) if tokens else "ref"
     stop = {"a", "an", "the", "of", "for", "on", "in", "to"}
-    words = [w for w in _norm_title_words(title) if w not in stop]
+    words = [w for w in _norm_title_words(_ascii_fold(title)) if w not in stop]
     head = words[0] if words else "paper"
     return f"{surname or 'ref'}{year or 'nd'}{head}"
 
@@ -160,6 +172,12 @@ class BibEntry(BaseModel):
     scholar_url: str = ""
     fields: dict[str, str] = Field(default_factory=dict)
     raw_bibtex: str = ""
+
+
+def scholar_style_key(entry: BibEntry) -> str:
+    """The key Google Scholar's Cite -> BibTeX gives: first author's surname, year, title word."""
+    first = re.split(r"\s+and\s+", entry.author.strip(), maxsplit=1)[0] if entry.author else ""
+    return _make_cite_key(first, entry.year.strip(), entry.title)
 
 
 def _scholar_search_url(query: str) -> str:
@@ -307,6 +325,9 @@ class ScholarBibClient:
         self.proxy = proxy if proxy is not None else os.environ.get("LEAFGIT_SCHOLAR_PROXY")
         self.timeout = timeout
         self._scholar_cooldown_until: float = 0.0
+        # Set when Google answered with HTTP 429 or its robot check: what came back is then
+        # Crossref/OpenAlex/arXiv BibTeX, and the author can paste Scholar's own from a browser.
+        self.scholar_blocked = False
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -438,6 +459,7 @@ class ScholarBibClient:
 
         scholar_url = _scholar_search_url(query)
         if time.monotonic() < self._scholar_cooldown_until:
+            self.scholar_blocked = True
             return self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
 
         client_kwargs: dict[str, Any] = {"timeout": self.timeout}
@@ -468,6 +490,7 @@ class ScholarBibClient:
                 bib_url = html.unescape(bib_match.group(1))
                 bibtex = self._get_checked(client, bib_url).strip()
         except ScholarRateLimitError:
+            self.scholar_blocked = True
             fallback = self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
             if fallback is not None:
                 self._scholar_cooldown_until = time.monotonic() + 300.0
@@ -608,6 +631,10 @@ class BibManager:
                     fetched = parse_bibtex(res.bibtex)
                     if fetched:
                         enriched = fetched[0]
+                        source = getattr(res, "source", "google_scholar")
+                        if source != "google_scholar" and enriched.author.strip():
+                            # Crossref writes `Vaswani_2017`, arXiv its own: use Scholar's form.
+                            enriched.cite_key = scholar_style_key(enriched)
                         if sync_cite_keys and enriched.cite_key != entry.cite_key:
                             taken_keys.discard(entry.cite_key)
                             new_key = _unique_cite_key(enriched.cite_key, taken_keys)
@@ -648,7 +675,99 @@ class BibManager:
             "tex_updates": tex_updates,
             "skipped_rate_limit": rate_limited,
             "sync_scholar": sync_scholar,
+            "scholar_blocked": bool(getattr(self.scholar, "scholar_blocked", False)),
         }
+
+    def apply_pasted(
+        self,
+        bib_path: Path,
+        raw_bibtex: str,
+        *,
+        sync_cite_keys: bool = True,
+        repo_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Put BibTeX copied from Google Scholar (Cite -> BibTeX) in place of the matching entries.
+
+        Each pasted entry replaces the entry with the same DOI, else the one with the same title,
+        else the one with the same key; one that matches nothing is added. With `sync_cite_keys`
+        the pasted key is adopted (made unique) and every `\\cite{old}` in the `.tex` files of
+        `repo_path` becomes `\\cite{new}`.
+        """
+        pasted = parse_bibtex(raw_bibtex)
+        if not pasted:
+            raise ValueError("No BibTeX entry found in the pasted text.")
+        existing = self.list_entries(bib_path)
+        result: list[BibEntry] = list(existing)
+        used: set[int] = set()
+        taken = {e.cite_key for e in existing}
+        replaced: dict[str, str] = {}
+        added: list[str] = []
+        renamed_keys: dict[str, str] = {}
+
+        for new in pasted:
+            idx = _match_existing(new, existing, used)
+            if idx is None:
+                new.cite_key = _unique_cite_key(new.cite_key, taken)
+                taken.add(new.cite_key)
+                new.raw_bibtex = format_bibtex_entry(new)
+                result.append(new)
+                added.append(new.cite_key)
+                continue
+            used.add(idx)
+            old = existing[idx]
+            if sync_cite_keys and new.cite_key != old.cite_key:
+                taken.discard(old.cite_key)
+                new.cite_key = _unique_cite_key(new.cite_key, taken)
+                if new.cite_key != old.cite_key:
+                    renamed_keys[old.cite_key] = new.cite_key
+            else:
+                new.cite_key = old.cite_key
+            taken.add(new.cite_key)
+            for keep_key in ("doi", "url", "eprint", "archiveprefix", "primaryclass"):
+                if old.fields.get(keep_key) and not new.fields.get(keep_key):
+                    new.fields[keep_key] = old.fields[keep_key]
+            new.url = new.fields.get("url", "")
+            new.doi = new.fields.get("doi", "")
+            new.raw_bibtex = format_bibtex_entry(new)
+            result[idx] = new
+            replaced[old.cite_key] = new.cite_key
+
+        atomic_write_text(bib_path, serialize_bibtex(result))
+        tex_updates: dict[str, int] = {}
+        if renamed_keys and repo_path is not None:
+            tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
+            migrate_knowledge_keys(repo_path, renamed_keys)
+        return {
+            "total": len(result),
+            "replaced": replaced,
+            "added": added,
+            "renamed_keys": renamed_keys,
+            "tex_updates": tex_updates,
+        }
+
+
+PASTE_TITLE_MATCH = 0.9
+
+
+def _match_existing(new: BibEntry, existing: list[BibEntry], used: set[int]) -> int | None:
+    """Index of the entry a pasted one stands for: same DOI, else closest title, else same key."""
+    free = [i for i in range(len(existing)) if i not in used]
+    doi = new.doi.strip().lower()
+    if doi:
+        for i in free:
+            if existing[i].doi.strip().lower() == doi:
+                return i
+    best, best_score = None, PASTE_TITLE_MATCH
+    for i in free:
+        score = _title_similarity(new.title, existing[i].title)
+        if score >= best_score:
+            best, best_score = i, score
+    if best is not None:
+        return best
+    for i in free:
+        if existing[i].cite_key == new.cite_key:
+            return i
+    return None
 
 
 class PaperMetadata(BaseModel):
@@ -1173,7 +1292,13 @@ class PaperReader:
 
 
 _CITE_CMD_RE = re.compile(r"\\cite[a-zA-Z*]*(?:\[[^\]]*\])*\{([^}]+)\}")
-_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*cite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+# biblatex multicite: `\parencites[see][]{a}[p.~2]{b}` - the groups after the first one.
+_MULTICITE_RE = re.compile(
+    r"\\[a-zA-Z]*[cC]ites\*?(?:\([^)]*\))*(?:\s*(?:\[[^\]]*\])*\s*\{[^}]*\})+"
+)
+_KEY_GROUP_RE = re.compile(r"(\{)([^}]*)(\})")
+_MULTICITE_HEAD_RE = re.compile(r"\\[a-zA-Z]*[cC]ites\*?(?![a-zA-Z])")
 
 
 def _unique_cite_key(desired: str, taken: set[str]) -> str:
@@ -1230,7 +1355,14 @@ def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[s
                     new_parts.append(part)
             return f"{prefix}{','.join(new_parts)}{suffix}" if changed else m.group(0)
 
-        rewritten = _CITE_REWRITE_RE.sub(_replace_match, original)
+        def _single(m: re.Match[str]) -> str:
+            # multicite commands are rewritten group by group below
+            return m.group(0) if _MULTICITE_HEAD_RE.match(m.group(1)) else _replace_match(m)
+
+        rewritten = _CITE_REWRITE_RE.sub(_single, original)
+        rewritten = _MULTICITE_RE.sub(
+            lambda m: _KEY_GROUP_RE.sub(_replace_match, m.group(0)), rewritten
+        )
         if file_hits > 0 and rewritten != original:
             atomic_write_text(tex_file, rewritten)
             updates[rel.as_posix()] = file_hits

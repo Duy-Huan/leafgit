@@ -469,13 +469,24 @@ def normalize_references(
     sync_scholar: bool = False,
     cite_key: str | None = None,
     project: str | None = None,
+    sync_cite_keys: bool = True,
 ) -> dict[str, Any]:
-    """Normalize BibTeX formatting and optionally sync entries from Google Scholar."""
+    """Normalize BibTeX formatting and optionally sync entries from Google Scholar.
+
+    With `sync_cite_keys` (default) a synced entry takes the official key and every `\\cite{}`
+    in the paper's .tex files is renamed to match (`renamed_keys`, `tex_updates`).
+    """
     from leafgit.bib_manager import BibManager
 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
-    report = BibManager().normalize_file(bib_path, sync_scholar=sync_scholar, cite_key=cite_key)
+    report = BibManager().normalize_file(
+        bib_path,
+        sync_scholar=sync_scholar,
+        cite_key=cite_key,
+        sync_cite_keys=sync_cite_keys,
+        repo_path=proj.path,
+    )
     return {"project": proj.name, "bib_file": bib_file, **report}
 
 

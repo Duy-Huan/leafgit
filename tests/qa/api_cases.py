@@ -512,6 +512,9 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/bib/add", NO, json={"raw_bibtex": "not bibtex"})
     g("POST", "/api/bib/normalize", json={"sync_scholar": False})
     g("POST", "/api/bib/normalize", NO, json={"bib_file": "../x", "sync_scholar": False})
+    pasted = "@article{doe2020, title={t}, author={Doe, J}, booktitle={X}, year={2020}}"
+    g("POST", "/api/bib/paste", json={"raw_bibtex": pasted}, name="Scholar BibTeX replaces")
+    g("POST", "/api/bib/paste", NO, json={"raw_bibtex": "not bibtex"})
     g("DELETE", "/api/bib/doe2020")
     g("DELETE", "/api/bib/doe2020", NO)
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})

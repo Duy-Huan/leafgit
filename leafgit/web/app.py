@@ -152,8 +152,14 @@ class BibNormalizeRequest(BaseModel):
     bib_file: str = "refs.bib"
     sync_scholar: bool = True
     cite_key: str | None = None
-    sync_cite_keys: bool = False
+    sync_cite_keys: bool = True
     proxy: str | None = None
+
+
+class BibPasteRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    raw_bibtex: str
+    sync_cite_keys: bool = True
 
 
 class AgentSessionCreateRequest(BaseModel):
@@ -592,7 +598,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.30.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.30.1", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -2044,7 +2050,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 status_code=404,
                 detail="No matching paper found (Crossref, OpenAlex, arXiv, Google Scholar).",
             )
-        return res.model_dump()
+        return {**res.model_dump(), "scholar_blocked": client.scholar_blocked}
 
     @fastapi_app.post("/api/bib/add")
     def bib_add_api(req: BibAddRequest) -> dict[str, Any]:
@@ -2125,6 +2131,34 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         return enriched_report
+
+    @fastapi_app.post("/api/bib/paste")
+    def bib_paste_api(req: BibPasteRequest) -> dict[str, Any]:
+        """BibTeX copied from Google Scholar's Cite -> BibTeX replaces the matching entries."""
+        from leafgit.bib_manager import BibManager
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
+        try:
+            report = BibManager().apply_pasted(
+                target, req.raw_bibtex, sync_cite_keys=req.sync_cite_keys, repo_path=ws
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        payload = {**report, "bib_file": req.bib_file, "worktree_id": wid, "branch": branch}
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=(
+                    f"Pasted BibTeX: {len(report['replaced'])} replaced, "
+                    f"{len(report['added'])} added in {req.bib_file}"
+                ),
+                payload=payload,
+            )
+        )
+        return payload
 
     @fastapi_app.delete("/api/bib/{cite_key}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:

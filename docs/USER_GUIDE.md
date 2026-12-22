@@ -453,7 +453,7 @@ Skills are written rules that agents follow.
 
 **Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, venues, system tools. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
 
-**Using a skill in the chat:** type `@` anywhere in the message and pick a skill (`@ieee`, `@tikz`, `@orchestra`). It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
+**Using a skill in the chat:** type `@` or `/` anywhere in the message, even right after a word (`xin chào/`, `fix this,@ieee`), and pick a skill (`@ieee`, `/tikz`, `@orchestra`). At the very start of a message `/` lists the commands first and the skills when no command matches. Right after a word, `/` lists every skill, and once you type on, only skills whose name starts with at least three of those letters, so `sections/intro.tex`, `and/or` or an e-mail address opens nothing. It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
 
 **Reviewer revisions:** *Auto-Fix* stays off ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
 
@@ -485,6 +485,11 @@ Skills are written rules that agents follow.
 | `lgit bib normalize` / `enrich` | Clean up entries; add abstract and citation data |
 | `lgit bib read KEY` | Abstract and PDF text of a cited paper |
 | `lgit bib verify` | Check every `\cite` against `refs.bib` |
+| `lgit bib paste [--file F] [--keep-keys]` | Replace entries with BibTeX copied from Google Scholar |
+
+**Scholar's own BibTeX.** Google Scholar answers automatic requests with its robot check, so **Sync** and **Fetch** often get the BibTeX from Crossref, OpenAlex or arXiv instead, and say so. To get Scholar's exact BibTeX, click **📋 Paste from Scholar** (or **📋 Paste Scholar BibTeX** on a reference, which opens Scholar for that paper). On Scholar, click **Cite** → **BibTeX**, copy the page, and paste it into the box. You can paste several entries at once. Each one replaces the reference with the same DOI or title (or is added), keeps its DOI and URL, and every `\cite{}`, `\citep{}` or `\parencites{}{}` in the `.tex` files of this worktree takes the new key. In a terminal: `lgit bib paste`, paste, then Ctrl+D.
+
+**Keys follow the BibTeX.** With **Sync @key → \cite{}** ticked (the default), Sync, Save and Paste rename the key in every `\cite{}`. `lgit bib normalize` and the MCP tool `normalize_references` do the same unless you pass `--keep-keys` or `sync_cite_keys=false`. Keys from Crossref, OpenAlex or arXiv are written the way Scholar writes them (`vaswani2017attention`, accents dropped).
 
 Google Scholar and Semantic Scholar may limit requests; LeafGit says so.
 
@@ -649,6 +654,7 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit bib list` | References |
 | `lgit bib search QUERY [--add]` | Search Google Scholar |
 | `lgit bib normalize` | Clean up `.bib` |
+| `lgit bib paste` | Paste Scholar BibTeX |
 | `lgit bib enrich` | Add metadata |
 | `lgit bib read KEY` | Read a cited paper |
 | `lgit bib verify` | Check citations |

@@ -224,6 +224,14 @@ def run_matrix(base: Path) -> list[Result]:
     c("bib verify", [])
     c("bib verify", ["--bib", "missing.bib"], NO)
     c("bib normalize", ["--no-scholar"])
+    scholar = base / "scholar.bib"
+    scholar.write_text(
+        "@inproceedings{vaswani2017,\n  title={Attention is all you need},\n"
+        "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        encoding="utf-8",
+    )
+    c("bib paste", ["--file", str(scholar)], says="1 replaced, 0 added")
+    c("bib paste", ["--file", str(base / "nope.bib")], NO)
     c("bib normalize", ["--bib", "missing.bib", "--no-scholar"], NO)
     c("bib enrich", [], name="lgit bib enrich (no network: reports, does not crash)")
     c("bib enrich", ["--bib", "missing.bib"], NO)
