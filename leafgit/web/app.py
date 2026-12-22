@@ -590,7 +590,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.29.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.29.1", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1266,7 +1266,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         )
 
     @fastapi_app.get("/api/pdf")
-    def get_pdf(mode: Literal["auto", "revise", "clean"] = Query("auto")) -> Response:
+    def get_pdf(
+        mode: Literal["auto", "revise", "clean"] = Query("auto"),
+        missing_ok: bool = Query(False),
+    ) -> Response:
         proj = _active_project()
         from leafgit import submissions
         from leafgit.compiler import pdf_path_for, revise_pdf_path_for
@@ -1297,6 +1300,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 f"{proj.name}_revised{round_suffix}.pdf" if use_revise else clean_pdf.name
             )
         if not pdf_path.exists():
+            if missing_ok:  # the preview asking whether there is one yet: not an error
+                return Response(status_code=204, headers={"Cache-Control": "no-store"})
             detail = (
                 "Compiled Revise PDF not found. Compile in Revise Mode first."
                 if mode == "revise"
@@ -2821,8 +2826,6 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt)
-                    if skill_block:
-                        prompt = f"{skill_block}\n\n{prompt}"
                     if req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
@@ -2836,6 +2839,10 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         protect_main_branch=proj.protect_main_branch,
                         mcp_url=mcp_url,
                     )
+                    if skill_block:
+                        # Spec 1.29: skills go into this turn's instruction block, so a resumed
+                        # chat does not keep a copy of a pinned skill for every message sent.
+                        ctx_rules = f"{ctx_rules}\n\n{skill_block}"
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,

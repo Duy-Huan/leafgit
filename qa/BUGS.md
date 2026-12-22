@@ -113,3 +113,12 @@ Levels as above. "Fixed" means fixed with tests against a fake CLI, not checked 
 | AI02 | B | A cut-off JSON line was shown as the reply | Fixed in 1.29.0 |
 | AI03 | B | A prompt over 128 KB failed with `[Errno 7] Argument list too long` | Fixed in 1.29.0 (clear "too long" message) |
 | AI04 | B | A blank reply was stored as an empty assistant message | Fixed in 1.29.0 |
+| AI05 | B | Codex, Antigravity and Gemini get the instructions and the message as one command-line argument, but the 120 KB limit was checked on each part: instructions of 70 KB (long `@skill`s) and a 70 KB message passed the check and failed with `[Errno 7] Argument list too long`. Found by the combination matrix | Fixed on `dev` for 1.29.1 (the sum is checked; `tests/test_matrix_v129_skills.py`) |
+| AI06 | B | `@skill` text was put in front of the author's message instead of the turn's instructions (spec 1.29, 2.4): a resumed Claude chat kept one more copy of a pinned skill in its own history for every message sent | Fixed on `dev` for 1.29.1 (skills go into the instructions: `--append-system-prompt` for Claude, the system message for Ollama) |
+
+## Build and preview (found by the installed-package QA of 1.29.0)
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| PV01 | B | Switching branch in the header deleted the whole `build/` folder, the compiled PDF included (1.28.0 cleaned stale `.aux`/`.bbl` on a switch and took the outputs with them): the preview went blank until the next compile. Found by the zero-console-error gate of `qa/run_installed_qa.py` (`404 GET /api/pdf` right after U03) | Fixed on `dev` for 1.29.1 (a switch keeps PDFs and SyncTeX maps; `tests/test_v1291_fixes.py`) |
+| PV02 | C | A paper with no PDF yet logged `Failed to load resource: 404` in the browser console each time the preview or the Issues tab looked for one | Fixed on `dev` for 1.29.1 (`/api/pdf?missing_ok=1` answers 204) |

@@ -338,12 +338,20 @@ def _tracked_files(root: Path) -> set[str]:
     return {name for name in proc.stdout.decode("utf-8", errors="replace").split("\0") if name}
 
 
-def clean_build_files(project_dir: Path) -> dict[str, object]:
+def _is_output(name: str) -> bool:
+    """A compiled PDF or its SyncTeX map: what the preview shows, not what breaks a build."""
+    lower = name.lower()
+    return lower.endswith((".pdf", ".synctex.gz", ".synctex"))
+
+
+def clean_build_files(project_dir: Path, *, keep_outputs: bool = False) -> dict[str, object]:
     """Delete the files a build leaves behind ("Recompile from scratch" in Overleaf).
 
     Stale `.aux`/`.bbl` files make LaTeX fail on a paper that is correct. Only untracked build
     outputs go: tracked files, PDF figures the sources include, and `.bbl` files of a paper with
-    no `.bib` stay. Folders such as `.git` and `others/` are never entered.
+    no `.bib` stay. Folders such as `.git` and `others/` are never entered. `keep_outputs`
+    keeps the compiled PDFs and their SyncTeX maps (a branch switch: the preview stays until the
+    next compile, as in Overleaf).
     """
     from leafgit.overleaf_wrapper import referenced_pdfs
 
@@ -360,7 +368,7 @@ def clean_build_files(project_dir: Path) -> dict[str, object]:
             if path.is_dir() and not path.is_symlink():
                 with contextlib.suppress(OSError):  # a tracked file keeps its folder
                     path.rmdir()
-            elif rel not in tracked:
+            elif rel not in tracked and not (keep_outputs and _is_output(path.name)):
                 freed += path.lstat().st_size
                 path.unlink()
                 removed.append(rel)
@@ -374,6 +382,8 @@ def clean_build_files(project_dir: Path) -> dict[str, object]:
             rel = path.relative_to(root).as_posix()
             lower = name.lower()
             if path.is_symlink() or not path.is_file() or rel in tracked:
+                continue
+            if keep_outputs and _is_output(name):
                 continue
             if lower.endswith(".bbl"):
                 wanted = has_bib

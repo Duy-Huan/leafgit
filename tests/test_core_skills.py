@@ -143,10 +143,10 @@ def test_skills_reach_every_provider_and_are_logged(
     registry = ProjectRegistry(config_dir=config_dir)
     registry.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
     registry.set_active("paper")
-    prompts: list[tuple[str, str]] = []
+    prompts: list[tuple[str, str, str]] = []
 
-    def fake_agent(provider: str, prompt: str, _cwd: Path, **_kw: Any) -> str:
-        prompts.append((provider, prompt))
+    def fake_agent(provider: str, prompt: str, _cwd: Path, **kw: Any) -> str:
+        prompts.append((provider, prompt, kw.get("system_prompt", "")))
         return "done"
 
     monkeypatch.setattr(agent_runner, "run_agent", fake_agent)
@@ -191,9 +191,11 @@ def test_skills_reach_every_provider_and_are_logged(
                 break
             time.sleep(0.02)
         assert len(prompts) == 6
-        for _provider, prompt in prompts:
-            assert "### Skill: ieee-academic-style" in prompt
-            assert "### Skill: ieee-tikz-design-system" in prompt
+        for _provider, prompt, instructions in prompts:
+            # Spec 1.29 (2.4): the turn's instructions carry the skills, not the message.
+            assert "### Skill: ieee-academic-style" in instructions
+            assert "### Skill: ieee-tikz-design-system" in instructions
+            assert "### Skill:" not in prompt
             assert prompt.rstrip().endswith("polish the abstract")
         shown = client.get(f"/api/agent/sessions/{sid}").json()["messages"]
         assert not any("### Skill:" in m["content"] for m in shown)

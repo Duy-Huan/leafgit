@@ -4989,11 +4989,12 @@
     }
 
     async function refreshPdf() {
-      const head = await fetch(_pdfUrl(true));
+      // missing_ok: no PDF yet answers 204, so an uncompiled paper is not a console error.
+      const head = await fetch(_pdfUrl(true) + '&missing_ok=1');
       const container = document.getElementById('pdfCanvasContainer');
       const placeholder = document.getElementById('pdfPlaceholder');
       const frame = document.getElementById('pdfFrame');
-      if (!head.ok) {
+      if (!head.ok || head.status === 204) {
         pdfDoc = null;
         container.innerHTML = '';
         placeholder.classList.remove('hidden');
@@ -7489,10 +7490,10 @@
 
     // /api/pdf is sent as a download, so the frame shows a blob of it.
     async function loadIssuePdf() {
-      const res = await fetch(`/api/pdf?t=${Date.now()}`);
+      const res = await fetch(`/api/pdf?t=${Date.now()}&missing_ok=1`);
       const frame = document.getElementById('issuePdfFrame');
       if (issuePdfUrl) URL.revokeObjectURL(issuePdfUrl);
-      issuePdfUrl = res.ok ? URL.createObjectURL(await res.blob()) : null;
+      issuePdfUrl = res.ok && res.status !== 204 ? URL.createObjectURL(await res.blob()) : null;
       frame.src = issuePdfUrl || 'about:blank';
     }
 

@@ -8,8 +8,9 @@ route, MCP tool or page handler has no case.
 | Surface | Inventory taken from the code | Cases | Passed | Failed | Without a case |
 | --- | --- | --- | --- | --- | --- |
 | CLI (`lgit`) | 137 commands | 333 | 333 | 0 | 0 |
-| HTTP, WebSocket and MCP | 272 route, 65 MCP tool | 680 | 680 | 0 | 0 |
+| HTTP, WebSocket and MCP | 272 route, 65 MCP tool | 679 | 679 | 0 | 0 |
 | Web IDE (Playwright) | 522 `on*` handlers and the listeners attached from JS | 458 | 458 | 0 | 0 |
+| Combinations (spec criteria x their inputs) | 13 spec criteria | 2501 | 2501 | 0 | 0 |
 
 ## Not in the matrix (does not count as passing)
 
@@ -332,7 +333,7 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 41345` | ok | passed |
+| up | `lgit up --port 32963` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
@@ -373,14 +374,14 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/files | `DELETE /api/files -> 404` | refused | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/pc -> 200` | ok | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/ghost -> 400` | refused | passed |
-| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/bb58e1a69872 -> 200` | ok | passed |
+| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
 | DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/missing -> 404` | refused | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/overleaf/lock -> 200` | ok | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/dropbox/lock -> 422` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_65d9e640 -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_0842dfa3 -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
@@ -391,7 +392,7 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/gh-imp -> 200` | ok | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_82149eabec144088a668fe4d67ffc40b -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_fbca04335d824b15b1ae383835998060 -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/pty/sessions/{session_id} | `clean launched terminal` | ok | passed |
@@ -406,7 +407,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/5f41b040_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/60b5cadd_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/context/{session_id} | `GET /api/agent/context/999 -> 200` | ok | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
@@ -435,7 +436,6 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/bib/{cite_key}/read | `read an unknown key` | ok | passed |
 | GET /api/bib/{cite_key}/read | `read an unknown key: says why` | refused | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
-| GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `the fake claude's Remote Control link is stored on the chat` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 404` | refused | passed |
 | GET /api/compile/options | `GET /api/compile/options -> 200` | ok | passed |
@@ -454,7 +454,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/raw | `GET /api/files/raw -> 404` | refused | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 200` | ok | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 400` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/f2ecd91d6e7f7ffb4fbb1280e50d8c6c7de9a6f4/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/62a09d73b069ff5cb310e519e163438ed9c0b9e0/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -494,8 +494,8 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: follow-up` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: question only` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: agent failure` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/bb58e1a69872 -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/bb58e1a69872 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/7bfdf9ef0297 -> 200` | ok | passed |
 | GET /api/import-jobs/{job_id} | `GET /api/import-jobs/missing -> 404` | refused | passed |
 | GET /api/issues | `GET /api/issues -> 200` | ok | passed |
 | GET /api/issues | `GET /api/issues -> 400` | refused | passed |
@@ -647,8 +647,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/f134d1b3fec4/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/f134d1b3fec4/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/339557a2ef9b/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/339557a2ef9b/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
@@ -715,14 +715,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_4706853f74/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_8d09b9c0d5/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_85b2c4e805/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_c8515c89e9/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_6c6618f9fd/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_a0e2cedf7d/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_8d09b9c0d5/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_548f5d5454/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_6c6618f9fd/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_c8515c89e9/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_615a41d7a9/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_a0e2cedf7d/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -917,7 +917,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_5a7dbe472c', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_dd995d10da', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -947,7 +947,7 @@ not every possible input. Branch column: `ok` is the success path,
 | generate_paper_presentation | `generate_paper_presentation(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_5a7dbe472c')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_dd995d10da')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -977,8 +977,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='98275977fa5cbe1f21d9', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='98275977fa5cbe1f21d9', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='f62698203554f8a08fb3', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='f62698203554f8a08fb3', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='r1.md', item_id='R1-C1')` | ok | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='ghost.md', item_id='C1')` | refused | passed |
@@ -1020,8 +1020,8 @@ not every possible input. Branch column: `ok` is the success path,
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
 | pre_submit_check | `pre_submit_check(venue_preset='custom')` | ok | passed |
 | pre_submit_check | `pre_submit_check(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='3af2edd358314edd9093', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='3af2edd358314edd9093', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='a9978b5183f44c8ea8d3', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='a9978b5183f44c8ea8d3', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
@@ -1509,3 +1509,32 @@ not every possible input. Branch column: `ok` is the success path,
 | v1.26.0 Features | `Simple/Pro mode, Direct Tailscale/ZeroTier share links, and Advisor PDF/Pack` | ok | passed |
 | v1.27.0 AI Chat & Terminal Overhaul | `AI runtime settings, Ollama test connection, live Thinking, Send/Stop button, pre-terminal launcher, and sharp` | ok | passed |
 | v1.27.0 Project Lifecycle | `Import Local (plain -> init git), Import GitHub (browse/search/clone/cancel), Remove & Delete Local` | ok | passed |
+
+## Combinations (spec criteria x their inputs)
+
+| Criterion | Test | Cases | Failed |
+| --- | --- | --- | --- |
+| 1.29 AC1 Auto-Fix: kind x status x logs x Target Span, page = route = MCP = spec | `test_matrix_v129_autofix::test_every_surface_agrees_with_the_spec` | 960 | 0 |
+| 1.29 AC1 Auto-Fix: kind x status x logs x Target Span, page = route = MCP = spec | `test_matrix_v129_autofix::test_mcp_refuses_a_span_that_is_not_in_the_paper` | 64 | 0 |
+| 1.29 AC1 Auto-Fix: kind x status x logs x Target Span, page = route = MCP = spec | `test_matrix_v129_autofix::test_the_span_field_takes_only_spans_in_the_paper` | 15 | 0 |
+| 1.29 AC1 Auto-Fix: upload a log, set the span, it unlocks | `test_matrix_v129_autofix::test_a_needs_exp_item_unlocks_after_upload_and_span` | 1 | 0 |
+| 1.29 AC1 Auto-Fix: upload a log, set the span, it unlocks | `test_matrix_v129_autofix::test_auto_fix_of_a_whole_review_sends_only_the_allowed_items` | 1 | 0 |
+| 1.29 AC2 `/leafgit-ask` and `/leafgit-fix` keep their routing with skills attached | `test_matrix_v129_skills::test_skills_reach_the_turn_as_instructions` | 432 | 0 |
+| 1.29 AC3 `@skill`: provider x skill set x run/queue, in the instructions, event logged | `test_matrix_v129_skills::test_skills_reach_the_turn_as_instructions` | 216 | 0 |
+| 1.29 AC3 `@skill`: provider x skill set x run/queue, in the instructions, event logged | `test_matrix_v129_skills::test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat` | 1 | 0 |
+| 1.29 AC3 stage and worktree suggestions can all be attached | `test_matrix_v129_skills::test_stage_and_worktree_suggestions` | 10 | 0 |
+| 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged` | 1 | 0 |
+| 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_each_core_skill_is_listed_the_same_everywhere` | 31 | 0 |
+| 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_old_names_still_open_the_new_skill` | 4 | 0 |
+| AI chat: CLI behaviour x provider x mode x permission x new/resumed ends cleanly | `test_ai_session_matrix::test_turn_ends_with_a_reply_or_one_clear_sentence` | 480 | 0 |
+| AI chat: a turn too long for the command line says so (AI03, AI05) | `test_ai_session_matrix::test_a_prompt_too_long_for_the_command_line_says_so` | 8 | 0 |
+| AI chat: a turn too long for the command line says so (AI03, AI05) | `test_matrix_v129_skills::test_instructions_and_message_must_fit_together` | 3 | 0 |
+| 1.28 Ollama context length: value x model facts x RAM x VRAM | `test_matrix_v128::test_context_report_matrix` | 180 | 0 |
+| 1.28 Ollama context length: value x model facts x RAM x VRAM | `test_matrix_v128::test_context_length_reaches_ollama` | 36 | 0 |
+| 1.28 Ollama context length: value x model facts x RAM x VRAM | `test_matrix_v128::test_context_setting_is_clamped` | 12 | 0 |
+| Workflows: random walks of author actions keep files, PDF, worktrees and Git consistent | `test_workflow_walk::test_walk` | 24 | 0 |
+| Workflows: switching between a Git paper with a worktree, one without Git, one gone | `test_workflow_projects::test_every_route_answers_for_the_active_paper` | 6 | 0 |
+| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_clean_can_keep_what_the_preview_shows` | 2 | 0 |
+| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_a_branch_switch_keeps_the_pdf_and_drops_stale_aux` | 1 | 0 |
+| 1.29.1 a branch switch keeps the PDF; no PDF yet is quiet (PV01, PV02) | `test_v1291_fixes::test_no_pdf_yet_is_204_for_the_preview_and_404_otherwise` | 1 | 0 |
+| 1.28 agy JSON envelope x mode | `test_matrix_v128::test_agy_envelope_matrix` | 12 | 0 |

@@ -290,7 +290,7 @@ Press **▶ Compile** (or `Ctrl+S`), or run `lgit compile -p NAME`.
 
 - Engines: `pdflatex` (default), `xelatex`, `lualatex`, `latexmk` (`-e` on the command line). With a bibliography, `latexmk` runs all passes and ignores `.latexmkrc`.
 - Everything a build writes goes to `build/`, including `build/main.pdf`; it is not committed or sent to Overleaf.
-- **Recompile from scratch** (the ▾ next to Compile, or `lgit compile --clean`) starts without old build files. **Clear cached files** (`lgit clean`) only deletes them.
+- **Recompile from scratch** (the ▾ next to Compile, or `lgit compile --clean`) starts without old build files. **Clear cached files** (`lgit clean`) only deletes them. Switching branch deletes the old `.aux`/`.bbl` files but keeps the PDF on screen until you compile again.
 - **Auto-compile** (off by default) compiles 2 seconds after you stop typing.
 - TeX Live is the toolbox's own and is not pinned: after an update, check the layout again.
 
@@ -453,7 +453,7 @@ Skills are written rules that agents follow.
 
 **Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, venues, system tools. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
 
-**Using a skill in the chat:** type `@` anywhere in the message and pick a skill (`@ieee`, `@tikz`, `@orchestra`). It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit puts the skill's text in front of your message for any agent (Claude, Codex, Antigravity, Gemini, Ollama) and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
+**Using a skill in the chat:** type `@` anywhere in the message and pick a skill (`@ieee`, `@tikz`, `@orchestra`). It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
 
 **Reviewer revisions:** *Auto-Fix* stays off ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
 

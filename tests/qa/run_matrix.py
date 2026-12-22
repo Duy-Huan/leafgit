@@ -23,6 +23,7 @@ SURFACES = {
     "cli": ("cli_cases.py", "CLI (`lgit`)"),
     "api": ("api_cases.py", "HTTP, WebSocket and MCP"),
     "ui": ("ui_cases.py", "Web IDE (Playwright)"),
+    "combo": ("combo_cases.py", "Combinations (spec criteria x their inputs)"),
 }
 
 # Said out loud, so that a green matrix is never read as covering these.
@@ -53,6 +54,8 @@ def inventory(name: str, data: dict[str, Any]) -> str:
         return f"{len(data['inventory'])} commands"
     if name == "api":
         return f"{len(data['routes'])} route, {len(data['tools'])} MCP tool"
+    if name == "combo":
+        return f"{len(data['inventory'])} spec criteria"
     return f"{len(data['inventory'])} `on*` handlers and the listeners attached from JS"
 
 
@@ -76,6 +79,22 @@ def junit(runs: dict[str, dict[str, Any]], path: Path) -> None:
             case = ET.SubElement(suite, "testcase", classname=f"{name}.coverage", name=gap)
             ET.SubElement(case, "failure", message="no case runs this")
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+
+
+def _combo_section(run: dict[str, Any]) -> list[str]:
+    """One row per criterion and test: thousands of combinations do not fit one row each."""
+    out = ["", f"## {SURFACES['combo'][1]}", "", "| Criterion | Test | Cases | Failed |"]
+    out += ["| --- | --- | --- | --- |"]
+    groups: dict[tuple[str, str], list[bool]] = {}
+    for r in run["results"]:
+        groups.setdefault((r["item"], r["case"].split("[")[0]), []).append(r["passed"])
+    for (item, test), passed in groups.items():
+        failed = passed.count(False)
+        shown = f"**{failed}**" if failed else "0"
+        out.append(f"| {item.replace('|', chr(92) + '|')} | `{test}` | {len(passed)} | {shown} |")
+    if run["missing"]:
+        out += ["", "No case yet:", ""] + [f"- {gap}" for gap in run["missing"]]
+    return out
 
 
 def document(runs: dict[str, dict[str, Any]]) -> str:
@@ -106,6 +125,9 @@ def document(runs: dict[str, dict[str, Any]]) -> str:
         "`refused` is the refused path.",
     ]
     for name, run in runs.items():
+        if name == "combo":
+            out += _combo_section(run)
+            continue
         out += ["", f"## {SURFACES[name][1]}", "", "| Item | Case | Branch | Result |"]
         out += ["| --- | --- | --- | --- |"]
         for r in sorted(run["results"], key=lambda r: r["item"]):
