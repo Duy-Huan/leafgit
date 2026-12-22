@@ -169,7 +169,8 @@ def interactive_cli_args(
             args += ["--dangerously-bypass-approvals-and-sandbox"]
         if use_mcp:
             args += ["-c", f'mcp_servers.leafgit.url="{mcp_url}"']
-        args += ["-c", 'web_search="live"']  # Codex's own web search, live results
+        if perm:  # a level picked in LeafGit; without one the CLI runs as configured
+            args += ["-c", 'web_search="live"']  # Codex's own web search, live results
         if wdir:
             args += ["-C", wdir]
         return args
