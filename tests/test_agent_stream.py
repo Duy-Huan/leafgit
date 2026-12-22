@@ -212,7 +212,9 @@ def test_stream_parser_all_providers() -> None:
     assert cp.final_reply() == "Final answer"
     assert any(e.kind == "tool_use" and e.text == "Read" for e in seen)
     assert any(e.kind == "tool_use" and e.text == "Edit" for e in seen)
-    assert any(e.kind == "tool_result" and e.text == "error" for e in seen)
+    # the end of a step keeps its label (never just "ok" / "error") and says if it failed
+    assert any(e.kind == "tool_result" and e.text == "Edit" and e.meta["is_error"] for e in seen)
+    assert any(e.kind == "tool_use" and e.meta.get("update") for e in seen)
     assert usage_seen and tok_seen[-1]["input_tokens"] == 200
 
     # Claude assistant thinking/text without prior deltas
@@ -654,7 +656,7 @@ def test_real_server_gate_streaming_thinking_and_stop(
     fake_claude.write_text(
         f"#!{sys.executable}\n"
         "import json, sys, time\n"
-        "prompt = sys.argv[-1]\n"
+        "prompt = json.loads(sys.stdin.readline())['message']['content']\n"  # a chat turn: stdin
         "if 'STOP_ME' in prompt:\n"
         "    print(json.dumps({'type': 'stream_event', 'event': {'type': 'content_block_delta', "
         "'delta': {'type': 'thinking_delta', "

@@ -512,8 +512,45 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/bib/add", NO, json={"raw_bibtex": "not bibtex"})
     g("POST", "/api/bib/normalize", json={"sync_scholar": False})
     g("POST", "/api/bib/normalize", NO, json={"bib_file": "../x", "sync_scholar": False})
+    pasted = "@article{doe2020, title={t}, author={Doe, J}, booktitle={X}, year={2020}}"
+    g("POST", "/api/bib/paste", json={"raw_bibtex": pasted}, name="Scholar BibTeX replaces")
+    g("POST", "/api/bib/paste", NO, json={"raw_bibtex": "not bibtex"})
+    g("GET", "/api/bib/sync-cites")
+    g("GET", "/api/bib/sync-cites?bib_file=../x.bib", NO)
+    g("POST", "/api/bib/sync-cites", json={})
+    g("POST", "/api/bib/sync-cites", NO, json={"mapping": {"a": "not-in-bib"}})
     g("DELETE", "/api/bib/doe2020")
     g("DELETE", "/api/bib/doe2020", NO)
+    # A .bib locked against AI agents: the author's own screens keep working
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "ghost.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "../x.bib", "locked": True})
+    shown = g("GET", "/api/bib")
+    api.check(
+        "GET /api/bib", "says refs.bib is locked", shown.get("locked") is True, OK, str(shown)
+    )
+    tree = g("GET", "/api/files")
+    api.check(
+        "GET /api/files", "lists the locked files", "refs.bib" in tree.get("locked_files", [])
+    )
+    edit = {"file_path": "refs.bib", "start_line": 1, "end_line": 1, "instruction": "x"}
+    said = g(
+        "POST", "/api/ide/scoped-edit/request", NO, json=edit, name="Edit with AI on a locked .bib"
+    )
+    api.check(
+        "POST /api/ide/scoped-edit/request",
+        "Edit with AI says the file is locked",
+        "locked by the author" in str(said),
+        NO,
+        str(said),
+    )
+    g(
+        "POST",
+        "/api/bib/normalize",
+        json={"sync_scholar": False},
+        name="the author can still normalize",
+    )
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False})
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})
     g("POST", "/api/materials/text", NO, json={"kind": "nonsense", "name": "i.md", "content": ""})
     g(
@@ -671,6 +708,7 @@ def cases(api: Api, paper: Path) -> None:
     # Chat, agents and selection edits
     g("GET", "/api/agent/models")
     g("GET", "/api/agent/scanner")
+    g("GET", "/api/agent/scanner?wait=false")
     g("GET", "/api/agent/context/999")
     g("GET", "/api/ide/dirty-files")
     g("POST", "/api/ide/dirty-files", json={"files": ["main.tex"]})
@@ -705,6 +743,7 @@ def cases(api: Api, paper: Path) -> None:
     g("PATCH", s + "/remote", NO, json={"remote_url": "javascript:alert(1)"})
     g("PATCH", s + "/model", json={"agent_name": "agy", "model_name": "gemini-4-neon-medium"})
     g("PATCH", missing + "/model", NO, json={"agent_name": "agy", "model_name": "m1"})
+    g("PATCH", s + "/model", NO, json={"agent_name": "not-a-provider"})
     g("PATCH", s + "/title", json={"session_title": "Renamed Matrix Chat"})
     g("PATCH", s + "/title", NO, json={"session_title": "   "})
     g("PATCH", missing + "/title", NO, json={"session_title": "Ghost"})
@@ -731,14 +770,17 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/remote-sync/dispatch", json={"prompt": "queued"})
     g("GET", "/api/remote-sync/pending")
 
-    def reply_to(prompt: str, label: str, want: str = OK, expect: str = "") -> dict[str, Any]:
+    def reply_to(
+        prompt: str, label: str, want: str = OK, expect: str = "", **extra: Any
+    ) -> dict[str, Any]:
         before = len(api.http.get(s).json()["messages"])
-        g(
+        sent = g(
             "POST",
             "/api/remote-sync/dispatch",
             name=f"chat {label}: sent",
-            json={"prompt": prompt, "run": True, "session_id": sid},
+            json={"prompt": prompt, "run": True, "session_id": sid, **extra},
         )
+        reply_to.sent = sent  # type: ignore[attr-defined]
         for _ in range(200):
             messages = api.http.get(s).json()["messages"]
             if len(messages) > before:
@@ -764,8 +806,136 @@ def cases(api: Api, paper: Path) -> None:
     reply_to(
         "/leafgit-ask", "/leafgit-ask with nothing to ask is refused", NO, "write what you want"
     )
+    # --- `?` review items and `!` tickets attached to a message ---
+    reviews = g("GET", "/api/agent/refs", params={"kind": "review"})
+    api.check(
+        "GET /api/agent/refs",
+        "lists the review items of the paper",
+        any(r["id"] == item_id for r in reviews["refs"]),
+        detail=str(reviews),
+    )
+    tickets = g("GET", "/api/agent/refs", params={"kind": "ticket", "q": "rev-001"})
+    api.check(
+        "GET /api/agent/refs",
+        "finds a ticket by id",
+        [r["id"] for r in tickets["refs"]] == ["REV-001"],
+        detail=str(tickets),
+    )
+    g("GET", "/api/agent/refs", NO, params={"kind": "bogus"})
+    attached = [{"kind": "ticket", "id": "REV-001"}, {"kind": "review", "id": item_id}]
+    reply_to(
+        "/leafgit-ask what do they want?", "refs are attached", expect="fake agent", refs=attached
+    )
+    api.check(
+        "POST /api/remote-sync/dispatch",
+        "the dispatch answers with the refs it read",
+        reply_to.sent["refs"] == attached and reply_to.sent["warnings"] == [],  # type: ignore[attr-defined]
+        detail=str(reply_to.sent),  # type: ignore[attr-defined]
+    )
+    unknown = [{"kind": "ticket", "id": "REV-998"}]
+    reply_to(
+        "/leafgit-ask and now?", "an unknown ref is not sent", expect="fake agent", refs=unknown
+    )
+    api.check(
+        "POST /api/remote-sync/dispatch",
+        "an unknown ref is a warning",
+        reply_to.sent["refs"] == [] and "REV-998" in str(reply_to.sent["warnings"]),  # type: ignore[attr-defined]
+        detail=str(reply_to.sent),  # type: ignore[attr-defined]
+    )
+    g(
+        "POST",
+        "/api/remote-sync/dispatch",
+        NO,
+        json={"prompt": "x", "run": True, "session_id": sid, "refs": [{"kind": "note", "id": "x"}]},
+    )
     reply_to("boom", "a failing agent says why", NO, "fake agent failure")
     g("POST", "/api/remote-sync/dispatch", NO, json={"prompt": "x", "run": True})
+
+    # --- messages written while an agent works wait in a queue; Steer hands one over (1.31.0) ---
+    def hold(agent: str) -> tuple[int, str]:
+        """A chat whose agent is busy with a long turn; returns its id and queue URL."""
+        made = {**session, "agent_name": agent, "session_title": f"queue {agent}"}
+        chat_id = g("POST", "/api/agent/sessions", json=made)["id"]
+        url = f"/api/agent/sessions/{chat_id}/queue"
+        g("POST", f"/api/agent/sessions/{chat_id}/messages", json={"content": "HOLDTURN"})
+        g(
+            "POST",
+            "/api/remote-sync/dispatch",
+            name=f"queue: a long {agent} turn starts",
+            json={"prompt": "HOLDTURN", "run": True, "session_id": chat_id, "provider": agent},
+        )
+        for _ in range(100):
+            if g("GET", url, name=f"queue: {agent} turn is running").get("running"):
+                break
+            time.sleep(0.1)
+        return int(chat_id), url
+
+    def last_message(chat_id: int, want: str) -> str:
+        for _ in range(150):
+            texts = [
+                m["content"]
+                for m in api.http.get(f"/api/agent/sessions/{chat_id}").json()["messages"]
+            ]
+            if any(want in t for t in texts):
+                return want
+            time.sleep(0.1)
+        return ""
+
+    qchat, q = hold("claude")
+    g("GET", "/api/agent/sessions/999999/queue", NO)
+    g("POST", "/api/agent/sessions/999999/queue", NO, json={"prompt": "x"})
+    g("POST", q, NO, json={"prompt": "   "})
+    g("POST", q, NO, json={"prompt": "x", "skills": [{"id": "no-such-skill"}]})
+    first = g("POST", q, json={"prompt": "second message", "provider": "claude"})["item"]
+    other = g("POST", q, json={"prompt": "third message", "provider": "claude"})["item"]
+    g("PATCH", f"{q}/{other['id']}", json={"prompt": "third, edited", "position": 0})
+    g("PATCH", f"{q}/{other['id']}", NO, json={"prompt": "  "})
+    g("PATCH", f"{q}/ghost", NO, json={"prompt": "x"})
+    g("DELETE", f"{q}/{other['id']}")
+    g("DELETE", f"{q}/{other['id']}", NO)
+    g("POST", f"{q}/ghost/steer", NO)
+    g("POST", "/api/agent/sessions/999999/queue/x/steer", NO)
+    taken = g("POST", f"{q}/{first['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "Claude takes the message into the running turn (mode live)",
+        (taken.get("status"), taken.get("mode")) == ("steered", "live"),
+        detail=str(taken),
+    )
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "the steered message is in the same turn's answer",
+        bool(last_message(qchat, "Steered: second message")),
+    )
+    cchat, cq = hold("codex")
+    redo = g("POST", cq, json={"prompt": "do this instead", "provider": "codex"})["item"]
+    swapped = g("POST", f"{cq}/{redo['id']}/steer")
+    api.check(
+        "POST /api/agent/sessions/{session_id}/queue/{item_id}/steer",
+        "codex cannot take live input: the turn stops and the message goes next (restart)",
+        (swapped.get("status"), swapped.get("mode")) == ("steered", "restart"),
+        detail=str(swapped),
+    )
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "the restarted turn answers the steered message",
+        bool(last_message(cchat, "Reply from the fake agent")),
+    )
+    bchat, bq = hold("claude")
+    g("POST", bq, json={"prompt": "runs when the turn ends", "provider": "claude"})
+    g("POST", f"/api/agent/sessions/{bchat}/stop")
+    for _ in range(100):
+        if not g("GET", bq, name="queue: stopped turn is over").get("running"):
+            break
+        time.sleep(0.1)
+    kept = g("GET", bq, name="queue: a stopped turn leaves the queue alone")
+    api.check(
+        "GET /api/agent/sessions/{session_id}/queue",
+        "a stopped turn does not start the queue",
+        len(kept.get("queue", [])) == 1,
+        detail=str(kept),
+    )
+    g("POST", f"{bq}/{kept['queue'][0]['id']}/steer", name="queue: steer on an idle chat starts it")
 
     # --- interactive commands in the chat's terminal (/api/chat-terminal) ---
     body = {"agent_name": "claude", "session_title": "Terminal", "user_intent": ""}
@@ -940,6 +1110,86 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/worktrees/wt-nope/merge-selected", NO, json={"selection": {"a": "all"}})
     g("POST", "/api/worktrees/wt-qa-api-wt/merge", json={"compile_check": False})
     g("POST", "/api/worktrees/wt-nope/merge", NO, json={"compile_check": False})
+    # Main has uncommitted work (MD01/MD02): it is kept, and a conflict with it is asked.
+    for name in ("qa-api-dirty", "qa-api-dirty2"):
+        (paper / f"{name}.tex").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    git(paper, "add", "-A")
+    git(paper, "commit", "-q", "-m", "files for the dirty-main cases")
+    g("POST", "/api/worktrees", json={"name": "qa-api-dirty"})
+    g("POST", "/api/worktrees", json={"name": "qa-api-dirty2"})
+    for name in ("qa-api-dirty", "qa-api-dirty2"):
+        wt = paper / ".leafgit" / "worktrees" / name
+        (wt / f"{name}.tex").write_text("one\nWT two\nthree\n", encoding="utf-8")
+        git(wt, "commit", "-q", "-am", "worktree edit")
+        (paper / f"{name}.tex").write_text("one\nMAIN two\nthree\n", encoding="utf-8")
+    (paper / "qa-note.json").write_text("{}\n", encoding="utf-8")
+    preview = g("GET", "/api/worktrees/wt-qa-api-dirty/merge-preview")
+    api.check(
+        "GET /api/worktrees/{id}/merge-preview",
+        "lists main's uncommitted files and marks the one the worktree changes",
+        {"path": "qa-api-dirty.tex", "touched": True} in preview.get("main_dirty_files", [])
+        and any(f.get("main_local") for f in preview.get("files", [])),
+    )
+    check = g("POST", "/api/worktrees/wt-qa-api-dirty/validate", json={})
+    api.check(
+        "POST /api/worktrees/{id}/validate",
+        "main's uncommitted work is no error",
+        check.get("ok") is True and check.get("main_dirty_count", 0) >= 2,
+    )
+    asked = g("POST", "/api/worktrees/wt-qa-api-dirty/merge", json={}, name="asks about a conflict")
+    conflicts = asked.get("local_conflicts") or [{}]
+    api.check(
+        "POST /api/worktrees/{id}/merge",
+        "returns local_conflicts and writes nothing",
+        asked.get("merged") is False
+        and conflicts[0].get("path") == "qa-api-dirty.tex"
+        and "MAIN two" in (paper / "qa-api-dirty.tex").read_text(encoding="utf-8"),
+    )
+    g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty/merge",
+        json={"local_resolutions": {"qa-api-dirty.tex": {"take": "ours", "fingerprint": "stale"}}},
+        name="a stale fingerprint is asked again",
+    )
+    done = g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty/merge",
+        json={
+            "local_resolutions": {
+                "qa-api-dirty.tex": {"take": "ours", "fingerprint": conflicts[0].get("fingerprint")}
+            }
+        },
+        name="settled with the author's choice",
+    )
+    api.check(
+        "POST /api/worktrees/{id}/merge",
+        "keeps the uncommitted edit and the other files",
+        done.get("merged") is True
+        and "qa-note.json" in done.get("kept_local", [])
+        and "MAIN two" in (paper / "qa-api-dirty.tex").read_text(encoding="utf-8"),
+    )
+    asked2 = g(
+        "POST",
+        "/api/worktrees/wt-qa-api-dirty2/merge-selected",
+        json={"selection": {"qa-api-dirty2.tex": "all"}},
+        name="selected merge asks about a conflict",
+    )
+    api.check(
+        "POST /api/worktrees/{id}/merge-selected",
+        "returns local_conflicts",
+        asked2.get("merged") is False and bool(asked2.get("local_conflicts")),
+    )
+    asked3 = g(
+        "POST", "/api/git/merge-branch", json={"branch": "leafgit/wt/qa-api-dirty2"}, name="asks"
+    )
+    api.check(
+        "POST /api/git/merge-branch",
+        "returns local_conflicts, commits nothing of main",
+        asked3.get("merged") is False
+        and "auto-backup" not in git(paper, "log", "--format=%s", "-n3"),
+    )
+    git(paper, "checkout", "--", "qa-api-dirty2.tex")
+    (paper / "qa-note.json").unlink()
     g("POST", "/api/worktrees/main/activate")
     g("POST", "/api/worktrees/wt-nope/activate", NO)
     g("DELETE", "/api/worktrees/wt-qa-api-wt")
@@ -1020,6 +1270,9 @@ def cases(api: Api, paper: Path) -> None:
         "/api/settings/ai",
         json={"idle_timeout_seconds": 600, "max_wall_seconds": 14400, "ollama_url": ""},
     )
+    g("PUT", "/api/settings/ai", NO, json={"ollama_url": "javascript:alert(1)"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 8192, "ollama_url": "127.0.0.1:11434"})
+    g("PUT", "/api/settings/ai", json={"ollama_num_ctx": 0, "ollama_url": ""})
     g("GET", "/api/agent/ollama/diagnose")
     g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
     g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)
@@ -1081,6 +1334,13 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("normalize_references", NO, bib_file="../x.bib", sync_scholar=False)
     tool("enrich_bib_metadata")
     tool("enrich_bib_metadata", NO, bib_file="../x.bib")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True}, name="lock")
+    lock_says = "locked by the author"
+    tool("write_latex_file", NO, lock_says, rel_path="refs.bib", content="x")
+    tool("normalize_references", NO, lock_says, sync_scholar=False)
+    tool("enrich_bib_metadata", NO, lock_says)
+    tool("list_references", says="locked")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False}, name="unlock")
     tool("read_cited_paper", NO, cite_key="vaswani2017", says="could not be reached")
     tool("read_cited_paper", NO, cite_key="ghost", says="is not in")
     tool("verify_citations")

@@ -606,9 +606,10 @@ def claude_usage_path(config_dir: Path) -> Path:
     return config_dir / "status" / "agent_usage_claude.json"
 
 
-def claude_statusline_settings(config_dir: Path) -> str:
+def claude_statusline_settings(config_dir: Path, deny: list[str] | None = None) -> str:
     """Write LeafGit's session-only statusLine helper and return a `--settings` JSON string.
 
+    `deny`: `permissions.deny` rules (`Edit(<abs path>)` of the files the author locked).
     Never reads or modifies the author's `~/.claude/settings.json`.
     """
     status_dir = config_dir / "status"
@@ -618,7 +619,10 @@ def claude_statusline_settings(config_dir: Path) -> str:
     content = _CLAUDE_STATUSLINE_SCRIPT.format(python=sys.executable, out_path=str(out_path))
     atomic_write_text(script_path, content)
     script_path.chmod(0o700)
-    return json.dumps({"statusLine": {"type": "command", "command": str(script_path)}})
+    settings: dict[str, Any] = {"statusLine": {"type": "command", "command": str(script_path)}}
+    if deny:
+        settings["permissions"] = {"deny": deny}
+    return json.dumps(settings)
 
 
 def record_claude_usage(

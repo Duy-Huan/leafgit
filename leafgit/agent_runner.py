@@ -17,6 +17,7 @@ from leafgit.agent_stream import (
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_MAX_WALL,
     AgentEvent,
+    LiveInput,
     StreamParser,
     StreamResult,
     extract_tokens,
@@ -59,8 +60,17 @@ _RATE_LIMIT_RE = re.compile(
     re.IGNORECASE,
 )
 _VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+# Codex's own web search tool, live results (values: disabled, cached, indexed, live). It is
+# not a shell command, so the sandbox of a level does not stop it.
+_CODEX_WEB = ["-c", 'web_search="live"']
+# Looking things up on the web only reads: every level that lets an agent work on the paper
+# may search and fetch pages (WebSearch, WebFetch). Without them in the list, `claude -p`
+# refuses both, since nobody is there to approve.
+_CLAUDE_WEB_TOOLS = "WebSearch,WebFetch"
+_CLAUDE_READ_ONLY = ["--tools", f"Read,Grep,Glob,{_CLAUDE_WEB_TOOLS}"]
+_CLAUDE_READ_ONLY += ["--allowedTools", _CLAUDE_WEB_TOOLS, "--strict-mcp-config"]
 _CLAUDE_SAFE_TOOLS = (
-    "Edit,Write,Read,Grep,Glob,"
+    f"Edit,Write,Read,Grep,Glob,{_CLAUDE_WEB_TOOLS},"
     "mcp__leafgit__*,"
     "Bash(lgit:*),Bash(notebooklm:*),"
     "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
@@ -87,7 +97,7 @@ _LIMITS: dict[str, dict[str, list[str]]] = {
     "claude": {
         "text": ["--tools", "", "--strict-mcp-config", "--no-session-persistence"],
         "suggest": ["--tools", "", "--strict-mcp-config", "--no-session-persistence"],
-        "ask": ["--tools", "Read,Grep,Glob", "--strict-mcp-config"],
+        "ask": _CLAUDE_READ_ONLY,
         "agent": ["--dangerously-skip-permissions"],
     },
     "codex": {
@@ -213,7 +223,7 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
     level = permission.strip().lower()
     if provider == "claude":
         if level == "ask":
-            return ["--tools", "Read,Grep,Glob", "--strict-mcp-config"]
+            return list(_CLAUDE_READ_ONLY)
         if level == "accept_edits":
             return ["--permission-mode", "acceptEdits", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         if level == "approve_safe":
@@ -277,6 +287,7 @@ def _commands(
         for d in dirs:
             extra += ["--add-dir", d]
         mcp_cfg = ["-c", f'mcp_servers.leafgit.url="{mcp_url}"'] if use_mcp else []
+        mcp_cfg += _CODEX_WEB  # the paper's chat may look things up on the web
         fresh = [
             "codex",
             "exec",
@@ -343,8 +354,18 @@ def _commands(
         base = ["gemini", "-p", effective_prompt, *fmt_flags, *limits, *pick, *dir_flags]
         return [[*base, "--resume", known], base] if known else [base]
 
+    # A chat turn reads its prompt from stdin (stream-json), which keeps the message out of the
+    # argument size limit and lets a later message join the running turn (``LiveInput``).
     stream = (
-        ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+        [
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+        ]
         if is_chat
         else []
     )
@@ -352,14 +373,13 @@ def _commands(
     dir_flags = [flag for d in dirs for flag in ("--add-dir", d)] if is_chat else []
     mcp_flags = ["--mcp-config", _claude_mcp_json(mcp_url)] if use_mcp else []
     base = ["claude", "-p", *pick, *eff, *stream, *sys_flags, *dir_flags, *mcp_flags, *limits]
-    tail = ["--", prompt]  # everything after "--" is read as prompt text
     if not is_chat:
-        return [[*base, *tail]]
+        return [[*base, "--", prompt]]  # everything after "--" is read as prompt text
     try:
         sid = str(uuid.UUID(session_uid))  # LeafGit chat ids are UUIDs without dashes
     except ValueError:
-        return [[*base, *tail]]
-    return [[*base, "--resume", sid, *tail], [*base, "--session-id", sid, *tail]]
+        return [base]
+    return [[*base, "--resume", sid], [*base, "--session-id", sid]]
 
 
 def _run_stream(
@@ -379,6 +399,8 @@ def _run_stream(
     cancel_event: threading.Event | None,
     clock: Callable[[], float],
     worktree_id: str = "",
+    live: LiveInput | None = None,
+    stdin_text: str = "",
 ) -> StreamResult:
     try:
         return run_streaming_process(
@@ -398,6 +420,8 @@ def _run_stream(
             cancel_event=cancel_event,
             clock=clock,
             popen=subprocess.Popen,
+            live=live,
+            stdin_text=stdin_text,
         )
     except FileNotFoundError as exc:
         raise AgentError(
@@ -434,8 +458,12 @@ def run_agent(
     on_rate_limit: Callable[[str], object] | None = None,
     cancel_event: threading.Event | None = None,
     clock: Callable[[], float] = time.monotonic,
+    live_input: LiveInput | None = None,
 ) -> str:
-    """One streamed turn from a CLI or Ollama daemon. ``conversations`` tracks session ids."""
+    """One streamed turn from a CLI or Ollama daemon. ``conversations`` tracks session ids.
+
+    A Claude chat turn gets its message on stdin; ``live_input`` lets the caller add messages to
+    that turn while it runs."""
     name = _ALIASES.get(provider.strip().lower())
     if name is None:
         raise AgentError(f"Unknown agent: {provider!r}.")
@@ -461,10 +489,14 @@ def run_agent(
             cancel_event=cancel_event,
             clock=clock,
         )
-    # Claude takes the instructions as their own argument; the others get one argument holding
-    # both (see _commands), so it is the sum that must fit.
+    # Claude takes the instructions as their own argument (and, outside a chat turn, the message
+    # too); the others get one argument holding both (see _commands), so it is the sum that must
+    # fit. A Claude chat message goes through stdin and has no limit.
+    stdin_chat = name == "claude" and mode not in ("text", "suggest")
     parts = (
-        (("message", prompt), ("instructions", system_prompt))
+        (("instructions", system_prompt),)
+        if stdin_chat
+        else (("message", prompt), ("instructions", system_prompt))
         if name == "claude"
         else (("message with its instructions", f"{system_prompt}\n\n{prompt}"),)
     )
@@ -491,6 +523,7 @@ def run_agent(
     )
     result = StreamResult(returncode=-1, stdout="", stderr="")
     last_argv = commands[0]
+    live = (live_input or LiveInput()) if stdin_chat else None
     for argv in commands:
         last_argv = argv
         result = _run_stream(
@@ -509,6 +542,8 @@ def run_agent(
             cancel_event=cancel_event,
             clock=clock,
             worktree_id=worktree_id,
+            live=live,
+            stdin_text=prompt,
         )
         if result.stopped or result.timed_out:
             break

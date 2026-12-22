@@ -257,7 +257,7 @@ Completion works in `.tex`, `.sty` and `.cls` files, as in Overleaf:
 - Choose with `Tab` or `Enter`; `Tab` and `Shift-Tab` move between the fields of an inserted snippet. `Tab` otherwise indents.
 - `\ref{`, `\cite{`, file and image paths and package names are completed from your project. `Ctrl+Space` opens the list again.
 
-The editor loads from a CDN; without a network you get a plain text box without completion.
+The editor and its completion are bundled with LeafGit, so they work without a network.
 
 ### AI suggest
 
@@ -291,7 +291,7 @@ Press **▶ Compile** (or `Ctrl+S`), or run `lgit compile -p NAME`.
 - Engines: `pdflatex` (default), `xelatex`, `lualatex`, `latexmk` (`-e` on the command line). With a bibliography, `latexmk` runs all passes and ignores `.latexmkrc`.
 - Everything a build writes goes to `build/`, including `build/main.pdf`; it is not committed or sent to Overleaf.
 - **Recompile from scratch** (the ▾ next to Compile, or `lgit compile --clean`) starts without old build files. **Clear cached files** (`lgit clean`) only deletes them. Switching branch deletes the old `.aux`/`.bbl` files but keeps the PDF on screen until you compile again.
-- **Auto-compile** (off by default) compiles 2 seconds after you stop typing.
+- **Auto-compile** (off by default; tick it once in the editor toolbar and LeafGit remembers it) saves and compiles 2 seconds after you stop typing, and waits while another compile runs.
 - TeX Live is the toolbox's own and is not pinned: after an update, check the layout again.
 
 **Highlight citations and bookmarks** (in the ▾ menu next to Compile, or `lgit compile --highlight` / `--no-highlight`) colours and links citations and references and adds PDF bookmarks, using `hyperref` and `bookmark` at compile time only. The choice is remembered for the paper; your `.tex` files and Overleaf are not changed. With it off, the PDF is what the paper itself declares.
@@ -412,9 +412,10 @@ No tool can link or unlock Overleaf or a notebook, approve a ticket or resolve a
 
 **Agents → Sessions**: press **＋ New Mapped Session**, choose Claude, Agy or Codex and a model, and type. You can paste screenshots (`Ctrl+V`) and attach files; they are kept in `.paper_materials/chat_attachments/`.
 
-- The agent in the chat can edit files and run commands in your paper like one in a terminal (Claude and Codex run without permission prompts; agy accepts edits). Every turn that changes files shows the diff with **Undo**.
+- The agent in the chat can edit files and run commands in your paper like one in a terminal (Claude and Codex run without permission prompts; agy accepts edits). Every turn that changes files shows the diff with **Undo**. At every permission level, Ask included, the agent may search the web and open pages to check a fact or a reference (Claude's WebSearch and WebFetch, Codex's live web search, Gemini's Google Search); only Edit with AI on a selection and the ghost text work without tools.
 - `/leafgit-ask <question>` only answers and changes no file (`/ask` still works).
 - Skills and the CLI's custom commands, such as `/critical-peer-reviewer`, work in the chat.
+- **Writing while the agent works**: press Enter (or `↑`) during a turn and the message waits in a small card above the composer; the composer empties. The server keeps the queue, so it survives a reload and shows in every tab. A card has **✎** (edit), **✕** (remove) and **Steer**. When the turn ends normally the next card is sent by itself, in order; a turn you stopped (`■` or `Esc`) or that failed leaves the queue as it is. **Steer** hands the message to the agent now: Claude reads it in the same turn, right after the tool it is running, and the message appears in the chat at once. Codex, Agy, Gemini and Ollama cannot take input during a turn, so Steer stops their turn (the partial answer is kept) and sends the message as the next turn of the same session. If Claude can no longer take it (the turn is finishing), the card stays queued and is sent when the turn ends.
 
 ### Usage limits of the agents
 
@@ -453,7 +454,9 @@ Skills are written rules that agents follow.
 
 **Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, venues, system tools. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
 
-**Using a skill in the chat:** type `@` anywhere in the message and pick a skill (`@ieee`, `@tikz`, `@orchestra`). It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
+**Using a skill in the chat:** type `@` or `/` anywhere in the message, even right after a word (`xin chào/`, `fix this,@ieee`), and pick a skill (`@ieee`, `/tikz`, `@orchestra`). At the very start of a message `/` lists the commands first and the skills when no command matches. Right after a word, `/` lists every skill, and once you type on, only skills whose name starts with at least three of those letters, so `sections/intro.tex`, `and/or` or an e-mail address opens nothing. It becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
+
+**Attaching a review item or a ticket to a message:** type `?` for a reviewer's review item or `!` for a revision ticket, at the start of the message or after a space (never right after a word, so `sao vậy?`, `Hi!`, `a?b` and `!=` open nothing). A list shows the paper's items: for `?` the id (such as `ROUND_1_IEEE-C3`), the reviewer, severity, status and the first words of the comment; for `!` the id (such as `REV-004`), status and title. Type to narrow it by id or by words of the text, move with ↑↓, pick with Enter or a click, close with Esc; when nothing matches the list closes, so Enter never takes an item you did not want. A pick becomes a chip (`💬 ROUND_1_IEEE-C3`, `🎫 REV-004`) above the box and the typed `?` or `!` goes away; typing or pasting a whole id and a space (`!REV-004 `, `?ROUND_1_IEEE-C3 `) makes the chip too. The ✕ on a chip removes it; chips are for one message. When the turn starts, LeafGit reads each item again from the paper's files (the worktree of the chat, then the paper's main folder), so a queued message sees the latest state, and gives the agent its text as instructions, not as part of what you wrote: for a ticket the title, status, target file and lines, request, your guidance, conflicts and what it waits on, and the way to hand the fix in (`leafgit_issue_submit_fix`); for a review item the reviewer, comment, severity, action type, status and linked diff, and how to record the outcome (`update_review_item`). An id that does not exist is not sent and you get a warning. LeafGit logs `refs_attached` in the Execution Stream. Settings lists these shortcuts under *Chat shortcuts*.
 
 **Reviewer revisions:** *Auto-Fix* stays off ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
 
@@ -485,8 +488,39 @@ Skills are written rules that agents follow.
 | `lgit bib normalize` / `enrich` | Clean up entries; add abstract and citation data |
 | `lgit bib read KEY` | Abstract and PDF text of a cited paper |
 | `lgit bib verify` | Check every `\cite` against `refs.bib` |
+| `lgit bib paste [--file F] [--keep-keys]` | Replace entries with BibTeX copied from Google Scholar |
+| `lgit bib sync-cites [--dry-run] [--map OLD=NEW]` | Make every `\cite{}` use the keys of the `.bib` |
+
+**Scholar's own BibTeX.** Google Scholar answers automatic requests with its robot check, so **Sync** and **Fetch** often get the BibTeX from Crossref, OpenAlex or arXiv instead, and say so. To get Scholar's exact BibTeX, click **📋 Paste from Scholar** (or **📋 Paste Scholar BibTeX** on a reference, which opens Scholar for that paper). On Scholar, click **Cite** → **BibTeX**, copy the page, and paste it into the box. You can paste several entries at once. Each one replaces the reference with the same DOI or title (or is added), keeps its DOI and URL, and every `\cite{}`, `\citep{}` or `\parencites{}{}` in the `.tex` files of this worktree takes the new key. In a terminal: `lgit bib paste`, paste, then Ctrl+D.
+
+**Numbers.** The cards are numbered 1, 2, 3… in the order of the `.bib` file, to count the entries and spot duplicates. The number is only shown; it is not written anywhere.
+
+**Save replaces only the same paper.** With a reference selected, Save replaces it with the BibTeX in the editor only when it is the same paper (same DOI, or the same title, with matching years). Other BibTeX is added as a new entry, and the selected one and its `\cite{}` stay as they were.
+
+**🔄 Sync \cite{} with paper** lists the keys that the `.tex` files cite and the `.bib` no longer has:
+- keys LeafGit renamed (ticked);
+- close keys (offered, not ticked);
+- keys found nowhere.
+
+**Replace in the paper** writes the new keys into every `\cite{}`, using only keys that are in the `.bib`. The `.tex` files keep plain `\cite{key}`; the history of renamed keys stays in `.leafgit/`, which never goes to Overleaf. In a terminal: `lgit bib sync-cites` (`--dry-run`, `--map OLD=NEW`).
+
+**Keys follow the BibTeX.** With **Sync @key → \cite{}** ticked (the default), Sync, Save and Paste rename the key in every `\cite{}`. `lgit bib normalize` and the MCP tool `normalize_references` do the same unless you pass `--keep-keys` or `sync_cite_keys=false`. Keys from Crossref, OpenAlex or arXiv are written the way Scholar writes them (`vaswani2017attention`, accents dropped).
 
 Google Scholar and Semantic Scholar may limit requests; LeafGit says so.
+
+#### Lock a .bib against AI agents
+
+When you are done with `refs.bib`, press **🔒 Lock** next to the file list in **Research → References**. The badge "🔒 Locked for AI" appears, and the file has a lock icon in the file tree. From then on no AI agent can change that file: MCP tools (`write_latex_file`, `normalize_references`, `enrich_bib_metadata`, Edit with AI and the like) refuse it, the chat puts the file back at the end of a turn and says "Locked by you, put back", and the Claude terminals that LeafGit opens deny `Edit` and `Write` on it. Agents are told which files are locked and should propose entries in their reply instead.
+
+You can still do everything yourself: the editor, Save, Paste, Sync and Delete in the Reference Manager, and pulls from Overleaf (a co-author's changes still arrive). Only a person can unlock, with **🔓 Unlock** or in a terminal. The lock follows the same file in every worktree of the paper.
+
+| Command | What it does |
+|---|---|
+| `lgit bib lock [--bib FILE]` | Lock the file (default `refs.bib`) |
+| `lgit bib unlock [--bib FILE]` | Unlock it; needs a terminal, so an agent's shell cannot |
+| `lgit bib locks [--json]` | List the locked files |
+
+While a file is locked, `lgit bib normalize`, `enrich` and `search --add` on it also need a terminal. The lock is a guard against agents, not access control: anything that can write your files or call the Web API as you can still change them.
 
 ### NotebookLM
 
@@ -649,6 +683,8 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit bib list` | References |
 | `lgit bib search QUERY [--add]` | Search Google Scholar |
 | `lgit bib normalize` | Clean up `.bib` |
+| `lgit bib paste` | Paste Scholar BibTeX |
+| `lgit bib sync-cites` | Bring `\cite{}` in line with the `.bib` |
 | `lgit bib enrich` | Add metadata |
 | `lgit bib read KEY` | Read a cited paper |
 | `lgit bib verify` | Check citations |
@@ -776,9 +812,10 @@ All Web IDE libraries (CodeMirror 6 + LaTeX syntax highlighting, PDF.js viewer, 
 ## Live AI Reasoning Stream, Stop Control, Auto-Worktree & Ollama Diagnostics
 
 - **Live Reasoning & Tool Stream**: Chat sessions stream thinking, tool calls, and text deltas in real time from Claude, Codex, Antigravity, Gemini, and local Ollama (`stream: true`, `think: true`).
-- **Idle Timeout & Stop (`■`)**: The send button switches from `↑` to `■` while an AI turn runs — click `■` (or press `Esc`) to stop the CLI process group immediately and keep partial output. Configure **Idle timeout** (default `600s` of silence) and **Max runtime** (default `4h`) in **Settings → Agents**.
-- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
+- **Idle Timeout & Stop (`■`)**: While an AI turn runs a separate `■` button appears next to `↑` (which then queues messages) — click `■` (or press `Esc`) to stop the CLI process group immediately and keep partial output. Configure **Idle timeout** (default `600s` of silence) and **Max runtime** (default `4h`) in **Settings → Agents**.
+- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. When the turn ends, anything the agent changed in the main folder anyway is put back; what you saved in the IDE meanwhile, a merge or sync into main, and ticket and review files are kept. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
+- **Merging while main has uncommitted work**: main does not have to be committed before a merge. Edited files, staged changes and files an agent wrote into `others/data/` stay exactly as they are; LeafGit never commits, stashes or discards them. The merge only touches the files the worktree also changes. If you edited one of those, your edit and the incoming change are merged and your result stays uncommitted. If both changed the same place (or you deleted a file the worktree changed, or the worktree deleted a file you edited, or it is binary), a window titled **Your uncommitted changes in main vs the worktree** opens. For each file it shows your main edit (*main (uncommitted)*) and the *worktree* version side by side: choose **Keep my main edit**, **Take worktree**, both, or write the text yourself, per region; a deleted or binary file takes a whole side. **Apply & merge** stays off until every file is settled; **Cancel** writes nothing. The Merge Center says how many uncommitted files in main are kept as they are, and marks a file you edited with *main edited*. A file you edited and the merge rewrote becomes an unstaged change if you had staged it. Whatever the merge replaces on disk is first copied to `.git/leafgit/merge-backup/<time>/` (inside `.git`, never tracked or synced); the message after the merge names that folder. Main is refused (nothing written) while it is in the middle of a merge, rebase or cherry-pick, or when a folder or link of yours sits where an incoming file goes. The Merge button in the worktrees list and the Merge into main button in the Worktrees tab work the same way.
 - **Merge Center (choose what goes into main)**: open it from the header's worktree menu, **Merge Center** in the Agents tab, or **Choose parts…** in the Worktrees tab. It lists the files the worktree changed; click one to see its hunks and tick the ones you want. **All**/**None** tick or untick everything; new, deleted and binary files go whole. A hunk marked *in main* is already there. One marked *conflict* clashes with an edit made on `main`: under it each clashing region shows the `main` and worktree text side by side; choose **Keep main**, **Take worktree**, **Both** (either order), **Original** or **Edit…** (write the text yourself) for each region, or a whole side for the file. The merge button stays off until every ticked conflict is settled. **Merge selected into main** commits only what is ticked and leaves the rest in the worktree for later; **Merge all into main** merges the whole branch. Uncommitted edits in the worktree are not listed until you click **Commit them**. When **Update from main** stops on conflicts, the Merge Center lists every conflicting file and region the same way (**Keep worktree**, **Take main**, both, original, or your own text; a deleted or binary file takes a whole side); **Apply choices & commit** finishes the update, **Abort update** undoes it. **Settle each conflict…** in the Worktrees tab opens it.
 - **Ollama Diagnostics**: Configure a custom Ollama URL or click **Test connection** in **Settings → Agents** to probe `OLLAMA_HOST`, localhost, container gateways, and `ollama list` with concrete status reasons.
 - **Ollama context length**: In **Settings → Agents** set the context length in tokens (`0` = the model's default). LeafGit shows this machine's RAM and VRAM and an estimate for the chosen model, and warns when the length will not fit: above the GPU memory Ollama moves part of the model to the CPU and slows down a lot; above RAM it can fail to load or freeze the machine. If Ollama runs on another computer, its memory cannot be checked.
-- **Edit with AI**: the model list in the selection editor and the ghost-text bar is the same live list as the chat's model picker, and starts on the chat's current model.
+- **Edit with AI**: the model list in the selection editor and the ghost-text bar is the same live list as the chat's model picker, and starts on the chat's current model. Ollama is looked at again every few seconds (the agent CLIs every 5 minutes, or at once with the picker's Refresh), so a model you `ollama pull` shows up while the list is open. Each provider says in words whether it is Available, Not logged in, Missing CLI or Rate-limited. The ring beside the picker shows the chat's context window (amber from 75%, red from 90% or when the model's quota is used up) and has a **Compact context** button.

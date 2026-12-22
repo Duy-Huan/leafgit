@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import hashlib
 import os
 import re
 import subprocess
 import tempfile
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +36,9 @@ def _merge_lock(repo_path: Path) -> threading.Lock:
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
-        ["git", *args],
+        # --no-optional-locks: the status and diff the page polls must not hold index.lock
+        # while Update from main or a merge runs in the same worktree.
+        ["git", "--no-optional-locks", *args],
         cwd=str(cwd),
         text=True,
         errors="replace",
@@ -400,31 +405,342 @@ def _format_dirty_preview(paths: list[str]) -> str:
     return f"{shown} (+{len(paths) - 5} more)" if len(paths) > 5 else shown
 
 
-def _blocking_main_dirty(root: Path, wt_branch: str, main_br: str) -> list[str]:
-    """Return uncommitted paths on `main` that would actually conflict with merging `wt_branch`.
+class CommittedConflict(WorktreeError):
+    """The committed sides of a merge conflict with each other (not main's uncommitted work)."""
 
-    Tracked edits/stages on `main` always block merge. Non-colliding untracked files (such as
-    LeafGit metadata under `.agents/`, `.claude/`, `.paper_materials/`, or local notes) never
-    interfere with `git merge` and must not prevent merging a worktree into `main`.
+
+def _nul_names(raw: bytes) -> list[str]:
+    return [n.decode("utf-8", "surrogateescape") for n in raw.split(b"\0") if n]
+
+
+def main_dirty_paths(root: Path) -> list[str]:
+    """Every uncommitted path of the main checkout: edits, staged changes, untracked files."""
+    raw = _git_bytes(
+        root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"
+    )
+    return sorted({n[3:] for n in _nul_names(raw)})
+
+
+def _git_path(root: Path, name: str) -> Path:
+    # git prints a path relative to `root`, or an absolute one (a linked worktree)
+    return root / _git(root, "rev-parse", "--git-path", name).stdout.strip()
+
+
+def _refuse_unsafe_state(root: Path) -> None:
+    for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"):
+        if _git_path(root, name).exists():
+            raise WorktreeError(
+                "Main is in the middle of a merge, rebase or cherry-pick; "
+                "finish or abort it first, then merge the worktree."
+            )
+    if _git_bytes(root, "ls-files", "-u", "-z"):
+        raise WorktreeError("Main has unmerged files; settle them first, then merge the worktree.")
+
+
+def _blob_at(root: Path, rev: str, rel: str) -> tuple[str, bytes] | None:
+    entry = _tree_entry(root, rev, rel)
+    if entry is None:
+        return None
+    if entry[0] == _SUBMODULE:
+        raise WorktreeError(f"{rel} is a submodule; merge it by hand.")
+    return entry[1], _git_bytes(root, "cat-file", "blob", entry[1])
+
+
+def _is_filtered(root: Path, rel: str) -> bool:
+    out = _git_bytes(root, "check-attr", "-z", "filter", "--", rel).split(b"\0")
+    return out[2] not in (b"unspecified", b"unset")
+
+
+def _fingerprint(ours_sha: str | None, theirs_sha: str | None) -> str:
+    return hashlib.sha256(f"{ours_sha or '-'}\0{theirs_sha or '-'}".encode()).hexdigest()[:24]
+
+
+Outcome = tuple[str, bytes | None]
+
+
+def _shown_lines(data: bytes | None) -> list[str] | None:
+    """The lines of a side for the page; None when that side does not exist."""
+    return None if data is None else [_show(x) for x in _lines(data)]
+
+
+def _written(result: bytes, ours: bytes | None) -> Outcome:
+    return ("ours", None) if result == ours else ("write", result)
+
+
+def _decide(root: Path, rel: str, v: dict[str, Any], fp: str, res: Any) -> Outcome | dict[str, Any]:
+    """Outcome for one path edited in main and changed by the merge, or the conflict to settle.
+
+    ("ours", None) keeps the file on disk, ("theirs", None) takes the incoming version and
+    ("write", data) writes `data`; a dict is a conflict that needs the author's choice.
     """
-    incoming_out = _git(root, "diff", "--name-only", f"{main_br}...{wt_branch}", check=False).stdout
-    incoming = {line.strip() for line in incoming_out.splitlines() if line.strip()}
-    status_out = _git(root, "status", "--porcelain", check=False).stdout
-    blocking: list[str] = []
-    for raw in status_out.splitlines():
-        code = raw[:2]
-        path_part = raw[3:].strip()
-        if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1].strip()
-        rel = path_part.strip('"')
-        if code != "??":
-            blocking.append(rel)
-            continue
-        # Untracked path blocks only if it collides with a file introduced by the worktree branch.
-        prefix = rel if rel.endswith("/") else f"{rel}/"
-        if rel in incoming or any(inc.startswith(prefix) for inc in incoming):
-            blocking.append(rel)
-    return blocking
+    ours, base, theirs = v["ours"], v["base"], v["theirs"]
+    if ours == theirs:
+        return ("ours", None)
+    if ours == base:
+        return ("theirs", None)
+    settled = isinstance(res, dict) and res.get("fingerprint") == fp
+    if settled and res.get("take") in ("ours", "theirs"):
+        return (res["take"], None)
+    shown = _is_text(ours, base, theirs)
+    mergeable = shown and None not in (ours, theirs) and not _is_filtered(root, rel)
+    regions: list[dict[str, Any]] = []
+    if mergeable:
+        segs = conflict_segments(ours or b"", base or b"", theirs or b"")
+        if not _has_conflict(segs):
+            return _written(b"".join(seg["text"] for seg in segs), ours)
+        if settled and "regions" in res:
+            return _written(resolve_segments(segs, res["regions"], rel), ours)
+        regions = regions_view(segs)
+    return {
+        "path": rel,
+        "fingerprint": fp,
+        "regions": regions,
+        "whole_file": not mergeable,
+        "local_deleted": ours is None,
+        "incoming_deleted": theirs is None,
+        "binary": not shown,
+        "ours_lines": _shown_lines(ours) if shown and not mergeable else None,
+        "theirs_lines": _shown_lines(theirs) if shown and not mergeable else None,
+    }
+
+
+def _changed_local(root: Path, old: str, new: str) -> tuple[list[str], list[str]]:
+    """(paths that differ between old and new, those of them main has uncommitted work on)."""
+    changed = _nul_names(_git_bytes(root, "diff", "--name-only", "--no-renames", "-z", old, new))
+    wanted = set(changed)
+    local = set()
+    for extra in ((), ("--cached",)):
+        raw = _git_bytes(root, "diff", *extra, "--name-only", "--no-renames", "-z", old)
+        local |= set(_nul_names(raw)) & wanted
+    in_old = set(_nul_names(_git_bytes(root, "ls-tree", "-r", "--name-only", "-z", old)))
+    local |= {n for n in wanted - in_old if os.path.lexists(root / n)}
+    return changed, sorted(local)
+
+
+def _refuse_in_the_way(root: Path, new: str, changed: list[str], local: list[str]) -> None:
+    for rel in local:
+        target = root / rel
+        if os.path.lexists(target) and (target.is_symlink() or not target.is_file()):
+            raise WorktreeError(f"{rel} is a folder or a link in main; move it away, then merge.")
+    in_new = set(_nul_names(_git_bytes(root, "ls-tree", "-r", "--name-only", "-z", new)))
+    for rel in sorted(set(changed) & in_new):
+        for parent in Path(rel).parents:
+            name = str(parent)
+            if name == "." or not (root / parent).is_file():
+                continue
+            if name not in changed or name in local:
+                raise WorktreeError(
+                    f"{rel} needs a folder where main has the file {name}; move it away, "
+                    "then merge."
+                )
+
+
+def _plan_landing(
+    root: Path, old: str, new: str, resolutions: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Work out how to move main from `old` to `new` and keep its uncommitted work.
+
+    Writes no file of main. Raises when main is in a state the move would damage. `local` are
+    the changed paths main has uncommitted work on; `conflicts` those the author must settle.
+    """
+    _refuse_unsafe_state(root)
+    changed, local = _changed_local(root, old, new)
+    _refuse_in_the_way(root, new, changed, local)
+    versions: dict[str, dict[str, Any]] = {}
+    actions: dict[str, Outcome] = {}
+    conflicts: list[dict[str, Any]] = []
+    for rel in local:
+        target = root / rel
+        disk = target.read_bytes() if os.path.lexists(target) else None
+        ours_sha = ours = None
+        if disk is not None:
+            put = ("hash-object", "-w", f"--path={rel}", "--stdin")
+            ours_sha = _git_bytes(root, *put, data=disk).decode().strip()
+            ours = _git_bytes(root, "cat-file", "blob", ours_sha)
+        base, theirs = _blob_at(root, old, rel), _blob_at(root, new, rel)
+        v = {
+            "disk": disk,
+            "mode": target.stat().st_mode & 0o777 if disk is not None else None,
+            "ours": ours,
+            "base": base[1] if base else None,
+            "theirs": theirs[1] if theirs else None,
+        }
+        versions[rel] = v
+        out = _decide(
+            root,
+            rel,
+            v,
+            _fingerprint(ours_sha, theirs[0] if theirs else None),
+            (resolutions or {}).get(rel),
+        )
+        if isinstance(out, dict):
+            conflicts.append(out)
+        else:
+            actions[rel] = out
+    return {
+        "changed": changed,
+        "local": local,
+        "versions": versions,
+        "actions": actions,
+        "conflicts": conflicts,
+    }
+
+
+def _reset_path(root: Path, rev: str, rel: str) -> None:
+    """Put one path back to `rev` in the index and on disk."""
+    if _tree_entry(root, rev, rel) is not None:
+        _git_bytes(root, "--literal-pathspecs", "checkout", rev, "--", rel)
+        return
+    _git_bytes(root, "--literal-pathspecs", "rm", "--cached", "-q", "--ignore-unmatch", "--", rel)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(root / rel)
+
+
+def _read_tree(root: Path, old: str, new: str) -> None:
+    _git_bytes(root, "read-tree", "-m", "-u", old, new)
+
+
+def _write_file(root: Path, rel: str, data: bytes, mode: int) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    os.chmod(target, mode)
+
+
+def _working_form(root: Path, rel: str, clean: bytes) -> bytes:
+    put = ("hash-object", "-w", f"--path={rel}", "--stdin")
+    sha = _git_bytes(root, *put, data=clean).decode().strip()
+    return _git_bytes(root, "cat-file", "--filters", f"--path={rel}", sha)
+
+
+def _apply_outcome(root: Path, rel: str, v: dict[str, Any], out: Outcome) -> None:
+    action, data = out
+    if action == "theirs":
+        return  # the move already put the incoming version there
+    if action == "write":
+        assert data is not None
+        _write_file(root, rel, _working_form(root, rel, data), v["mode"])
+    elif v["disk"] is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(root / rel)
+    else:
+        _write_file(root, rel, v["disk"], v["mode"])
+
+
+def _undo_landing(root: Path, old: str, new: str, stage: int, plan: dict[str, Any]) -> None:
+    """Best effort: put main back as it was before the move and restore the local files."""
+    with contextlib.suppress(WorktreeError, OSError):
+        if stage >= 3:
+            _git_bytes(root, "update-ref", "HEAD", old, new)
+        if stage >= 2:
+            for rel in plan["local"]:
+                _reset_path(root, new, rel)
+            _read_tree(root, new, old)
+    for rel, v in plan["versions"].items():
+        with contextlib.suppress(WorktreeError, OSError):
+            _apply_outcome(root, rel, v, ("ours", None))
+
+
+def _land(
+    root: Path, old: str, new: str, local_resolutions: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Move the branch checked out in `root` from commit `old` to `new`, keeping uncommitted work.
+
+    main's own edits, staged changes and untracked files stay as they are, except on the paths
+    `new` changes: there the edit is merged with the incoming change (or the author's choice
+    from `local_resolutions` is used). Nothing is written while a conflict is unsettled: the
+    result then holds `local_conflicts` and no `kept_local`. A path whose staged state was
+    reset becomes an unstaged change. The disk content of every file that was overwritten is
+    copied to `.git/leafgit/merge-backup/<time>/` first.
+    """
+    if _git(root, "rev-parse", "HEAD").stdout.strip() != old:
+        raise WorktreeError("Main moved while the merge was prepared; try again.")
+    dirty = main_dirty_paths(root)
+    plan = _plan_landing(root, old, new, local_resolutions)
+    if plan["conflicts"]:
+        return {"merged": False, "local_conflicts": plan["conflicts"]}
+    versions, actions = plan["versions"], plan["actions"]
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S-%f")
+    backup_dir = _git_path(root, f"leafgit/merge-backup/{stamp}")
+    for rel, v in versions.items():
+        if v["disk"] is not None:
+            copy = backup_dir / rel
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(v["disk"])
+    stage = 0
+    try:
+        for rel in plan["local"]:
+            _reset_path(root, old, rel)
+        stage = 1
+        _read_tree(root, old, new)
+        stage = 2
+        _git_bytes(root, "update-ref", "-m", "leafgit: merge worktree", "HEAD", new, old)
+        stage = 3
+        for rel, v in versions.items():
+            _apply_outcome(root, rel, v, actions[rel])
+    except (WorktreeError, OSError) as exc:
+        _undo_landing(root, old, new, stage, plan)
+        raise WorktreeError(
+            f"Could not move main to the merge ({exc}). Main was put back as it was and your "
+            f"uncommitted files were restored; copies are in {backup_dir}."
+        ) from exc
+    lost = [
+        rel
+        for rel, v in versions.items()
+        if actions[rel][0] != "ours" and v["disk"] is not None and v["ours"] != v["base"]
+    ]
+    for rel in set(versions) - set(lost):
+        (backup_dir / rel).unlink(missing_ok=True)
+    if backup_dir.exists():
+        for folder, _dirs, _files in os.walk(backup_dir, topdown=False):
+            with contextlib.suppress(OSError):
+                os.rmdir(folder)
+    kept = sorted(
+        set(dirty) - set(plan["local"]) | {r for r in plan["local"] if actions[r][0] == "ours"}
+    )
+    return {
+        "merged": True,
+        "kept_local": kept,
+        "merged_local": [r for r in plan["local"] if actions[r][0] != "ours"],
+        "backup": str(backup_dir) if lost else None,
+    }
+
+
+def _merge_commit(root: Path, old: str, branch: str, message: str) -> str:
+    """A two-parent commit of `branch` into `old`, made without touching any file."""
+    if _git(root, "merge-base", "--is-ancestor", branch, old, check=False).returncode == 0:
+        return old
+    proc = _git(root, "merge-tree", "--write-tree", old, branch, check=False)
+    if proc.returncode != 0:
+        raise CommittedConflict((proc.stdout or proc.stderr).strip())
+    tree = proc.stdout.splitlines()[0].strip()
+    ident = _identity_args(root)
+    return _git(
+        root, *ident, "commit-tree", tree, "-p", old, "-p", branch, "-m", message
+    ).stdout.strip()
+
+
+def merge_branch_into_main(
+    root: Path, branch: str, message: str, local_resolutions: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Merge `branch` into the checked-out branch of `root`; main's uncommitted work stays."""
+    old = _git(root, "rev-parse", "HEAD").stdout.strip()
+    new = _merge_commit(root, old, branch, message)
+    if new == old:
+        kept = main_dirty_paths(root)
+        return {"merged": True, "kept_local": kept, "merged_local": [], "backup": None, "head": old}
+    return {**_land(root, old, new, local_resolutions), "head": new}
+
+
+def _landing_summary(
+    root: Path, old: str, new: str
+) -> tuple[list[str], list[dict[str, Any]], str | None]:
+    """(main's uncommitted paths the merge touches, conflicts to settle, why it cannot land)."""
+    try:
+        plan = _plan_landing(root, old, new, None)
+    except WorktreeError as exc:
+        return [], [], str(exc)
+    return plan["local"], plan["conflicts"], None
 
 
 def validate_merge(
@@ -436,7 +752,12 @@ def validate_merge(
     main_tex: str = "main.tex",
     engine: str = "pdflatex",
 ) -> dict[str, Any]:
-    """Run Pre-Merge Validation: clean trees, conflict dry-run, optional LaTeX compile gate."""
+    """Run Pre-Merge Validation: clean worktree, conflict dry-run, optional LaTeX compile gate.
+
+    Uncommitted work in `main` never blocks a merge: it is kept (`main_dirty_files`), and only
+    a path the merge also changes (`main_local_files`) may need the author's choice
+    (`local_conflicts`).
+    """
     root = repo_path.resolve()
     wt_path, is_main, rec = resolve_workspace_path(root, worktree_id)
     if is_main or rec is None:
@@ -444,7 +765,7 @@ def validate_merge(
     main_br = _main_branch(root)
     wt_stats = worktree_diff_stats(wt_path, base_ref=main_br)
     wt_dirty_files: list[str] = list(wt_stats.get("dirty_files") or [])
-    main_dirty_files = _blocking_main_dirty(root, rec.branch, main_br)
+    main_dirty_files = main_dirty_paths(root)
 
     errors: list[str] = []
     if wt_stats["dirty"] > 0 and not auto_commit:
@@ -453,15 +774,19 @@ def validate_merge(
             f"Worktree has uncommitted changes ({preview}); "
             "commit them or enable auto-commit before merging."
         )
-    if main_dirty_files:
-        preview = _format_dirty_preview(main_dirty_files)
-        errors.append(
-            f"Main repository has uncommitted changes ({preview}); commit or stash them first."
-        )
 
     dry = _git(root, "merge-tree", "--write-tree", main_br, rec.branch, check=False)
     no_conflicts = dry.returncode == 0
-    if not no_conflicts:
+    local_files: list[str] = []
+    local_conflicts: list[dict[str, Any]] = []
+    if no_conflicts:
+        head = _git(root, "rev-parse", "HEAD").stdout.strip()
+        local_files, local_conflicts, refusal = _landing_summary(
+            root, head, dry.stdout.splitlines()[0].strip()
+        )
+        if refusal:
+            errors.append(refusal)
+    else:
         errors.append("Merge conflict detected against main; run Update from main first.")
 
     compile_ok: bool | None = None
@@ -475,12 +800,15 @@ def validate_merge(
         "ok": len(errors) == 0,
         "checks": {
             "worktree_clean": wt_stats["dirty"] == 0,
-            "main_clean": len(main_dirty_files) == 0,
+            "main_clean": not local_files,
             "no_conflicts": no_conflicts,
             "compile_ok": compile_ok,
         },
         "wt_dirty_files": wt_dirty_files,
         "main_dirty_files": main_dirty_files,
+        "main_dirty_count": len(main_dirty_files),
+        "main_local_files": local_files,
+        "local_conflicts": local_conflicts,
         "errors": errors,
     }
 
@@ -493,8 +821,14 @@ def merge_to_main(
     auto_commit: bool = False,
     main_tex: str = "main.tex",
     engine: str = "pdflatex",
+    local_resolutions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Exclusively merge a validated worktree into `main` without auto-deleting the worktree."""
+    """Exclusively merge a validated worktree into `main` without auto-deleting the worktree.
+
+    Main's uncommitted work is kept. Where the merge changes a file main has edited, the two
+    are merged; a conflict is returned (`merged` False, `local_conflicts`) until
+    `local_resolutions` settles it, and nothing is written meanwhile.
+    """
     root = repo_path.resolve()
     rec = WorktreeRegistry(root).get(worktree_id)
     if rec is None:
@@ -512,18 +846,12 @@ def merge_to_main(
         if not check["ok"]:
             raise WorktreeError(" ".join(check["errors"]))
         main_br = _main_branch(root)
-        _git(
-            root,
-            *_identity_args(root),
-            "merge",
-            "--no-ff",
-            rec.branch,
-            "-m",
-            f"Merge worktree {rec.name} into {main_br}",
+        landed = merge_branch_into_main(
+            root, rec.branch, f"Merge worktree {rec.name} into {main_br}", local_resolutions
         )
         head = _git(root, "rev-parse", "--short", "HEAD").stdout.strip()
     return {
-        "merged": True,
+        **landed,
         "auto_committed": auto_committed,
         "worktree_id": rec.worktree_id,
         "branch": rec.branch,
@@ -551,7 +879,12 @@ def _git_bytes(
     cwd: Path, *args: str, data: bytes | None = None, env: dict[str, str] | None = None
 ) -> bytes:
     proc = subprocess.run(
-        ["git", *args], cwd=str(cwd), input=data, capture_output=True, env=env, check=False
+        ["git", "--no-optional-locks", *args],
+        cwd=str(cwd),
+        input=data,
+        capture_output=True,
+        env=env,
+        check=False,
     )
     if proc.returncode != 0:
         msg = proc.stderr.decode("utf-8", "replace").strip()
@@ -903,10 +1236,15 @@ def merge_preview(repo_path: Path, worktree_id: str) -> dict[str, Any]:
         _describe_file(status, rel, _file_versions(root, ctx, rel))
         for status, rel in _changed_paths(root, ctx["merge_base"], ctx["head"])
     ]
+    touched = {f["path"] for f in files}
+    dirty_main = main_dirty_paths(root)
+    for info in files:
+        info["main_local"] = info["path"] in dirty_main
     return {
         "worktree_id": ctx["rec"].worktree_id,
         "branch": ctx["rec"].branch,
         "into": ctx["main_br"],
+        "main_dirty_files": [{"path": p, "touched": p in touched} for p in dirty_main],
         "head": ctx["head"],
         "main_head": ctx["main_head"],
         "merge_base": ctx["merge_base"],
@@ -994,6 +1332,7 @@ def merge_selected(
     compile_check: bool = False,
     main_tex: str = "main.tex",
     engine: str = "pdflatex",
+    local_resolutions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bring only the chosen files and hunks of a worktree into `main`.
 
@@ -1001,6 +1340,9 @@ def merge_selected(
     conflict region]}` for a file merged by hunks, `{"regions": [...]}` for a whole file, or
     `{"take": "ours" | "theirs"}` for the whole file (ours is `main`). A choice is
     `{"take": one of CHOICES}`, with `"text"` for `custom`.
+
+    Uncommitted work in `main` is kept (see `_land`); `local_resolutions` settles a conflict
+    with it, per path.
 
     Taking every change of a worktree that `main` has none of is an ordinary
     `merge_to_main`. Otherwise the pick becomes one commit on top of `main`; what was left
@@ -1024,12 +1366,6 @@ def merge_selected(
                 "so the merge list shows them."
             )
         chosen = _normalise_selection(preview, selection)
-        main_dirty = _blocking_main_dirty(root, preview["branch"], preview["into"])
-        if main_dirty:
-            raise WorktreeError(
-                f"Main repository has uncommitted changes ({_format_dirty_preview(main_dirty)}); "
-                "commit or stash them first."
-            )
         takes_all = len(chosen) == len(preview["files"]) and all(v is None for v in chosen.values())
         untouched_main = not any(f["main_changed"] for f in preview["files"])
         by_path = {f["path"]: f for f in preview["files"]}
@@ -1068,10 +1404,12 @@ def merge_selected(
                 + (f"\nConflicts settled in: {', '.join(sorted(settle))}." if settle else "")
             )
             commit = _commit_plans(root, ctx["main_head"], plans, message)
-            _git(root, "merge", "--ff-only", commit)
+            landed = _land(root, ctx["main_head"], commit, local_resolutions)
+            if not landed["merged"]:
+                return {**landed, "worktree_id": preview["worktree_id"], "partial": True}
             head = _git(root, "rev-parse", "--short", "HEAD").stdout.strip()
             return {
-                "merged": True,
+                **landed,
                 "partial": True,
                 "auto_committed": False,
                 "worktree_id": preview["worktree_id"],
@@ -1082,6 +1420,11 @@ def merge_selected(
                 **_skipped(preview, chosen),
             }
     full = merge_to_main(
-        root, worktree_id, compile_check=compile_check, main_tex=main_tex, engine=engine
+        root,
+        worktree_id,
+        compile_check=compile_check,
+        main_tex=main_tex,
+        engine=engine,
+        local_resolutions=local_resolutions,
     )
     return {**full, "partial": False, "files": sorted(chosen), **_skipped(preview, chosen)}

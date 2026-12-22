@@ -23,6 +23,10 @@ from leafgit.ollama_client import probe_hosts
 
 SCAN_PROVIDERS: tuple[str, ...] = ("claude", "codex", "agy", "gemini", "ollama")
 DEFAULT_SCAN_TTL = 300.0
+# Local models come and go with `ollama pull` / `ollama rm` / `ollama serve`, so that one
+# provider is looked at again within seconds (a plain HTTP call), not with the 5-minute cache.
+OLLAMA_RESCAN_TTL = 10.0
+OLLAMA_OFFLINE_RESCAN_TTL = 30.0
 DEFAULT_COOLDOWN_SECONDS = 300.0
 
 GEMINI_FALLBACK_MODELS: list[dict[str, str]] = [
@@ -374,7 +378,10 @@ class ModelScanner:
         self._usage_getter = usage_getter
         self._lock = threading.Lock()
         self._cached_at: float = 0.0
+        self._ollama_at: float = 0.0
         self._cache: dict[str, dict[str, Any]] = {}
+        self._scan_lock = threading.Lock()  # one full scan at a time
+        self._background: threading.Thread | None = None
         self._cooldowns: dict[str, tuple[float, str]] = {}
         self._model_cooldowns: dict[tuple[str, str], tuple[float, str]] = {}
 
@@ -530,37 +537,95 @@ class ModelScanner:
             "model_source": model_source,
         }
 
-    def scan(self, *, refresh: bool = False) -> dict[str, Any]:
+    def _ollama_stale(self, now: float) -> bool:
+        """Has the cached Ollama entry outlived its short TTL (longer while the daemon is off)?"""
+        entry = self._cache.get("ollama")
+        if entry is None:
+            return False
+        ttl = OLLAMA_RESCAN_TTL if entry.get("models") else OLLAMA_OFFLINE_RESCAN_TTL
+        return (now - self._ollama_at) >= ttl
+
+    def scan(self, *, refresh: bool = False, wait: bool = True) -> dict[str, Any]:
+        """Every provider's state. ``wait=False`` never blocks on the (slow) CLI probes.
+
+        With ``wait=False`` an answer older than the TTL is returned as it is (``stale``) while a
+        fresh scan runs in the background, and the very first call, before anything is known,
+        answers ``loading`` with no providers instead of holding the page for 10-15 s.
+        """
         now = time.monotonic()
         with self._lock:
-            if not refresh and self._cache and (now - self._cached_at) < self.ttl:
+            known = {k: dict(v) for k, v in self._cache.items()}
+            fresh = bool(known) and (now - self._cached_at) < self.ttl
+            stale_ollama = fresh and self._ollama_stale(now)
+        if not refresh and fresh:
+            if stale_ollama:  # only the local models are looked at again
+                entry = self.scan_provider("ollama")
+                with self._lock:
+                    self._cache["ollama"] = entry
+                    self._ollama_at = time.monotonic()
+                known["ollama"] = dict(entry)
+            return {"providers": known, "cached": True, "scanned_at": int(time.time())}
+        if not wait and not refresh:
+            self.start_background_scan()
+            if known:
                 return {
-                    "providers": {k: dict(v) for k, v in self._cache.items()},
+                    "providers": known,
                     "cached": True,
+                    "stale": True,
                     "scanned_at": int(time.time()),
                 }
-            prev_cache = {k: dict(v) for k, v in self._cache.items()}
-        with ThreadPoolExecutor(max_workers=len(SCAN_PROVIDERS)) as pool:
-            futs = {p: pool.submit(self.scan_provider, p) for p in SCAN_PROVIDERS}
-            fresh = {p: futs[p].result() for p in SCAN_PROVIDERS}
-        for p, entry in fresh.items():
-            prev = prev_cache.get(p)
-            if (
-                entry.get("model_source") == "fallback"
-                and entry.get("installed")
-                and prev is not None
-                and prev.get("model_source") not in (None, "fallback", "offline")
-                and prev.get("models")
-            ):
-                entry["models"] = list(prev["models"])
-                entry["model_source"] = prev["model_source"]
-                entry["effort_levels"] = list(prev.get("effort_levels") or [])
-                entry["supports_effort"] = bool(prev.get("supports_effort"))
+            return {
+                "providers": {},
+                "cached": False,
+                "loading": True,
+                "scanned_at": int(time.time()),
+            }
+        return self._scan_all(started=now, force=refresh)
+
+    def start_background_scan(self) -> bool:
+        """Begin a full scan in a thread unless one is running; True when one was started."""
         with self._lock:
-            self._cache = fresh
-            self._cached_at = time.monotonic()
-        return {
-            "providers": fresh,
-            "cached": False,
-            "scanned_at": int(time.time()),
-        }
+            if self._background is not None and self._background.is_alive():
+                return False
+            self._background = threading.Thread(
+                target=self._scan_all, kwargs={"started": time.monotonic()}, daemon=True
+            )
+            self._background.start()
+        return True
+
+    def _scan_all(self, *, started: float, force: bool = False) -> dict[str, Any]:
+        """One full scan at a time: a caller that waited for another one's result takes it."""
+        with self._scan_lock:
+            with self._lock:
+                done_meanwhile = self._cached_at >= started and bool(self._cache)
+                prev_cache = {k: dict(v) for k, v in self._cache.items()}
+                if done_meanwhile and not force:
+                    return {
+                        "providers": prev_cache,
+                        "cached": True,
+                        "scanned_at": int(time.time()),
+                    }
+            with ThreadPoolExecutor(max_workers=len(SCAN_PROVIDERS)) as pool:
+                futs = {p: pool.submit(self.scan_provider, p) for p in SCAN_PROVIDERS}
+                fresh = {p: futs[p].result() for p in SCAN_PROVIDERS}
+            for p, entry in fresh.items():
+                prev = prev_cache.get(p)
+                if (
+                    entry.get("model_source") == "fallback"
+                    and entry.get("installed")
+                    and prev is not None
+                    and prev.get("model_source") not in (None, "fallback", "offline")
+                    and prev.get("models")
+                ):
+                    entry["models"] = list(prev["models"])
+                    entry["model_source"] = prev["model_source"]
+                    entry["effort_levels"] = list(prev.get("effort_levels") or [])
+                    entry["supports_effort"] = bool(prev.get("supports_effort"))
+            with self._lock:
+                self._cache = fresh
+                self._cached_at = self._ollama_at = time.monotonic()
+            return {
+                "providers": fresh,
+                "cached": False,
+                "scanned_at": int(time.time()),
+            }

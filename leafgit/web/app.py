@@ -27,6 +27,8 @@ from starlette.requests import HTTPConnection
 from starlette.responses import Response
 from starlette.routing import Route
 
+from leafgit import file_locks
+from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError, GitManager
@@ -148,12 +150,28 @@ class BibAddRequest(BaseModel):
     sync_tex: bool = True
 
 
+class BibLockRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    locked: bool = True
+
+
 class BibNormalizeRequest(BaseModel):
     bib_file: str = "refs.bib"
     sync_scholar: bool = True
     cite_key: str | None = None
-    sync_cite_keys: bool = False
+    sync_cite_keys: bool = True
     proxy: str | None = None
+
+
+class BibSyncCitesRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    mapping: dict[str, str] | None = None  # None: the renames LeafGit recorded
+
+
+class BibPasteRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    raw_bibtex: str
+    sync_cite_keys: bool = True
 
 
 class AgentSessionCreateRequest(BaseModel):
@@ -208,6 +226,11 @@ class SkillRef(BaseModel):
     mode: Literal["once", "pinned"] = "once"
 
 
+class ChatRef(BaseModel):
+    kind: Literal["review", "ticket"]
+    id: str = Field(min_length=1, max_length=160)
+
+
 class RemoteDispatchRequest(BaseModel):
     provider: str = "claude"
     session_uid: str = ""
@@ -221,6 +244,27 @@ class RemoteDispatchRequest(BaseModel):
     popup: bool = False
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+    refs: list[ChatRef] = Field(default_factory=list, max_length=24)
+
+
+class ChatQueueRequest(BaseModel):
+    """A message written while the agent is busy: what the dispatch request would carry."""
+
+    prompt: str = ""
+    provider: str = "claude"
+    model_name: str | None = None
+    effort: str | None = None
+    permission: str | None = None
+    worktree_id: str | None = None
+    pending_handoff: bool = False
+    skills: list[SkillRef] = Field(default_factory=list, max_length=24)
+    refs: list[ChatRef] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
+    attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+
+
+class ChatQueuePatch(BaseModel):
+    prompt: str | None = None
+    position: int | None = Field(None, ge=0)
 
 
 class ProtectMainRequest(BaseModel):
@@ -384,6 +428,8 @@ class NotebookLMNoteRequest(BaseModel):
 
 class GitMergeBranchRequest(BaseModel):
     branch: str
+    # path -> how to settle a conflict with main's uncommitted edit (see worktree_merge)
+    local_resolutions: dict[str, Any] = Field(default_factory=dict)
 
 
 def _safe_path(root: Path, rel_path: str) -> Path:
@@ -514,8 +560,14 @@ def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     return files
 
 
-def create_app(config_dir: Path | None = None, auth_token: str | None = None) -> FastAPI:
-    """Application factory for the LeafGit FastAPI Web IDE server."""
+def create_app(
+    config_dir: Path | None = None, auth_token: str | None = None, *, warm_scanner: bool = False
+) -> FastAPI:
+    """Application factory for the LeafGit FastAPI Web IDE server.
+
+    ``warm_scanner`` starts the first model scan with the server (the real server does), so the
+    model lists are complete by the time a page asks.
+    """
     from fastapi.responses import JSONResponse
 
     from leafgit.agent_sessions import AgentSessionStore
@@ -545,6 +597,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.registry import get_default_config_dir as _default_cfg
 
         purge_trash(config_dir or _default_cfg())
+        if warm_scanner:
+            model_scanner.start_background_scan()
         async with mcp_http.run():
             yield
         pty_manager.detach_all()  # tmux sessions go on for the next server
@@ -564,12 +618,25 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         what = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
         return f"{provider} turn could not finish ({what}). Send the message again."
 
+    turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
+    restart_items: dict[int, dict[str, Any]] = {}  # a Steer waiting for the stopped turn to end
+    mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
+
+    def _turn_active(sid: int) -> bool:
+        return turn_counts.get(sid, 0) > 0 or run_registry.is_running(sid)
+
     async def _guarded_chat_turn(
-        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, turn: Coroutine[Any, Any, None]
+        proj: ProjectConfig,
+        req: RemoteDispatchRequest,
+        sid: int,
+        turn: Coroutine[Any, Any, bool],
     ) -> None:
-        """Every started turn ends with a message in the chat: the page polls until it sees one."""
+        """Every started turn ends with a message in the chat: the page polls until it sees one.
+
+        Afterwards the chat's next queued message (or the Steer that stopped this turn) starts."""
+        ended_well = False
         try:
-            await turn
+            ended_well = await turn
         except Exception as exc:
             logger.exception("Chat turn for session %s failed", sid)
             with contextlib.suppress(Exception):
@@ -590,9 +657,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         payload={"session_id": sid, "session_uid": req.session_uid, "failed": True},
                     )
                 )
+        finally:
+            turn_counts[sid] = turn_counts.get(sid, 1) - 1
+        try:
+            await _run_next_queued(proj, sid, ended_well)
+        except Exception:
+            logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.30.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.31.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -616,6 +689,42 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         if not resolved_token:
             return _trusted_host(websocket.headers)
         return _token_matches(token, resolved_token) or _cookie_valid(websocket)
+
+    def _main_snapshot(repo: Path) -> dict[str, bytes | str] | None:
+        from leafgit import chat_changes
+
+        try:
+            return chat_changes.snapshot(repo)
+        except (ValueError, OSError):
+            return None
+
+    @fastapi_app.middleware("http")  # added first, so it runs inside the auth checks below
+    async def author_changes_middleware(request: Request, call_next: Any) -> Any:
+        """Keep what the author changes in a protected main while an agent turn runs there.
+
+        The protect-main guard puts back what changed in the main folder during a turn; the
+        author's own saves, merges, syncs and ticket edits made meanwhile through the Web IDE
+        are taken into the turn's starting point instead (`agent_context.author_changed`).
+        Requests that run agents (`/api/agent/`) or MCP tools are not the author's.
+        """
+        from leafgit import agent_context
+
+        path = request.url.path
+        mains = agent_context.watched_mains()
+        if (
+            not mains
+            or request.method in _SAFE_METHODS
+            or not path.startswith("/api/")
+            or path.startswith(("/api/agent/", "/api/mcp/"))
+        ):
+            return await call_next(request)
+        befores = [(repo, await asyncio.to_thread(_main_snapshot, repo)) for repo in mains]
+        response = await call_next(request)
+        for repo, before in befores:
+            after = await asyncio.to_thread(_main_snapshot, repo)
+            if before is not None and after is not None:
+                agent_context.author_changed(repo, before, after)
+        return response
 
     @fastapi_app.middleware("http")
     async def auth_middleware(request: Request, call_next: Any) -> Any:
@@ -671,6 +780,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             return _registry().get_project()
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _locked_409(proj: Any, rel: str) -> None:
+        """The author locked this file against AI agents: refuse (409) to change it."""
+        try:
+            file_locks.refuse_if_locked(_registry().get_project(proj.name), rel)
+        except file_locks.FileLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     def _active_worktree(proj: Any) -> tuple[Path, bool, Any]:
         """(folder, is_main, worktree record) of the IDE workspace; main if the worktree is gone."""
@@ -825,6 +941,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "main_tex": proj.main_tex,
             "files": items,
             "folders": folders,
+            "locked_files": sorted(proj.locked_files),
         }
 
     @fastapi_app.post("/api/files", status_code=201)
@@ -1538,7 +1655,56 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "branch": branch,
             "bib_file": bib_file,
             "bib_files": bib_files or [bib_file],
+            "locked": file_locks.is_locked(proj, bib_file),
+            "locked_files": file_locks.locked_paths(proj),
             "entries": enriched_entries,
+        }
+
+    @fastapi_app.get("/api/agent/refs")
+    def agent_refs_api(
+        kind: Literal["review", "ticket"], q: str = Query("", max_length=200)
+    ) -> Any:
+        """Review items (`?`) or tickets (`!`) of the active workspace, for the chat composer."""
+        from leafgit.chat_refs import list_refs
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        return {
+            "project": proj.name,
+            "worktree_id": wid,
+            "branch": branch,
+            "kind": kind,
+            "refs": list_refs(ws, kind, q),
+        }
+
+    @fastapi_app.post("/api/bib/lock")
+    def bib_lock_api(req: BibLockRequest) -> dict[str, Any]:
+        """The author locks a .bib against AI agents, or unlocks it. A person only: no MCP tool."""
+        proj = _active_project()
+        ws = _workspace_root(proj)
+        try:
+            rel = _safe_path(ws, req.bib_file).relative_to(ws.resolve()).as_posix()
+            if req.locked and not (ws / rel).is_file():
+                raise HTTPException(status_code=404, detail=f"{rel} does not exist.")
+            if req.locked:
+                changed = file_locks.lock(_registry(), proj.name, rel)
+            else:
+                changed = file_locks.unlock(_registry(), proj.name, rel)
+        except file_locks.FileLockError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        bus.publish_sync(
+            SyncEvent(
+                event_type="file_lock_changed",
+                project=proj.name,
+                message=f"{rel} {'locked' if req.locked else 'unlocked'} for AI agents",
+                payload={"path": rel, "locked": req.locked},
+            )
+        )
+        return {
+            "project": proj.name,
+            "bib_file": rel,
+            "locked": req.locked,
+            "locked_files": file_locks.locked_paths(changed),
         }
 
     @fastapi_app.post("/api/bib/enrich")
@@ -2044,7 +2210,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 status_code=404,
                 detail="No matching paper found (Crossref, OpenAlex, arXiv, Google Scholar).",
             )
-        return res.model_dump()
+        return {**res.model_dump(), "scholar_blocked": client.scholar_blocked}
 
     @fastapi_app.post("/api/bib/add")
     def bib_add_api(req: BibAddRequest) -> dict[str, Any]:
@@ -2059,6 +2225,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 req.raw_bibtex,
                 replace_cite_key=req.replace_cite_key,
                 repo_path=ws if req.sync_tex else None,
+                log_root=ws,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2077,12 +2244,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 },
             )
         )
+        kept = bool(req.replace_cite_key) and entry.cite_key != req.replace_cite_key
         return {
             **entry.model_dump(),
             "worktree_id": wid,
             "branch": branch,
             "renamed_keys": renamed_keys,
             "tex_updates": tex_updates,
+            # another paper than the selected entry: added beside it, nothing renamed
+            "kept_separate": req.replace_cite_key if kept and not renamed_keys else None,
         }
 
     @fastapi_app.post("/api/bib/normalize")
@@ -2125,6 +2295,73 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         return enriched_report
+
+    @fastapi_app.post("/api/bib/paste")
+    def bib_paste_api(req: BibPasteRequest) -> dict[str, Any]:
+        """BibTeX copied from Google Scholar's Cite -> BibTeX replaces the matching entries."""
+        from leafgit.bib_manager import BibManager
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
+        try:
+            report = BibManager().apply_pasted(
+                target, req.raw_bibtex, sync_cite_keys=req.sync_cite_keys, repo_path=ws
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        payload = {**report, "bib_file": req.bib_file, "worktree_id": wid, "branch": branch}
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=(
+                    f"Pasted BibTeX: {len(report['replaced'])} replaced, "
+                    f"{len(report['added'])} added in {req.bib_file}"
+                ),
+                payload=payload,
+            )
+        )
+        return payload
+
+    @fastapi_app.get("/api/bib/sync-cites")
+    def bib_sync_cites_plan(bib_file: str = Query("refs.bib")) -> dict[str, Any]:
+        """Which `\\cite{}` keys of the paper no longer match the .bib, and how to fix them."""
+        from leafgit.bib_manager import cite_sync_plan
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, bib_file)
+        return {
+            **cite_sync_plan(ws, target),
+            "bib_file": bib_file,
+            "worktree_id": wid,
+            "branch": branch,
+        }
+
+    @fastapi_app.post("/api/bib/sync-cites")
+    def bib_sync_cites_apply(req: BibSyncCitesRequest) -> dict[str, Any]:
+        """Rename `\\cite{old}` to `\\cite{new}` in every .tex file of the active workspace."""
+        from leafgit.bib_manager import sync_cites
+
+        proj = _active_project()
+        ws, wid, branch, _is_main = _workspace_info(proj)
+        target = _safe_path(ws, req.bib_file)
+        try:
+            report = sync_cites(ws, target, req.mapping)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        payload = {**report, "bib_file": req.bib_file, "worktree_id": wid, "branch": branch}
+        hits = sum(report["tex_updates"].values())
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=f"Updated {hits} \\cite{{}} key(s) to match {req.bib_file}",
+                payload=payload,
+            )
+        )
+        return payload
 
     @fastapi_app.delete("/api/bib/{cite_key}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:
@@ -2237,12 +2474,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
     from leafgit.agent_stream import (
         AgentEvent,
+        LiveInput,
         RunRegistry,
         load_ai_settings,
         save_ai_settings,
     )
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.model_scanner import SCAN_PROVIDERS as model_scanner_providers
     from leafgit.model_scanner import ModelScanner, context_window_for
     from leafgit.registry import get_default_config_dir
 
@@ -2253,6 +2492,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         usage_getter=usage_tracker.peek_for_scanner,
     )
     run_registry = RunRegistry()
+    chat_queue = ChatQueue(effective_cfg_dir)
     session_context_tokens: dict[int, dict[str, Any]] = {}
     dirty_buffers: dict[str, list[str]] = {}
 
@@ -2281,9 +2521,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         }
 
     @fastapi_app.get("/api/agent/scanner")
-    def agent_scanner(refresh: bool = Query(False)) -> dict[str, Any]:
-        """Scan claude/codex/agy/gemini/ollama CLI availability, auth state, and 429 cooldowns."""
-        return model_scanner.scan(refresh=refresh)
+    def agent_scanner(refresh: bool = Query(False), wait: bool = Query(True)) -> dict[str, Any]:
+        """Scan claude/codex/agy/gemini/ollama CLI availability, auth state, and 429 cooldowns.
+
+        The page asks with ``wait=false``: it gets the last answer (``stale`` when old) or
+        ``loading`` and asks again, so the first scan after the server starts (10-15 s) never
+        holds a request.
+        """
+        return model_scanner.scan(refresh=refresh, wait=wait)
 
     @fastapi_app.get("/api/settings/ai")
     def get_ai_settings() -> dict[str, Any]:
@@ -2293,13 +2538,16 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     @fastapi_app.put("/api/settings/ai")
     def update_ai_settings(req: AiSettingsUpdateRequest) -> dict[str, Any]:
         """Update persisted AI runtime timeouts and Ollama URL override."""
-        updated = save_ai_settings(
-            effective_cfg_dir,
-            idle_timeout_seconds=req.idle_timeout_seconds,
-            max_wall_seconds=req.max_wall_seconds,
-            ollama_url=req.ollama_url,
-            ollama_num_ctx=req.ollama_num_ctx,
-        )
+        try:
+            updated = save_ai_settings(
+                effective_cfg_dir,
+                idle_timeout_seconds=req.idle_timeout_seconds,
+                max_wall_seconds=req.max_wall_seconds,
+                ollama_url=req.ollama_url,
+                ollama_num_ctx=req.ollama_num_ctx,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         model_scanner._cached_at = 0.0
         return updated
 
@@ -2555,7 +2803,14 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     ) -> dict[str, Any]:
         if session_store.get_session_detail(session_id) is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
-        provider = "agy" if req.agent_name == "antigravity" else req.agent_name.strip().lower()
+        provider = req.agent_name.strip().lower()
+        provider = "agy" if provider == "antigravity" else provider
+        if provider not in model_scanner_providers:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown provider {req.agent_name!r}. Use one of: "
+                + ", ".join(model_scanner_providers),
+            )
         active = _registry().get_active()
         session_store.update_session_model(
             session_id,
@@ -2779,7 +3034,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         *,
         mcp_url: str = "",
         skill_block: str = "",
-    ) -> None:
+    ) -> bool:
+        """Run one turn; ``True`` when it ended normally (not failed, not stopped)."""
         import time
 
         from leafgit import agent_context, chat_changes, handoff_compiler, permissions
@@ -2787,6 +3043,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
+        main_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
@@ -2821,7 +3078,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         # One turn at a time per chat (the CLI continues one conversation), and one editing turn
         # per workspace (Read-Parallel / Write-Queue), so each knows which changes are its own.
-        active_run = run_registry.register(sid, run_id)
+        active_run = run_registry.register(
+            sid, run_id, live=LiveInput() if req.provider.strip().lower() == "claude" else None
+        )
         try:
             async with agent_locks.setdefault(req.session_uid or str(sid), asyncio.Lock()):
                 try:
@@ -2836,6 +3095,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                             proj.path, workspace_path, wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
+                    # Read at the start: unlocking during the turn does not help the agent.
+                    turn_locks = file_locks.locked_paths(_registry().get_project(proj.name))
                     ctx_rules = agent_context.build_agent_context(
                         proj.name,
                         proj.path,
@@ -2843,11 +3104,18 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         language=proj.language,
                         protect_main_branch=proj.protect_main_branch,
                         mcp_url=mcp_url,
+                        locked=turn_locks,
                     )
                     if skill_block:
                         # Spec 1.29: skills go into this turn's instruction block, so a resumed
                         # chat does not keep a copy of a pinned skill for every message sent.
                         ctx_rules = f"{ctx_rules}\n\n{skill_block}"
+                    if req.refs:
+                        # Read now, after waiting for this chat's turn: a queued message sees
+                        # the review items and tickets as they are when it starts.
+                        ref_block = _ref_context(proj, req, workspace_path)["block"]
+                        if ref_block:
+                            ctx_rules = f"{ctx_rules}\n\n{ref_block}"
                     eff_perm = (
                         permissions.effective_permission(
                             req.permission,
@@ -2868,7 +3136,6 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     fixing = agent_locks.setdefault(f"fix:{workspace_path}", asyncio.Lock())
                     async with fixing if mode == "agent" else contextlib.nullcontext():
                         before = None  # what to show as changes; a folder without Git has none
-                        before_main = None
                         checkpoint_sha = ""
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
@@ -2877,7 +3144,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
                             with contextlib.suppress(ValueError):
-                                before_main = chat_changes.snapshot(proj.path)
+                                main_watch = agent_context.watch_main(proj.path)
                         # The native session this chat continues, kept per chat and CLI.
                         known = session_store.native_session(sid, provider)
                         conversations = {req.session_uid: known} if known else {}
@@ -2904,33 +3171,22 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         def _on_stream_event(ev: AgentEvent) -> None:
                             if ev.kind == "thinking" and ev.text:
                                 thinking_parts.append(ev.text)
-                            elif ev.kind == "tool_use" and ev.text:
-                                process_steps.append(
-                                    {
-                                        "label": ev.text,
-                                        "status": "running",
-                                        "step_index": ev.meta.get("step_index"),
-                                    }
-                                )
-                            elif ev.kind == "tool_result" and ev.text:
-                                st_done = "error" if ev.meta.get("is_error") else "done"
-                                sidx = ev.meta.get("step_index")
-                                target = next(
-                                    (
-                                        s
-                                        for s in reversed(process_steps)
-                                        if s["status"] == "running"
-                                        and (sidx is None or s["step_index"] == sidx)
-                                    ),
-                                    None,
-                                )
-                                if target is not None:
-                                    target["status"] = st_done
-                                    target["label"] = ev.text
-                                else:
-                                    process_steps.append(
-                                        {"label": ev.text, "status": st_done, "step_index": sidx}
+                            elif ev.kind in ("tool_use", "tool_result") and ev.text:
+                                if ev.meta.get("paths"):
+                                    ev.text, rel_paths = chat_changes.relative_step(
+                                        ev.text, list(ev.meta["paths"]), workspace_path
                                     )
+                                    ev.meta = {**ev.meta, "paths": rel_paths}
+                                step = chat_changes.track_step(
+                                    process_steps, ev.kind, ev.text, ev.meta
+                                )
+                                if ev.kind == "tool_result" and ev.meta.get("paths"):
+                                    diffs = chat_changes.live_diffs(
+                                        workspace_path, before, list(ev.meta["paths"])
+                                    )
+                                    if diffs:
+                                        step["diffs"] = diffs
+                                        ev.meta = {**ev.meta, "diffs": diffs}
                             if ev.kind in ("thinking", "text", "tool_use", "tool_result", "error"):
                                 bus.publish_sync(
                                     SyncEvent(
@@ -2987,18 +3243,20 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                                     provider, model=req.model_name or "", reason=msg
                                 ),
                                 cancel_event=active_run.cancel_event,
+                                live_input=active_run.live,
                             )
                             model_scanner.clear_rate_limit(provider, model=req.model_name or "")
                         finally:  # a turn that failed half way has still changed files
                             if (native := conversations.get(req.session_uid, "")) != known:
                                 session_store.set_native_session(sid, provider, native)
                             if before is not None and (
-                                done := chat_changes.record(workspace_path, before)
+                                done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
-                            if before_main is not None:
+                            if main_watch is not None:
+                                agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
-                                    proj.path, before_main
+                                    proj.path, main_watch.before, main_watch.head
                                 )
                             if checkpoint_sha and sid not in session_context_tokens:
                                 session_context_tokens[sid] = {
@@ -3017,6 +3275,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     turn_failed = True
                     reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
+            agent_context.unwatch_main(main_watch)
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         if not turn_failed and not str(reply or "").strip():
@@ -3032,6 +3291,15 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                     provider=req.provider,
                     popup=req.popup,
                 )
+                for steered in active_run.steered:
+                    handoff_compiler.append_turn(
+                        proj.path,
+                        wid,
+                        role="user",
+                        content=steered,
+                        provider=req.provider,
+                        popup=req.popup,
+                    )
                 handoff_compiler.append_turn(
                     proj.path,
                     wid,
@@ -3047,7 +3315,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 {
                     "kind": "process_steps",
                     "steps": [
-                        {"label": s["label"], "status": s["status"]} for s in process_steps[:40]
+                        {
+                            k: s[k]
+                            for k in ("label", "status", "paths", "error", "diffs")
+                            if s.get(k)
+                        }
+                        | {"label": s["label"], "status": s["status"]}
+                        for s in process_steps[:40]
                     ],
                 }
             )
@@ -3085,6 +3359,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 },
             )
         )
+        return not turn_failed and not active_run.stopped
 
     def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
         """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
@@ -3125,12 +3400,259 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
 
+    def _ref_context(
+        proj: ProjectConfig, req: RemoteDispatchRequest, workspace: Path | None = None
+    ) -> dict[str, Any]:
+        """Read the review items and tickets attached to a message, from the files as they are now.
+
+        Unknown ids are not sent: they come back as warnings for the author.
+        """
+        from leafgit.chat_refs import resolve_refs
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+
+        if workspace is None:
+            try:
+                workspace = resolve_workspace_path(proj.path, req.worktree_id)[0]
+            except WorktreeError:
+                workspace = Path(proj.path)
+        ctx = resolve_refs(workspace, [(r.kind, r.id) for r in req.refs], Path(proj.path))
+        ctx["warnings"] = [f"Not found, not sent: {ident}" for ident in ctx["missing"]]
+        if ctx["block"] and ctx["missing"]:
+            ctx["block"] = ctx["block"].replace(
+                "\n\n[End of attached references]",
+                f"\n\nNot found when this turn started: {', '.join(ctx['missing'])}."
+                "\n\n[End of attached references]",
+            )
+        return ctx
+
+    async def _announce_refs(proj: ProjectConfig, ctx: dict[str, Any]) -> None:
+        if not ctx["attached"]:
+            return
+        names = [r["id"] for r in ctx["attached"]]
+        await bus.publish(
+            SyncEvent(
+                event_type="refs_attached",
+                project=proj.name,
+                message=f"Attached {len(names)} reference(s): {', '.join(names)}",
+                payload={
+                    "event": "refs_attached",
+                    "refs": ctx["attached"],
+                    "estimated_tokens": ctx["estimated_tokens"],
+                },
+            )
+        )
+
+    def _remember_mcp_url(request: Request) -> str:
+        port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
+        mcp_state["url"] = f"http://127.0.0.1:{port}/mcp"
+        return mcp_state["url"]
+
+    def _launch_turn(
+        proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, mcp_url: str, skill_block: str
+    ) -> None:
+        turn_counts[sid] = turn_counts.get(sid, 0) + 1
+        _start_agent_turn(
+            _guarded_chat_turn(
+                proj,
+                req,
+                sid,
+                _chat_turn(proj, req, sid, mcp_url=mcp_url, skill_block=skill_block),
+            )
+        )
+
+    def _queued_refs(proj: ProjectConfig, item: dict[str, Any]) -> dict[str, Any]:
+        """The review items and tickets a queued message carries, read now."""
+        return _ref_context(
+            proj,
+            RemoteDispatchRequest(
+                prompt="",
+                worktree_id=item["worktree_id"],
+                refs=[ChatRef(**r) for r in item["refs"]],
+            ),
+        )
+
+    def _queued_label(item: dict[str, Any]) -> str:
+        """The chips of a queued message, as the chat shows them in front of its text."""
+        icons = {"review": "💬", "ticket": "🎫"}
+        label = "  ".join(f"{icons[r['kind']]} {r['id']}" for r in item["refs"])
+        return f"{label}\n" if label else ""
+
+    def _queued_text(item: dict[str, Any]) -> str:
+        """What the agent is told for a queued message: its text and the attached files."""
+        refs = [f"@{a['rel_path']}" for a in item["attachments"] if a.get("rel_path")]
+        return " ".join([item["prompt"] or "See the attached files.", *refs])
+
+    async def _publish_queue(proj: ProjectConfig, sid: int, **extra: Any) -> None:
+        await bus.publish(
+            SyncEvent(
+                event_type="chat_queue",
+                project=proj.name,
+                message="Chat queue changed",
+                payload={"session_id": sid, "queue": chat_queue.list(sid), **extra},
+            )
+        )
+
+    async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
+        """Start a queued message as the chat's next turn; back to the front if it cannot."""
+        detail = session_store.get_session_detail(sid)
+        if detail is None:
+            return False  # the chat was deleted
+        provider = str(item["provider"] or "claude")
+        req = RemoteDispatchRequest(
+            provider=provider,
+            session_uid=detail["session"]["session_uid"],
+            model_name=item["model_name"],
+            prompt=_queued_text(item),
+            run=True,
+            session_id=sid,
+            effort=item["effort"],
+            permission=item["permission"],
+            worktree_id=item["worktree_id"],
+            pending_handoff=bool(item["pending_handoff"]),
+            skills=[SkillRef(**sk) for sk in item["skills"]],
+            refs=[ChatRef(**r) for r in item["refs"]],
+        )
+        native = "agy" if provider == "antigravity" else provider
+        held = holds_session(pty_manager, native, req.session_uid)
+        try:
+            skill_ctx = _skill_context(proj, req)
+        except HTTPException as exc:
+            held = held or f"A skill of this message is not available: {exc.detail}"
+        if held:
+            chat_queue.add(sid, item, front=True)
+            await _publish_queue(proj, sid, error=held)
+            return False
+        session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
+        msg = session_store.add_message(
+            sid,
+            "user",
+            _queued_label(item) + (item["prompt"] or "(Attached files)"),
+            attachments=item["attachments"],
+            repo_path=proj.path,
+        )
+        _launch_turn(
+            proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
+        )
+        await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
+        await _announce_skills(proj, skill_ctx)
+        await _announce_refs(proj, _queued_refs(proj, item))
+        return True
+
+    async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
+        """After a turn: a Steer that stopped it goes first, else the next queued message."""
+        restart = restart_items.pop(sid, None)
+        item = (
+            restart if restart is not None else (chat_queue.pop_first(sid) if ended_well else None)
+        )
+        if item is None:
+            return
+        if _turn_active(sid):  # another turn began meanwhile: keep the order
+            chat_queue.add(sid, item, front=True)
+            return
+        await _start_queued(proj, sid, item)
+
+    def _queue_session(session_id: int) -> ProjectConfig:
+        if session_store.get_session_detail(session_id) is None:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        proj: ProjectConfig = _active_project()
+        return proj
+
+    @fastapi_app.get("/api/agent/sessions/{session_id}/queue")
+    async def list_chat_queue(session_id: int) -> dict[str, Any]:
+        _queue_session(session_id)
+        return {"queue": chat_queue.list(session_id), "running": _turn_active(session_id)}
+
+    @fastapi_app.post("/api/agent/sessions/{session_id}/queue", status_code=201)
+    async def add_chat_queue(
+        session_id: int, req: ChatQueueRequest, request: Request
+    ) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        _skill_context(
+            proj, RemoteDispatchRequest(provider=req.provider, prompt=req.prompt, skills=req.skills)
+        )  # an unknown skill is refused now, not when its turn starts
+        _remember_mcp_url(request)
+        try:
+            item = chat_queue.add(session_id, req.model_dump())
+        except QueueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        started = False
+        if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
+            first = chat_queue.pop_first(session_id) or item
+            started = await _start_queued(proj, session_id, first)
+        else:
+            await _publish_queue(proj, session_id)
+        return {"item": item, "queue": chat_queue.list(session_id), "started": started}
+
+    @fastapi_app.patch("/api/agent/sessions/{session_id}/queue/{item_id}")
+    async def edit_chat_queue(session_id: int, item_id: str, req: ChatQueuePatch) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        try:
+            item = chat_queue.update(session_id, item_id, prompt=req.prompt, position=req.position)
+        except QueueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if item is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        await _publish_queue(proj, session_id)
+        return {"item": item, "queue": chat_queue.list(session_id)}
+
+    @fastapi_app.delete("/api/agent/sessions/{session_id}/queue/{item_id}")
+    async def remove_chat_queue(session_id: int, item_id: str) -> dict[str, Any]:
+        proj = _queue_session(session_id)
+        if chat_queue.remove(session_id, item_id) is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        await _publish_queue(proj, session_id)
+        return {"queue": chat_queue.list(session_id)}
+
+    @fastapi_app.post("/api/agent/sessions/{session_id}/queue/{item_id}/steer")
+    async def steer_chat_queue(session_id: int, item_id: str, request: Request) -> dict[str, Any]:
+        """Give a queued message to the running turn now.
+
+        Claude takes it as a line on stdin (``mode`` ``live``). The other agents cannot: the turn
+        is stopped, its partial reply kept, and the message is the next turn (``restart``). When
+        the turn can no longer take it the message stays queued (``status`` ``queued``)."""
+        proj = _queue_session(session_id)
+        item = chat_queue.get(session_id, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="That message is not in the queue.")
+        _remember_mcp_url(request)
+        mode = (
+            "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
+        )
+        if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
+            chat_queue.remove(session_id, item_id)
+            started = await _start_queued(proj, session_id, item)
+            return {"status": "started" if started else "queued", "mode": mode}
+        outcome = run_registry.steer(
+            session_id,
+            "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
+        )
+        if outcome == "restart":
+            chat_queue.remove(session_id, item_id)
+            restart_items[session_id] = item
+            run_registry.stop(session_id)
+            await _publish_queue(proj, session_id, steered=item_id)
+            return {"status": "steered", "mode": "restart"}
+        if outcome == "live":
+            chat_queue.remove(session_id, item_id)
+            msg = session_store.add_message(
+                session_id,
+                "user",
+                _queued_label(item) + (item["prompt"] or "(Attached files)"),
+                attachments=item["attachments"],
+                repo_path=proj.path,
+            )
+            await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
+            return {"status": "steered", "mode": "live"}
+        return {"status": "queued", "mode": mode}  # stdin is closed or the turn is just starting
+
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
         from leafgit.remote_bridge import enqueue_outbound_prompt
 
         proj = _active_project()
         skill_ctx = _skill_context(proj, req)
+        ref_ctx = _ref_context(proj, req)
+        skill_ctx["warnings"] = [*skill_ctx["warnings"], *ref_ctx["warnings"]]
         if req.run:
             detail = None
             if req.session_id is not None:
@@ -3147,29 +3669,20 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             session_store.update_session_model(
                 req.session_id, provider, req.model_name, repo_path=proj.path
             )
-            port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
-            mcp_url = f"http://127.0.0.1:{port}/mcp"
-            _start_agent_turn(
-                _guarded_chat_turn(
-                    proj,
-                    req,
-                    req.session_id,
-                    _chat_turn(
-                        proj, req, req.session_id, mcp_url=mcp_url, skill_block=skill_ctx["block"]
-                    ),
-                )
-            )
+            _launch_turn(proj, req, req.session_id, _remember_mcp_url(request), skill_ctx["block"])
             await _announce_skills(proj, skill_ctx)
+            await _announce_refs(proj, ref_ctx)
             return {
                 "project": proj.name,
                 "running": True,
+                "refs": ref_ctx["attached"],
                 "skills": skill_ctx["skills"],
                 "warnings": skill_ctx["warnings"],
             }
         entry = enqueue_outbound_prompt(
             repo_path=proj.path,
             provider=req.provider,
-            prompt=f"{skill_ctx['block']}\n\n{req.prompt}" if skill_ctx["block"] else req.prompt,
+            prompt="\n\n".join(b for b in (skill_ctx["block"], ref_ctx["block"], req.prompt) if b),
             session_uid=req.session_uid,
             model_name=req.model_name,
         )
@@ -3182,9 +3695,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             )
         )
         await _announce_skills(proj, skill_ctx)
+        await _announce_refs(proj, ref_ctx)
         return {
             "project": proj.name,
             "queued": entry,
+            "refs": ref_ctx["attached"],
             "skills": skill_ctx["skills"],
             "warnings": skill_ctx["warnings"],
         }
@@ -3236,6 +3751,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             current = store.get_task(edit_id)
             if current is None or current.status != "pending":
                 return  # rejected or replaced while the agent was working
+            file_locks.refuse_if_locked(_registry().get_project(proj.name), current.file_path)
             if replacement is None or replacement == current.original_latex:
                 task = store.record_reply(edit_id, explanation=note or "No change needed.")
                 event = "scoped_edit_answered"
@@ -3325,6 +3841,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 target_sid = created.id
                 session_uid = created.session_uid
 
+        _locked_409(proj, req.file_path)
         workspace = _workspace_root(proj)
         try:
             task = store.create_task(
@@ -3407,6 +3924,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
+        found = ScopedEditStore(proj.path).get_task(edit_id)
+        if found is not None:
+            _locked_409(proj, found.file_path)
         try:
             task = ScopedEditStore(proj.path).submit_proposal(
                 edit_id=edit_id,
@@ -3430,6 +3950,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
+        found = ScopedEditStore(proj.path).get_task(edit_id)
+        if found is not None:
+            _locked_409(proj, found.file_path)
         try:
             task = ScopedEditStore(proj.path).accept_task(edit_id)
         except (KeyError, FileNotFoundError) as exc:
@@ -3867,9 +4390,11 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 )
                 break
         try:
-            res = GitManager(proj.path).merge_branch(req.branch)
+            res = GitManager(proj.path).merge_branch(req.branch, req.local_resolutions)
         except GitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not res["merged"]:
+            return {"project": proj.name, **res}
         await bus.publish(
             SyncEvent(
                 event_type="worktree_merged",
@@ -3921,4 +4446,4 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
     return fastapi_app
 
 
-app = create_app()
+app = create_app(warm_scanner=True)

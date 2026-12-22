@@ -786,7 +786,8 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
     with ui.case("Layout", "the split is remembered after a reload"):
         share = ui.js("localStorage.getItem('leafgit_layout_pdf_share')")
         assert share, "the PDF share was not stored"
-        ui.js("() => location.reload()")
+        # ui.home() loads the page again; a location.reload() before it raced that navigation
+        # and Chromium sometimes aborted one of them (net::ERR_ABORTED, PR #44).
         ui.home()
         assert ui.js("document.getElementById('pdfPane').style.width").endswith("%")
     with ui.case(
@@ -1149,6 +1150,15 @@ def latex_workshop(ui: UI, paths: Paths) -> None:
         edit()
         ui.api("POST", "/api/compile", 200, 30)
         ui.has("#compileStatusLabel", "Compiled in", 90)
+    with ui.case("Auto-compile", "waits while any compile runs, then compiles once"):
+        ui.js("() => { window.compileInFlight += 1; }")  # as a Revise or from-scratch run
+        before = len([r for r in ui.responses if r[1] == "/api/compile"])
+        edit()
+        ui.page.wait_for_timeout(3500)
+        assert len([r for r in ui.responses if r[1] == "/api/compile"]) == before
+        ui.js("() => { window.compileInFlight -= 1; }")
+        ui.api("POST", "/api/compile", 200, 30)
+        ui.has("#compileStatusLabel", "Compiled in", 90)
     with ui.case("Auto-compile", "turned off, a change compiles nothing", NO):
         ui.click("#lwAutoCompile")
         ui.toast("Auto-compile off")
@@ -1201,10 +1211,12 @@ def completion_typing(ui: UI, paths: Paths) -> None:
 
     def accept(label: str, key: str = "Tab") -> None:
         offered(label)
+        # After each key CodeMirror keeps the list on screen but disabled until it has asked
+        # again; Tab or Enter then indents or breaks the line (a slow CI runner hits this), so
+        # press only once the list is live again.
+        live = f"{popup}:not(.cm-tooltip-autocomplete-disabled) li[aria-selected]"
         ui.until(
-            lambda: (
-                label in (ui.page.locator(f"{popup} li[aria-selected]").first.text_content() or "")
-            ),
+            lambda: label in (ui.page.locator(live).first.text_content(timeout=500) or ""),
             f"{label!r} selected",
         )
         keys.press(key)
@@ -1273,6 +1285,9 @@ def completion_typing(ui: UI, paths: Paths) -> None:
         type_("\\begin{center}")
         keys.press("Enter")
         type_("x")
+        # The editor adds the \end itself; remove it only once it is there (a slow CI runner
+        # could otherwise delete other text).
+        ui.until(lambda: "\\end{center}" in typed(), "\\end{center} added by the editor")
         ui.js(
             "() => { const v = window.cmView, at = v.state.selection.main.head;"
             " v.dispatch({changes: {from: at, to: at + '\\n\\\\end{center}'.length}}); }"
@@ -1434,6 +1449,71 @@ def ai_popup(ui: UI, paths: Paths) -> None:
         ui.shown(popup)
         ui.has("#inlineAiOriginalPreview", "documentclass")
         ui.until(lambda: ui.page.locator("#inlineAiModel option").count() > 1, "live model list")
+        ui.click(ui.on("closeInlineAiPopup()"))
+    with ui.case(
+        "AI edit", "right after the page loads the list says it is loading, never a short one", STUB
+    ):
+        answers = {"n": 0}
+
+        def first_scans_are_slow(route: Any) -> None:
+            answers["n"] += 1
+            if answers["n"] <= 2:  # the server's first scan has not finished
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"providers": {}, "cached": False, "loading": True}),
+                )
+            else:
+                route.continue_()
+
+        ui.page.route("**/api/agent/scanner*", first_scans_are_slow)
+        ui.js("window.v17ScannerData = null; renderInlineAiModels('claude|')")
+        ui.click("#btnOpenInlineAi")
+        ui.shown(popup)
+        ui.true(
+            "document.querySelectorAll('#inlineAiModel option[data-loading=\"1\"]').length === 1", 5
+        )
+        # the choice is kept, and no default list of three stands in for the real one
+        ui.true("document.getElementById('inlineAiModel').value === 'claude|'")
+        ui.true("document.querySelectorAll('#inlineAiModel optgroup').length === 0")
+        ui.until(
+            lambda: (
+                ui.page.locator('#inlineAiModel option[data-loading="1"]').count() == 0
+                and ui.page.locator("#inlineAiModel option").count() > 3
+            ),
+            "the full list once the scan answered",
+            30,
+        )
+        ui.true("document.getElementById('inlineAiModel').value === 'claude|'")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.click(ui.on("closeInlineAiPopup()"))
+    with ui.case("AI edit", "it lists the same providers and models as the chat and popup pickers"):
+        ui.js("scanAgentModels(true)")
+        ui.until(lambda: ui.js("Boolean(window.v17ScannerData)"), "scanner data")
+        ui.click("#btnOpenInlineAi")
+        ui.shown(popup)
+        mismatches = ui.js(
+            """() => {
+              const bad = [];
+              const providers = Object.values(window.v17ScannerData.providers)
+                .filter(p => p.status !== 'missing_cli');
+              const count = (selector, provider) =>
+                [...document.querySelectorAll(`${selector} option`)]
+                  .filter(o => o.value.startsWith(provider + '|') && o.value !== provider + '|').length;
+              for (const p of providers) {
+                const n = (p.models || []).length;
+                if (count('#inlineAiModel', p.provider) !== n) bad.push(['edit', p.provider]);
+                if (count('#popupModelSelect', p.provider) !== n) bad.push(['popup', p.provider]);
+                pickScannerProvider(p.provider);
+                if (document.querySelectorAll('#modelPickerModels button').length !== n)
+                  bad.push(['picker', p.provider]);
+              }
+              const listed = [...document.querySelectorAll('#inlineAiModel optgroup')].length;
+              if (providers.filter(p => (p.models || []).length).length !== listed) bad.push(['groups']);
+              return bad;
+            }"""
+        )
+        assert mismatches == [], mismatches
         ui.click(ui.on("closeInlineAiPopup()"))
     with ui.case("AI edit", "the toolbar button opens the popup; ✕ closes it"):
         select_text(ui, "We study it here.")
@@ -2195,12 +2275,30 @@ def mcp_tab(ui: UI, paths: Paths) -> None:
 @flow
 def references(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
-    (paper / "extra.bib").write_text("@misc{extra2020, title={Extra}, year={2020}}\n", "utf-8")
+    (paper / "extra.bib").write_text(
+        "@misc{extra2020, title={Extra}, year={2020}}\n"
+        "@misc{second2021, title={Second}, year={2021}}\n"
+        "@misc{third2022, title={Third}, year={2022}}\n",
+        "utf-8",
+    )
     ui.home()
     tab(ui, "Bib")
     with ui.case("References", "choose another .bib file"):
         ui.page.locator("#bibFileSelect").select_option("extra.bib")
         ui.has("#bibCardList", "extra2020")
+    with ui.case("References", "cards are numbered 1, 2, 3 in file order, also when filtered"):
+        ui.has("#bibCardList", "third2022")
+        ui.true(
+            "[...document.querySelectorAll('#bibCardList [data-bib-no]')]"
+            ".map(n => n.textContent.trim()).join(' ') === '1. 2. 3.'"
+        )
+        ui.fill("#bibFilterInput", "third")
+        ui.until(
+            lambda: ui.page.locator("#bibCardList [data-bib-no]").count() == 1, "filtered to one"
+        )
+        ui.true("document.querySelector('#bibCardList [data-bib-no]').textContent.trim() === '3.'")
+        ui.fill("#bibFilterInput", "")
+    with ui.case("References", "choose the .bib file back"):
         ui.page.locator("#bibFileSelect").select_option("refs.bib")
         ui.has("#bibCardList", "vaswani2017")
     with ui.case("References", "filter and refresh"):
@@ -2225,6 +2323,22 @@ def references(ui: UI, paths: Paths) -> None:
             ui.toast(needs)
     ui.page.locator("#bibFileSelect").select_option("refs.bib")
     ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "lock refs.bib: badge and button"):
+        ui.click("#btnBibLock")
+        ui.toast("is locked")
+        ui.shown("#bibLockedBadge")
+        ui.has("#btnBibLock", "Unlock")
+        ui.api("GET", "/api/files", 200, 20)
+    with ui.case("References", "a locked file has a lock icon in the file tree"):
+        ui.true("document.querySelectorAll('#fileList [data-lock-icon]').length === 1")
+        ui.true(
+            "document.querySelector('#fileList [data-lock-icon]').closest('button').title === 'refs.bib'"
+        )
+    with ui.case("References", "the lock stays when the file is chosen again"):
+        ui.page.locator("#bibFileSelect").select_option("extra.bib")
+        ui.true("document.getElementById('bibLockedBadge').classList.contains('hidden')")
+        ui.page.locator("#bibFileSelect").select_option("refs.bib")
+        ui.true("!document.getElementById('bibLockedBadge').classList.contains('hidden')")
     with ui.case("References", "select a card and copy its key"):
         ui.click('[onclick^="selectBibByKey"]')
         ui.has("#bibDetailTitle", "Attention")
@@ -2256,6 +2370,12 @@ def references(ui: UI, paths: Paths) -> None:
         ui.click("#btnBibVerify")
         ui.api("GET", "/api/bib/verify", 200, 60)
         ui.shown("#bibVerifyBox")
+    with ui.case("References", "unlock refs.bib"):
+        ui.click("#btnBibLock")
+        ui.toast("is unlocked")
+        ui.true("document.getElementById('bibLockedBadge').classList.contains('hidden')")
+        ui.has("#btnBibLock", "Lock")
+        ui.true("document.querySelectorAll('#fileList [data-lock-icon]').length === 0")
     with ui.case("References", "Scholar search needs a query", NO):
         ui.fill("#scholarQueryInput", "")
         ui.page.locator("#scholarQueryInput").press("Enter")
@@ -2277,6 +2397,125 @@ def references(ui: UI, paths: Paths) -> None:
         ui.toast("Deleted")
         ui.until(lambda: "vaswani2017" not in (paper / "refs.bib").read_text("utf-8"), "removed")
     git(paper, "checkout", "-q", "--", "refs.bib")
+    ui.click(ui.on("loadBibEntries()"))
+    main_before = (paper / "main.tex").read_text("utf-8")
+    with ui.case("References", "a reference's Paste Scholar BibTeX button opens the box for it"):
+        ui.click('[onclick^="selectBibByKey"]')
+        ui.click(ui.on("openBibPaste(selectedBibEntry, true)"))
+        ui.shown("#bibPasteModal")
+        ui.has("#bibPasteTitle", "Paste Scholar BibTeX for")
+        ui.true(
+            "document.getElementById('bibPasteScholarLink').href.startsWith('https://scholar.google.com/')"
+        )
+    with ui.case("References", "Paste clipboard fills the box, the ✕ and Close buttons close it"):
+        ui.js("(text) => navigator.clipboard.writeText(text)", "@misc{clip2020, title={Clip}}")
+        ui.click("#btnBibPasteClipboard")
+        ui.true("document.getElementById('bibPasteText').value.includes('clip2020')")
+        ui.click('#bibPasteModal header [onclick="closeBibPaste()"]')
+        ui.gone("#bibPasteModal")
+        ui.click("#btnBibPasteScholar")
+        ui.shown("#bibPasteModal")
+        ui.click('#bibPasteModal footer [onclick="closeBibPaste()"]')
+        ui.gone("#bibPasteModal")
+    with ui.case("References", "a paste with no BibTeX is refused", NO):
+        ui.click("#btnBibPasteScholar")
+        ui.shown("#bibPasteModal")
+        ui.fill("#bibPasteText", "")
+        ui.click("#btnBibPasteApply")
+        ui.toast("Paste the BibTeX")
+        ui.fill("#bibPasteText", "just words")
+        ui.click("#btnBibPasteApply")
+        ui.toast("No BibTeX entry")
+    with ui.case("References", "Scholar BibTeX pasted replaces the entry and renames \\cite{}"):
+        ui.fill(
+            "#bibPasteText",
+            "@inproceedings{vaswani2017attention,\n  title={Attention is all you need},\n"
+            "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        )
+        ui.click("#btnBibPasteApply")
+        ui.has("#bibPasteResult", "vaswani2017 → vaswani2017attention")
+        ui.has("#bibCardList", "vaswani2017attention")
+        ui.until(
+            lambda: "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8"),
+            "cite renamed",
+        )
+        ui.page.locator("#bibPasteText").press("Escape")
+        ui.gone("#bibPasteModal")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    (paper / "main.tex").write_text(main_before, "utf-8")
+    ui.click(ui.on("loadBibEntries()"))
+    ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "Save with another paper's BibTeX keeps the selected entry", NO):
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.fill(
+            "#bibRawEditor",
+            "@article{devlin2019bert,\n  title={BERT: Pre-training of deep bidirectional"
+            " transformers},\n  author={Devlin, Jacob},\n  year={2019}\n}\n",
+        )
+        ui.click("#btnBibSaveEntry")
+        ui.toast("another paper")
+        ui.has("#bibCardList", "devlin2019bert")
+        assert "\\cite{vaswani2017}" in (paper / "main.tex").read_text("utf-8")
+        assert "@article{vaswani2017," in (paper / "refs.bib").read_text("utf-8")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    ui.click(ui.on("loadBibEntries()"))
+    ui.has("#bibCardList", "vaswani2017")
+    with ui.case("References", "Save of a new key offers Sync \\cite{} with paper"):
+        ui.page.locator("#chkBibSyncCiteKeys").uncheck()
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.fill(
+            "#bibRawEditor",
+            "@inproceedings{vaswani2017attention,\n  title={Attention is all you need},\n"
+            "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        )
+        ui.click("#btnBibSaveEntry")
+        ui.shown("#bibCiteSyncBox #btnBibCiteSyncApply")
+        ui.has("#bibCiteSyncBox", "vaswani2017attention")
+        assert "\\cite{vaswani2017}" in (paper / "main.tex").read_text("utf-8")
+        ui.click("#btnBibCiteSyncApply")
+        ui.toast("Updated")
+        ui.until(
+            lambda: "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8"),
+            "cite replaced in the paper",
+        )
+        ui.gone("#bibCiteSyncBox")
+        ui.page.locator("#chkBibSyncCiteKeys").check()
+    with ui.case("References", "Sync \\cite{} with paper says when all keys are in the .bib"):
+        ui.click("#btnBibSyncCites")
+        ui.has("#bibCiteSyncBox", "Every")
+        ui.click('#bibCiteSyncBox [onclick="closeCiteSync()"]')
+        ui.gone("#bibCiteSyncBox")
+    cited = (paper / "main.tex").read_text("utf-8")
+    (paper / "main.tex").write_text(
+        cited.replace(
+            "\\end{document}", "\\cite{vaswani2017attentio} \\cite{nosuchkey123}\n\\end{document}"
+        ),
+        "utf-8",
+    )
+    with ui.case("References", "Sync \\cite{} offers a close key and names a missing one"):
+        ui.click("#btnBibSyncCites")
+        ui.has("#bibCiteSyncBox", "nosuchkey123")
+        ui.shown('#bibCiteSyncBox select[data-cite-select="vaswani2017attentio"]')
+        assert "\\cite{nosuchkey123}" in (paper / "main.tex").read_text("utf-8")
+        ui.click('#bibCiteSyncBox div.justify-end [onclick="closeCiteSync()"]')
+        ui.gone("#bibCiteSyncBox")
+    with ui.case("References", "Sync \\cite{} replaces a ticked close key only"):
+        ui.click("#btnBibSyncCites")
+        ui.page.locator(
+            '#bibCiteSyncBox input[data-cite-pick][data-cite-old="vaswani2017attentio"]'
+        ).check()
+        ui.click("#btnBibCiteSyncApply")
+        ui.until(
+            lambda: (
+                "\\cite{vaswani2017attention}" in (paper / "main.tex").read_text("utf-8")
+                and "\\cite{vaswani2017attentio}" not in (paper / "main.tex").read_text("utf-8")
+            ),
+            "the ticked close key replaced",
+        )
+        assert "\\cite{nosuchkey123}" in (paper / "main.tex").read_text("utf-8")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+    (paper / "main.tex").write_text(main_before, "utf-8")
+    (paper / ".leafgit" / "bib_renames.json").unlink(missing_ok=True)
 
 
 @flow
@@ -2285,6 +2524,9 @@ def chat(ui: UI, paths: Paths) -> None:
     composer = "#chatComposerInput"
 
     def send(text: str) -> None:
+        # While a turn runs the send button is the Stop button: wait for the last one to end
+        # (in CI a click right after a reply could stop that turn instead of sending).
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
         ui.fill(composer, text)
         ui.click("#btnSendChatMessage")
 
@@ -2339,6 +2581,55 @@ def chat(ui: UI, paths: Paths) -> None:
     with ui.case("Chat", "an @ that matches no skill opens nothing", NO):
         ui.fill(composer, "mail me @zzzzqq")
         ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "@ and / after typed text list skills anywhere in the message"):
+        for typed in (
+            "xin chào@ieee-acad",
+            "polish this,@ieee-acad",
+            "polish this /ieee-acad",
+            "xin chào/ieee-acad",
+            "fix this,/ieee-acad",
+            "line one\n/ieee-acad",
+            "/ieee-acad",
+        ):
+            ui.fill(composer, typed)
+            ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+            ui.gone("#slashCommandMenu")
+        ui.page.locator(composer).press("Enter")
+        ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        ui.fill(composer, "polish this /ieee-acad and more")
+        ui.page.locator(composer).evaluate("el => el.setSelectionRange(22, 22)")
+        ui.page.locator(composer).dispatch_event("input")
+        ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
+        ui.page.locator(composer).press("Enter")
+        ui.true("document.getElementById('chatComposerInput').value === 'polish this and more'")
+        ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
+        for typed in ("viết lại đoạn này/", "abc/"):
+            ui.fill(composer, typed)
+            ui.shown("#skillMenu [data-skill-pick]")
+        ui.page.locator(composer).press("Escape")
+        ui.fill(composer, "/le")
+        ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
+        ui.gone("#skillMenu")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a skill menu opened right after leaving the box stays open"):
+        # The box closes its menu 150 ms after it loses focus; an author back in it by then
+        # (a click on a chip's ×, then `abc/`) keeps the menu they opened.
+        ui.js(
+            "() => { const c = document.getElementById('chatComposerInput'); c.focus(); c.blur(); }"
+        )
+        ui.fill(composer, "abc/")
+        ui.page.wait_for_timeout(400)
+        ui.shown("#skillMenu [data-skill-pick]", 1)
+        ui.page.locator(composer).press("Escape")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a / in a path, and/or or an e-mail address opens nothing", NO):
+        for typed in ("see sections/intro", "and/or", "mail a@gmail.com"):
+            ui.fill(composer, typed)
+            ui.gone("#skillMenu")
+            ui.gone("#slashCommandMenu")
         ui.fill(composer, "")
     with ui.case("Chat", "an old skill name finds its new skill"):
         ui.fill(composer, "@tikz_diagram")
@@ -2398,6 +2689,166 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.shown('#skillChipStrip [data-skill-chip="ieee-math-notation"]')
         ui.click('#skillChipStrip [data-skill-remove="ieee-math-notation"]')
         ui.fill(composer, "")
+    # --- `?` review items and `!` tickets: chips for one message, read live by the agent ---
+    from leafgit.issues import IssueStore
+    from leafgit.reviews_manager import ReviewsManager
+
+    ReviewsManager(paper).save_review(
+        "chatref.md",
+        "1. The proof of Theorem 1 has a gap that needs the Lipschitz assumption.\n"
+        "2. Figure 2 is hard to read in grayscale.\n",
+    )
+    ReviewsManager(paper).parse_review_markdown("chatref.md")
+    ticket = (
+        IssueStore(paper)
+        .create(
+            "Reviewer 2 - Comment 4", "figure", "main.tex#L3", "Please fix the legend of Figure 2."
+        )
+        .id
+    )
+    ref_strip, ref_menu = "#refChipStrip", "#refMenu"
+    with ui.case("Chat", "? lists the review items and picking one adds a chip"):
+        ui.fill(composer, "please handle ?")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C1"]')
+        ui.has(ref_menu, "CHATREF")
+        ui.has(ref_menu, "Lipschitz")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.click(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C2"][data-kind="review"]')
+        ui.has(ref_strip, "💬 CHATREF-C2")
+        ui.gone(ref_menu)
+        ui.true("document.getElementById('chatComposerInput').value === 'please handle '")
+    with ui.case("Chat", "the ✕ on a chip removes it"):
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C2"]')
+        ui.gone(f"{ref_strip} [data-ref-chip]")
+        ui.fill(composer, "")
+    with ui.case("Chat", "? filters by words of the comment; arrows and Enter pick"):
+        ui.fill(composer, "?lipschitz")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C1"]')
+        ui.gone(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.fill(composer, "?chatref")
+        ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("ArrowUp")
+        ui.page.locator(composer).press("ArrowDown")
+        ui.page.locator(composer).press("Enter")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C2"]')
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C2"]')
+    with ui.case("Chat", "! lists the tickets and picking one adds a chip"):
+        ui.fill(composer, "now !")
+        ui.shown(f'{ref_menu} [data-ref-pick="{ticket}"]')
+        ui.has(ref_menu, "Please fix the legend")
+        ui.click(f'{ref_menu} [data-ref-pick="{ticket}"]')
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"][data-kind="ticket"]')
+        ui.has(ref_strip, f"🎫 {ticket}")
+        ui.true("document.getElementById('chatComposerInput').value === 'now '")
+        ui.click(f'{ref_strip} [data-ref-remove="{ticket}"]')
+        ui.fill(composer, "")
+    with ui.case("Chat", "Escape closes the ref menu and the typing stays"):
+        ui.fill(composer, "!")
+        ui.shown(ref_menu)
+        ui.page.locator(composer).press("Escape")
+        ui.gone(ref_menu)
+        ui.true("document.getElementById('chatComposerInput').value === '!'")
+        ui.fill(composer, "")
+    with ui.case("Chat", "a ? or ! right after a word, or matching nothing, opens nothing", NO):
+        for typed in ("sao vậy?", "Hi!", "a?b", "x!REV", "!=", "a != b", "!zzzzqqq", "?zzzzqqq"):
+            ui.fill(composer, typed)
+            ui.page.wait_for_timeout(250)
+            ui.gone(ref_menu)
+        ui.fill(composer, "")
+        ui.true("composerRefs.length === 0")
+    with ui.case("Chat", "a typed full id and a space becomes a chip"):
+        ui.fill(composer, "look at !" + ticket + " ")
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"]')
+        ui.true("document.getElementById('chatComposerInput').value === 'look at '")
+        ui.fill(composer, "and ?chatref-c1 ")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C1"]')
+        ui.true("document.getElementById('chatComposerInput').value === 'and '")
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C1"]')
+        ui.click(f'{ref_strip} [data-ref-remove="{ticket}"]')
+        ui.fill(composer, "")
+    with ui.case("Chat", "an id the paper does not have stays as text", NO):
+        ui.fill(composer, "!REV-777 ")
+        ui.page.wait_for_timeout(300)
+        ui.true(
+            "composerRefs.length === 0 && document.getElementById('chatComposerInput').value === '!REV-777 '"
+        )
+        ui.fill(composer, "")
+    with ui.case("Chat", "the ref menu, its chips and the skill menu do not overlap the composer"):
+        for width, height in ((1366, 768), (390, 844)):
+            ui.page.set_viewport_size({"width": width, "height": height})
+            ui.js(
+                f"attachRefChip('ticket', {json.dumps(ticket)}); attachRefChip('review', 'CHATREF-C1')"
+            )
+            ui.fill(composer, "now ?")
+            ui.shown(f'{ref_menu} [data-ref-pick="CHATREF-C2"]')
+            boxes = ui.js(
+                "(() => { const r = id => document.getElementById(id).getBoundingClientRect();"
+                " const m = r('refMenu'), c = r('chatComposerInput'), s = r('refChipStrip');"
+                " const doc = document.documentElement;"
+                " return { menuBottom: m.bottom, composerTop: c.top, stripBottom: s.bottom,"
+                " stripOk: s.right <= doc.clientWidth + 1 && s.left >= -1, menuOk: m.left >= -1 && m.right <= doc.clientWidth + 1,"
+                " skillHidden: document.getElementById('skillMenu').classList.contains('hidden'),"
+                " slashHidden: document.getElementById('slashCommandMenu').classList.contains('hidden'),"
+                " sideways: doc.scrollWidth > doc.clientWidth + 1 }; })()"
+            )
+            assert boxes["menuBottom"] <= boxes["composerTop"] + 1, (width, boxes)
+            assert boxes["stripBottom"] <= boxes["composerTop"] + 1, (width, boxes)
+            assert boxes["stripOk"] and boxes["menuOk"], (width, boxes)
+            assert boxes["skillHidden"] and boxes["slashHidden"], (width, boxes)
+            assert not boxes["sideways"], (width, boxes)
+            ui.page.locator(composer).press("Escape")
+            ui.js("clearRefChips()")
+            ui.fill(composer, "")
+        ui.page.set_viewport_size({"width": 1600, "height": 950})
+    with ui.case("Chat", "Enter after a bare ? at the end of a message sends it, not a pick"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.fill(composer, "/leafgit-ask is this clear ?")
+        ui.shown(ref_menu)
+        ui.mark = len(ui.responses)
+        ui.page.locator(composer).press("Enter")
+        ui.api("POST", "/api/remote-sync/dispatch")
+        ui.true("composerRefs.length === 0")
+        ui.gone(ref_menu)
+    with ui.case("Chat", "the dispatch carries the refs, the saved message shows the chips"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        seen: list[str] = []
+
+        def listen(request: Any) -> None:
+            if request.url.endswith("/api/remote-sync/dispatch"):
+                seen.append(request.post_data or "")
+
+        ui.page.on("request", listen)
+        ui.fill(composer, "!" + ticket + " ")
+        ui.shown(f'{ref_strip} [data-ref-chip="{ticket}"]')
+        ui.fill(composer, "/leafgit-ask what is wanted? ?CHATREF-C1 ")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C1"]')
+        ui.mark = len(ui.responses)
+        ui.click("#btnSendChatMessage")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.page.remove_listener("request", listen)
+        refs = json.loads(seen[-1])["refs"]
+        assert refs == [{"kind": "ticket", "id": ticket}, {"kind": "review", "id": "CHATREF-C1"}], (
+            seen
+        )
+        ui.gone(f"{ref_strip} [data-ref-chip]", 15)
+        ui.has("#agentChatTimeline", f"🎫 {ticket}", 20)
+        ui.has("#agentChatTimeline", "💬 CHATREF-C1")
+        ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
+    with ui.case("Chat", "a chip alone, without words, still sends"):
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.js(f"attachRefChip('ticket', {json.dumps(ticket)})")
+        ui.fill(composer, "")
+        ui.mark = len(ui.responses)
+        ui.click("#btnSendChatMessage")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
+        ui.gone(f"{ref_strip} [data-ref-chip]", 15)
+    ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    (paper / ".paper_materials" / "reviews" / "chatref.md").unlink()
+    (paper / ".paper_materials" / "reviews" / "chatref_matrix.json").unlink()
+    IssueStore(paper).path(ticket).unlink()
     with ui.case("Chat", "an empty message does nothing", NO):
         before = len(ui.responses)
         send("")
@@ -2440,6 +2891,31 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click('[onclick^="undoChatChange"]')
         ui.toast("Undone")
         ui.until(lambda: "fixed by fake agent" not in wt_main.read_text("utf-8"), "undone")
+    with ui.case(
+        "Chat", "an edit shows as a live step with its diff, and the saved message keeps it"
+    ):
+        sid = ui.js("selectedAgentSessionId")
+        send("live edit please")
+        step = "#chatLiveToolsList [data-step-edit]"
+        ui.shown("#chatLiveToolsList", 30)
+        ui.has("#chatLiveToolsList", "Edit · main.tex", 30)  # while it runs, with its name
+        ui.has(step, "+1", 30)  # the diff arrives as the file changes, before the turn ends
+        ui.has(f"{step} [data-step-diff]", "% live edit by fake agent", 10)
+        ui.true("chatWaiting.has(selectedAgentSessionId)")  # the turn is still running
+        ui.shown(f"{step} [data-step-diff]")  # the latest edit is open
+        ui.has("#agentChatTimeline", "Edited main.tex live.", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.home()
+        tab(ui, "Agents")
+        ui.js("sid => selectAgentSession(sid)", sid)
+        ui.js("selectScannerModel('claude', '', 'Auto')")  # what the page forgot with the reload
+        ui.has("#agentChatTimeline", "Model Process", 20)
+        ui.js(
+            "() => document.querySelectorAll('#agentChatTimeline details').forEach(d => d.open = true)"
+        )
+        ui.has("#agentChatTimeline [data-step-edit]", "Edit · main.tex", 20)
+        ui.has("#agentChatTimeline [data-step-diff]", "% live edit by fake agent", 20)
+        ui.shown('#agentChatTimeline [data-open-file="main.tex"]')
     with ui.case("Chat", "/leafgit-ask without words is refused", NO):
         send("/leafgit-ask")
         ui.has("#agentChatTimeline", "Write what you want", 40)
@@ -2474,6 +2950,148 @@ def chat(ui: UI, paths: Paths) -> None:
     with ui.case("Chat", "an agent failure appears in the chat", NO):
         send("boom")
         ui.has("#agentChatTimeline", "fake agent failure", 40)
+    card = "#chatQueueList [data-queue-item]"
+
+    def queue(text: str) -> None:
+        ui.fill(composer, text)
+        ui.page.locator(composer).press("Enter")
+        ui.has("#chatQueueList", text)
+
+    with ui.case(
+        "Chat queue", "while a turn runs, Enter adds the message to a card above the composer"
+    ):
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.shown("#btnStopChatTurn")
+        ui.mark = len(ui.responses)
+        queue("first queued")
+        ui.api("POST", "/api/agent/sessions/.*/queue", 201)
+        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.true("document.getElementById('btnSendChatMessage').dataset.state === 'running'")
+    with ui.case("Chat queue", "a queued message can be edited and the edit saved"):
+        ui.click(f'{card} [data-queue-act="edit"]')
+        ui.fill("#chatQueueList textarea[data-queue-edit]", "first queued, edited")
+        ui.click(f'{card} [data-queue-act="save"]')
+        ui.api("PATCH", "/api/agent/sessions/.*/queue/.*")
+        ui.has("#chatQueueList", "first queued, edited")
+    with ui.case("Chat queue", "editing can be cancelled and a refused edit says why", NO):
+        ui.click(f'{card} [data-queue-act="edit"]')
+        ui.fill("#chatQueueList textarea[data-queue-edit]", "   ")
+        ui.click(f'{card} [data-queue-act="save"]')
+        ui.toast("Could not change the message")
+        ui.click(f'{card} [data-queue-act="cancel"]')
+        ui.has("#chatQueueList", "first queued, edited")
+    with ui.case("Chat queue", "a queued message can be removed"):
+        queue("to remove")
+        ui.click(f'{card}:has-text("to remove") [data-queue-act="remove"]')
+        ui.api("DELETE", "/api/agent/sessions/.*/queue/.*")
+        ui.until(lambda: "to remove" not in ui.page.locator("#chatQueueList").inner_text(), "gone")
+    with ui.case(
+        "Chat queue", "a ? or ! chip typed while the agent runs is queued with the message"
+    ):
+        queued_ticket = (
+            IssueStore(paper)
+            .create("Reviewer 3 - Comment 1", "figure", "main.tex", "Queued while running.")
+            .id
+        )
+        ui.js(f"attachRefChip('ticket', {json.dumps(queued_ticket)})")
+        ui.shown(f'{ref_strip} [data-ref-chip="{queued_ticket}"]')
+        ui.mark = len(ui.responses)
+        queue("check the ticket")
+        ui.api("POST", "/api/agent/sessions/.*/queue", 201)
+        ui.gone(f"{ref_strip} [data-ref-chip]")
+        ui.has(f'{card}:has-text("check the ticket")', f"🎫 {queued_ticket}")
+        ui.until(
+            lambda: ui.js(
+                "(async () => { const q = await (await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue`)).json();"
+                " const it = q.queue.find(i => i.prompt === 'check the ticket');"
+                f" return JSON.stringify(it.refs) === JSON.stringify([{{kind: 'ticket', id: {json.dumps(queued_ticket)}}}]); }})()"
+            ),
+            "the queue item keeps the ref",
+        )
+        ui.click(f'{card}:has-text("check the ticket") [data-queue-act="remove"]')
+        ui.until(
+            lambda: "check the ticket" not in ui.page.locator("#chatQueueList").inner_text(), "gone"
+        )
+        IssueStore(paper).path(queued_ticket).unlink()
+    with ui.case("Chat queue", "the cards fit at 390 px wide and at 1366 px wide"):
+        queue(("a long message " + "that wraps and has to be cut with an ellipsis " * 4).strip())
+        shown_size = ui.page.viewport_size
+        for width in (390, 1366):
+            ui.page.set_viewport_size({"width": width, "height": 844})
+            ui.page.wait_for_timeout(300)
+            problems = ui.js(
+                """() => {
+                const out = [];
+                if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
+                const box = document.getElementById('chatQueueList').getBoundingClientRect();
+                for (const item of document.querySelectorAll('#chatQueueList [data-queue-item]')) {
+                  const r = item.getBoundingClientRect();
+                  if (r.right > box.right + 1 || r.left < box.left - 1) out.push('card leaves the list');
+                  const text = item.querySelector('span.truncate').getBoundingClientRect();
+                  for (const b of item.querySelectorAll('button')) {
+                    const br = b.getBoundingClientRect();
+                    if (br.left < text.right - 1) out.push('a button overlaps the text');
+                    if (br.right > r.right + 1) out.push('a button leaves its card');
+                  }
+                }
+                return out; }"""
+            )
+            assert not problems, f"{width}px: {problems}"
+            ui.page.screenshot(path=str(ui.shots / f"chat-queue-{width}.png"))
+        ui.page.set_viewport_size(shown_size)
+        ui.click(f'{card}:has-text("a long message") [data-queue-act="remove"]')
+    with ui.case(
+        "Chat queue", "Steer gives the message to the running Claude turn, the next one follows"
+    ):
+        queue("last one")
+        ui.mark = len(ui.responses)
+        ui.click(f'{card}:has-text("first queued, edited") [data-queue-act="steer"]')
+        ui.api("POST", "/api/agent/sessions/.*/queue/.*/steer")
+        ui.has("#agentChatTimeline", "first queued, edited", 20)
+        ui.has("#agentChatTimeline", "Steered: first queued, edited", 40)
+        ui.has(
+            "#agentChatTimeline", "Reply from the fake agent", 40
+        )  # "last one" was sent by itself
+        ui.gone(card, 20)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    with ui.case("Chat queue", "Stop still stops the turn and keeps the queue"):
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        queue("stays queued")
+        ui.mark = len(ui.responses)
+        ui.click("#btnStopChatTurn")
+        ui.api("POST", "/api/agent/sessions/.*/stop")
+        ui.has("#agentChatTimeline", "(stopped)", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.has("#chatQueueList", "stays queued")
+    with ui.case(
+        "Chat queue", "Escape stops a running turn; Steer on an idle chat sends the message"
+    ):
+        ui.click(f'{card} [data-queue-act="steer"]')
+        ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
+        ui.gone(card, 20)
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        ui.page.locator(composer).press("Escape")
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+    with ui.case(
+        "Chat queue", "an agent without live input stops its turn and sends the message next"
+    ):
+        ui.js("selectScannerModel('codex', '', 'Auto')")
+        send("HOLDTURN")
+        ui.true("chatWaiting.has(selectedAgentSessionId)", 20)
+        queue("do this instead")
+        ui.true(
+            "document.querySelector('#chatQueueList [data-queue-act=steer]').title.includes('stops the running turn')"
+        )
+        ui.mark = len(ui.responses)
+        ui.click(f'{card} [data-queue-act="steer"]')
+        ui.api("POST", "/api/agent/sessions/.*/queue/.*/steer")
+        ui.has("#agentChatTimeline", "(stopped)", 40)
+        ui.has("#agentChatTimeline", "do this instead", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.js("selectScannerModel('claude', '', 'Auto')")
     with ui.case("Chat", "copy a code block", STUB):
         # The timeline redraws itself while polling: insert the block and press its button in one go.
         ui.js(
@@ -2508,7 +3126,7 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.js(
             """() => { const box = document.getElementById('agentChatTimeline');
                box.insertAdjacentHTML('beforeend', renderChatMarkdown('See `refs.bib` for the keys.'));
-               box.querySelector('[onclick^="openFile"]').click(); }"""
+               box.querySelector('[onclick^="openFile"][onclick*="refs.bib"]').click(); }"""
         )
         ui.has("#currentFileLabel", "refs.bib", 20)
     png = bytes.fromhex(
@@ -3452,6 +4070,159 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.shown("#usageRingPopover")
         ui.click("#usageRingBtn")
         ui.gone("#usageRingPopover")
+    with ui.case(
+        "Control bar", "the picker names Not logged in, Missing CLI and Rate-limited", STUB
+    ):
+        model = {"id": "m1", "label": "Model one", "tier": "Fast"}
+        stub(
+            ui,
+            "**/api/agent/scanner*",
+            {
+                "providers": {
+                    "claude": {"provider": "claude", "status": "available", "models": [model]},
+                    "codex": {"provider": "codex", "status": "not_logged_in", "models": []},
+                    "agy": {"provider": "agy", "status": "missing_cli", "models": []},
+                    "gemini": {
+                        "provider": "gemini",
+                        "status": "rate_limited",
+                        "cooldown_reason": "Rate limit (HTTP 429)",
+                        "models": [],
+                    },
+                }
+            },
+        )
+        ui.js("scanAgentModels(true)")
+        ui.click("#btnModelPicker")
+        ui.shown("#modelPickerPopover")
+        ui.until(
+            lambda: ui.page.locator("#modelPickerProviders [data-picker-status]").count() == 3,
+            "three provider notes",
+        )
+        ui.has('#modelPickerProviders [data-picker-provider="codex"]', "Not logged in")
+        ui.has('#modelPickerProviders [data-picker-provider="agy"]', "Missing CLI")
+        ui.has('#modelPickerProviders [data-picker-provider="gemini"]', "Rate-limited")
+        ui.gone('#modelPickerProviders [data-picker-provider="claude"] [data-picker-status]')
+        ui.click("#btnModelPicker")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.js("scanAgentModels(true)")
+    with ui.case(
+        "Control bar", "the ring shows the context, turns amber and compacts on request", STUB
+    ):
+        # The ring is red while the scanner says the model is rate-limited, and earlier chat
+        # cases leave a fake rate limit behind for a while: give the ring an available Claude.
+        stub(
+            ui,
+            "**/api/agent/scanner*",
+            {"providers": {"claude": {"provider": "claude", "status": "available", "models": []}}},
+        )
+        ui.js("scanAgentModels(true)")
+        ui.true(
+            "window.v17ScannerData?.providers?.claude?.status === 'available'"
+            " && !window.v17ScannerData?.providers?.codex"
+        )
+        ui.js(
+            """async () => {
+              const s = await fetch('/api/agent/sessions', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({agent_name: 'claude', session_title: 'Ring', user_intent: '',
+                                      agent_response_summary: ''}),
+              }).then(r => r.json());
+              await selectAgentSession(s.id);
+            }"""
+        )
+        stub(
+            ui,
+            "**/api/agent/context/*",
+            {"context_tokens": 160000, "max_tokens": 200000, "percent": 80, "checkpoint_sha": ""},
+        )
+        ui.js("refreshUsageRing()")
+        ui.has("#usageRingPct", "80%")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f59e0b'")
+        stub(
+            ui,
+            "**/api/agent/context/*",
+            {"context_tokens": 190000, "max_tokens": 200000, "percent": 95, "checkpoint_sha": ""},
+        )
+        ui.js("refreshUsageRing()")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f43f5e'")
+        ui.click("#usageRingBtn")
+        ui.has("#usagePopoverBody", "190,000 / 200,000")
+        ui.click("#btnUsageCompact")
+        ui.api("POST", "/api/agent/sessions/.*/compact")
+        ui.gone("#usageRingPopover")
+        ui.page.unroute("**/api/agent/context/*")
+        ui.js("refreshUsageRing()")
+        ui.has("#usageRingPct", "—")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#10b981'")
+    with ui.case(
+        "Control bar", "a late answer of an older ring refresh does not paint over a newer one"
+    ):
+        # Two refreshes at once (opening a chat, a model change, a turn ending): the first
+        # answer comes last. The ring must show the newer one (80%, amber), not "—".
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              let n = 0;
+              window.fetch = (url, opts) => {
+                if (!String(url).includes('/api/agent/context/')) return real(url, opts);
+                n += 1;
+                const body = n === 1 ? {percent: null}
+                  : {context_tokens: 160000, max_tokens: 200000, percent: 80, checkpoint_sha: ''};
+                const reply = new Response(JSON.stringify(body),
+                  {status: 200, headers: {'Content-Type': 'application/json'}});
+                return new Promise(r => setTimeout(() => r(reply), n === 1 ? 800 : 0));
+              };
+              try {
+                const older = refreshUsageRing();
+                await refreshUsageRing();
+                await older;
+              } finally {
+                window.fetch = real;
+              }
+            }"""
+        )
+        ui.has("#usageRingPct", "80%")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f59e0b'")
+        ui.page.unroute("**/api/agent/scanner*")
+        ui.js("scanAgentModels(true)")
+        ui.js("refreshUsageRing()")
+    with ui.case(
+        "Control bar", "a chat reload that began before a model pick keeps the picked model"
+    ):
+        # The chat is reloaded (a turn ending, an event) and its answer, still naming Claude,
+        # comes after the author picked Codex: the picker must stay on Codex (RA13).
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              const id = selectedAgentSessionId;
+              await real(`/api/agent/sessions/${id}/model`, {method: 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({agent_name: 'claude', model_name: null})});
+              window.fetch = (url, opts) => {
+                if (!String(url).endsWith(`/api/agent/sessions/${id}`) || (opts && opts.method))
+                  return real(url, opts);
+                return real(url, opts).then(r => new Promise(done => setTimeout(() => done(r), 800)));
+              };
+              try {
+                const reload = selectAgentSession(id);
+                await new Promise(done => setTimeout(done, 50));
+                selectScannerModel('codex', '', 'Auto');
+                await reload;
+              } finally {
+                window.fetch = real;
+              }
+            }"""
+        )
+        ui.true("document.getElementById('activeChatAgentSelect').value === 'codex'")
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+    with ui.case("Settings", "the account badges stay on one line after the status refresh"):
+        settings(ui, "accounts")
+        ui.has("#authGithubBadge", "Connected")
+        for badge in ("authGithubBadge", "authOverleafBadge", "authNotebookLMBadge"):
+            ui.true(f"getComputedStyle(document.getElementById('{badge}')).whiteSpace === 'nowrap'")
+        ui.click(ui.on("closeAuthModal()"))
+        tab(ui, "Agents")
     with ui.case("Permissions", "protect_main_branch toggle, Direct Mode badge and Undo Run"):
         settings(ui, "paper")
         ui.page.locator("#chkProtectMainBranch").uncheck()
@@ -3738,6 +4509,84 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/worktrees/main/activate")
         ui.js("fetch('/api/worktrees/wt-conf-wt?force=true', {method:'DELETE'})")
         ui.api("DELETE", "/api/worktrees/wt-conf-wt")
+    with ui.case(
+        "Merge with uncommitted work in main",
+        "kept as it is; the conflicting file is settled in a popup, then merged",
+    ):
+        repo = paths["paper"]
+        rows = [f"row {i}" for i in range(1, 11)]
+        (repo / "dm.tex").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        git(repo, "add", "dm.tex")
+        git(repo, "commit", "-q", "-m", "dm base")
+        ui.js(
+            "fetch('/api/worktrees', {method:'POST', headers:{'Content-Type':'application/json'},"
+            " body: JSON.stringify({name:'dm-wt', activate:false})})"
+        )
+        ui.api("POST", "/api/worktrees")
+        wt = repo / ".leafgit" / "worktrees" / "dm-wt"
+        ui.until(lambda: (wt / "dm.tex").is_file(), "worktree dm-wt checked out")
+        theirs = list(rows)
+        theirs[1], theirs[7] = "WT two", "WT eight"
+        (wt / "dm.tex").write_text("\n".join(theirs) + "\n", encoding="utf-8")
+        git(wt, "commit", "-q", "-am", "wt edits")
+        mine = list(rows)
+        mine[1] = "MAIN two"
+        (repo / "dm.tex").write_text("\n".join(mine) + "\n", encoding="utf-8")
+        (repo / "others" / "data").mkdir(parents=True, exist_ok=True)
+        (repo / "others" / "data" / "result.json").write_text('{"acc": 1}\n', encoding="utf-8")
+        head = git(repo, "rev-parse", "HEAD")
+        ui.js("switchActiveWorktree('wt-dm-wt').then(() => openMergeCenter())")
+        ui.shown("#mergeCenterModal")
+        ui.api("GET", "/api/worktrees/wt-dm-wt/merge-preview")
+        ui.has("#mergePickMainDirty", "uncommitted file(s) in main are kept as they are")
+        ui.has("#mergePickFiles", "main edited")
+        ui.until(lambda: not ui.page.locator("#btnMergeIntoMain").is_disabled(), "button enabled")
+        # Cancel in every way: nothing is written.
+        ui.click("#btnMergeIntoMain")
+        ui.api("POST", "/api/worktrees/wt-dm-wt/merge", 200)
+        ui.shown("#localMergeModal")
+        ui.has("#localMergeTitle", "Your uncommitted changes in main vs the worktree")
+        ui.has("#localMergeBody", "main (uncommitted)")
+        ui.has("#localMergeBody", "Keep my main edit")
+        ui.has("#localMergeCount", "still to settle")
+        assert ui.page.locator("#btnLocalMergeApply").is_disabled(), "apply waits for the choice"
+        ui.click("#btnLocalMergeCancel")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.click("#btnLocalMergeClose")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.page.locator("#localMergeBody").press("Escape")
+        ui.gone("#localMergeModal")
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        ui.page.locator("#localMergeModal").click(position={"x": 3, "y": 3})
+        ui.gone("#localMergeModal")
+        assert git(repo, "rev-parse", "HEAD") == head, "cancelling merged nothing"
+        assert "MAIN two" in (repo / "dm.tex").read_text("utf-8")
+        # Settle: keep both lines, apply.
+        ui.click("#btnMergeIntoMain")
+        ui.shown("#localMergeModal")
+        region = "#localMergeBody [data-region]"
+        ui.page.locator(region).first.locator('[data-region-take="both"]').click()
+        ui.has("#localMergeCount", "All 1 file(s) settled")
+        ui.click("#btnLocalMergeApply")
+        ui.api("POST", "/api/worktrees/wt-dm-wt/merge", 200)
+        ui.gone("#localMergeModal")
+        ui.toast("uncommitted file(s)")
+        text = (repo / "dm.tex").read_text("utf-8")
+        assert "MAIN two\nWT two" in text and "WT eight" in text, text
+        assert git(repo, "show", "HEAD:dm.tex").splitlines()[1] == "WT two"
+        assert (repo / "others" / "data" / "result.json").read_text("utf-8") == '{"acc": 1}\n'
+        assert "?? others/data/result.json" in git(repo, "status", "--porcelain", "-uall")
+        ui.js("fetch('/api/worktrees/main/activate', {method:'POST'})")
+        ui.api("POST", "/api/worktrees/main/activate")
+        ui.js("fetch('/api/worktrees/wt-dm-wt?force=true', {method:'DELETE'})")
+        ui.api("DELETE", "/api/worktrees/wt-dm-wt")
+        git(repo, "checkout", "-q", "--", "dm.tex")
+        (repo / "others" / "data" / "result.json").unlink()
     with ui.case(
         "Gemini, Ollama & MCP port",
         "Gemini/Ollama provider tabs, MCP SSE copy, PTY, and dynamic port",
@@ -4209,7 +5058,7 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         ui.has("#chatWorktreeBadge", "leafgit/wt/chat-1")
         ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'running'")
         ui.mark = len(ui.responses)
-        ui.click("#btnSendChatMessage")
+        ui.click("#btnStopChatTurn")
         ui.api("POST", "/api/agent/sessions/.*/stop")
         ui.js(
             """() => {
@@ -4265,3 +5114,121 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         )
         ui.click("#btnSessionViewChat")
         tab(ui, "Ide")
+
+
+# Visible controls whose box leaves the page sideways, outside a scrolling container.
+OFF_SCREEN = """() => { const W = innerWidth; const bad = [];
+  for (const e of document.querySelectorAll('button, a, input, select, textarea, h2, h3')) {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    let p = e, hidden = false;
+    while ((p = p.parentElement)) {
+      const o = getComputedStyle(p);
+      if (o.display === 'none' || o.visibility === 'hidden') { hidden = true; break; }
+      if (/(auto|scroll)/.test(o.overflowX) && p !== document.body
+          && p.scrollWidth > p.clientWidth + 1) { hidden = true; break; }
+    }
+    if (hidden) continue;
+    if (r.right > W + 1 || r.left < -1)
+      bad.push((e.id || e.textContent.trim().slice(0, 25) || e.tagName) + ':' + Math.round(r.left));
+  }
+  return bad.slice(0, 8); }"""
+
+
+@flow
+def regression_audit(ui: UI, paths: Paths) -> None:
+    """Features of earlier releases that no other case watched (qa/REGRESSION_AUDIT.md)."""
+    paper = paths["paper"]
+    long_line = "word " * 120
+    (paper / "wrapcheck.tex").write_text(long_line + "\n\\section{Colours}\n", "utf-8")
+    ui.click(ui.on("loadFiles()"))
+    open_file(ui, "wrapcheck.tex")
+    with ui.case("Editor", "a long line wraps inside the pane, with no sideways scroll"):
+        ui.true("document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")
+        ui.true(
+            """(() => { const s = document.querySelector('.cm-scroller');
+            const line = document.querySelector('.cm-line');
+            return s.scrollWidth <= s.clientWidth + 1 && line.getBoundingClientRect().height > 40; })()"""
+        )
+    with ui.case("Editor", "LaTeX is coloured: a command differs from plain text"):
+        ui.true(
+            """(() => { const lines = [...document.querySelectorAll('.cm-line')];
+            const cmd = lines.find(l => l.textContent.includes('\\\\section'));
+            const spans = cmd ? [...cmd.querySelectorAll('span')] : [];
+            const colours = new Set(spans.map(s => getComputedStyle(s).color));
+            const plain = getComputedStyle(lines[0]).color;
+            return colours.size > 0 && [...colours].some(c => c !== plain); })()"""
+        )
+    open_file(ui, "main.tex")
+    (paper / "wrapcheck.tex").unlink()
+    with ui.case("Layout", "Simple mode hides the developer controls, Pro mode brings them back"):
+        settings(ui, "appearance")
+        ui.click("#btnUiModeSimple")
+        ui.true("document.documentElement.dataset.uiMode === 'simple'")
+        ui.true("getComputedStyle(document.getElementById('btnTikz')).display === 'none'")
+        ui.true("getComputedStyle(document.getElementById('tabBtnWorktrees')).display === 'none'")
+        ui.true("document.getElementById('btnCompile') !== null")
+        ui.page.reload(wait_until="domcontentloaded")
+        ui.true("document.documentElement.dataset.uiMode === 'simple'")
+        settings(ui, "appearance")
+        ui.click("#btnUiModePro")
+        ui.true("getComputedStyle(document.getElementById('btnTikz')).display !== 'none'")
+        ui.click('#authModal button[onclick="closeAuthModal()"]')
+    with ui.case(
+        "Compile", "outputs go to build/: the paper's root stays clean and Git ignores them"
+    ):
+        ui.click("#btnCompile")
+        ui.until(lambda: (paper / "build" / "main.pdf").exists(), "build/main.pdf", 90)
+        ui.until(lambda: (paper / "build" / "main.synctex.gz").exists(), "build/main.synctex.gz")
+        stray = [p.name for p in paper.glob("main.*") if p.suffix not in (".tex",)]
+        assert not stray, f"build files in the paper's root: {stray}"
+        assert "build" not in git(paper, "status", "--porcelain"), "build/ shows in git status"
+    with ui.case(
+        "Layout", "on a phone every tab fits the width, the titles and Git buttons stay on one line"
+    ):
+        ui.page.set_viewport_size({"width": 390, "height": 844})
+        try:
+            tab(ui, "Bib")
+            ui.shown("#bibFileSelect")
+            ui.true(
+                """(() => { const h = document.querySelector('#bibFileSelect').parentElement
+                  .querySelector('h2'); return h.getBoundingClientRect().height < 50; })()"""
+            )
+            for name in (
+                "Sync",
+                "Worktrees",
+                "Vscode",
+                "Bib",
+                "NotebookLM",
+                "Issues",
+                "Memory",
+                "Mcp",
+            ):
+                tab(ui, name)
+                ui.page.wait_for_timeout(500)
+                off = ui.js(OFF_SCREEN)
+                assert not off, f"{name}: controls off the screen on a phone: {off}"
+            tab(ui, "Sync")
+            ui.true(
+                """['btnGitPull', 'btnGitPush', 'btnGitCommit', 'btnGitCommitPush'].every(
+                  id => document.getElementById(id).getBoundingClientRect().height < 40)"""
+            )
+        finally:
+            ui.page.set_viewport_size({"width": 1600, "height": 950})
+            ui.home()
+    with ui.case("Issues", "without a PDF the tab says so instead of showing a white page"):
+        ui.page.route("**/api/pdf?*missing_ok=1*", lambda route: route.fulfill(status=204))
+        tab(ui, "Bib")
+        tab(ui, "Issues")
+        ui.shown("#issuePdfEmpty")
+        ui.true("document.getElementById('issuePdfFrame').classList.contains('hidden')")
+        ui.page.unroute("**/api/pdf?*missing_ok=1*")
+    with ui.case("Issues", "with a compiled PDF the frame shows it"):
+        ui.home()
+        tab(ui, "Issues")
+        ui.until(
+            lambda: (
+                not ui.js("document.getElementById('issuePdfFrame').classList.contains('hidden')")
+            ),
+            "frame shown",
+        )
+        ui.gone("#issuePdfEmpty")

@@ -57,8 +57,9 @@ def test_limits_of_each_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         for mode in ("ask", "agent"):
             agent_runner.run_agent(provider, "p", tmp_path, mode=mode, session_uid="0" * 32)
     joined = [" ".join(a) for a in seen]
-    # /ask reads and changes nothing
-    assert "--tools Read,Grep,Glob --strict-mcp-config --resume" in joined[0]
+    # /ask reads and changes nothing; it may still look things up on the web (WL01)
+    ask_tools = "--tools Read,Grep,Glob,WebSearch,WebFetch --allowedTools WebSearch,WebFetch"
+    assert f"{ask_tools} --strict-mcp-config --resume" in joined[0]
     assert "--sandbox read-only" in joined[2] and "--mode plan" in joined[4]
     # the agent itself is not limited: no tool list, no sandbox, no permission prompt
     assert "--dangerously-skip-permissions" in joined[1] and "--tools" not in joined[1]

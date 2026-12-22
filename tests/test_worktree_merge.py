@@ -122,7 +122,11 @@ def test_worktree_diff_sync_ai_resolve_validate_and_merge(
     )
     dirty_val = validate_merge(repo, rec.worktree_id, compile_check=True)
     assert not dirty_val["ok"] and dirty_val["checks"]["compile_ok"] is False
-    assert dirty_val["main_dirty_files"] == ["extra.tex"]
+    # Uncommitted work in main is kept and never an error (MD01)
+    assert "extra.tex" in dirty_val["main_dirty_files"]
+    assert dirty_val["main_dirty_count"] == len(dirty_val["main_dirty_files"])
+    assert dirty_val["checks"]["main_clean"] is True
+    assert not any("Main repository" in e for e in dirty_val["errors"])
     (wt / "scratch.txt").unlink()
     (repo / "extra.tex").write_text(orig_extra, encoding="utf-8")
 
@@ -355,15 +359,17 @@ def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
         assert mrg["merged"] is True and mrg["auto_committed"] is True
         assert (repo / "draft2.tex").read_text(encoding="utf-8") == "auto committed\n"
 
-        # Colliding untracked file on main blocks merge; non-colliding untracked file does not!
+        # An untracked file on main that collides is kept and asked about, never a refusal (MD01)
         (wt / "collide.tex").write_text("from wt\n", encoding="utf-8")
         commit_worktree(repo, wid, "add collide")
         (repo / "collide.tex").write_text("untracked on main\n", encoding="utf-8")
         (repo / "harmless_note.txt").write_text("ok\n", encoding="utf-8")
         col_val = validate_merge(repo, wid)
-        assert not col_val["ok"] and col_val["main_dirty_files"] == ["collide.tex"]
+        assert col_val["ok"] and col_val["main_local_files"] == ["collide.tex"]
+        assert col_val["checks"]["main_clean"] is False
+        assert [c["path"] for c in col_val["local_conflicts"]] == ["collide.tex"]
         (repo / "collide.tex").unlink()
-        # Exercise short-line and rename parsing inside _blocking_main_dirty
+        # A staged rename lists both paths as uncommitted
         _git(repo, "mv", "draft2.tex", "draft2_moved.tex")
         ren_val = validate_merge(repo, wid)
         assert "draft2_moved.tex" in ren_val["main_dirty_files"]

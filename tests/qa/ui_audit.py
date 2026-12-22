@@ -66,6 +66,9 @@ EXPECTED = [
     ["502", "/api/links/notebooklm"],
     ["502", "/api/bib/normalize"],  # Google Scholar is not reachable from the sandbox
     ["400", "/api/notebooklm/sync-sources"],  # no notebook is linked to the sandbox paper
+    # The resolver says why it cannot list (no conflict, not on the working branch); the page
+    # shows that text. Which one depends on what earlier panels left behind.
+    ["400", "/api/conflicts"],
 ]
 
 COLLECT = r"""

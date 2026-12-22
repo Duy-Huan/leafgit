@@ -539,7 +539,11 @@ class AgentSessionStore:
                 """,
                 (session_id,),
             ).fetchone()
-        return (str(row["provider"] or ""), str(row["model_name"] or "")) if row else ("", "")
+        if not row:
+            return "", ""
+        provider = str(row["provider"] or "")
+        # Antigravity is stored as "agy" or "antigravity"; one provider is not a hand-off.
+        return ("agy" if provider == "antigravity" else provider), str(row["model_name"] or "")
 
     def native_session(self, session_id: int, provider: str) -> str:
         """The session id of one CLI (claude, codex, agy) that this chat continues, or ''."""

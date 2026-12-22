@@ -94,8 +94,11 @@ PROMPTS = {
 FAKE = """#!{python}
 import json, os, sys
 name = os.path.basename(sys.argv[0])
+stdin = ""
+if "--input-format" in sys.argv:  # a Claude chat turn gets its message on stdin
+    stdin = json.loads(sys.stdin.readline())["message"]["content"]
 with open(os.environ["SKILL_ARGV_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({{"cli": name, "argv": sys.argv[1:]}}) + "\\n")
+    log.write(json.dumps({{"cli": name, "argv": sys.argv[1:], "stdin": stdin}}) + "\\n")
 sys.stdout.write(open(os.path.join(os.environ["SKILL_OUT_DIR"], name), encoding="utf-8").read())
 """
 
@@ -268,7 +271,7 @@ def _instructions_and_text(
     argv = calls[0]["argv"]
     if provider == "claude":
         system = argv[argv.index("--append-system-prompt") + 1]
-        return system, argv[argv.index("--") + 1]
+        return system, calls[0]["stdin"]
     # codex, agy, gemini: one argument with the instructions first, then the message.
     joined = max(argv, key=len)
     return joined, joined
@@ -366,6 +369,37 @@ def test_skills_reach_the_turn_as_instructions(
         assert "### Skill:" not in instructions
 
 
+@pytest.mark.parametrize("provider", ("claude", "ollama"))
+@pytest.mark.parametrize("skill_id", CORE)
+def test_every_core_skill_reaches_the_turn_with_its_whole_text(
+    world: dict[str, Any], provider: str, skill_id: str
+) -> None:
+    """RA: each of the Core skills (not just a sample) is loaded and injected on its own."""
+    client: TestClient = world["client"]
+    sid = _session(client, provider)
+    argv_before = len(_argv_lines(world["root"]))
+    ollama_before = len(_FakeOllama.seen)
+    reply = client.post(
+        "/api/remote-sync/dispatch",
+        json={
+            "provider": provider,
+            "model_name": "tiny:1b" if provider == "ollama" else None,
+            "prompt": "use it",
+            "run": True,
+            "session_id": sid,
+            "skills": [{"id": skill_id}],
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["skills"] == [skill_id]
+    assert _wait_reply(client, sid)["reply"]["content"] == REPLY
+    instructions, message = _instructions_and_text(
+        provider, world["root"], argv_before, ollama_before
+    )
+    assert load_core_skills()[skill_id].content.strip() in instructions
+    assert "### Skill:" not in message
+
+
 def test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat(world: dict[str, Any]) -> None:
     client: TestClient = world["client"]
     sid = _session(client, "claude")
@@ -386,9 +420,9 @@ def test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat(world: dict[str
                 break
             time.sleep(0.02)
         time.sleep(0.1)
-        argv = _argv_lines(world["root"])[before]["argv"]
-        assert argv[argv.index("--") + 1].endswith(f"turn {turn}")
-        assert "### Skill:" not in argv[argv.index("--") + 1]
+        message = _argv_lines(world["root"])[before]["stdin"]
+        assert message.endswith(f"turn {turn}")
+        assert "### Skill:" not in message
 
 
 @pytest.mark.parametrize("provider", ("codex", "agy", "gemini"))

@@ -135,7 +135,10 @@ def interactive_cli_args(
         elif perm == "accept_edits":
             args += ["--permission-mode", "acceptEdits"]
         elif perm == "approve_safe":
-            args += ["--permission-mode", "dontAsk"]
+            from leafgit.agent_runner import _CLAUDE_SAFE_TOOLS
+
+            # dontAsk refuses whatever is not listed, web search and file edits included
+            args += ["--permission-mode", "dontAsk", "--allowedTools", _CLAUDE_SAFE_TOOLS]
         elif perm == "full":
             args += ["--dangerously-skip-permissions"]
         if wdir:
@@ -166,6 +169,8 @@ def interactive_cli_args(
             args += ["--dangerously-bypass-approvals-and-sandbox"]
         if use_mcp:
             args += ["-c", f'mcp_servers.leafgit.url="{mcp_url}"']
+        if perm:  # a level picked in LeafGit; without one the CLI runs as configured
+            args += ["-c", 'web_search="live"']  # Codex's own web search, live results
         if wdir:
             args += ["-C", wdir]
         return args

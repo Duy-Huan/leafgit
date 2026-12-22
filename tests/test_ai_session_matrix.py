@@ -410,8 +410,17 @@ def test_a_prompt_too_long_for_the_command_line_says_so(
 ) -> None:
     """Twelve long skills plus a long message must not end as "Argument list too long"."""
     monkeypatch.setenv("FAKE_PLAN", _plan_file(tmp_path, plan(good(provider))))
+    # A Claude chat message goes through stdin (no limit); its instructions are still an argument.
+    text, instructions = ("hi", "x" * size) if provider == "claude" else ("x" * size, "")
     with pytest.raises(AgentError) as caught:
-        run_agent(provider, "x" * size, tmp_path, session_uid=uuid.uuid4().hex, mode="agent")
+        run_agent(
+            provider,
+            text,
+            tmp_path,
+            session_uid=uuid.uuid4().hex,
+            mode="agent",
+            system_prompt=instructions,
+        )
     clean_message(str(caught.value))
     assert "too long" in str(caught.value) and "Errno" not in str(caught.value)
 

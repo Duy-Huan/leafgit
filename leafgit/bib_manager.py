@@ -10,6 +10,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -91,11 +92,47 @@ def _title_similarity(query: str, candidate: str) -> float:
     return max(seq, 0.5 * jaccard + 0.5 * contain)
 
 
+_TEX_ACCENT_RE = re.compile(r"\\[a-zA-Z]+\s*|\\.")
+
+
+def _ascii_fold(text: str) -> str:
+    """`Nguy{\\~e}n`, `Nguyễn` and `Đặng` -> `Nguyen`, `Dang` (how Scholar writes its keys)."""
+    text = _TEX_ACCENT_RE.sub("", text).replace("{", "").replace("}", "")
+    text = text.replace("đ", "d").replace("Đ", "D")
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
+def same_paper(a: BibEntry, b: BibEntry) -> bool:
+    """Whether two entries describe one paper, strictly enough to move `\\cite{}` from a to b.
+
+    Same DOI; or the same title words; or one title is the other plus a subtitle (both at least
+    four words); or nearly the same title. Years that differ rule a title match out, and so do
+    two different DOIs. A wrong "yes" makes the paper cite another work, so when unsure: no.
+    """
+    doi_a, doi_b = a.doi.strip().lower(), b.doi.strip().lower()
+    if doi_a and doi_b:
+        return doi_a == doi_b
+    wa, wb = _norm_title_words(_ascii_fold(a.title)), _norm_title_words(_ascii_fold(b.title))
+    if not wa or not wb:
+        return False
+    ya, yb = a.year.strip(), b.year.strip()
+    if ya and yb and ya != yb:
+        return False
+    if wa == wb:
+        return True
+    short, long_ = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if len(short) >= 4 and long_[: len(short)] == short:
+        return True
+    ratio = difflib.SequenceMatcher(None, " ".join(wa), " ".join(wb)).ratio()
+    return ratio >= 0.95 and len(short) >= 3
+
+
 def _make_cite_key(first_author: str, year: str, title: str) -> str:
+    first_author = _ascii_fold(first_author)
     tokens = first_author.split(",")[0].split() if first_author.strip() else []
     surname = _NON_ALNUM_RE.sub("", tokens[-1].lower()) if tokens else "ref"
     stop = {"a", "an", "the", "of", "for", "on", "in", "to"}
-    words = [w for w in _norm_title_words(title) if w not in stop]
+    words = [w for w in _norm_title_words(_ascii_fold(title)) if w not in stop]
     head = words[0] if words else "paper"
     return f"{surname or 'ref'}{year or 'nd'}{head}"
 
@@ -160,6 +197,12 @@ class BibEntry(BaseModel):
     scholar_url: str = ""
     fields: dict[str, str] = Field(default_factory=dict)
     raw_bibtex: str = ""
+
+
+def scholar_style_key(entry: BibEntry) -> str:
+    """The key Google Scholar's Cite -> BibTeX gives: first author's surname, year, title word."""
+    first = re.split(r"\s+and\s+", entry.author.strip(), maxsplit=1)[0] if entry.author else ""
+    return _make_cite_key(first, entry.year.strip(), entry.title)
 
 
 def _scholar_search_url(query: str) -> str:
@@ -307,6 +350,9 @@ class ScholarBibClient:
         self.proxy = proxy if proxy is not None else os.environ.get("LEAFGIT_SCHOLAR_PROXY")
         self.timeout = timeout
         self._scholar_cooldown_until: float = 0.0
+        # Set when Google answered with HTTP 429 or its robot check: what came back is then
+        # Crossref/OpenAlex/arXiv BibTeX, and the author can paste Scholar's own from a browser.
+        self.scholar_blocked = False
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -438,6 +484,7 @@ class ScholarBibClient:
 
         scholar_url = _scholar_search_url(query)
         if time.monotonic() < self._scholar_cooldown_until:
+            self.scholar_blocked = True
             return self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
 
         client_kwargs: dict[str, Any] = {"timeout": self.timeout}
@@ -468,6 +515,7 @@ class ScholarBibClient:
                 bib_url = html.unescape(bib_match.group(1))
                 bibtex = self._get_checked(client, bib_url).strip()
         except ScholarRateLimitError:
+            self.scholar_blocked = True
             fallback = self._fallback_official_apis(query, doi=doi, arxiv_id=arxiv_id)
             if fallback is not None:
                 self._scholar_cooldown_until = time.monotonic() + 300.0
@@ -514,8 +562,14 @@ class BibManager:
         *,
         replace_cite_key: str | None = None,
         repo_path: Path | None = None,
+        log_root: Path | None = None,
     ) -> tuple[BibEntry, dict[str, str], dict[str, int]]:
-        """Add/update a BibTeX entry; if `replace_cite_key` changed, rewrite `\\cite{}` in .tex."""
+        """Add/update a BibTeX entry; if `replace_cite_key` changed, rewrite `\\cite{}` in .tex.
+
+        A key change is remembered under `log_root` (default `repo_path`) even when the .tex files
+        are left alone, so "Sync \\cite{} with paper" can apply it later.
+        """
+        log_root = log_root if log_root is not None else repo_path
         parsed = parse_bibtex(raw_bibtex)
         if not parsed:
             raise ValueError("No valid BibTeX entry found.")
@@ -525,29 +579,47 @@ class BibManager:
         tex_updates: dict[str, int] = {}
 
         old_key = (replace_cite_key or "").strip()
+        old_entry = next((e for e in existing if old_key and e.cite_key == old_key), None)
         if (
-            old_key
+            old_entry is not None
             and old_key != new_entry.cite_key
-            and any(e.cite_key == old_key for e in existing)
+            and not (same_paper(old_entry, new_entry) or _unknown_paper(old_entry))
         ):
-            updated_list: list[BibEntry] = []
-            replaced = False
-            for e in existing:
-                if e.cite_key == old_key:
-                    updated_list.append(new_entry)
-                    replaced = True
-                elif e.cite_key != new_entry.cite_key:
-                    updated_list.append(e)
-            if not replaced:  # pragma: no cover - guarded above
-                updated_list.append(new_entry)
-            renamed_keys[old_key] = new_entry.cite_key
+            # Another paper than the selected one: never move its \cite{} to it. Add it next
+            # to the old entry under a key of its own; the old entry is left as it was.
+            new_entry.cite_key = _unique_cite_key(
+                new_entry.cite_key, {e.cite_key for e in existing}
+            )
+            new_entry.raw_bibtex = format_bibtex_entry(new_entry)
+            bib_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(bib_path, serialize_bibtex([*existing, new_entry]))
+            return new_entry, renamed_keys, tex_updates
+        others = {e.cite_key for e in existing if e.cite_key != old_key}
+        if old_entry is not None and old_key != new_entry.cite_key:
+            # The key of another entry is never taken over: that would delete the other paper
+            # and point its \cite{} at this one.
+            new_entry.cite_key = _unique_cite_key(new_entry.cite_key, others)
+            updated_list = [new_entry if e.cite_key == old_key else e for e in existing]
+            if new_entry.cite_key != old_key:
+                renamed_keys[old_key] = new_entry.cite_key
         else:
+            same = next((e for e in existing if e.cite_key == new_entry.cite_key), None)
+            if (
+                same is not None
+                and old_key != new_entry.cite_key
+                and not same_paper(same, new_entry)
+            ):
+                # adding another paper under a key already in use: give it its own key
+                new_entry.cite_key = _unique_cite_key(new_entry.cite_key, others | {same.cite_key})
             by_key = {e.cite_key: e for e in existing}
             by_key[new_entry.cite_key] = new_entry
             updated_list = list(by_key.values())
+        new_entry.raw_bibtex = format_bibtex_entry(new_entry)
 
         bib_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(bib_path, serialize_bibtex(updated_list))
+        if renamed_keys and log_root is not None:
+            record_renames(log_root, renamed_keys, bib_path.name)
         if renamed_keys and repo_path is not None:
             tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
             migrate_knowledge_keys(repo_path, renamed_keys)
@@ -582,6 +654,7 @@ class BibManager:
         sources: dict[str, str] = {}
         renamed_keys: dict[str, str] = {}
         rate_limited: list[str] = []
+        mismatched: list[str] = []
         last_rate_exc: ScholarRateLimitError | None = None
         attempted = 0
         new_list: list[BibEntry] = []
@@ -606,8 +679,20 @@ class BibManager:
                     continue
                 if res:
                     fetched = parse_bibtex(res.bibtex)
+                    if fetched and not (
+                        same_paper(entry, fetched[0])
+                        or _unknown_paper(entry)
+                        or not _norm_title_words(fetched[0].title)
+                    ):
+                        # The lookup found another paper: keep the entry and its \cite{} as is.
+                        mismatched.append(entry.cite_key)
+                        fetched = []
                     if fetched:
                         enriched = fetched[0]
+                        source = getattr(res, "source", "google_scholar")
+                        if source != "google_scholar" and enriched.author.strip():
+                            # Crossref writes `Vaswani_2017`, arXiv its own: use Scholar's form.
+                            enriched.cite_key = scholar_style_key(enriched)
                         if sync_cite_keys and enriched.cite_key != entry.cite_key:
                             taken_keys.discard(entry.cite_key)
                             new_key = _unique_cite_key(enriched.cite_key, taken_keys)
@@ -638,6 +723,7 @@ class BibManager:
         atomic_write_text(bib_path, serialize_bibtex(new_list))
         tex_updates: dict[str, int] = {}
         if renamed_keys and repo_path is not None:
+            record_renames(repo_path, renamed_keys, bib_path.name)
             tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
             migrate_knowledge_keys(repo_path, renamed_keys)
         return {
@@ -647,8 +733,102 @@ class BibManager:
             "renamed_keys": renamed_keys,
             "tex_updates": tex_updates,
             "skipped_rate_limit": rate_limited,
+            "skipped_other_paper": mismatched,
             "sync_scholar": sync_scholar,
+            "scholar_blocked": bool(getattr(self.scholar, "scholar_blocked", False)),
         }
+
+    def apply_pasted(
+        self,
+        bib_path: Path,
+        raw_bibtex: str,
+        *,
+        sync_cite_keys: bool = True,
+        repo_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Put BibTeX copied from Google Scholar (Cite -> BibTeX) in place of the matching entries.
+
+        Each pasted entry replaces the entry with the same DOI, else the one with the same title,
+        else the one with the same key; one that matches nothing is added. With `sync_cite_keys`
+        the pasted key is adopted (made unique) and every `\\cite{old}` in the `.tex` files of
+        `repo_path` becomes `\\cite{new}`.
+        """
+        pasted = parse_bibtex(raw_bibtex)
+        if not pasted:
+            raise ValueError("No BibTeX entry found in the pasted text.")
+        existing = self.list_entries(bib_path)
+        result: list[BibEntry] = list(existing)
+        used: set[int] = set()
+        taken = {e.cite_key for e in existing}
+        replaced: dict[str, str] = {}
+        added: list[str] = []
+        renamed_keys: dict[str, str] = {}
+
+        for new in pasted:
+            idx = _match_existing(new, existing, used)
+            if idx is None:
+                new.cite_key = _unique_cite_key(new.cite_key, taken)
+                taken.add(new.cite_key)
+                new.raw_bibtex = format_bibtex_entry(new)
+                result.append(new)
+                added.append(new.cite_key)
+                continue
+            used.add(idx)
+            old = existing[idx]
+            if sync_cite_keys and new.cite_key != old.cite_key:
+                taken.discard(old.cite_key)
+                new.cite_key = _unique_cite_key(new.cite_key, taken)
+                if new.cite_key != old.cite_key:
+                    renamed_keys[old.cite_key] = new.cite_key
+            else:
+                new.cite_key = old.cite_key
+            taken.add(new.cite_key)
+            for keep_key in ("doi", "url", "eprint", "archiveprefix", "primaryclass"):
+                if old.fields.get(keep_key) and not new.fields.get(keep_key):
+                    new.fields[keep_key] = old.fields[keep_key]
+            new.url = new.fields.get("url", "")
+            new.doi = new.fields.get("doi", "")
+            new.raw_bibtex = format_bibtex_entry(new)
+            result[idx] = new
+            replaced[old.cite_key] = new.cite_key
+
+        atomic_write_text(bib_path, serialize_bibtex(result))
+        tex_updates: dict[str, int] = {}
+        if renamed_keys and repo_path is not None:
+            record_renames(repo_path, renamed_keys, bib_path.name)
+            tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
+            migrate_knowledge_keys(repo_path, renamed_keys)
+        return {
+            "total": len(result),
+            "replaced": replaced,
+            "added": added,
+            "renamed_keys": renamed_keys,
+            "tex_updates": tex_updates,
+        }
+
+
+def _match_existing(new: BibEntry, existing: list[BibEntry], used: set[int]) -> int | None:
+    """Index of the entry a pasted one stands for: the same paper (`same_paper`), else the
+    entry with the same key when it is not clearly another paper."""
+    free = [i for i in range(len(existing)) if i not in used]
+    doi = new.doi.strip().lower()
+    if doi:
+        for i in free:
+            if existing[i].doi.strip().lower() == doi:
+                return i
+    for i in free:
+        if same_paper(new, existing[i]):
+            return i
+    for i in free:
+        old = existing[i]
+        if old.cite_key == new.cite_key and (_unknown_paper(old) or _unknown_paper(new)):
+            return i
+    return None
+
+
+def _unknown_paper(entry: BibEntry) -> bool:
+    """Too little is known to tell it from another paper: no title and no DOI."""
+    return not entry.doi.strip() and not _norm_title_words(entry.title)
 
 
 class PaperMetadata(BaseModel):
@@ -1172,8 +1352,13 @@ class PaperReader:
         }
 
 
-_CITE_CMD_RE = re.compile(r"\\cite[a-zA-Z*]*(?:\[[^\]]*\])*\{([^}]+)\}")
-_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*cite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+# biblatex multicite: `\parencites[see][]{a}[p.~2]{b}` - the groups after the first one.
+_MULTICITE_RE = re.compile(
+    r"\\[a-zA-Z]*[cC]ites\*?(?:\([^)]*\))*(?:\s*(?:\[[^\]]*\])*\s*\{[^}]*\})+"
+)
+_KEY_GROUP_RE = re.compile(r"(\{)([^}]*)(\})")
+_MULTICITE_HEAD_RE = re.compile(r"\\[a-zA-Z]*[cC]ites\*?(?![a-zA-Z])")
 
 
 def _unique_cite_key(desired: str, taken: set[str]) -> str:
@@ -1230,11 +1415,141 @@ def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[s
                     new_parts.append(part)
             return f"{prefix}{','.join(new_parts)}{suffix}" if changed else m.group(0)
 
-        rewritten = _CITE_REWRITE_RE.sub(_replace_match, original)
+        def _single(m: re.Match[str]) -> str:
+            # multicite commands are rewritten group by group below
+            return m.group(0) if _MULTICITE_HEAD_RE.match(m.group(1)) else _replace_match(m)
+
+        rewritten = _CITE_REWRITE_RE.sub(_single, original)
+        rewritten = _MULTICITE_RE.sub(
+            lambda m: _KEY_GROUP_RE.sub(_replace_match, m.group(0)), rewritten
+        )
         if file_hits > 0 and rewritten != original:
             atomic_write_text(tex_file, rewritten)
             updates[rel.as_posix()] = file_hits
     return updates
+
+
+RENAMES_FILE = Path(".leafgit") / "bib_renames.json"
+MAX_RENAMES = 500
+
+
+def _renames_path(repo_path: Path) -> Path:
+    return repo_path / RENAMES_FILE
+
+
+def load_renames(repo_path: Path) -> dict[str, str]:
+    """Every key change LeafGit made to a .bib entry here, chains followed (a->b->c is a->c)."""
+    try:
+        raw = json.loads(_renames_path(repo_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    pairs = (
+        [
+            (str(r["old"]), str(r["new"]))
+            for r in raw
+            if isinstance(r, dict) and r.get("old") and r.get("new")
+        ]
+        if isinstance(raw, list)
+        else []
+    )
+    direct: dict[str, str] = {}
+    for old, new in pairs:
+        direct[old] = new
+    resolved: dict[str, str] = {}
+    for old in direct:
+        seen = {old}
+        new = direct[old]
+        while new in direct and new not in seen:  # follow a->b->c, stop on a cycle
+            seen.add(new)
+            new = direct[new]
+        if new != old:
+            resolved[old] = new
+    return resolved
+
+
+def record_renames(repo_path: Path, renames: dict[str, str], bib_file: str = "") -> None:
+    """Remember key changes, so `\\cite{}` can still be brought in line later."""
+    clean = {o: n for o, n in renames.items() if o and n and o != n}
+    if not clean:
+        return
+    path = _renames_path(repo_path)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = []
+    rows = raw if isinstance(raw, list) else []
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    rows += [{"old": o, "new": n, "bib_file": bib_file, "at": now} for o, n in clean.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(rows[-MAX_RENAMES:], indent=1))
+
+
+def cite_sync_plan(repo_path: Path, bib_path: Path) -> dict[str, Any]:
+    """What it takes for every `\\cite{}` in the paper to name a key of `bib_path`.
+
+    ``renames``: cited keys that LeafGit renamed and whose new key is in the .bib (safe to
+    apply). ``suggestions``: other missing keys with close .bib keys (the author picks).
+    ``missing``: keys with neither. ``uses``: how often each missing key is cited.
+    """
+    keys = [e.cite_key for e in BibManager().list_entries(bib_path)]
+    in_bib = set(keys)
+    counts = cited_key_counts(repo_path)
+    log = load_renames(repo_path)
+    renames: dict[str, str] = {}
+    suggestions: dict[str, list[str]] = {}
+    missing: list[str] = []
+    for key in sorted(k for k in counts if k not in in_bib):
+        target = log.get(key)
+        if target in in_bib:
+            renames[key] = str(target)
+            continue
+        close = _close_keys(key, keys)
+        if close:
+            suggestions[key] = close
+        else:
+            missing.append(key)
+    gone = [*renames, *suggestions, *missing]
+    return {
+        "renames": renames,
+        "suggestions": suggestions,
+        "missing": missing,
+        "uses": {k: counts[k] for k in gone},
+        "in_sync": not gone,
+    }
+
+
+def _close_keys(key: str, keys: list[str]) -> list[str]:
+    low = key.lower()
+    scored: list[tuple[float, str]] = []
+    for cand in keys:
+        c = cand.lower()
+        if c.startswith(low) or low.startswith(c):
+            score = 1.0
+        else:
+            score = difflib.SequenceMatcher(None, low, c).ratio()
+        if score >= 0.75:
+            scored.append((score, cand))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [c for _, c in scored[:3]]
+
+
+def sync_cites(
+    repo_path: Path, bib_path: Path, mapping: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Rewrite `\\cite{old}` -> `\\cite{new}` in every .tex file.
+
+    Without ``mapping`` the safe renames of `cite_sync_plan` are applied. A mapping whose new key
+    is not in the .bib is refused, so the paper never cites a key that does not exist.
+    """
+    in_bib = {e.cite_key for e in BibManager().list_entries(bib_path)}
+    chosen = cite_sync_plan(repo_path, bib_path)["renames"] if mapping is None else mapping
+    bad = sorted(n for n in chosen.values() if n not in in_bib)
+    if bad:
+        raise ValueError(f"Not in {bib_path.name}: {', '.join(bad)}")
+    tex_updates = rewrite_cite_keys_in_tex(repo_path, chosen)
+    if tex_updates:
+        migrate_knowledge_keys(repo_path, chosen)
+    return {"applied": chosen, "tex_updates": tex_updates}
 
 
 def migrate_knowledge_keys(repo_path: Path, key_map: dict[str, str]) -> None:
@@ -1252,25 +1567,44 @@ def migrate_knowledge_keys(repo_path: Path, key_map: dict[str, str]) -> None:
         reader.save_knowledge(knowledge)
 
 
-def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
-    """Scan all .tex files and verify every \\cite{...} key against .bib and knowledge sidecar."""
+def _tex_files(root: Path) -> list[Path]:
     from leafgit.overleaf_wrapper import IGNORED_DIRS
 
+    return [
+        f
+        for f in sorted(root.rglob("*.tex"))
+        if not any(part in IGNORED_DIRS for part in f.relative_to(root).parts)
+    ]
+
+
+def cited_key_counts(repo_path: Path) -> dict[str, int]:
+    """How often each key is cited in the .tex files: `\\cite`, `\\parencite`, `\\Citep`,
+    and every group of multicite commands such as `\\parencites{a}{b}`."""
+    counts: dict[str, int] = {}
+
+    def _count(keys_raw: str) -> None:
+        for raw_key in keys_raw.split(","):
+            key = raw_key.strip()
+            if key:
+                counts[key] = counts.get(key, 0) + 1
+
+    for tex_file in _tex_files(repo_path.resolve()):
+        text = tex_file.read_text(encoding="utf-8", errors="replace")
+        for m in _CITE_REWRITE_RE.finditer(text):
+            if not _MULTICITE_HEAD_RE.match(m.group(1)):
+                _count(m.group(2))
+        for m in _MULTICITE_RE.finditer(text):
+            for g in _KEY_GROUP_RE.finditer(m.group(0)):
+                _count(g.group(2))
+    return counts
+
+
+def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
+    """Scan all .tex files and verify every \\cite{...} key against .bib and knowledge sidecar."""
     root = repo_path.resolve()
     bib_entries = {e.cite_key for e in BibManager().list_entries(bib_path)}
     knowledge = PaperReader(root).load_knowledge()
-
-    cited_keys: set[str] = set()
-    for tex_file in sorted(root.rglob("*.tex")):
-        rel = tex_file.relative_to(root)
-        if any(part in IGNORED_DIRS for part in rel.parts):
-            continue
-        text = tex_file.read_text(encoding="utf-8", errors="replace")
-        for match in _CITE_CMD_RE.finditer(text):
-            for raw_key in match.group(1).split(","):
-                key = raw_key.strip()
-                if key:
-                    cited_keys.add(key)
+    cited_keys = set(cited_key_counts(root))
 
     bib_missing = not bib_path.is_file()
     valid_keys = sorted(cited_keys & bib_entries)

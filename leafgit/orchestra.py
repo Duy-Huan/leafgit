@@ -34,6 +34,14 @@ ORCHESTRA_STAGES = (
     "ready",
 )
 PROMPT_STAGES = ("outline", "plotting", "literature", "writing", "refinement")
+# The stage an agent is in once it asks for the prompt of one of the PROMPT_STAGES.
+_STAGE_OF_PROMPT: dict[str, OrchestraStage] = {
+    "outline": "outline",
+    "plotting": "plotting_and_lit",
+    "literature": "plotting_and_lit",
+    "writing": "writing",
+    "refinement": "refinement",
+}
 
 
 class OrchestraState(BaseModel):
@@ -71,6 +79,14 @@ class PaperOrchestra:
         atomic_write_text(self.state_path, state.model_dump_json(indent=2))
         return state
 
+    @staticmethod
+    def _advance(state: OrchestraState, stage: OrchestraStage) -> bool:
+        """Move the pipeline forward to `stage`; never back (a re-run does not undo progress)."""
+        if ORCHESTRA_STAGES.index(stage) <= ORCHESTRA_STAGES.index(state.current_stage):
+            return False
+        state.current_stage = stage
+        return True
+
     def status(self) -> OrchestraState:
         """Return current PaperOrchestra workflow state."""
         return self._load()
@@ -85,7 +101,7 @@ class PaperOrchestra:
             raise ValueError("The outline must be a JSON object.")
         state = self._load()
         state.outline_json = outline_json
-        state.current_stage = "plotting_and_lit"
+        self._advance(state, "plotting_and_lit")
         return self._save(state)
 
     def register_figure(
@@ -103,15 +119,19 @@ class PaperOrchestra:
                 "added_at": datetime.now(UTC).isoformat(),
             }
         )
-        if state.current_stage in {"materials", "outline"}:
-            state.current_stage = "plotting_and_lit"
+        self._advance(state, "plotting_and_lit")
         return self._save(state)
 
     def get_stage_prompt(self, stage: str) -> str:
-        """Return the official PaperOrchestra instruction prompt for a given stage."""
+        """Return the official PaperOrchestra instruction prompt for a given stage.
+
+        Asking for a stage's prompt is how an agent starts that stage, so the pipeline moves
+        there (forward only): the stepper, the skill suggestions and `orchestra_status` follow it.
+        """
         if stage not in PROMPT_STAGES:
             raise ValueError(f"Unsupported PaperOrchestra stage: {stage}")
         state = self._load()
+        started = self._advance(state, _STAGE_OF_PROMPT[stage])
         materials = self.materials.list_materials()
         mat_summary = ", ".join(f"{m.kind}:{m.name}" for m in materials) or "none"
 
@@ -153,6 +173,8 @@ class PaperOrchestra:
                 "to the last good Git checkpoint."
             ),
         }
+        if started:
+            self._save(state)
         return prompts[stage]
 
     def _restore_checkpoint(self, sha: str) -> str:

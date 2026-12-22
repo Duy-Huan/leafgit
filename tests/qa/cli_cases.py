@@ -224,11 +224,33 @@ def run_matrix(base: Path) -> list[Result]:
     c("bib verify", [])
     c("bib verify", ["--bib", "missing.bib"], NO)
     c("bib normalize", ["--no-scholar"])
+    scholar = base / "scholar.bib"
+    scholar.write_text(
+        "@inproceedings{vaswani2017,\n  title={Attention is all you need},\n"
+        "  author={Vaswani, Ashish},\n  booktitle={NeurIPS},\n  year={2017}\n}\n",
+        encoding="utf-8",
+    )
+    c("bib paste", ["--file", str(scholar)], says="1 replaced, 0 added")
+    c("bib paste", ["--file", str(base / "nope.bib")], NO)
+    # Normalising and pasting rewrite refs.bib: put it back, or the first sync below sees a
+    # local file that differs from the fake Overleaf copy and (rightly) stops in the resolver.
+    git(paper, "checkout", "-q", "--", "refs.bib", "main.tex")
+    c("bib sync-cites", ["--dry-run"])
+    c("bib sync-cites", ["--map", "nonsense"], NO, "OLD=NEW")
     c("bib normalize", ["--bib", "missing.bib", "--no-scholar"], NO)
     c("bib enrich", [], name="lgit bib enrich (no network: reports, does not crash)")
     c("bib enrich", ["--bib", "missing.bib"], NO)
     c("bib read", ["vaswani2017"], NO, "could not be reached", name="lgit bib read (no network)")
     c("bib read", ["ghost"], NO)
+    c("bib locks", [], says="No locked files")
+    c("bib lock", ["--bib", "missing.bib"], NO)
+    c("bib lock", [], says="Locked refs.bib")
+    c("bib locks", [], says="refs.bib")
+    c("bib locks", ["--json"], says='"locked"')
+    c("bib normalize", ["--no-scholar"], NO, "locked by the author")
+    c("bib enrich", [], NO, "locked by the author")
+    c("bib unlock", [], NO, "terminal")
+    c("bib unlock", [], says="Unlocked", answer="y")
     c("bib search", ["attention"], NO, name="lgit bib search (no network)")
     c("bib search", [""], NO)
     data = base / "log.txt"

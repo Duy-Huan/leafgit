@@ -435,8 +435,23 @@ class GitManager:
             args.extend(["--", file_path])
         return self._run(args)
 
-    def merge_branch(self, branch: str) -> dict[str, object]:
-        """Safely auto-backup and merge a sibling worktree branch into the active branch."""
+    def merge_branch(
+        self, branch: str, local_resolutions: dict[str, object] | None = None
+    ) -> dict[str, object]:
+        """Merge a sibling worktree branch into the active branch.
+
+        Uncommitted work in the checkout is never committed or stashed: it stays as it is, and
+        is merged with the incoming change only on files the branch also changes. A conflict
+        with it is returned (`merged` False, `local_conflicts`) until `local_resolutions`
+        settles it, and nothing is written meanwhile.
+        """
+        from leafgit.worktree_manager import WorktreeError
+        from leafgit.worktree_merge import (
+            CommittedConflict,
+            _merge_lock,
+            merge_branch_into_main,
+        )
+
         clean_branch = branch.strip()
         if not clean_branch:
             raise GitError("Branch name cannot be empty.")
@@ -445,19 +460,28 @@ class GitManager:
             ["rev-parse", "--verify", "--quiet", f"{clean_branch}^{{commit}}"]
         ).returncode:
             raise GitError(f"No such branch: '{clean_branch}'.")
-        backup_sha = self.auto_backup(label=f"pre-merge-{clean_branch}")
         message = f"merge(leafgit): integrate worktree branch '{clean_branch}'"
-        proc = self.run_raw(["merge", "--no-ff", clean_branch, "-m", message])
-        if proc.returncode != 0:
-            self.run_raw(["merge", "--abort"])
+        try:
+            with _merge_lock(self.repo_path):  # one merge into this checkout at a time
+                res = merge_branch_into_main(
+                    self.repo_path, clean_branch, message, local_resolutions
+                )
+        except CommittedConflict as exc:
             raise GitError(
-                f"Merge conflict while integrating '{clean_branch}' (auto-aborted cleanly): "
-                f"{(proc.stderr or proc.stdout).strip()}"
-            )
+                f"Merge conflict while integrating '{clean_branch}' (auto-aborted cleanly): {exc}"
+            ) from exc
+        except WorktreeError as exc:
+            raise GitError(str(exc)) from exc
+        if not res["merged"]:
+            return {"merged": False, "merged_branch": clean_branch, **res}
         new_sha = self._run(["rev-parse", "--short", "HEAD"])
         return {
             "merged_branch": clean_branch,
-            "backup_sha": backup_sha,
+            "backup_sha": None,
             "head_sha": new_sha,
-            "summary": proc.stdout.strip(),
+            "summary": f"Merged '{clean_branch}' into the current branch.",
+            "merged": True,
+            "kept_local": res["kept_local"],
+            "merged_local": res["merged_local"],
+            "backup": res["backup"],
         }
