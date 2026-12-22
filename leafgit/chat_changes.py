@@ -82,6 +82,122 @@ def _diff(name: str, before: bytes | str | None, after: bytes | str | None) -> s
     return "\n".join(lines)
 
 
+LIVE_DIFF_LINES = 200
+
+
+def live_diffs(repo: Path, before: Snapshot | None, paths: list[str]) -> list[dict[str, Any]]:
+    """The diff of each of `paths` on disk against the start of the turn, for the live chat.
+
+    Only files inside `repo` that changed are listed; without a snapshot (no Git) nothing is.
+    """
+    if before is None:
+        return []
+    root = repo.resolve()
+    shown: list[dict[str, Any]] = []
+    for raw in dict.fromkeys(paths):
+        try:
+            target = (root / raw).resolve()
+            name = target.relative_to(root).as_posix()
+        except (ValueError, OSError):
+            continue
+        if name.startswith(_SKIPPED) or not target.is_file():
+            continue
+        after: bytes | str
+        stat = target.stat()
+        try:
+            after = (
+                f"{stat.st_size}:{stat.st_mtime_ns}"
+                if stat.st_size > MAX_FILE
+                else target.read_bytes()
+            )
+        except OSError:
+            continue
+        old = before.get(name)
+        if old == after:
+            continue
+        text = _diff(name, old, after)
+        lines = text.splitlines()
+        added = sum(1 for x in lines if x.startswith("+") and not x.startswith("+++"))
+        removed = sum(1 for x in lines if x.startswith("-") and not x.startswith("---"))
+        if len(lines) > LIVE_DIFF_LINES:
+            text = "\n".join(
+                [*lines[:LIVE_DIFF_LINES], f"… {len(lines) - LIVE_DIFF_LINES} more lines"]
+            )
+        shown.append({"path": name, "diff": text, "added": added, "removed": removed})
+    return shown
+
+
+def relative_step(text: str, paths: list[str], root: Path) -> tuple[str, list[str]]:
+    """The label and paths of a step with the files of the workspace named from its root.
+
+    Agents report absolute paths; the label shows `main.tex`, not `worktrees/chat-1/main.tex`.
+    """
+    from leafgit.agent_stream import short_path
+
+    kept: list[str] = []
+    for raw in paths:
+        path = Path(raw)
+        rel = raw
+        if path.is_absolute():
+            for base, found in ((root, path), (root.resolve(), path.resolve())):
+                if found.is_relative_to(base):
+                    rel = found.relative_to(base).as_posix()
+                    break
+        if rel != raw:
+            text = text.replace(short_path(raw), rel)
+        kept.append(rel)
+    return text, kept
+
+
+def track_step(
+    steps: list[dict[str, Any]], kind: str, text: str, meta: dict[str, Any]
+) -> dict[str, Any]:
+    """Apply a `tool_use` / `tool_result` event to the turn's steps and return the step it hit.
+
+    A step is found by the tool's id, then by `step_index`, then it is the last running one; a
+    result never replaces the label with a bare word.
+    """
+    tid, sidx = meta.get("id") or "", meta.get("step_index")
+
+    def find(*, running: bool) -> dict[str, Any] | None:
+        for key, want in (("id", tid), ("step_index", sidx)):
+            if want in ("", None):
+                continue
+            for s in reversed(steps):
+                if s.get(key) == want and (s["status"] == "running" or not running):
+                    found: dict[str, Any] = s
+                    return found
+        if not running:
+            return None
+        last: dict[str, Any] | None = next(
+            (s for s in reversed(steps) if s["status"] == "running"), None
+        )
+        return last
+
+    if kind == "tool_use":
+        step = find(running=False) if meta.get("update") else None
+        if step is None:
+            step = {"label": text, "status": "running", "id": tid, "step_index": sidx}
+            steps.append(step)
+        else:
+            step["label"] = text
+        if meta.get("paths"):
+            step["paths"] = meta["paths"]
+        return step
+    step = find(running=True)
+    if step is None:
+        step = {"label": text, "status": "running", "id": tid, "step_index": sidx}
+        steps.append(step)
+    elif text and text not in ("ok", "error"):
+        step["label"] = text
+    step["status"] = "error" if meta.get("is_error") else "done"
+    if meta.get("paths"):
+        step["paths"] = meta["paths"]
+    if meta.get("error"):
+        step["error"] = meta["error"]
+    return step
+
+
 def _encode(content: bytes | str | None) -> str | None:
     return base64.b64encode(content).decode("ascii") if isinstance(content, bytes) else None
 

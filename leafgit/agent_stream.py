@@ -317,7 +317,7 @@ def tool_step(tool_name: str, params: Any) -> tuple[str, list[str]]:
         if isinstance(edit, dict) and isinstance(edit.get("file_path"), str):
             paths.append(edit["file_path"])
     if paths:
-        shown = ", ".join(dict.fromkeys(_short_path(p) for p in paths))
+        shown = ", ".join(dict.fromkeys(short_path(p) for p in paths))
         return f"{name} · {shown}", list(dict.fromkeys(paths))
     for key in _DETAIL_KEYS:
         val = params.get(key)
@@ -335,7 +335,7 @@ def _result_text(content: Any) -> str:
     return str(content or "").strip()
 
 
-def _short_path(path: str) -> str:
+def short_path(path: str) -> str:
     parts = Path(path).parts
     return "/".join(parts[-3:]) if len(parts) > 3 else path
 
