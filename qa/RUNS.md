@@ -476,3 +476,18 @@ Bugs: WM01-WM04 (merge), PV03 (SyncTeX), UX04-UX07 (UI audit). WM04 (Update from
 | E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
 
 Bugs: AI07 (fixed). Also: the UI case "the split is remembered after a reload" raced two navigations (`net::ERR_ABORTED` on PR #44); it now loads the page once. The chat cases now wait for the previous turn to end before sending (CI run 50989396720 clicked the Stop button right after a reply).
+
+## v1.31.0: queue and Steer, .bib lock, live tool steps, merge into a dirty main, web lookup (from source, 2026-12-22)
+
+Seven workers (live-steps, queue-steer, bib-lock, chat-refs, dirty-main, regress-ide, regress-ai) merged into `Duy-Huan/packaging` with the planned 1.30.1 fixes; gate run on the merged branch.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4337 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 346, api 782, ui 517, combo 2593, audit 4 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| Merge into a dirty main | Playwright, 390 and 1366 px | main with an edited file, a file the worktree deletes, a staged file and an untracked `others/data/result.json`; Merge Center → popup → Cancel, then settle (Both, Keep my main edit) → Apply | Cancel left HEAD and `git status` unchanged; after Apply: merge commit, the worktree's changes in, the main edits still uncommitted, the staged file still staged, the JSON untouched, the overwritten file copied to `.git/leafgit/merge-backup/`; 0 console errors |
+| Web lookup | real Claude Haiku through `agent_runner.run_agent` | Accept edits, Approve for me, Ask | the agent calls WebSearch at each level (before the fix: "WebSearch was blocked by a permission prompt"); Ask still cannot write. Codex: not signed in here, `-c web_search="live"` checked against Codex 0.177's config parser |
+| Ref menus, queue, lock, live steps | worker Playwright runs, 1366 and 390 px | screenshots | no overlap, 0 console errors |
+
+Bugs: AS01-AS02, RG01-RG08, RA01-RA11, BL01-BL03, CQ01-CQ04, CR01-CR05, MD01-MD02, WL01 (`qa/BUGS.md`). CR05 (the protect-main guard put back the author's own saves, merges, syncs and ticket files made during a turn) was found by the chat-refs worker and fixed by the coordinator. Flaky case: "the ring shows the context, turns amber" failed now and then (also in CI run 51077907964): two ring refreshes finished out of order and the older answer painted over the newer one (RA12, a page bug, fixed; a new case makes the first answer come last). The case also gives the ring an available Claude in the scanner.

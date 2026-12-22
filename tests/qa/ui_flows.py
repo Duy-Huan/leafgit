@@ -4142,8 +4142,38 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("refreshUsageRing()")
         ui.has("#usageRingPct", "—")
         ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#10b981'")
+    with ui.case(
+        "Control bar", "a late answer of an older ring refresh does not paint over a newer one"
+    ):
+        # Two refreshes at once (opening a chat, a model change, a turn ending): the first
+        # answer comes last. The ring must show the newer one (80%, amber), not "—".
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              let n = 0;
+              window.fetch = (url, opts) => {
+                if (!String(url).includes('/api/agent/context/')) return real(url, opts);
+                n += 1;
+                const body = n === 1 ? {percent: null}
+                  : {context_tokens: 160000, max_tokens: 200000, percent: 80, checkpoint_sha: ''};
+                const reply = new Response(JSON.stringify(body),
+                  {status: 200, headers: {'Content-Type': 'application/json'}});
+                return new Promise(r => setTimeout(() => r(reply), n === 1 ? 800 : 0));
+              };
+              try {
+                const older = refreshUsageRing();
+                await refreshUsageRing();
+                await older;
+              } finally {
+                window.fetch = real;
+              }
+            }"""
+        )
+        ui.has("#usageRingPct", "80%")
+        ui.true("document.getElementById('usageRingArc').getAttribute('stroke') === '#f59e0b'")
         ui.page.unroute("**/api/agent/scanner*")
         ui.js("scanAgentModels(true)")
+        ui.js("refreshUsageRing()")
     with ui.case("Settings", "the account badges stay on one line after the status refresh"):
         settings(ui, "accounts")
         ui.has("#authGithubBadge", "Connected")

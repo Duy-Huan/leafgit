@@ -12730,7 +12730,10 @@
 
     // The ring: context window of the open chat (unknown until a turn reported it, never 0%),
     // amber from 75%, red from 90% or when the chosen model has reached its quota.
+    let usageRingSeq = 0;  // only the latest refresh paints: an older answer arriving late is dropped
+
     async function refreshUsageRing() {
+      const seq = ++usageRingSeq;
       const pctEl = document.getElementById('usageRingPct');
       const arc = document.getElementById('usageRingArc');
       const body = document.getElementById('usagePopoverBody');
@@ -12739,8 +12742,9 @@
       if (id) {
         const res = await fetch(`/api/agent/context/${id}`).catch(() => null);
         if (id !== selectedAgentSessionId) return;  // the author moved to another chat meanwhile
-        if (res && res.ok) d = await res.json();
+        if (res && res.ok) d = await res.json().catch(() => ({ percent: null }));
       }
+      if (seq !== usageRingSeq) return;
       window.v17CheckpointSha = d.checkpoint_sha || '';
       const known = d.percent !== null && d.percent !== undefined;
       const prov = document.getElementById('activeChatAgentSelect')?.value || '';
