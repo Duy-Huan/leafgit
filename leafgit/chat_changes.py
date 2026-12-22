@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -96,11 +97,13 @@ def _store(repo: Path, change_id: str) -> Path:
     return repo / ".leafgit" / "changes" / f"{change_id}.json"
 
 
-def record(repo: Path, before: Snapshot) -> dict[str, Any] | None:
-    """Compare with `before`; None when nothing changed."""
+def record(repo: Path, before: Snapshot, locked: Collection[str] = ()) -> dict[str, Any] | None:
+    """Compare with `before`; None when nothing changed. `locked`: files the author locked at the
+    start of the turn; a change to them is put back."""
     after = snapshot(repo)
     files: list[dict[str, Any]] = []
     refused: list[str] = []
+    locked_back: list[str] = []
     for name in sorted(set(before) | set(after)):
         old, new = before.get(name), after.get(name)
         if old == new:
@@ -108,6 +111,10 @@ def record(repo: Path, before: Snapshot) -> dict[str, Any] | None:
         if name.startswith(PROTECTED) and not isinstance(old, str):
             _put(repo, name, old)
             refused.append(name)
+            continue
+        if name in locked and not isinstance(old, str):
+            _put(repo, name, old)
+            locked_back.append(name)
             continue
         files.append(
             {
@@ -118,11 +125,11 @@ def record(repo: Path, before: Snapshot) -> dict[str, Any] | None:
                 "after": _encode(new),
             }
         )
-    if not files and not refused:
+    if not files and not refused and not locked_back:
         return None
     change = {"change_id": uuid.uuid4().hex[:12], "undone": False, "files": files}
     atomic_write_text(_store(repo, str(change["change_id"])), json.dumps(change))
-    return {**public(change), "refused": refused}
+    return {**public(change), "refused": refused, "locked_back": locked_back}
 
 
 def public(change: dict[str, Any]) -> dict[str, Any]:

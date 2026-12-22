@@ -16,7 +16,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from leafgit import agent_context
+from leafgit import agent_context, file_locks
 from leafgit import chat_terminal as term
 from leafgit.agent_sessions import AgentSessionStore
 from leafgit.agent_usage import claude_statusline_settings
@@ -50,6 +50,11 @@ class TerminalLaunchRequest(BaseModel):
     permission: str = ""
     worktree_id: str | None = None
     session_id: str = ""
+
+
+def _locked_rules(proj: Any, extra_roots: list[Path] | None = None) -> list[str]:
+    """Claude `permissions.deny` rules for the files the author locked, in every workspace."""
+    return file_locks.claude_deny_rules(proj, extra_roots)
 
 
 def running_terminal(pty_manager: PtyManager, provider: str, chat_uid: str) -> PtySession | None:
@@ -174,7 +179,7 @@ def chat_terminal_router(
         if running is None:
             pty_manager.kill(terminal)  # one that ended and still shows why
             settings = (
-                claude_statusline_settings(config_dir)
+                claude_statusline_settings(config_dir, _locked_rules(proj))
                 if provider == "claude" and config_dir is not None
                 else ""
             )
@@ -296,9 +301,10 @@ def chat_terminal_router(
             language=proj.language,
             protect_main_branch=proj.protect_main_branch,
             mcp_url=base_mcp_url,
+            locked=file_locks.locked_paths(proj),
         )
         settings = (
-            claude_statusline_settings(config_dir)
+            claude_statusline_settings(config_dir, _locked_rules(proj, [workspace_path]))
             if provider == "claude" and config_dir is not None
             else ""
         )

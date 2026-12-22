@@ -2268,11 +2268,13 @@
     <!-- Top Controls: Scholar Fetch & Normalize -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-3">
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
           <h2 class="text-sm font-semibold text-emerald-400">📚 Reference Manager — Google Scholar BibTeX Sync</h2>
           <select id="bibFileSelect" onchange="loadBibEntries()" class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs font-mono text-slate-200">
             <option value="refs.bib">refs.bib</option>
           </select>
+          <button id="btnBibLock" onclick="toggleBibLock()" class="px-2.5 py-1 rounded bg-slate-950 border border-slate-700 hover:border-amber-500 text-xs font-semibold text-slate-200" title="Lock this .bib: AI agents may not edit it. You can still edit, save, paste, sync and delete here.">🔒 Lock</button>
+          <span id="bibLockedBadge" class="hidden text-[11px] px-2 py-0.5 rounded bg-amber-950/70 border border-amber-600/60 text-amber-300" title="AI agents may not change this file. Overleaf pulls and your own edits still work.">🔒 Locked for AI</span>
           <span id="bibWorkspaceBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300" title="Active IDE workspace (worktree or branch) that BibTeX and \\cite{} sync targets">🌿 main</span>
           <span id="bibCountBadge" class="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">0 entries</span>
         </div>
@@ -4409,6 +4411,7 @@
           <span class="w-3 text-[10px] text-slate-500">${isFolder ? (open ? '▼' : '▶') : ''}</span>
           ${isFolder ? folderIcon(open) : fileIcon(path)}
           <span class="truncate">${escHtml(nameOf(path))}</span>
+          ${!isFolder && (treeData.locked_files || []).includes(path) ? '<span data-lock-icon title="Locked for AI agents" class="text-[10px]">🔒</span>' : ''}
         </button>
         <button data-menu="${escHtml(path)}" title="Actions" class="px-1.5 text-slate-500 hover:text-slate-100 opacity-0 group-hover:opacity-100 focus:opacity-100">⋮</button>`;
       const [main, menu] = li.querySelectorAll('button');
@@ -7082,6 +7085,7 @@
         .map(f => `<option value="${escHtml(f)}" ${f === data.bib_file ? 'selected' : ''}>${escHtml(f)}</option>`)
         .join('');
       document.getElementById('bibCountBadge').textContent = `${bibEntriesCache.length} entries`;
+      showBibLock(!!data.locked);
       renderBibCards();
       if (bibEntriesCache.length) {
         const keep = selectedBibEntry && bibEntriesCache.find(e => e.cite_key === selectedBibEntry.cite_key);
@@ -7096,6 +7100,33 @@
         const rbox = document.getElementById('bibReaderBox');
         if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
       }
+    }
+
+    function showBibLock(locked) {
+      const btn = document.getElementById('btnBibLock');
+      btn.dataset.locked = locked ? '1' : '';
+      btn.textContent = locked ? '🔓 Unlock' : '🔒 Lock';
+      document.getElementById('bibLockedBadge').classList.toggle('hidden', !locked);
+    }
+
+    // The author locks a .bib against AI agents (or unlocks it); agents have no way to do this.
+    async function toggleBibLock() {
+      const btn = document.getElementById('btnBibLock');
+      const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
+      const locked = !btn.dataset.locked;
+      const res = await fetch('/api/bib/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bib_file, locked }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.detail || 'Could not change the lock', true);
+        return;
+      }
+      showBibLock(locked);
+      showToast(locked ? `${bib_file} is locked: AI agents cannot edit it` : `${bib_file} is unlocked`);
+      loadFiles();
     }
 
     // Links from .bib files and external APIs: escape, and never allow javascript: URLs.
@@ -7842,10 +7873,11 @@
         return `<div class="px-2 ${tone}">${escHtml(text) || '&nbsp;'}</div>`;
       };
       const refused = (change.refused || []).map(p => `<div class="px-3 py-1 text-amber-300">Not allowed, put back: ${escHtml(p)}</div>`).join('');
+      const lockedBack = (change.locked_back || []).map(p => `<div class="px-3 py-1 text-amber-300">Locked by you, put back: ${escHtml(p)}</div>`).join('');
       return `<div class="w-full rounded-xl border border-zinc-700 overflow-hidden text-[11px]">
         ${change.files.map(f => `<details open><summary class="cursor-pointer px-3 py-1.5 bg-[#1c1c21] font-mono text-zinc-200">${escHtml(f.path)}</summary>
           <div class="max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words bg-[#0b0b0e] py-1">${f.diff.split('\n').map(line).join('')}</div></details>`).join('')}
-        ${refused}
+        ${refused}${lockedBack}
         <div class="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#101015] border-t border-zinc-800">
           <span class="text-zinc-400">${undone ? 'Undone.' : 'Applied to the files.'}</span>
           ${undone || !change.files.some(f => f.undoable) ? '' : `<button type="button" data-undo="${escHtml(change.change_id)}" onclick="undoChatChange(${jsArg(change.change_id)})" class="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">↶ Undo</button>`}

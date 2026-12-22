@@ -514,6 +514,36 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/bib/normalize", NO, json={"bib_file": "../x", "sync_scholar": False})
     g("DELETE", "/api/bib/doe2020")
     g("DELETE", "/api/bib/doe2020", NO)
+    # A .bib locked against AI agents: the author's own screens keep working
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "ghost.bib", "locked": True})
+    g("POST", "/api/bib/lock", NO, json={"bib_file": "../x.bib", "locked": True})
+    shown = g("GET", "/api/bib")
+    api.check(
+        "GET /api/bib", "says refs.bib is locked", shown.get("locked") is True, OK, str(shown)
+    )
+    tree = g("GET", "/api/files")
+    api.check(
+        "GET /api/files", "lists the locked files", "refs.bib" in tree.get("locked_files", [])
+    )
+    edit = {"file_path": "refs.bib", "start_line": 1, "end_line": 1, "instruction": "x"}
+    said = g(
+        "POST", "/api/ide/scoped-edit/request", NO, json=edit, name="Edit with AI on a locked .bib"
+    )
+    api.check(
+        "POST /api/ide/scoped-edit/request",
+        "Edit with AI says the file is locked",
+        "locked by the author" in str(said),
+        NO,
+        str(said),
+    )
+    g(
+        "POST",
+        "/api/bib/normalize",
+        json={"sync_scholar": False},
+        name="the author can still normalize",
+    )
+    g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False})
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})
     g("POST", "/api/materials/text", NO, json={"kind": "nonsense", "name": "i.md", "content": ""})
     g(
@@ -1081,6 +1111,13 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("normalize_references", NO, bib_file="../x.bib", sync_scholar=False)
     tool("enrich_bib_metadata")
     tool("enrich_bib_metadata", NO, bib_file="../x.bib")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": True}, name="lock")
+    lock_says = "locked by the author"
+    tool("write_latex_file", NO, lock_says, rel_path="refs.bib", content="x")
+    tool("normalize_references", NO, lock_says, sync_scholar=False)
+    tool("enrich_bib_metadata", NO, lock_says)
+    tool("list_references", says="locked")
+    api.call("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False}, name="unlock")
     tool("read_cited_paper", NO, cite_key="vaswani2017", says="could not be reached")
     tool("read_cited_paper", NO, cite_key="ghost", says="is not in")
     tool("verify_citations")

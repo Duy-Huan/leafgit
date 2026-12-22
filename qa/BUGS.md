@@ -146,3 +146,13 @@ Found by clicking every control at 1920x1080, 1366x768, 1024x768 and 390x844. Th
 
 Audit result on this branch: 4 screen sizes, 0 findings left. What the audit does not do: click inside terminals, the editor and the PDF; type into fields; run with real accounts.
 
+
+## Locked .bib (BL, 1.31.0)
+
+Found while building the lock that keeps AI agents away from a finished `.bib`.
+
+| ID | Level | Description | Status |
+|---|---|---|---|
+| BL01 | A | Without a lock, any AI path could rewrite `refs.bib`: MCP `write_latex_file`, `normalize_references`, `enrich_bib_metadata`, scoped edits (create, propose, accept), a chat turn editing files directly, and a Claude terminal | Fixed: `file_locks.py`; MCP and scoped-edit guards; `chat_changes.record(..., locked)` puts the file back from the locks read at the start of the turn; `permissions.deny` rules in the Claude terminal `--settings` (`tests/test_file_locks.py`) |
+| BL02 | B | `lgit bib normalize`, `enrich` and `search --add` run from an agent's shell would have bypassed the lock | Fixed: they refuse a locked file when stdin is not a terminal |
+| BL03 | C | Known limit, not closed: an agent that writes with its own tools in a terminal LeafGit did not open is stopped by nothing before the fact (chat turns are put back afterwards; Claude terminals opened by LeafGit deny the write) | Documented in `docs/ARCHITECTURE.md` section 6.3 |

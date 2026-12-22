@@ -27,6 +27,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import Response
 from starlette.routing import Route
 
+from leafgit import file_locks
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError, GitManager
@@ -146,6 +147,11 @@ class BibAddRequest(BaseModel):
     raw_bibtex: str
     replace_cite_key: str | None = None
     sync_tex: bool = True
+
+
+class BibLockRequest(BaseModel):
+    bib_file: str = "refs.bib"
+    locked: bool = True
 
 
 class BibNormalizeRequest(BaseModel):
@@ -672,6 +678,13 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def _locked_409(proj: Any, rel: str) -> None:
+        """The author locked this file against AI agents: refuse (409) to change it."""
+        try:
+            file_locks.refuse_if_locked(_registry().get_project(proj.name), rel)
+        except file_locks.FileLockError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     def _active_worktree(proj: Any) -> tuple[Path, bool, Any]:
         """(folder, is_main, worktree record) of the IDE workspace; main if the worktree is gone."""
         root = Path(proj.path)
@@ -825,6 +838,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "main_tex": proj.main_tex,
             "files": items,
             "folders": folders,
+            "locked_files": sorted(proj.locked_files),
         }
 
     @fastapi_app.post("/api/files", status_code=201)
@@ -1538,7 +1552,39 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             "branch": branch,
             "bib_file": bib_file,
             "bib_files": bib_files or [bib_file],
+            "locked": file_locks.is_locked(proj, bib_file),
+            "locked_files": file_locks.locked_paths(proj),
             "entries": enriched_entries,
+        }
+
+    @fastapi_app.post("/api/bib/lock")
+    def bib_lock_api(req: BibLockRequest) -> dict[str, Any]:
+        """The author locks a .bib against AI agents, or unlocks it. A person only: no MCP tool."""
+        proj = _active_project()
+        ws = _workspace_root(proj)
+        try:
+            rel = _safe_path(ws, req.bib_file).relative_to(ws.resolve()).as_posix()
+            if req.locked and not (ws / rel).is_file():
+                raise HTTPException(status_code=404, detail=f"{rel} does not exist.")
+            if req.locked:
+                changed = file_locks.lock(_registry(), proj.name, rel)
+            else:
+                changed = file_locks.unlock(_registry(), proj.name, rel)
+        except file_locks.FileLockError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        bus.publish_sync(
+            SyncEvent(
+                event_type="file_lock_changed",
+                project=proj.name,
+                message=f"{rel} {'locked' if req.locked else 'unlocked'} for AI agents",
+                payload={"path": rel, "locked": req.locked},
+            )
+        )
+        return {
+            "project": proj.name,
+            "bib_file": rel,
+            "locked": req.locked,
+            "locked_files": file_locks.locked_paths(changed),
         }
 
     @fastapi_app.post("/api/bib/enrich")
@@ -2836,6 +2882,8 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                             proj.path, workspace_path, wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
+                    # Read at the start: unlocking during the turn does not help the agent.
+                    turn_locks = file_locks.locked_paths(_registry().get_project(proj.name))
                     ctx_rules = agent_context.build_agent_context(
                         proj.name,
                         proj.path,
@@ -2843,6 +2891,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                         language=proj.language,
                         protect_main_branch=proj.protect_main_branch,
                         mcp_url=mcp_url,
+                        locked=turn_locks,
                     )
                     if skill_block:
                         # Spec 1.29: skills go into this turn's instruction block, so a resumed
@@ -2993,7 +3042,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                             if (native := conversations.get(req.session_uid, "")) != known:
                                 session_store.set_native_session(sid, provider, native)
                             if before is not None and (
-                                done := chat_changes.record(workspace_path, before)
+                                done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
                             if before_main is not None:
@@ -3236,6 +3285,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
             current = store.get_task(edit_id)
             if current is None or current.status != "pending":
                 return  # rejected or replaced while the agent was working
+            file_locks.refuse_if_locked(_registry().get_project(proj.name), current.file_path)
             if replacement is None or replacement == current.original_latex:
                 task = store.record_reply(edit_id, explanation=note or "No change needed.")
                 event = "scoped_edit_answered"
@@ -3325,6 +3375,7 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
                 target_sid = created.id
                 session_uid = created.session_uid
 
+        _locked_409(proj, req.file_path)
         workspace = _workspace_root(proj)
         try:
             task = store.create_task(
@@ -3407,6 +3458,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
+        found = ScopedEditStore(proj.path).get_task(edit_id)
+        if found is not None:
+            _locked_409(proj, found.file_path)
         try:
             task = ScopedEditStore(proj.path).submit_proposal(
                 edit_id=edit_id,
@@ -3430,6 +3484,9 @@ def create_app(config_dir: Path | None = None, auth_token: str | None = None) ->
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
+        found = ScopedEditStore(proj.path).get_task(edit_id)
+        if found is not None:
+            _locked_409(proj, found.file_path)
         try:
             task = ScopedEditStore(proj.path).accept_task(edit_id)
         except (KeyError, FileNotFoundError) as exc:
