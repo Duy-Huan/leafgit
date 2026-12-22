@@ -112,6 +112,20 @@ CRITERIA: dict[str, list[tuple[str, str, str]]] = {
             "",
         ),
     ],
+    "1.29.1 a PDF click lands on the clicked word, line and column: file x word x mode (PV03)": [
+        ("tests/test_synctex_click.py", "test_real_compile_click_lands_on_the_word", ""),
+        (
+            "tests/test_synctex_click.py",
+            "test_locate_word_prefers_exact_whole_word_nearest_the_anchor",
+            "",
+        ),
+        ("tests/test_synctex_click.py", "test_inverse_paths", ""),
+        (
+            "tests/test_synctex_click.py",
+            "test_inverse_revise_pdf_maps_back_to_the_author_source_with_a_column",
+            "",
+        ),
+    ],
     "1.28 agy JSON envelope x mode": [
         ("tests/test_matrix_v128.py", "test_agy_envelope_matrix", ""),
     ],

@@ -5076,6 +5076,9 @@
             span.style.top = `${tx[5] - fontSize}px`;
             span.style.fontSize = `${fontSize}px`;
             span.style.fontFamily = 'serif';
+            // The PDF's own width of this text: stretched to it below, so the glyphs under the
+            // pointer are the glyphs of the page and a click maps to the right word.
+            span.dataset.wpx = String(item.width * fitScale);
             textLayer.appendChild(span);
           }
         } catch (_) {}
@@ -5085,6 +5088,11 @@
       if (token !== pdfRenderToken) return;
       container.replaceChildren(fresh);
       container.style.transform = '';
+      for (const span of container.querySelectorAll('.pdf-text-layer span[data-wpx]')) {
+        const want = parseFloat(span.dataset.wpx);
+        const have = span.getBoundingClientRect().width;
+        if (want > 0 && have > 0) span.style.transform = `scaleX(${want / have})`;
+      }
       view.scrollLeft = fx * view.scrollWidth - px;
       view.scrollTop = fy * view.scrollHeight - py;
       updatePdfPageFromScroll();
@@ -5177,7 +5185,8 @@
       };
     }
 
-    async function selectLinesInEditor(filePath, startLine, endLine) {
+    // Select lines, or (with `col`/`endCol`, 0-based on startLine) just the word the author clicked.
+    async function selectLinesInEditor(filePath, startLine, endLine, col = null, endCol = null) {
       if (filePath && filePath !== currentFile) {
         await openFile(filePath);
       }
@@ -5186,15 +5195,21 @@
         const s = Math.min(Math.max(1, startLine), doc.lines);
         const e = Math.min(Math.max(s, endLine), doc.lines);
         const lineInfo = doc.line(s);
+        let anchor = lineInfo.from;
+        let head = doc.line(e).to;
+        if (col !== null && col !== undefined && e === s) {
+          anchor = lineInfo.from + Math.min(Math.max(0, col), lineInfo.length);
+          head = lineInfo.from + Math.min(Math.max(col, endCol ?? col), lineInfo.length);
+        }
         window.cmView.dispatch({
-          selection: { anchor: lineInfo.from, head: doc.line(e).to },
+          selection: { anchor, head },
           scrollIntoView: true,
         });
         window.cmView.focus();
         // Center jumped line vertically inside the CodeMirror scroller for immediate visibility
         requestAnimationFrame(() => {
           const scroller = window.cmView?.scrollDOM;
-          const coords = window.cmView?.coordsAtPos(lineInfo.from);
+          const coords = window.cmView?.coordsAtPos(anchor);
           if (scroller && coords) {
             const sr = scroller.getBoundingClientRect();
             const delta = coords.top - (sr.top + sr.height * 0.42);
@@ -5549,6 +5564,54 @@
           };
         };
 
+        // The single word under the pointer, from the text layer (empty when unsure).
+        const _pdfWordAt = (clientX, clientY) => {
+          let node = null;
+          let offset = 0;
+          if (document.caretPositionFromPoint) {
+            const pos = document.caretPositionFromPoint(clientX, clientY);
+            if (pos) { node = pos.offsetNode; offset = pos.offset; }
+          } else if (document.caretRangeFromPoint) {
+            const r = document.caretRangeFromPoint(clientX, clientY);
+            if (r) { node = r.startContainer; offset = r.startOffset; }
+          }
+          if (!node || node.nodeType !== 3 || !node.parentElement?.closest('.pdf-text-layer')) return '';
+          const text = node.textContent || '';
+          const isWord = (ch) => /[\p{L}\p{N}_'-]/u.test(ch || '');
+          let a = Math.min(offset, text.length);
+          let b = a;
+          while (a > 0 && isWord(text[a - 1])) a--;
+          while (b < text.length && isWord(text[b])) b++;
+          if (a === b && offset < text.length && isWord(text[offset])) b = offset + 1;
+          return text.slice(a, b).replace(/^[-']+|[-']+$/g, '');
+        };
+        const _singleWord = (t) => {
+          const w = (t || '').trim();
+          return w && w.length <= 60 && !/\s/.test(w) ? w : '';
+        };
+        const _pdfPreviewIsRevise = () => (typeof pdfPreviewMode !== 'undefined')
+          && (pdfPreviewMode === 'revise' || (pdfPreviewMode === 'auto' && Boolean(submissionState?.revise?.enabled)));
+        window._leafPdfJump = async (clientX, clientY, wrap, selText = '') => {
+          const { page, x_pt, y_pt } = _pdfClickPt(wrap, clientX, clientY);
+          const word = _pdfWordAt(clientX, clientY) || _singleWord(selText);
+          const inv = await fetch('/api/latex/synctex-inverse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              page, x_pt, y_pt, word,
+              mode: _pdfPreviewIsRevise() ? 'revise' : 'clean',
+              selected_text: selText || word,
+            }),
+          });
+          if (!inv.ok) return null;
+          const d = await inv.json();
+          if (!d.file) return null;
+          await selectLinesInEditor(d.file, d.line || 1, d.end_line || d.line || 1, d.column, d.end_column);
+          showToast(`Jumped to ${d.file}:L${d.line || 1}${d.column != null ? ':' + (d.column + 1) : ''}`
+            + (d.stale ? ' (compile again: the source changed)' : ''));
+          return d;
+        };
+
         pdfBox.addEventListener('mouseup', async (e) => {
           // Ignore the mouseup from a double-click so dblclick handles jumping cleanly once.
           if (e.detail >= 2) return;
@@ -5560,47 +5623,27 @@
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ page, x_pt, y_pt, selected_text: selText }),
+            body: JSON.stringify({ page, x_pt, y_pt, selected_text: selText, word: _singleWord(selText) }),
           });
           if (!res.ok) return;
           const resolved = await res.json();
           activeInlineSelection = resolved;
-          await selectLinesInEditor(resolved.file_path, resolved.start_line, resolved.end_line);
+          await selectLinesInEditor(resolved.file_path, resolved.start_line, resolved.end_line, resolved.column, resolved.end_column);
           showInlineFloatTrigger(e.clientX, e.clientY);
+        });
+
+        // A plain click puts the editor cursor on the clicked word (a drag keeps its selection).
+        pdfBox.addEventListener('click', async (e) => {
+          if (e.detail !== 1 || (window.getSelection()?.toString() || '').trim()) return;
+          const wrap = e.target.closest?.('.pdf-page-wrap');
+          if (wrap) await window._leafPdfJump(e.clientX, e.clientY, wrap);
         });
 
         pdfBox.addEventListener('dblclick', async (e) => {
           const wrap = e.target.closest?.('.pdf-page-wrap');
           if (!wrap) return;
-          const { page, x_pt, y_pt } = _pdfClickPt(wrap, e.clientX, e.clientY);
-          const spanText = e.target?.closest?.('.pdf-text-layer span')?.textContent || '';
-          const selText = ((window.getSelection()?.toString() || '').trim() || spanText.trim()).slice(0, 200);
-          const showingRevise = (typeof pdfPreviewMode !== 'undefined')
-            && (pdfPreviewMode === 'revise' || (pdfPreviewMode === 'auto' && Boolean(submissionState?.revise?.enabled)));
-          if (showingRevise) {
-            const inv = await fetch('/api/latex/synctex-inverse', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ page, x_pt, y_pt, mode: 'revise', selected_text: selText }),
-            });
-            if (inv.ok) {
-              const d = await inv.json();
-              if (d.file) {
-                await selectLinesInEditor(d.file, d.line || 1, d.line || 1);
-                showToast(`Jumped to ${d.file}:L${d.line || 1}`);
-              }
-              return;
-            }
-          }
-          const res = await fetch('/api/ide/resolve-selection', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ page, x_pt, y_pt, selected_text: selText }),
-          });
-          if (!res.ok) return;
-          const resolved = await res.json();
-          await selectLinesInEditor(resolved.file_path, resolved.start_line, resolved.end_line);
-          showToast(`Jumped to ${resolved.file_path}:L${resolved.start_line}`);
+          const sel = (window.getSelection()?.toString() || '').trim();
+          await window._leafPdfJump(e.clientX, e.clientY, wrap, _singleWord(sel) ? sel : '');
         });
       }
 

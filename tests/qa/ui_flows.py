@@ -747,7 +747,18 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.page.locator("#pdfCanvasContainer .pdf-page-wrap").first.dblclick(
             position={"x": 200, "y": 150}
         )
-        ui.api("POST", "/api/ide/resolve-selection")
+        ui.api("POST", "/api/latex/synctex-inverse")
+    with ui.case(
+        "PDF",
+        "click puts the cursor on the word",
+        listener="PDF: click puts the cursor on the word",
+    ):
+        ui.shown("#pdfCanvasContainer canvas", 30)
+        ui.page.evaluate("() => getSelection().removeAllRanges()")
+        ui.page.locator("#pdfCanvasContainer .pdf-page-wrap").first.click(
+            position={"x": 200, "y": 150}
+        )
+        ui.api("POST", "/api/latex/synctex-inverse")
     with ui.case(
         "PDF", "selected text on the page offers an AI edit", listener="PDF: mouse up on the page"
     ):

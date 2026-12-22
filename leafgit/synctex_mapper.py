@@ -27,6 +27,9 @@ class ResolvedSelection(BaseModel):
     end_line: int
     exact_latex: str
     method: Literal["synctex", "fuzzy", "anchor"]
+    column: int | None = None  # 0-based start of the clicked word on `start_line`
+    end_column: int | None = None  # 0-based end (exclusive) on `start_line`
+    stale: bool = False  # the source changed after the PDF was compiled
 
 
 def _normalize_plain(text: str) -> str:
@@ -60,8 +63,22 @@ def _parse_synctex_output(stdout: str, project_dir: Path) -> tuple[Path, int] | 
     candidate = Path(input_path)
     candidate = (root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
     if not candidate.is_file() or not candidate.is_relative_to(root):
-        return None
+        remapped = _remap_foreign_input(root, Path(input_path))
+        if remapped is None:
+            return None
+        candidate = remapped
     return candidate, line_num
+
+
+def _remap_foreign_input(root: Path, recorded: Path) -> Path | None:
+    """Map an `Input:` path recorded in another directory (a copied or moved worktree)
+    back into `root`: the longest tail of the recorded path that exists under it."""
+    parts = [p for p in recorded.parts if p not in ("/", ".", "..") and p != recorded.anchor]
+    for start in range(len(parts)):
+        candidate = (root.joinpath(*parts[start:])).resolve()
+        if candidate.is_file() and candidate.is_relative_to(root):
+            return candidate
+    return None
 
 
 def _run_synctex_edit(
@@ -132,6 +149,65 @@ def _align_snippet_in_file(
     return start_l, end_l, exact, best_score
 
 
+_LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl"}
+_EDGE_PUNCT = " \t\r\n.,;:!?()[]{}\"'`\u201c\u201d\u2018\u2019\u2013\u2014*"
+
+
+def clean_word(text: str) -> str:
+    """The one word to find in the source: ligatures expanded, edge punctuation trimmed.
+    Empty when `text` holds more than one word (a drag selection)."""
+    for lig, plain in _LIGATURES.items():
+        text = text.replace(lig, plain)
+    word = text.strip(_EDGE_PUNCT)
+    return "" if not word or len(word.split()) != 1 else word
+
+
+def _code_part(line: str) -> str:
+    """The line without its trailing `%` comment (kept the same length, so columns hold)."""
+    m = re.search(r"(?<!\\)%", line)
+    return line[: m.start()] if m else line
+
+
+def locate_word(
+    tex_path: Path, word: str, anchor_line: int | None, window: int = 25
+) -> tuple[int, int, int] | None:
+    """Find `word` in the source nearest to `anchor_line`: (1-based line, column, end column).
+
+    SyncTeX only gives the line (its column is -1 for pdfTeX), so the word the author clicked
+    is looked up in the raw text. Whole-word and case-exact matches win over looser ones;
+    among equals the line closest to the anchor does (a stale map still lands on the word)."""
+    word = clean_word(word)
+    if not word:
+        return None
+    lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    target = anchor_line if anchor_line is not None else 1
+    stages = (
+        re.compile(rf"(?<![A-Za-z\\]){re.escape(word)}(?![A-Za-z])"),
+        re.compile(rf"(?<![A-Za-z\\]){re.escape(word)}(?![A-Za-z])", re.IGNORECASE),
+        re.compile(re.escape(word), re.IGNORECASE),
+    )
+    far: tuple[int, int, int] | None = None
+    for rx in stages:
+        best: tuple[int, int, int] | None = None
+        for idx, raw in enumerate(lines):
+            m = rx.search(_code_part(raw))
+            if m and (best is None or abs(idx + 1 - target) < abs(best[0] - target)):
+                best = (idx + 1, m.start(), m.end())
+        if best is None:
+            continue
+        if anchor_line is None or abs(best[0] - target) <= window:
+            return best
+        far = far or best  # exact word, but far from the anchor (a stale map): last resort
+    return far
+
+
+def _is_stale(tex_path: Path, pdf_path: Path) -> bool:
+    try:
+        return tex_path.stat().st_mtime > pdf_path.stat().st_mtime + 1
+    except OSError:
+        return False
+
+
 def resolve_pdf_selection(
     project_dir: Path,
     main_tex: str,
@@ -139,15 +215,32 @@ def resolve_pdf_selection(
     x_pt: float,
     y_pt: float,
     selected_text: str = "",
+    word: str = "",
 ) -> ResolvedSelection:
     """Resolve a PDF text highlight or double-click to exact LaTeX file.tex:start..end."""
     root = project_dir.resolve()
     pdf_path = pdf_path_for(root, main_tex)
     synctex_hit = _run_synctex_edit(root, pdf_path, page, x_pt, y_pt)
+    clicked = clean_word(word) or clean_word(selected_text)
 
     if synctex_hit is not None:
         tex_path, anchor = synctex_hit
         rel = tex_path.relative_to(root).as_posix()
+        stale = _is_stale(tex_path, pdf_path)
+        found = locate_word(tex_path, clicked, anchor) if clicked else None
+        if found is not None:
+            f_line, f_col, f_end = found
+            text = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()[f_line - 1]
+            return ResolvedSelection(
+                file_path=rel,
+                start_line=f_line,
+                end_line=f_line,
+                exact_latex=text,
+                method="synctex",
+                column=f_col,
+                end_column=f_end,
+                stale=stale,
+            )
         if selected_text.strip():
             aligned = _align_snippet_in_file(tex_path, selected_text, anchor_line=anchor)
             if aligned is not None:
@@ -158,6 +251,7 @@ def resolve_pdf_selection(
                     end_line=e_line,
                     exact_latex=exact,
                     method="synctex",
+                    stale=stale,
                 )
         all_lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
         clamped = min(max(1, anchor), max(1, len(all_lines)))
@@ -168,10 +262,12 @@ def resolve_pdf_selection(
             end_line=clamped,
             exact_latex=exact_line,
             method="anchor",
+            stale=stale,
         )
 
     # Fallback: fuzzy scan across all project .tex files when synctex.gz is unavailable
-    if selected_text.strip():
+    selected_text = selected_text.strip() or clicked
+    if selected_text:
         best: tuple[float, str, int, int, str] | None = None
         for tex_file in sorted(root.rglob("*.tex")):
             rel_parts = tex_file.relative_to(root).parts
@@ -184,12 +280,24 @@ def resolve_pdf_selection(
                     best = (score, tex_file.relative_to(root).as_posix(), s_line, e_line, exact)
         if best is not None:
             _, rel, s_line, e_line, exact = best
+            col = end_col = None
+            found = locate_word(root / rel, clicked, s_line) if clicked else None
+            if found is not None:
+                s_line, col, end_col = found
+                e_line = s_line
+                exact = (
+                    (root / rel)
+                    .read_text(encoding="utf-8", errors="replace")
+                    .splitlines()[s_line - 1]
+                )
             return ResolvedSelection(
                 file_path=rel,
                 start_line=s_line,
                 end_line=e_line,
                 exact_latex=exact,
                 method="fuzzy",
+                column=col,
+                end_column=end_col,
             )
 
     # Final fallback: anchor to line 1 of main_tex
@@ -217,6 +325,7 @@ def synctex_inverse(
     *,
     mode: str = "auto",
     selected_text: str = "",
+    word: str = "",
 ) -> dict[str, object]:
     """Inverse SyncTeX jump from PDF click (Clean or Revise Colored) to author `.tex` line."""
     root = project_dir.resolve()
@@ -224,10 +333,12 @@ def synctex_inverse(
     use_revise = mode == "revise" and rev_pdf.is_file()
     target_pdf = rev_pdf if use_revise else pdf_path_for(root, main_tex)
     hit = _run_synctex_edit(root, target_pdf, page, x_pt, y_pt)
+    clicked = clean_word(word) or clean_word(selected_text)
 
     if hit is not None:
         tex_path, anchor = hit
         rel = tex_path.relative_to(root).as_posix()
+        stale = _is_stale(tex_path, target_pdf)
         # If Revise Mode PDF pointed into build/<stem>_revise.tex, map back to author source
         if rel.startswith(f"{BUILD_DIR}/"):
             lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -244,13 +355,49 @@ def synctex_inverse(
                     if aligned is not None and (best is None or aligned[3] > best[0]):
                         best = (aligned[3], cand.relative_to(root).as_posix(), aligned[0])
                 if best is not None:
-                    return {"file": best[1], "line": best[2], "method": "revise_mapped"}
+                    return _inverse_result(root, best[1], best[2], "revise_mapped", clicked, stale)
         else:
+            found = locate_word(tex_path, clicked, anchor) if clicked else None
+            if found is not None:
+                return _inverse_result(root, rel, found[0], "synctex", clicked, stale, found)
             if selected_text.strip():
                 aligned = _align_snippet_in_file(tex_path, selected_text, anchor_line=anchor)
                 if aligned is not None:
-                    return {"file": rel, "line": max(1, aligned[0]), "method": "synctex"}
-            return {"file": rel, "line": max(1, anchor), "method": "synctex"}
+                    return _inverse_result(root, rel, max(1, aligned[0]), "synctex", "", stale)
+            return _inverse_result(root, rel, max(1, anchor), "synctex", "", stale)
 
-    fallback = resolve_pdf_selection(root, main_tex, page, x_pt, y_pt, selected_text)
-    return {"file": fallback.file_path, "line": fallback.start_line, "method": fallback.method}
+    fb = resolve_pdf_selection(root, main_tex, page, x_pt, y_pt, selected_text, word)
+    return {
+        "file": fb.file_path,
+        "line": fb.start_line,
+        "end_line": fb.end_line,
+        "column": fb.column,
+        "end_column": fb.end_column,
+        "method": fb.method,
+        "stale": fb.stale,
+    }
+
+
+def _inverse_result(
+    root: Path,
+    rel: str,
+    line: int,
+    method: str,
+    clicked: str,
+    stale: bool,
+    found: tuple[int, int, int] | None = None,
+) -> dict[str, object]:
+    """One `synctex_inverse` answer; the column comes from the clicked word when it is found."""
+    if found is None and clicked:
+        found = locate_word(root / rel, clicked, line)
+    if found is not None:
+        line, col, end_col = found
+    return {
+        "file": rel,
+        "line": line,
+        "end_line": line,
+        "column": found[1] if found else None,
+        "end_column": found[2] if found else None,
+        "method": method,
+        "stale": stale,
+    }
