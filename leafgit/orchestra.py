@@ -153,8 +153,10 @@ class PaperOrchestra:
             "literature": (
                 "[PaperOrchestra Step 3 — Literature Review Agent]\n"
                 "Verify every citation using official Semantic Scholar/Crossref/arXiv APIs via "
-                "`enrich_bib_metadata()`, read actual abstracts/PDFs with `read_cited_paper()`, "
-                "draft grounded Intro & Related Work, and validate with `verify_citations()`."
+                "`enrich_bib_metadata()`. Survey the papers with `ref_list()` and "
+                "`ref_query(cite_keys, question)`, which asks NotebookLM, not by reading PDFs; "
+                "confirm every number with `mode='verify'`. Then draft grounded Intro & Related "
+                "Work, and validate with `verify_citations()`."
             ),
             "writing": (
                 f"[PaperOrchestra Step 4 — Section Writing Agent]\n"

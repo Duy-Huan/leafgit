@@ -560,6 +560,8 @@ The badge of each reference:
 | ☁ remote-only | In NotebookLM, no PDF on this computer |
 | ○ no PDF | Neither |
 
+**Read a PDF** with **📄 PDF** on its card: it opens beside the list, with zoom and **New tab** (to search and copy text). While it is open, choosing another card shows that paper's PDF. **✕ Close** brings the BibTeX back.
+
 Removing an entry from the `.bib` does not delete its PDF. Only you delete a PDF: **🗑 Delete PDF here**, or `lgit ref remove KEY` in a terminal.
 
 | Command | What it does |
@@ -570,8 +572,24 @@ Removing an entry from the `.bib` does not delete its PDF. Only you delete a PDF
 | `lgit ref pull [KEY...]` | Fetch the open-access PDFs this computer lacks |
 | `lgit ref sync [--ids-only]` | Match NotebookLM sources; upload what is missing |
 | `lgit ref remove KEY` | Delete a PDF from this computer |
+| `lgit ref ask KEY... [-q "question"] [--verify]` | Ask about up to 12 papers; without `-q`, what each one is about |
 
-Agents can list the references (`ref_list`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
+#### Asking about references
+
+`lgit ref ask` and the agents' tool `ref_query` ask NotebookLM about the papers you name and return a few lines, with the citation key behind each statement. An agent therefore does not read whole PDFs, which saves most of the tokens of a literature survey: one answer about three papers has about 1,000 characters, where `read_cited_paper` returned 29,000.
+
+- A paper that NotebookLM does not have, or all of them while it is unavailable, is quoted from the PDF on this computer: a few passages with their page.
+- `--verify` always quotes the PDF, word for word. Agents are told to do this before they write a number or a formula.
+- The same question about the same papers is answered from `.ref/answers.json`, without asking again. Delete that file to ask anew.
+- The summaries of papers are kept in `.paper_materials/ref_cards/` and go to GitHub with the paper, so another computer has them too.
+
+NotebookLM can be wrong. Check what matters in the PDF.
+
+#### Citation check
+
+**✓ Verify Citations** (or `lgit bib verify`) lists the keys that are cited but not in the `.bib`, with file and line, and the references that are never cited. Click a place to open that line, or an unused reference to show its card. Commented-out text does not count, and `\nocite{*}` uses every reference.
+
+Agents can list the references (`ref_list`), ask about them (`ref_query`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
 
 ### NotebookLM
 
@@ -745,6 +763,7 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit ref pull [KEY...]` | Fetch missing open-access PDFs |
 | `lgit ref sync` | Match and upload to NotebookLM |
 | `lgit ref remove KEY` | Delete a PDF from this computer |
+| `lgit ref ask KEY... -q "question" [--verify]` | Ask NotebookLM about references |
 | `lgit nlm list [--json]` | Notebooks |
 | `lgit nlm status` | The paper's notebook |
 | `lgit nlm bind ID` | Same as `lgit link notebooklm ID` |

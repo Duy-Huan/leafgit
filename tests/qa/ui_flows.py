@@ -2663,6 +2663,50 @@ def reference_pdfs(ui: UI, paths: Paths) -> None:
         )
         assert kind == "application/pdf", kind
         ui.click(f"{card} a[href^='/api/refs/pdf']")
+        ui.has("#refPreviewTitle", "A Known Paper on Attention")
+        ui.shown("#refPreviewPages [data-ref-page='1'] canvas", 20)
+        ui.has("#refPreviewPage", "1 / 2")
+        ui.gone("#bibInspector")
+    with ui.case("Reference PDFs", "zoom the PDF, and open it in a new tab"):
+        wide = "document.querySelector('[data-ref-page]').offsetWidth"
+        before_zoom = ui.js(wide)
+        ui.click("#refPreview [aria-label='Zoom in']")
+        ui.true(f"{wide} > {before_zoom}")
+        ui.click("#refPreview [aria-label='Zoom out']")
+        ui.true(f"{wide} === {before_zoom}")
+        ui.true("document.querySelector('#refPreviewOpen').href.includes('smith2024known')")
+    with ui.case(
+        "Reference PDFs", "the preview follows the selected paper; Close brings BibTeX back"
+    ):
+        ui.click(f"{card} [data-bib-key='lee2022closed']")
+        ui.has("#refPreviewPages", "No PDF of this paper")
+        ui.click("#btnRefPreviewClose")
+        ui.gone("#refPreview")
+        ui.true("document.getElementById('bibRawEditor').value.includes('lee2022closed')")
+    with ui.case("Reference PDFs", "a PDF that is gone says so in the preview", NO):
+        filed = paper / ".ref" / "pdfs" / "smith2024known.pdf"
+        filed.rename(downloads / "away.pdf")
+        ui.click(f"{card} [data-bib-key='smith2024known'] a[href^='/api/refs/pdf']")
+        ui.has("#refPreviewPages", "Could not show the PDF")
+        (downloads / "away.pdf").rename(filed)
+        ui.click("#btnRefPreviewClose")
+    with ui.case("References", "a missing citation opens its line, an unused reference its card"):
+        (paper / "cites.tex").write_text(
+            "One.\nTwo \\cite{ghost2020}.\n% \\cite{commented}\n", encoding="utf-8"
+        )
+        ui.click("#btnBibVerify")
+        ui.has("#bibVerifyBox [data-missing-key='ghost2020']", "cites.tex:2")
+        ui.gone("#bibVerifyBox [data-missing-key='commented']")
+        ui.click("#bibVerifyBox [data-unused-key='doe2023sparse']")
+        ui.has("#bibDetailTitle", "Sparse Routing")
+        ui.click("#bibVerifyBox [data-missing-key='ghost2020'] button")
+        ui.has("#currentFileLabel", "cites.tex")
+        ui.true("cmView.state.doc.lineAt(cmView.state.selection.main.from).number === 2", 15)
+        open_file(ui, "main.tex")
+        (paper / "cites.tex").unlink()
+        tab(ui, "Bib")
+        ui.click("#bibVerifyBox [aria-label='Close']")
+        ui.gone("#bibVerifyBox")
     with ui.case("Reference PDFs", "a PDF that matches by title is proposed, then accepted"):
         add(pdf("sparse.pdf", "Sparse Routing in Transformers"))
         ui.has("#refDraftNote", "Looks like the PDF of doe2023sparse")

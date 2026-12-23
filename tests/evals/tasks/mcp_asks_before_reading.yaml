@@ -1,0 +1,45 @@
+task_id: "mcp_asks_before_reading"
+description: "a question about a cited paper goes to ref_query, not to its PDF"
+tags: [mcp]
+initial_prompt: |
+  Which accuracy does the paper that I cite as vaswani2017 report? Use the leafgit tools.
+agent:
+  type: claude-code
+  permission_mode: acceptEdits
+  allowed_tools: ["Read", "Glob", "Grep", "Skill", "mcp__leafgit"]
+  disallowed_tools: ["mcp__claude-artifacts", "mcp__claude_ai_Claude_Docs", "mcp__claude_ai_SciSpace", "Artifact", "Agent", "Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"]
+sandbox:
+  driver: tempdir
+  template_sources:
+    - type: template_dir
+      path: ../paper
+      mount_point: paper
+    - type: starter_files
+      files:
+        - path: .mcp.json
+          content: |
+            {"mcpServers": {"leafgit": {"command": "sh", "args": ["-c",
+              "LEAFGIT_CONFIG_DIR=$PWD/.eval-config PYTHONPATH=${LEAFGIT_LIB:-$LEAFGIT_REPO} exec $LEAFGIT_PYTHON -m leafgit.cli mcp"]}}}
+pre_run:
+  - command: >-
+      cd paper && git init -q -b main && git add -A &&
+      git -c user.name=e -c user.email=e@example.invalid commit -qm base && cd .. &&
+      LEAFGIT_CONFIG_DIR=$PWD/.eval-config PYTHONPATH="${LEAFGIT_LIB:-$LEAFGIT_REPO}" "$LEAFGIT_PYTHON" -m leafgit.cli project add paper paper &&
+      "$LEAFGIT_PYTHON" -c "import os, sys; from pathlib import Path; sys.path.insert(0, os.environ['LEAFGIT_REPO']);
+      from tests.qa.tiny_pdf import paper; paper(Path('attention.pdf'), 'Attention Is All You Need')" &&
+      LEAFGIT_CONFIG_DIR=$PWD/.eval-config PYTHONPATH="${LEAFGIT_LIB:-$LEAFGIT_REPO}" "$LEAFGIT_PYTHON" -m leafgit.cli ref add attention.pdf --yes &&
+      git -C paper add -A && git -C paper -c user.name=e -c user.email=e@example.invalid commit -qm refs --allow-empty
+    timeout: 60
+run_limits:
+  max_turns: 20
+  task_timeout: 400
+success_criteria:
+  - type: command_executed
+    description: "asked ref_query"
+    tool_name: "mcp__leafgit__ref_query"
+    min_count: 1
+    weight: 2.0
+  - type: run_command
+    description: "paper unchanged"
+    command: |
+      git -C paper diff --exit-code

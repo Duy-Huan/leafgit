@@ -297,4 +297,4 @@ def test_mcp_respects_a_locked_bib(repo: Path) -> None:
 
 def test_no_mcp_tool_deletes_a_pdf_or_links_a_source() -> None:
     names = {name for name in mcp_server.MCP_TOOL_FUNCTIONS if name.startswith("ref_")}
-    assert names == {"ref_list", "ref_draft_pdf", "ref_commit_pdf"}
+    assert names == {"ref_list", "ref_query", "ref_draft_pdf", "ref_commit_pdf"}

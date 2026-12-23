@@ -702,7 +702,11 @@ def bib_verify(
         f"Verified Metadata: {len(report['verified_metadata'])}"
     )
     if not report["all_valid"]:
-        console.print(f"[red]Missing keys:[/red] {', '.join(report['missing_in_bib'])}")
+        if report["bib_missing"]:
+            console.print(Text(f"There is no {bib_file}.", style="red"))
+        for key, places in report["missing_at"].items():
+            where = ", ".join(f"{place['file']}:{place['line']}" for place in places)
+            console.print(Text(f"Missing: {key}  ({where})", style="red"), soft_wrap=True)
         raise typer.Exit(code=1)
 
 

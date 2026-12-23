@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import shutil
+import socket
 import subprocess
+from email.message import Message
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from leafgit import cli
+from leafgit import cli, plugins, updates
 from leafgit.fsutil import os_error_text
 from leafgit.git_ops import GitError, GitManager, explain
 from leafgit.registry import ProjectRegistry, RegistryError
@@ -46,6 +50,37 @@ def test_os_error_text() -> None:
     err = FileNotFoundError(2, "No such file or directory", "/x/y")
     assert os_error_text(err) == "No such file or directory: /x/y"
     assert os_error_text(FileNotFoundError("custom words")) == "custom words"
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (URLError(ConnectionRefusedError(111, "Connection refused")), "Connection refused"),
+        (URLError(socket.gaierror(-2, "Name or service not known")), "Name or service not known"),
+        (URLError("no host given"), "no host given"),
+        (HTTPError("https://x", 403, "rate limit", Message(), None), "HTTP Error 403: rate limit"),
+        (TimeoutError("timed out"), "timed out"),
+        (httpx.ConnectError("[Errno 111] Connection refused"), "Connection refused"),
+    ],
+)
+def test_a_network_error_is_said_in_words(error: Exception, said: str) -> None:
+    """MN09: Settings -> Updates showed "<urlopen error [Errno 111] Connection refused>"."""
+    assert os_error_text(error) == said
+
+
+def test_no_network_is_said_in_words_everywhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def offline(*_args: object, **_kwargs: object) -> None:
+        raise URLError(ConnectionRefusedError(111, "Connection refused"))
+
+    monkeypatch.setattr("urllib.request.urlopen", offline)
+    with pytest.raises(updates.UpdateError, match="^Could not ask GitHub: Connection refused$"):
+        updates.latest_release()
+    with pytest.raises(updates.UpdateError, match="^Download failed: Connection refused$"):
+        updates.download("9.9.9", "0" * 64, tmp_path)
+    with pytest.raises(plugins.PluginError, match="^Download failed: Connection refused$"):
+        plugins._get("https://example.org/x")
 
 
 def test_a_broken_project_list_is_said_in_words(config_dir: Path) -> None:

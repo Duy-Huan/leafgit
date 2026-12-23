@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, os_error_text
 from leafgit.overleaf_wrapper import OverleafAuthError, OverleafClient
 from leafgit.registry import get_default_config_dir
 
@@ -196,7 +196,7 @@ class AuthManager:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 info = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
-            return {"ok": False, "source": "pat", "error": str(exc)}
+            return {"ok": False, "source": "pat", "error": os_error_text(exc)}
         login = info.get("login") if isinstance(info, dict) else None
         return {"ok": True, "source": "pat", "username": str(login or username)}
 

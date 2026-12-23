@@ -602,3 +602,59 @@ Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has t
 Bugs: MN08, RP01-RP05 (`qa/BUGS.md`).
 
 The pull request of 1.32.0 (run 51241644649) had one failed UI case, `[Templates] list, and open the Overleaf Gallery`. LeafGit was right: the case opened Settings before it began to record, and missed a fast answer. It now opens Settings inside the case. The Toolbx job of the same run hung in `dnf install`; it has a limit of 30 minutes now.
+
+## v1.32.0: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #48 was merged; the release was published with the rpm, 2 deb, exe and SHA256SUMS, plus the npm package. `lgit update` brought the toolbox to `leafgit-1.32.0-1.noarch`.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py --expected-version 1.32.0` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED (R01-R06), `HOST_READY`/`CLIENT_READY: LeafGit 1.32.0`. No container, network or base image left |
+| Matrix against the installed library (`LEAFGIT_LIB=/usr/lib/leafgit`, run from `git archive v1.32.0`, fake accounts), with M5a | cli 346, api 792, ui 525, combo 2598, audit 4, minor 210 | api, combo and audit 0 failed; 0 gaps. The 28 failures in cli (27) and ui (1) are the known environment differences. `minor` had 1 failure, a real one: MN09 |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine. The CI evals passed |
+
+MN09 is the first error that only the installed package shows: from source LeafGit does not ask for updates, so the page had no error to print. It is fixed in 1.34.0.
+
+## v1.33.0: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #49 was merged; its release run (51256262679) was green on the first attempt. The release was published with the rpm, 2 deb, exe and SHA256SUMS, plus the npm package. `lgit update` brought the toolbox to `leafgit-1.33.0-1.noarch` and restarted the running server on the address it had.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py --expected-version 1.33.0` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED (R01-R06), `HOST_READY`/`CLIENT_READY: LeafGit 1.33.0`. No container, network or base image left |
+| Matrix against the installed library (run from `git archive v1.33.0`), with M5a | cli 368, api 832, ui 549, combo 2598, audit 4, minor 241 | The same failures as 1.32.0 and no others: cli 27 and ui 1 (environment), minor 1 (MN09). 0 gaps |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+| Real NotebookLM | `/usr/bin/lgit ref list` and `ref sync`, isolated config, a scratch paper, the test notebook `leafgit-test` | three papers matched with the sources already there, four uploaded, 7 synced; `.ref/` stayed out of Git |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine. The CI evals passed |
+
+## v1.34.0: questions about references instead of whole PDFs (from source, 2026-12-23)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4527 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 372, api 836, ui 553, combo 2598, audit 4, minor 241 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| Split PDF preview and the citation list | venv, real PDFs, 1366 and 390 px wide | looked at by eye | nothing overlaps, no page error |
+
+What an agent receives, in characters, with real papers in the test notebook `leafgit-test`:
+
+| Call | Papers | Characters | Time |
+|---|---|---|---|
+| `read_cited_paper` before 1.34 | 3 (one call each) | 28,811 | - |
+| `ref_query` without a question (cards) | 3 | 2,977 | 26.5 s the first time |
+| `ref_query`, four questions that compare the papers | 3 | 759, 997, 791, 717 | 21-27 s each |
+| `ref_query`, datasets and headline result of each | 6 | 1,257 | 44 s |
+| `ref_query` with `mode="verify"` | 1 | about 1,500 | 0.1-0.3 s |
+| `ref_list`, against `list_references` | 7 | 1,061 against 6,729 | - |
+
+A real agent (`claude -p` with an isolated configuration and only LeafGit's MCP server) wrote a Related Work comparison of three real papers. At first it chose `read_cited_paper`, because clients show tools by name only. With the server's `instructions` it called `ref_list`, one `ref_query` and four `verify` queries, about 11,500 characters in all, and never read a whole PDF.
+
+Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has to try one.
+
+Bugs: RP06, MN09 (`qa/BUGS.md`).

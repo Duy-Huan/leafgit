@@ -18,6 +18,7 @@ from leafgit.bib_manager import (
     sync_cites,
     verify_citations,
 )
+from leafgit.registry import ProjectRegistry
 
 runner = CliRunner()
 
@@ -47,6 +48,42 @@ def test_cited_keys_cover_every_citation_command(tmp_path: Path) -> None:
     }
     # \parencite / \Citep / multicite are now seen by the citation check too
     assert verify_citations(tmp_path, bib)["missing_in_bib"] == ["draft1", "ghost", "vaswani2017"]
+
+
+def test_the_check_reads_what_latex_reads(tmp_path: Path) -> None:
+    bib = _paper(tmp_path)
+    (tmp_path / "sections").mkdir()
+    (tmp_path / "sections" / "a.tex").write_text(
+        "% \\cite{old}\n\\setcitestyle{square}\\citestyle{acmauthoryear}\n"
+        "50\\% of \\cite{bert,\n  lost}\n"
+        "\\begin{verbatim}\n\\cite{sample}\n\\end{verbatim}\n"
+        "\\citetext{see \\citealp{bert}} \\parencites{bert}[p.~2]{lost}\n",
+        encoding="utf-8",
+    )
+    report = verify_citations(tmp_path, bib)
+    assert report["missing_in_bib"] == ["draft1", "ghost", "lost", "vaswani2017"]
+    assert report["missing_at"]["lost"] == [
+        {"file": "sections/a.tex", "line": 3},
+        {"file": "sections/a.tex", "line": 8},
+    ]
+    assert report["uncited_in_tex"] == ["vaswani2017attention"]
+    assert cited_key_counts(tmp_path)["bert"] == 5
+    # \nocite{*} is no key, and it uses every entry.
+    (tmp_path / "main.tex").write_text("\\nocite{*} \\cite{bert}\n" * 2, encoding="utf-8")
+    (tmp_path / "sections" / "a.tex").unlink()
+    report = verify_citations(tmp_path, bib)
+    assert report["all_valid"] and report["uncited_in_tex"] == []
+    (tmp_path / "main.tex").write_text("\\cite{gone} " * 9, encoding="utf-8")
+    assert len(verify_citations(tmp_path, bib)["missing_at"]["gone"]) == 5
+
+
+def test_cli_verify_names_the_lines(tmp_path: Path, config_dir: Path) -> None:
+    _paper(tmp_path)
+    ProjectRegistry().add_project("paper", tmp_path, "")
+    said = runner.invoke(cli.app, ["bib", "verify"])
+    assert said.exit_code == 1 and "Missing: ghost  (main.tex:1)" in said.output
+    said = runner.invoke(cli.app, ["bib", "verify", "--bib", "other.bib"])
+    assert said.exit_code == 1 and "There is no other.bib." in said.output
 
 
 def test_rename_history_follows_chains_and_survives_bad_files(tmp_path: Path) -> None:

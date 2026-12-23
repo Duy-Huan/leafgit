@@ -113,9 +113,9 @@ def test_notebooklm_bridge_full_lifecycle(tmp_path: Path, monkeypatch: Any) -> N
         calls.append(cmd)
         if "source" in cmd:
             return _FakeProc(0, "added")
-        if "plain-text" in cmd[2]:
+        if "plain-text" in cmd[-1]:
             return _FakeProc(0, "Transformers use O(n^2) attention [1] and [2].")
-        if "fail-cmd" in cmd[2]:
+        if "fail-cmd" in cmd[-1]:
             return _FakeProc(1, "", "cookie expired")
         return _FakeProc(
             0,

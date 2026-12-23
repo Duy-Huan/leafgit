@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from leafgit.fsutil import os_error_text  # stdlib only, like this module
+
 BUNDLED = Path(__file__).resolve().parent.parent / "plugins"
 UPDATED = Path("/var/lib/leafgit/plugins")
 NAMES = ("overleaf", "notebooklm")
@@ -94,7 +96,7 @@ def _get(url: str) -> bytes:
         with urllib.request.urlopen(request, timeout=60) as response:
             content: bytes = response.read(MAX_DOWNLOAD + 1)
     except OSError as exc:
-        raise PluginError(f"Download failed: {exc}") from exc
+        raise PluginError(f"Download failed: {os_error_text(exc)}") from exc
     if len(content) > MAX_DOWNLOAD:
         raise PluginError(f"Download is too large: {url}")
     return content
