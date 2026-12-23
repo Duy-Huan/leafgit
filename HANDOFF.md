@@ -7,14 +7,20 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 ## Where things stand
 
-- **1.35.0** is complete in this tree: NotebookLM as a colleague that agents think with (`notebooklm_query` with `cite_keys` and `after`, a line on each paper in `ref_list`), `ref_check` for every citing sentence (true, and in the writers' own words), `ref_search`, and the gate before Writing in PaperOrchestra. What changed: `docs/releases/v1.35.0.md`. Whether it is out: `gh release view v1.35.0`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
-- **1.34.0** and everything before it is released, and its installed package was checked.
+- **1.35.0** is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`. What it brought: `docs/releases/v1.35.0.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next
 
-1. After 1.35.0 is published: update the installed package, run the installed QA (below), add the result to `qa/RUNS.md`, and update this file.
+1. **1.36.0: revising a paper after reviews**, agreed with the author, nothing written yet:
+   - one skill group `09-revision` (entry `leafgit_revise`, the reviewers' intent, the manuscript, the response letter), which takes in `ieee-rebuttal-revision`; it guides thinking and prescribes no steps;
+   - `reviews_manager.py` no longer sorts comments by keywords, keeps whole comments, and ties each to its own changes, also in several places;
+   - the author approves the direction of big comments (claims, experiments, rebuttals) before the text changes; no MCP tool does that;
+   - the letter is held against the real changes: nothing unanswered, no edit claimed that is not there, no number without a source;
+   - judged by the revised paper itself, in blind comparisons with 1.35: up to standard, not mechanical.
 2. Open points, none of them blocks a release:
+   - `ref_check` finds copied sentences also with every fifth word changed, but not with about every third or fourth.
+   - The CLI matrix against an installed package cannot use the fake Overleaf and NotebookLM (37 known failures): give the sandbox a copy of the library without `bin/`.
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
    - Do exported experiment results of a paper belong in `materials/` (which `lgit repo check` calls a loose folder) or in `others/`? The author has not decided.
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
@@ -122,6 +128,6 @@ The reasons are in `CLAUDE.md`; these are the ones that are easy to break by acc
 
 - In `leafgit-test` the sources `[citekey] …` belong to the tests of `ref_check` (`tests/qa/claims/`); other sources there do not.
 - NotebookLM refuses a question of more than about 5,300 bytes, or 4,300 in Vietnamese (`ASK_BYTES`). `notebooklm ask --new` deletes the author's conversation: never use it.
-- The matrix on the installed package has about 28 failures that come from the environment (cli 27, ui 1), because the bundled tools come before the fakes on `PATH`. `minor` must have none.
+- The matrix on the installed package has about 28 failures that come from the environment (cli 37, ui 1), because the bundled tools come before the fakes on `PATH`. `minor` must have none.
 - Do not edit the tree while the tests or the matrix run on it. Copy it first.
 - `/tmp` is empty after a restart. Anything worth keeping goes into the repository.

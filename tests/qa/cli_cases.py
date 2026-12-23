@@ -191,7 +191,8 @@ def claim_cases(cli: Cli, paper: Path) -> None:
     c("nlm ask", ["Why?", "--after", "gone"], NO, "to go on from")
     signed_in.unlink()
     main.write_text(good, encoding="utf-8")
-    shutil.rmtree(paper / ".paper_materials" / "claim_checks")
+    # Not there when the bundled, real `notebooklm` answered instead of the fake one.
+    shutil.rmtree(paper / ".paper_materials" / "claim_checks", ignore_errors=True)
     (paper / ".paper_materials" / "notebooklm_config.json").unlink()
     c("orchestra reset", [], name="lgit orchestra reset (after the gate)")
 

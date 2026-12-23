@@ -802,3 +802,21 @@ Real agents: two wrote a Related Work from nothing, with no copied sentence at a
 | ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
 
 The failed test, `test_run_registry_stop_kills_process_group_and_keeps_partial`, stopped its fake agent after 0.25 seconds, which was too early on a busy computer: it had not answered yet. The test waits for the answer now; it passed six times at once, and the file again with coverage.
+
+## v1.35.0: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #51 was merged. The release run (51348505577) failed once while downloading the packages (`ECONNRESET`, nothing was published yet) and was green when repeated. The release has the rpm, 2 deb, exe and SHA256SUMS, and npm has `@winxkin/leafgit@1.35.0` (visible some minutes after it was sent). `python3 qa/update_installed.py` brought the toolbox to `leafgit-1.35.0-1.noarch`; the rest is `bash qa/run_installed_all.sh 1.35.0`.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.35.0`. The base image was removed |
+| Matrix against the installed library, with M5a | cli 397, api 869, ui 562, combo 2598, audit 4, minor 266 | cli 37 and ui 1 failed because of the environment (below), the rest 0; 0 gaps |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+| Real NotebookLM | `/usr/bin/lgit ref check` of a scratch paper with a copied sentence that has no `\cite` | `copied`, with the paper's words; 3 right sentences not questioned |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY`. The CI evals passed |
+
+The CLI cases stopped halfway in the first pass: the new cases of `ref check` delete a folder that is not there when the bundled, real `notebooklm` answers instead of the fake one. The script goes on now, and the CLI cases were run again. The 37 failures are the 27 known ones and 10 new cases of `ref check`, `ref accept`, `nlm ask` and the gate, for the same reason: the installed package puts its bundled tools first on `PATH`. The same functions passed with the fakes through the API cases on the installed library.
+
+A limit seen by hand: an abstract sentence of which many words were changed (about every third) is not called `copied`.
