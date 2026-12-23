@@ -768,3 +768,13 @@ What this does not show: it is one topic, seven famous papers, one writing model
 CI of a2ebc58 (51299644821) failed in one UI case, "folder menu: new file and new folder". The test clicked with `force=True`, which does not wait, just when the file tree was drawn again. It waits now. The two [Files] cases that failed once in the pull request of 1.34.0 had the same cause: the upload case clicked in the same way, and the preview case needed the folder that the upload would have opened. It opens the folder itself now.
 
 Bugs: RP07 (`qa/BUGS.md`).
+
+**The review skill `self-review-literature-novelty`**, before and after it was told to talk doubts through with NotebookLM. A real agent reviewed a scratch paper with five planted faults: two contributions that a cited paper already has, a wrong number, and two false statements about what authors did not consider.
+
+| | Before | After (2 runs) |
+|---|---|---|
+| Faults found | 5 of 5 (first finished run; the second was still running when this was written) | 5 of 5, 5 of 5 |
+| Evidence in the report | page numbers, mostly in the reviewer's words | the papers' own sentences for every finding |
+| Went on from an answer (`after`) | no | 1 of 2 |
+
+So the addition did not find more here; it changed how findings are shown. `ref_check` alone flagged only the wrong number: it passes over sentences with neither a citation nor a number. The skill and the release notes say so now.

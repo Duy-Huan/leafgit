@@ -17,6 +17,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 2. Open points, none of them blocks a release:
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
    - Do exported experiment results of a paper belong in `materials/` (which `lgit repo check` calls a loose folder) or in `others/`? The author has not decided.
+   - `ref_check` passes over a sentence with neither a citation nor a number, although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
    - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra and Issues in Firefox, Safari and on a phone.
 
