@@ -65,7 +65,7 @@ CI (Python 3.12, minimum 3.11) runs lint, `mypy leafgit`, shellcheck and the glo
 
 ## QA
 
-`qa/` is the single source for how LeafGit is tested: `qa/README.md` (start here), `qa/STANDARD.md` (layers, commands, release gate, safety rules, pitfalls), `qa/FLOWS.md` (flows and branches to check), `qa/RUNS.md` (history), `qa/BUGS.md` (found bugs), `qa/TEST_MATRIX.md` (generated; never hand-edit). Record every meaningful run in `qa/RUNS.md` and every bug in `qa/BUGS.md`.
+`qa/` is the single source for how LeafGit is tested: `qa/README.md` (start here), `qa/STANDARD.md` (layers, commands, release gate, safety rules, pitfalls), `qa/FLOWS.md` (flows and branches to check), `qa/RUNS.md` (history), `qa/BUGS.md` (found bugs), `qa/MINOR.md` (minor errors: classes M1-M5, the `minor` matrix surface and the read-only pass on the author's machine), `qa/TEST_MATRIX.md` (generated; never hand-edit). Record every meaningful run in `qa/RUNS.md` and every bug in `qa/BUGS.md`; a minor error found by hand also becomes a row in its class of `qa/MINOR.md`.
 
 ## Architecture
 

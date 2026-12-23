@@ -584,6 +584,23 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/orchestra/review", NO, json={"verdict": "maybe", "feedback": ""})
     g("POST", "/api/orchestra/reset")
     g("GET", "/api/skills")
+    # The agent's own skills for the chat's `/` (MN01): each agent its folders, no LeafGit skill
+    for agent, own in (
+        ("claude", "academic-prose-guard"),
+        ("codex", "codex-review-helper"),
+        ("agy", "agy-figure-helper"),
+        ("ollama", ""),
+    ):
+        got = g("GET", f"/api/agent/skills?agent={agent}")
+        names = [s.get("name") for s in got.get("skills", [])] if isinstance(got, dict) else []
+        mine = own in names if own else names == []
+        api.check(
+            "GET /api/agent/skills",
+            f"{agent} lists its own skills, none of LeafGit's",
+            mine and not any(str(n).startswith("ieee-") for n in names),
+            detail=str(got)[:300],
+        )
+    g("GET", "/api/agent/skills?agent=gpt", NO)
     g("PUT", "/api/skills/mine", json={"content": "# Mine"})
     g("PUT", "/api/skills/bad..name", NO, json={"content": "x"})
     g("GET", "/api/skills/mine")

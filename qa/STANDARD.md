@@ -17,6 +17,7 @@ Statuses used in the tables: `PASS`, `FAIL` (with the Q code), `WAIT` (needs the
 | Unit and integration tests | `pytest` (use `--no-cov` when running only a part) | Lines and branches of `leafgit/` (`branch = true`) | 100% of lines and 100% of branches |
 | Web IDE E2E | `python tests/e2e_playwright.py --screenshots-dir <dir>` (needs `pdflatex`, `playwright install chromium`) | The main flows in a real browser | Every step PASS |
 | Matrix | `python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md` | Every `lgit` command, HTTP/WS route, MCP tool and page `on*` handler/listener is reached by at least one case (measured by running), and every spec criterion of the `combo` surface by its combination matrix | 0 failing cases, 0 missing items. A missing item fails the job |
+| Minor errors (`minor` surface, from 1.32.0; [MINOR.md](MINOR.md)) | `python tests/qa/run_matrix.py --out D --only minor` (part of the whole matrix); on the author's machine `python3 tests/qa/minor_real.py --lgit-bin /usr/bin/lgit` | Details a reached handler can still get wrong: the right menu for each trigger, place and agent (M1), late answers never undoing a change (M2), no raw error text (M3), read-only commands and routes on degraded states (M4); the same on the installed package (M5a) and read-only with the author's real configuration (M5b) | 0 failing cases, 0 classes without a case; M5b no finding |
 | Installed Product + 7-Pillar UX Certification (v1.24+) | `python qa/run_installed_qa.py --expected-version <ver> --screenshots-dir <dir> --report-html <dir>/report.html` | Real `/usr/bin/lgit` binary (RPM), isolated `LEAFGIT_CONFIG_DIR`: Performance SLAs (`P01`–`P04`), 4-Viewport Visual & WCAG Contrast (`V01`–`V05`), Academic Authoring/Templates/Dual-PDF (`E01`–`E05`), Keyboard & a11y (`A01`–`A04`), Resilience/Data Safety/Security (`D01`–`D05`), Zero console/page/5xx errors, plus UX Scorecard & HTML report | **100% PASS** (`CERTIFIED`, UX Score = 100/100, 0 failed) |
 | Remote Server Network QA (v1.20+) | `bash qa/podman_remote_qa.sh` | Real SSH + relay tunnel between two independent Podman containers (`leafgit-qa-host` & `leafgit-qa-client`) over an isolated Podman network (`leafgit-qa-net`), testing direct-host (`toolbox=""`) install, remote project listing, API proxy, and clean teardown | Every check PASS, containers & network cleaned up |
 | Cross-Distro `.deb` & RPM Lifecycle QA (v1.24+) | `bash qa/podman_deb_qa.sh` & `bash qa/podman_lifecycle_qa.sh` | Real Ubuntu 24.04 `.deb` install/run/uninstall (`apt-get`) and Fedora 45 RPM install → use → clean `dnf remove` (0 leftover bytecode, user papers intact) → reinstall (`F13`/`X01`) | Every check PASS, containers cleaned up |
@@ -31,6 +32,7 @@ CI (`.github/workflows/ci-cd.yml`) runs: lint + mypy, pytest, E2E, the matrix, t
 - `cli_cases.py`, `api_cases.py`, `ui_cases.py` + `ui_flows.py` + `ui_kit.py`: CLI cases, HTTP/WS/MCP cases, Playwright cases. `qa_server.py` runs the test server.
 - `combo_cases.py` (the `combo` surface, from 1.30.0): spec criteria x every combination of their inputs. It runs the pytest combination matrices (`tests/test_matrix_*.py`, `tests/test_ai_session_matrix.py`), each checking one criterion against an oracle written from the spec, and maps every case to a criterion in `CRITERIA`. A criterion no case ran is a gap. A new spec gets its criteria added there and a `tests/test_matrix_v<ver>_*.py` file.
 - `ui_audit.py` (the `audit` surface): clicks every visible control of every panel at 1920x1080, 1366x768, 1024x768 and 390x844 and fails on console errors, page errors, unexpected HTTP 4xx/5xx, overlapping or covered controls, text that spills out of its button, sideways page scroll and buttons that change nothing. Intended answers (no PDF yet, services the sandbox cannot reach) are listed in `EXPECTED` there. `python tests/qa/ui_audit.py out.json --viewport 390x844 [--no-click]` runs part of it.
+- `minor_cases.py` (the `minor` surface): the classes of [MINOR.md](MINOR.md), each with an oracle written from the expected behaviour. `raw_text.py` holds the raw-text patterns, shared with `minor_real.py` (the read-only pass on the author's machine, whose command and route lists `tests/test_qa_minor_real.py` pins).
 - Coverage is measured by running: the `x-qa-route` header for routes, spies on the MCP tools, and a recorder of browser events checked against the `on*` handlers and listeners in `index.html`.
 - Add a new command, route, MCP tool or handler and the matrix reports a missing case: add a case to the right file and run again.
 
@@ -51,11 +53,11 @@ Every release is certified against the **installed** `/usr/bin/lgit` RPM across 
 A release may be proposed only when all six items hold:
 
 1. `ruff` and `mypy` clean; `pytest` at 100% of lines and branches.
-2. Matrix: 0 failures, 0 missing; E2E PASS; Stress & Soak QA (`python qa/run_stress_qa.py`, `S01`–`S07`) 7/7 PASS (also enforced in CI job `stress-qa`).
+2. Matrix: 0 failures, 0 missing, the `minor` surface included; E2E PASS; Stress & Soak QA (`python qa/run_stress_qa.py`, `S01`–`S07`) 7/7 PASS (also enforced in CI job `stress-qa`).
 3. CI on `dev` green in every job (including installing the RPM in a toolbox).
 4. The version matches in `pyproject.toml`, `leafgit/__init__.py` and `FastAPI(...)` in `leafgit/web/app.py`.
 5. `qa/TEST_MATRIX.md` regenerated and committed; related documentation (`docs/`, `CLAUDE.md`) matches the change.
-6. After the release: `lgit update`, then run the installed-product + Frontend/UX QA (`python qa/run_installed_qa.py`), the 2-container Podman Remote Server QA (`bash qa/podman_remote_qa.sh`), the "Installed" column ([FLOWS.md](FLOWS.md)), and the evals on the installed package (`LEAFGIT_LIB=/usr/lib/leafgit LEAFGIT_PYTHON=/usr/bin/python3 LEAFGIT_REPO=<repo>`), and record all results in [RUNS.md](RUNS.md).
+6. After the release: `lgit update`, then run the installed-product + Frontend/UX QA (`python qa/run_installed_qa.py`), the 2-container Podman Remote Server QA (`bash qa/podman_remote_qa.sh`), the minor errors on the installed package (M5a: the matrix with `--only minor` from `git archive v<ver>` and `LEAFGIT_LIB=/usr/lib/leafgit`) and read-only on the author's machine (M5b: `tests/qa/minor_real.py`, see [MINOR.md](MINOR.md)), the "Installed" column ([FLOWS.md](FLOWS.md)), and the evals on the installed package (`LEAFGIT_LIB=/usr/lib/leafgit LEAFGIT_PYTHON=/usr/bin/python3 LEAFGIT_REPO=<repo>`), and record all results in [RUNS.md](RUNS.md).
 
 Branch process: worktrees are never pushed to GitHub; merge into `dev`, then push `dev`; `main` only takes a `dev` → `main` PR when CI is green and the user asks for a release. The agent on the `main` branch reviews and releases; do not merge into `main` yourself.
 
@@ -98,7 +100,7 @@ No measurement proves that "no combination of actions was missed" or that "no bu
 ## 7. What to do when a bug is found
 
 1. Record it in [BUGS.md](BUGS.md): the next Q code, the case (its code in FLOWS), the severity (A data loss or security hole, B broken feature, C confusing or display).
-2. Fix it with a test that keeps it from coming back (keeping the 100% gate) and a matrix case if it is a new surface.
+2. Fix it with a test that keeps it from coming back (keeping the 100% gate) and a matrix case if it is a new surface. A minor error (the feature works, a detail is wrong) also becomes a row in its class of [MINOR.md](MINOR.md), so the whole class is checked from then on.
 3. Push `dev`, wait for CI to be green, propose a release.
 4. After `lgit update`, run that case again and the **whole** "Installed" column on the same version.
 5. Done when every case is `PASS` on the same release and no bug remains open.

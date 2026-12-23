@@ -572,3 +572,16 @@ PR #47 was merged; its run (51153516985) was green on the first attempt. The rel
 | Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine. The CI evals passed |
 
 On the author's real configuration (read only), `lgit status` printed Git's own "fatal: cannot change to …": the active project's folder had been deleted outside LeafGit. This is NC09, fixed on dev for the next release. The project entry itself was left as it is.
+
+## v1.32.0: the `/` menu, plain error words and the `minor` surface (from source, 2026-12-23)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4422 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 346, api 791, ui 525, combo 2598, audit 4, minor 210 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+Bugs: MN01-MN07 (`qa/BUGS.md`).
+
+The first full matrix had one `minor` failure: M2 changed the PDF page box without focus and saw it follow the page in view. No author can do that, and the box keeps what is typed while it has focus. M2 now leaves the box out and types in it instead, while the PDF loads again.

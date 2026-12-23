@@ -2644,8 +2644,13 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request otherwise
     try:
         app()
-    except (OverleafError, GitError) as exc:
+    except (OverleafError, GitError, RegistryError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
+        raise SystemExit(1) from exc
+    except FileNotFoundError as exc:  # a folder moved away under a command: say which
+        from leafgit.fsutil import os_error_text
+
+        console.print(f"[red]Error:[/red] {os_error_text(exc)}")
         raise SystemExit(1) from exc
 
 

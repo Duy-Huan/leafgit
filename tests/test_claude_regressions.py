@@ -207,7 +207,7 @@ def test_compiler_tolerates_binary_output_and_nested_main(
 def test_corrupted_registry_is_reported_not_erased(config_dir: Path) -> None:
     registry_file = config_dir / "projects.yaml"
     registry_file.write_text("projects: [unclosed", encoding="utf-8")
-    with pytest.raises(RegistryError, match="Corrupted"):
+    with pytest.raises(RegistryError, match="cannot be read"):
         ProjectRegistry(config_dir=config_dir)
     assert registry_file.read_text(encoding="utf-8") == "projects: [unclosed"
 

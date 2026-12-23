@@ -23,6 +23,22 @@ def _redact(text: str) -> str:
     return _URL_CREDS.sub(r"\1<redacted>@", text)
 
 
+_GIT_PREFIX = re.compile(r"(?m)^(fatal|error): ")
+
+
+def explain(message: str, repo: Path) -> str:
+    """Git's own words, said plainly: no "fatal:", and a sentence for a folder that is gone,
+    is no repository or has no commit yet (MN02), the states an author meets most."""
+    low = message.lower()
+    if not repo.is_dir() or "cannot change to" in low:
+        return f"The folder {repo} is missing: it was moved or deleted outside LeafGit."
+    if "not a git repository" in low:
+        return f"{repo} is not a Git repository. Run `git init` there, or pick the right folder."
+    if "does not have any commits yet" in low:
+        return "This repository has no commit yet: commit once (Git tab, or `git commit`)."
+    return _GIT_PREFIX.sub("", message)
+
+
 class GitStatus(BaseModel):
     """Structured working tree status for a Git repository."""
 
@@ -87,7 +103,8 @@ class GitManager:
     def _checked(self, args: list[str], cwd: Path | None = None) -> str:
         proc = self.run_raw(args, cwd)
         if proc.returncode != 0:
-            raise GitError(proc.stderr.strip() or proc.stdout.strip() or f"git {args} failed")
+            text = proc.stderr.strip() or proc.stdout.strip() or f"git {args} failed"
+            raise GitError(explain(text, cwd or self.repo_path))
         return proc.stdout
 
     def _run(self, args: list[str]) -> str:
@@ -202,7 +219,8 @@ class GitManager:
             check=False,
         )
         if proc.returncode != 0:
-            raise GitError(_redact(proc.stderr.strip() or "git push failed"))
+            text = _redact(proc.stderr.strip() or "git push failed")
+            raise GitError(explain(text, self.repo_path))
         return {"branch": branch, "pushed": int(str(state["ahead"]))}
 
     def push(self, remote: str = "origin", branch: str | None = None, tags: bool = False) -> str:

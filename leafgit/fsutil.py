@@ -32,3 +32,10 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
 def atomic_write_text(path: Path, content: str, *, mode: int | None = None) -> None:
     """Atomically write UTF-8 text to path using a same-directory temp file and os.replace."""
     atomic_write_bytes(path, content.encode("utf-8"), mode=mode)
+
+
+def os_error_text(exc: OSError) -> str:
+    """ "No such file or directory: /x", not "[Errno 2] No such file or directory: '/x'"."""
+    if exc.strerror and exc.filename:
+        return f"{exc.strerror}: {exc.filename}"
+    return str(exc)
