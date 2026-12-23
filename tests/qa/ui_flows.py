@@ -412,7 +412,7 @@ def files(ui: UI, paths: Paths) -> None:
             b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n"
         )
         (paper / "images" / "fig.pdf").write_bytes(min_pdf)
-        ui.js("loadFiles()")
+        ui.js("openFolders.add('images'), loadFiles()")  # whatever the case before it did
         ui.click('#fileList button[data-file="images/p.png"]')
         ui.shown("#ideAssetPreview")
         ui.shown("#assetPreviewImg")

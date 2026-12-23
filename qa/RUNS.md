@@ -730,10 +730,41 @@ The same task for a real agent, without a word about tools or numbers: "Write th
 - The new texts compare the papers and draw a conclusion of their own, for example that depth and size are not the same thing. They are longer and take about a minute more.
 - The 472 s of one run come from a bug that it found, RP07: `ref_check` of a section with 17 citations was refused, because the question was too long.
 
+**Against the installed 1.34.0, the same task with a length** ("in about 350 words"), three runs each. Without one, 1.34.0 wrote 186 to 232 words and 1.35 about 420, which would have made any comparison one of length.
+
+| | 1.34.0 (installed) | 1.35.0 |
+|---|---|---|
+| Words | 352, 328, 337 | 337, 318, 332 |
+| First question is about the argument | 0 of 3 | 3 of 3 |
+| Time | 78, 83, 81 s | 244, 246, 334 s |
+| Characters read from the tools | 12,489, 13,112, 9,180 | 20,826, 20,624, 21,942 |
+| Cost of the agent's model per run | 0.11 to 0.14 USD | 0.16 to 0.18 USD |
+| Checked its sentences before it ended | 0 of 3 (it has no such tool) | 3 of 3 |
+| Citations the papers do not support | 0 | 0 |
+
+Two models (Sonnet and Opus) then read every pair without knowing which was which, in both orders, 36 readings in all. "Facts are verified, do not reward length" was part of the question.
+
+| Better at | 1.35.0 | 1.34.0 | Tie |
+|---|---|---|---|
+| Relating the papers to each other | 35 | 0 | 1 |
+| Conclusions beyond the abstracts | 36 | 0 | 0 |
+| Why this paper is needed | 35 | 1 | 0 |
+| Few wasted words | 26 | 9 | 1 |
+| The one a reviewer would rather see | 35 | 1 | 0 |
+
+What this does not show: it is one topic, seven famous papers, one writing model, and judges of the same family as the writer. Correctness did not differ, because 1.34.0 made no mistake here either; what 1.35 adds there is the check itself. People have not judged the texts yet.
+
 | Part | Where | Ran | Result |
 |---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4592 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 397, api 867, ui 561, combo 2598, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E, `qa/run_stress_qa.py` | venv | 24 screens, S01-S08 | 24/24 PASS; 8 of 8, CERTIFIED |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| The [Files] flow six times at once | venv, busy computer | 6 x 20 cases | 0 failed |
 | Longest question, real NotebookLM | test notebook | 16 questions of 3,000 to 8,000 characters | English: 5,300 bytes pass, 5,700 do not; Vietnamese: 4,285 pass, 4,860 do not |
 | `tests/qa/claims/measure.py`, real NotebookLM, smaller questions | test notebook | 148 citations | 62 of 62 wrong ones found, 0 of 86 right ones questioned, 157 s |
 | `lgit ref check` of the refused section | test notebook | 17 citations | 17 right, 48 s |
 
-CI of a2ebc58 (51299644821) failed in one UI case, "folder menu: new file and new folder". The test clicked with `force=True`, which does not wait, just when the file tree was drawn again. It waits now.
+CI of a2ebc58 (51299644821) failed in one UI case, "folder menu: new file and new folder". The test clicked with `force=True`, which does not wait, just when the file tree was drawn again. It waits now. The two [Files] cases that failed once in the pull request of 1.34.0 had the same cause: the upload case clicked in the same way, and the preview case needed the folder that the upload would have opened. It opens the folder itself now.
+
+Bugs: RP07 (`qa/BUGS.md`).

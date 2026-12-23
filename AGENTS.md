@@ -9,6 +9,11 @@ Rules for agents developing this repository. See `CLAUDE.md` for full architectu
 - **`main` only takes `dev`**, through a `dev` -> `main` pull request, once all CI checks pass. Never commit or push to `main` directly.
 - Merging into `main` publishes a release (noarch RPM on GitHub Releases), so merge only when the user asks.
 
+## Handoff
+
+- Read `HANDOFF.md` first: where the work stands and what comes next.
+- Update it with every release and whenever you stop halfway (what is done, what is not, where it is). It is public: no private paths, project names, IDs or keys.
+
 ## Key codebase rules
 
 - **Install**: a noarch RPM (`nfpm.yaml`, `packaging/build_rpm.sh`) inside a Fedora Toolbx. Dependencies are Fedora packages; only `notebooklm-py` and the patched `overleaf-cli` are bundled. `dnf remove` is the uninstaller: do not add one.
