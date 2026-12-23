@@ -14,7 +14,7 @@ If you cannot say yet what the paragraph shows, you do not need more facts but a
 - Keep the strength of a finding. One experiment is no general law, and an assumption is no theorem.
 - Numbers compare only when they were measured alike: same data split, same metric, same setting. Say so when they were not.
 - With several keys in one `\cite`, the sentence has to be true for each of them.
-- NotebookLM often repeats the papers' own phrases. Write your own sentence.
+- NotebookLM often repeats the papers' own phrases. Put them aside, and write what the finding means for your argument. Exchanging a few words of a sentence is still copying. Terms, names and numbers stay as they are, and the rare quotation gets quotation marks.
 - When the papers do not say something, leave it out, or say that they do not. For a gap that the author has to fill, write `% TODO(verify:<key>): what is missing`.
 
 `evidence` in an answer shows the papers' own words. Look at it when a statement carries weight. `ref_check` reads the finished text once more.

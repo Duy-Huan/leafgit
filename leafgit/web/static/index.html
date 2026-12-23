@@ -7777,6 +7777,7 @@
       not_found: 'Not in the paper',
       overstated: 'Says more than the paper',
       unproven: 'No proof in the paper',
+      copied: 'The words of the paper',
       uncited: 'No citation',
     };
     let refState = null;
@@ -8006,7 +8007,7 @@
       show('btnRefPull', lacking && !jobs.pull?.running, `⬇ Get ${lacking} missing PDF${lacking === 1 ? '' : 's'}`);
       show('btnRefSync', notebook.linked && counts['pending-sync'] && !jobs.sync?.running);
       const unasked = refClaims?.pending || 0;
-      show('btnRefCheck', unasked && !jobs.check?.running, `🔎 Check ${unasked} citation${unasked === 1 ? '' : 's'}`);
+      show('btnRefCheck', unasked && !jobs.check?.running, `🔎 Check ${unasked} sentence${unasked === 1 ? '' : 's'}`);
       show('btnRefStop', busy.length);
       show('btnRefInbox', refState.waiting_files.length, `📥 File ${refState.waiting_files.length} new PDF${refState.waiting_files.length === 1 ? '' : 's'} from .ref/`);
       const box = document.getElementById('refJobBox');

@@ -226,7 +226,7 @@ def refs_router(
         return check, {
             "ok": report.ok,
             "accepted": report.accepted,
-            "pending": report.count("new"),
+            "pending": report.pending,
             "findings": [
                 {**finding.model_dump(exclude={"checked_at"}), "blocks": finding.blocks}
                 for finding in report.findings

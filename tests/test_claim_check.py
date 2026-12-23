@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from leafgit import claim_check, mcp_server, notebooklm_bridge
-from leafgit.claim_check import ClaimCheck, _parts
+from leafgit.claim_check import ClaimCheck, Finding, Kept, _parts
 from leafgit.claims import claims_in
 from leafgit.git_ops import GitManager
 from leafgit.notebooklm_bridge import NotebookLMBridge
@@ -183,6 +183,66 @@ def test_sentences_that_follow_on_a_citation(repo: Path, notebook: Notebook) -> 
     ]
 
 
+PAPER = """The error is 3.5 percent. We found that drivers rarely notice the new signs before
+they have passed the second crossing of the old road."""
+
+
+def test_sentences_have_to_be_in_the_writers_own_words(repo: Path, notebook: Notebook) -> None:
+    notebook.text = {"content": PAPER}
+    notebook.answer = Judge(drivers="SUPPORTED | drivers rarely notice the new signs | none")
+    same = "drivers rarely notice the new signs before they have passed the second crossing"
+    text = rf"""Yet {same}. In short, drivers see them late~\cite{{one}}. Then {same}~\cite{{one}}.
+But this sentence says it in quite a different way, and nobody minds."""
+    found = mcp_server.ref_check(text=text)
+    assert found["ok"] == 1  # what claims nothing is not counted
+    asked = notebook.answer.questions
+    assert len(asked) == 1 and "Yet" not in asked[0] and "nobody" not in asked[0]
+    aside, cited = found["problems"]
+    assert aside["quote"].rstrip(".") == cited["quote"].rstrip(".") == same
+    assert aside["verdict"] == cited["verdict"] == "copied" and "in your own" in aside["note"]
+    assert mcp_server.ref_check(text=text) == found and len(asked) == 1
+    # The author may keep it, like any other.
+    check = check_of(repo)
+    wrong = check.report(claims_in(text)).wrong
+    check.accept(wrong[0].id, "It is our own paper")
+    assert len(check.report(claims_in(text)).wrong) == 1
+
+
+def test_the_title_of_a_paper_is_no_copy(repo: Path, notebook: Notebook) -> None:
+    check = check_of(repo)
+    title = "Why Drivers Rarely Notice the New Signs Before They Have Passed"
+    check.query.entries["one"].title = f"{{{title}}}"
+    notebook.text = {"content": f"{title}. {PAPER}"}
+    text = f"The study {title} is about roads and their many users~\\cite{{one}}. Good."
+    notebook.answer = Judge(study="GENERAL | none | none")
+    assert check.check(claims_in(text)).ok == 1
+    check.query.entries["one"].title = ""
+    assert check._wording(check_finding(text)).verdict == "copied"
+
+
+def check_finding(text: str) -> Finding:
+    return Finding(id="one:x", citekey="one", text=text, verdict="new")
+
+
+def test_wording_never_pushes_out_verdicts(
+    repo: Path, notebook: Notebook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(claim_check, "MAX_KEPT", 2)
+    check, row = check_of(repo), Kept(text="", verdict="ok")
+    check._keep("s1", {"a": row, "b": row, "c": row})
+    check._keep("s1", {"1w": row, "2w": row, "3w": row})
+    assert list(check._kept("s1")) == ["b", "c", "2w", "3w"]
+
+
+def test_wording_waits_when_the_author_stops(repo: Path, notebook: Notebook) -> None:
+    long = "Nobody has ever asked them why they do not look at it"
+    claims, check = claims_in(rf"{long}. So~\cite{{one}}."), check_of(repo)
+    notebook.answer = Judge(So="GENERAL | none | none")
+    said = iter([False] * 1)
+    list(check.checking(claims, lambda: next(said, True)))
+    assert [f.aside for f in check.report(claims).findings if f.verdict == "new"][:1] == [True]
+
+
 def test_a_source_without_text_is_believed(repo: Path, notebook: Notebook) -> None:
     notebook.text = "not JSON"
     assert mcp_server.ref_check()["ok"] == 2
@@ -326,14 +386,14 @@ def test_the_gate_waits_for_the_answers_but_not_for_a_broken_notebooklm(
 ) -> None:
     waits = PaperOrchestra(repo, patience=0)
     monkeypatch.setattr(claim_check.JOBS, "start", lambda *_a, **_k: None)
-    with pytest.raises(ValueError, match=r"2 citation\(s\) are still being checked"):
+    with pytest.raises(ValueError, match=r"2 sentence\(s\) are still being checked"):
         waits.get_stage_prompt("writing")
 
 
 def test_a_notebooklm_that_does_not_answer_stops_nothing(repo: Path, notebook: Notebook) -> None:
     notebook.fail = "signed out"
     prompt = PaperOrchestra(repo).get_stage_prompt("writing")
-    assert prompt.endswith("2 citation(s) could not be checked: signed out")
+    assert prompt.endswith("2 sentence(s) could not be checked: signed out")
     assert GitManager(repo).commit("Draft", add_all=True)
 
 

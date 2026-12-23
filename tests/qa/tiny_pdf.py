@@ -59,6 +59,7 @@ def paper(
     if doi:
         first.append((8, f"Digital Object Identifier {doi}"))
     second: list[Line] = [(10, "The method reaches 91.2 percent accuracy.")]
+    second.append((10, "The signal passes nine small gates in a row before it reaches the reader."))
     if cites:
         second.append((9, f"[1] An earlier work, doi: {cites}"))
     return write_pdf(path, first, second, note=note)

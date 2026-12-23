@@ -2631,7 +2631,7 @@ def checked_sentences(ui: UI, paper: Path, signed_in: Path) -> None:
     signed_in.unlink()
     with ui.case("Checked sentences", "signed out: the check says how to sign in", NO):
         ui.js("loadRefs()")
-        ui.has("#btnRefCheck", "Check 2 citations")
+        ui.has("#btnRefCheck", "Check 2 sentences")
         ui.click("#btnRefCheck")
         ui.has("#refJobBox", "Sign in under Settings", 20)
         ui.gone(box)
@@ -2676,7 +2676,7 @@ def checked_sentences(ui: UI, paper: Path, signed_in: Path) -> None:
         text = (paper / "main.tex").read_text("utf-8").replace("A wrong", "A true")
         (paper / "main.tex").write_text(text, "utf-8")
         ui.js("loadRefs()")
-        ui.has("#btnRefCheck", "Check 1 citation")
+        ui.has("#btnRefCheck", "Check 1 sentence")
         ui.click("#btnRefCheck")
         ui.has(box, "2 citations agree with their papers", 20)
     with ui.case("Checked sentences", "a number that nobody cited is pointed out, no more"):
@@ -2688,6 +2688,16 @@ def checked_sentences(ui: UI, paper: Path, signed_in: Path) -> None:
         ui.click(f"{box} details[data-part='uncited'] summary")
         ui.has(box, "It takes 8 GB of memory.")
         ui.gone(f"{box} {ui.on('acceptRefClaim(')}")
+    with ui.case("Checked sentences", "a sentence in the paper's words has to be written anew"):
+        copied = (
+            "It is good. The signal passes nine small gates in a row before it reaches the reader."
+        )
+        (paper / "main.tex").write_text(text.replace("It takes 8 GB of memory.", copied), "utf-8")
+        ui.js("loadRefs()")
+        ui.has("#btnRefCheck", "Check 1 sentence")
+        ui.click("#btnRefCheck")
+        ui.has(box, "The words of the paper", 20)
+        ui.has(box, "keep the citation")
 
 
 @flow

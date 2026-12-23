@@ -268,7 +268,8 @@ elif args[0] == "source" and args[1] in ("list", "add", "rename", "delete"):
 elif args[0] == "source" and args[1] == "guide":
     print(json.dumps({"summary": "**Summary** of " + args[-1], "keywords": ["one", "two"]}))
 elif args[0] == "source" and args[1] == "fulltext":
-    print(json.dumps({"content": "It reaches 91.2 percent accuracy."}))
+    print(json.dumps({"content": "It reaches 91.2 percent accuracy. "
+        "The signal passes nine small gates in a row before it reaches the reader."}))
 elif args[0] == "source" and args[1] == "search":
     kept = root / "searched.json"  # source IDs, for the cases that search
     ids = json.loads(kept.read_text()) if kept.is_file() else []

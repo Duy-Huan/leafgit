@@ -243,14 +243,15 @@ def check_cmd(
     bib_file: str = _BIB,
     project: str | None = _PROJECT,
 ) -> None:
-    """Check that the cited papers say what your sentences claim (exit code 1: some do not)."""
+    """Check that the cited papers say what your sentences claim, and that the words are your own
+    (exit code 1: something is to be corrected)."""
     from leafgit.claim_check import ClaimCheck
 
     with _paper(project, bib_file) as (proj, bib_path):
         check = ClaimCheck(proj.path, bib_path, proj.main_tex)
         claims = check.claims(files or [])
-        if not as_json and (new := check.report(claims).count("new")):
-            _say(f"Asking NotebookLM about {new} citation(s)...")
+        if not as_json and (new := check.report(claims).pending):
+            _say(f"Checking {new} sentence(s) with NotebookLM...")
         failed = [step.detail for step in check.checking(claims) if step.status == "failed"]
         report = check.report(claims).model_copy(update={"degraded": "".join(failed)})
     if as_json:
@@ -273,7 +274,7 @@ def check_cmd(
             _say(f"NotebookLM did not answer: {report.degraded}", "yellow")
         words = [f"{report.ok} right", f"{len(report.wrong)} to correct"]
         words += [f"{report.accepted} accepted by you"] if report.accepted else []
-        words += [f"{report.count('new')} not asked yet"] if report.count("new") else []
+        words += [f"{report.pending} not checked yet"] if report.pending else []
         words += [f"{len(own)} to cite, unless the numbers are yours"] if own else []
         _say(", ".join(words))
     if report.wrong or report.degraded:

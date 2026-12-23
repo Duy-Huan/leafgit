@@ -597,16 +597,17 @@ NotebookLM has one conversation per notebook, so these questions show in its cha
 
 #### Do the papers say so?
 
-**🔎 Check N citations** in **References** (or `lgit ref check`; agents: `ref_check`) asks NotebookLM about each sentence that cites a paper: does the paper really say this? LeafGit then checks the answer itself. The quote has to be in the paper, and so does every number of your sentence.
+**🔎 Check N sentences** in **References** (or `lgit ref check`; agents: `ref_check`) asks NotebookLM about each sentence that cites a paper: does the paper really say this? LeafGit then checks the answer itself. The quote has to be in the paper, and so does every number of your sentence.
 
 - What does not hold is listed with its line, the paper's own words and, when you seem to have cited the wrong paper, the one you may have meant. Click the place to open the line.
 - Correct the sentence, or keep it with **It is right…** and a reason (in a terminal: `lgit ref accept`). Only you can keep a sentence; agents have no tool for it. When you change the sentence later, it is checked again.
 - A sentence without a citation is checked too when it has a number and follows on one that cites a single paper. If that paper does not have the number, LeafGit only points it out: cite the source, or leave it when the number is yours.
+- A sentence that takes over the paper's wording, as it stands or with a few words changed, is listed as **The words of the paper**: say it in your own words and keep the citation. The sentences around a citation are compared too. Names, numbers, titles and what stands in quotation marks do not count.
 - Only new and changed sentences are asked about. About 150 citations take two to three minutes, a section about one.
 
 The paper needs a linked notebook that has the papers as sources. **Your sentences are sent to that notebook** and show in its chat. The verdicts are kept in `.paper_materials/claim_checks/` and go to GitHub with the paper.
 
-Not checked: tables, formulas, numbers that stand before the citation in another sentence, numbers after a sentence that cites several papers, and papers that the notebook does not have (these are listed). The check finds most mistakes, not all of them.
+Not checked: wording taken from a paper that the paragraph does not cite, or translated from one; tables, formulas, numbers that stand before the citation in another sentence, numbers after a sentence that cites several papers, and papers that the notebook does not have (these are listed). The check finds most mistakes, not all of them.
 
 PaperOrchestra does not go on to **Writing** or **Refinement** while a sentence has to be corrected. Compiling, Git and syncing never wait for this check.
 

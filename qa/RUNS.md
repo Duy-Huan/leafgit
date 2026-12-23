@@ -773,8 +773,32 @@ Bugs: RP07 (`qa/BUGS.md`).
 
 | | Before | After (2 runs) |
 |---|---|---|
-| Faults found | 5 of 5 (first finished run; the second was still running when this was written) | 5 of 5, 5 of 5 |
+| Faults found | 5 of 5, 5 of 5 (444 and 498 s) | 5 of 5, 5 of 5 (316 and 148 s) |
 | Evidence in the report | page numbers, mostly in the reviewer's words | the papers' own sentences for every finding |
 | Went on from an answer (`after`) | no | 1 of 2 |
 
 So the addition did not find more here; it changed how findings are shown. `ref_check` alone flagged only the wrong number: it passes over sentences with neither a citation nor a number. The skill and the release notes say so now.
+
+**Copied wording (`copied`).** The author asked that agents never take over a paper's sentences. The threshold was measured on six papers with their PDFs, not guessed:
+
+| Text | Sentences | Flagged |
+|---|---|---|
+| Written by agents that had read the papers | 195 | 0 (longest run of shared words: 6) |
+| The right and wrong sentences of `tests/qa/claims/` | 136 | 0 |
+| Taken from the papers as they stand | 240 | 240 |
+| One word in 12, or in 10, changed | 240 | 240 |
+| One word in 8, 6, or 5 changed | 240 | 231, 236, 232 |
+| One word in 4 changed | 240 | 0 |
+
+`tests/qa/claims/measure.py` with the real NotebookLM: 62 of 62 wrong ones found, 0 of 86 right ones questioned, 207 s (three agents were at work in the same notebook).
+
+Real agents: two wrote a Related Work from nothing, with no copied sentence at any time. One was told to finish a draft of three sentences taken from two abstracts. Its first `ref_check` listed them, it wrote all of them anew with their citations, and the last check found nothing wrong. All three ended with nothing to correct (287 to 351 s).
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4606 tests | 1 failed (below), then 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 397, api 870, ui 562, combo 2598, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E, `qa/run_stress_qa.py` | venv | 24 screens, S01-S08 | 24/24 PASS; 8 of 8, CERTIFIED |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+The failed test, `test_run_registry_stop_kills_process_group_and_keeps_partial`, stopped its fake agent after 0.25 seconds, which was too early on a busy computer: it had not answered yet. The test waits for the answer now; it passed six times at once, and the file again with coverage.

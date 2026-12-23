@@ -5,9 +5,10 @@ description: Check that the cited papers really say what a LaTeX text claims, an
 
 # Do the papers say so?
 
-`ref_check(text="...")` or `ref_check(file="sections/related.tex")` reads every sentence with a citation against its paper. Without arguments it reads the whole paper. NotebookLM judges, and LeafGit compares its quote and your numbers with the paper's text. Sentences with a number that follow on a citation are read too. While `pending` is not 0, call it again.
+`ref_check(text="...")` or `ref_check(file="sections/related.tex")` reads every sentence with a citation against its paper. Without arguments it reads the whole paper. NotebookLM judges, and LeafGit compares its quote and your numbers with the paper's text. Sentences with a number that follow on a citation are read too, and the wording of the whole paragraph is compared with the papers it cites. While `pending` is not 0, call it again.
 
 - `problems` come with the paper's own words. Usually the sentence says too much, a number belongs elsewhere, or the key is wrong (`closest` may name the right paper).
+- `copied` means that the sentence has the paper's wording, or nearly so. Look away from the paper and write anew what your reader needs from it, with its citation.
 - `uncited` numbers are not in the paper cited before them: cite their source, or leave them when they are the author's own.
 - If you are sure that a sentence is right all the same, look for the proof with `ref_search` and tell the author. Only they can accept it.
 

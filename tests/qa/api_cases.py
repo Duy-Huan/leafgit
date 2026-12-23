@@ -198,6 +198,10 @@ def checked_claims(api: Api, paper: Path) -> None:
     tool("ref_check", says="problems")
     tool("ref_check", file="main.tex", says="The number is 91.2")
     tool("ref_check", text="Fine~\\cite{vaswani2017}.", says='"ok":1')
+    copied = "Here the signal passes nine small gates in a row before it reaches the reader"
+    tool("ref_check", text=f"{copied}~\\cite{{vaswani2017}}.", says='"verdict":"copied"')
+    aside = f"Gates are common~\\cite{{vaswani2017}}. {copied}."
+    tool("ref_check", text=aside, says='"verdict":"copied"')
     tool("ref_check", NO, text="x", file="main.tex", says="not both")
     tool("ref_check", NO, file="../../x.tex", says="Not a .tex file")
     tool("orchestra_get_stage_prompt", NO, stage="writing", says="Literature step is not done")

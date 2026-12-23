@@ -176,7 +176,8 @@ def build_agent_context(
             "- Cited papers: NotebookLM has read them. Think with it (`notebooklm_query`, "
             "`ref_query`, `ref_search`) rather than read PDFs or `.ref/`, in the way that suits "
             "the task. Write nothing about a paper from memory, and let `ref_check` find nothing "
-            "wrong before you call a text with citations done.",
+            "wrong before you call a text with citations done. Write as a researcher does: "
+            "take what a paper found, say it in your own sentences and cite it; never copy.",
         ]
     )
     if locked:

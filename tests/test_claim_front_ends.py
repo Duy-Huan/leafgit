@@ -87,7 +87,7 @@ def test_the_web_needs_a_notebook_to_ask(client: TestClient, repo: Path) -> None
 
 def test_cli_check(repo: Path, notebook: Notebook) -> None:
     said = runner.invoke(cli_app, ["ref", "check"])
-    assert said.exit_code == 1 and "Asking NotebookLM about 2 citation(s)" in said.output
+    assert said.exit_code == 1 and "Checking 2 sentence(s)" in said.output
     assert "main.tex:2 [one] contradicted: It is 4.5" in said.output
     assert "The paper: The error is 4.5 percent." in said.output
     assert "Perhaps it is about: one" in said.output
@@ -100,7 +100,7 @@ def test_cli_check(repo: Path, notebook: Notebook) -> None:
     notebook.fail = "signed out"
     said = runner.invoke(cli_app, ["ref", "check"])
     assert said.exit_code == 1 and "did not answer: signed out" in said.output
-    assert "1 not asked yet" in said.output
+    assert "1 not checked yet" in said.output
     notebook.fail = ""
     notebook.answer = {"answer": "1 | GENERAL | none | none"}
     said = runner.invoke(cli_app, ["ref", "check"])

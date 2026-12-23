@@ -7,7 +7,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 ## Where things stand
 
-- **1.35.0** is complete in this tree: NotebookLM as a colleague that agents think with (`notebooklm_query` with `cite_keys` and `after`, a line on each paper in `ref_list`), `ref_check` for every citing sentence, `ref_search`, and the gate before Writing in PaperOrchestra. What changed: `docs/releases/v1.35.0.md`. Whether it is out: `gh release view v1.35.0`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
+- **1.35.0** is complete in this tree: NotebookLM as a colleague that agents think with (`notebooklm_query` with `cite_keys` and `after`, a line on each paper in `ref_list`), `ref_check` for every citing sentence (true, and in the writers' own words), `ref_search`, and the gate before Writing in PaperOrchestra. What changed: `docs/releases/v1.35.0.md`. Whether it is out: `gh release view v1.35.0`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
 - **1.34.0** and everything before it is released, and its installed package was checked.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
@@ -17,7 +17,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 2. Open points, none of them blocks a release:
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
    - Do exported experiment results of a paper belong in `materials/` (which `lgit repo check` calls a loose folder) or in `others/`? The author has not decided.
-   - `ref_check` passes over a sentence with neither a citation nor a number, although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
+   - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
    - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra and Issues in Firefox, Safari and on a phone.
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 from pydantic import BaseModel
 
@@ -55,6 +56,13 @@ OWN_RE = re.compile(
 )
 _PIECE = 12  # letters compared at a time, so that a header inside a quote does not matter
 _ENOUGH = 0.6
+# Whose words a sentence uses. Of 195 sentences that agents wrote about papers they had read, none
+# shared more than 6 words in a row with them, and those were terms and numbers.
+COPIED_RUN = 9  # words in a row
+_COPIED_PIECE = 4  # or a piece of this many, and around the same place in the source ...
+_COPIED_WORDS, _COPIED_SHARE = 12, 0.6  # ... most of a sentence that is not a short one
+# A quotation may begin or end in another sentence.
+_QUOTED_RE = re.compile(r"``.*?(?:''|\"|$)|“.*?(?:”|$)|\".*?\"|^[^`“\"]*?(?:''|”)")
 
 
 class Claim(BaseModel):
@@ -67,6 +75,9 @@ class Claim(BaseModel):
     # The sentences before it, back to the citation, when it has a number but no citation itself:
     # "BERT raises the score~\\cite{devlin}. Its large version has 340M parameters."
     after: str = ""
+    # It cites nothing itself and has no number to prove. Only its wording is compared, with every
+    # paper that its paragraph cites.
+    aside: bool = False
 
 
 def claims_in(text: str, file: str = "") -> list[Claim]:
@@ -79,6 +90,7 @@ def claims_in(text: str, file: str = "") -> list[Claim]:
     found = []
     for paragraph in _sentences(code, groups):
         cited, before = list[str](), list[str]()
+        near = [k for g in groups if paragraph[0][0] <= g[0] < paragraph[-1][1] for k in g[2]]
         for start, end in paragraph:
             inside = [g for g in groups if start <= g[0] < end]
             marked, at = "", start
@@ -88,10 +100,14 @@ def claims_in(text: str, file: str = "") -> list[Claim]:
             words = readable(marked + code[at:end])[:MAX_CLAIM]
             if inside:
                 cited, before = list(dict.fromkeys(key for *_, keys in inside for key in keys)), []
-            if inside or (len(cited) == 1 and numbers(words) and not OWN_RE.search(words)):
+            proves = len(cited) == 1 and numbers(words) and not OWN_RE.search(words)
+            aside = not inside and not proves
+            if inside or proves or (near and len(words.split()) >= COPIED_RUN):
                 first_word = start + len(code[start:end]) - len(code[start:end].lstrip())
                 line = code.count("\n", 0, first_word) + 1
-                claim = Claim(text=words, keys=cited, file=file, line=line, after=" ".join(before))
+                keys = list(dict.fromkeys(near)) if aside else cited
+                claim = Claim(text=words, keys=keys, file=file, line=line, aside=aside)
+                claim.after = "" if aside else " ".join(before)
                 found.append(claim)
             before.append(words)
     return found
@@ -150,6 +166,48 @@ def numbers(text: str, *, everywhere: bool = False) -> set[str]:
 def _letters(text: str) -> str:
     text = _MARK_RE.sub("", text)  # `[13]`: NotebookLM leaves these out or numbers them anew
     return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+@lru_cache(maxsize=32)
+def _source_letters(source: str) -> str:
+    return _letters(source)
+
+
+def _shared(parts: list[list[str]], there: str, least: int) -> list[list[str]]:
+    """The pieces of at least so many words in a row that a text has in common with a source."""
+    found = []
+    for words in parts:
+        end = taken = 0
+        for start in range(len(words)):
+            before, end = end, max(start, end)
+            while end < len(words) and _letters("".join(words[start : end + 1])) in there:
+                end += 1
+            if end > before and end - start >= least:
+                found.append(words[max(start, taken) : end])
+                taken = end
+    return found
+
+
+def copied_from(text: str, source: str) -> str:
+    """The words that a sentence takes over from a source as they stand; empty when it is written
+    in words of its own. What stands in quotation marks is a quotation, and terms are no copy."""
+    there = _source_letters(source)
+    parts = [
+        [word for word in part.split() if _letters(word)]
+        for part in _QUOTED_RE.split(re.sub(r"\[[^\[\]]*\]", " ", text))
+    ]
+    if runs := _shared(parts, there, COPIED_RUN):
+        return " ... ".join(" ".join(run) for run in runs)
+    # One sentence of the source with a few words changed: its pieces stand close together there.
+    total = sum(map(len, parts))
+    around = len(_letters("".join(map("".join, parts))))
+    for piece in _shared(parts, there, _COPIED_PIECE) if total >= _COPIED_WORDS else []:
+        for place in re.finditer(re.escape(_letters("".join(piece))), there):
+            near = there[max(0, place.start() - around) : place.end() + around]
+            runs = _shared(parts, near, _COPIED_PIECE - 1)
+            if sum(map(len, runs)) >= _COPIED_SHARE * total:
+                return " ... ".join(" ".join(run) for run in runs)
+    return ""
 
 
 def is_quote_of(quote: str, source: str) -> bool:

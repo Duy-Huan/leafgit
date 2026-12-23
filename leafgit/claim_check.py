@@ -24,7 +24,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from leafgit.bib_manager import _tex_files
-from leafgit.claims import OWN_RE, Claim, claims_in, is_quote_of, numbers
+from leafgit.claims import OWN_RE, Claim, claims_in, copied_from, is_quote_of, numbers
 from leafgit.event_bus import FileLock
 from leafgit.latex_tools import source_files
 from leafgit.materials import MATERIALS_DIR_NAME
@@ -46,6 +46,7 @@ CHECK_SECONDS = 40  # as for the cards: an agent's client gives up after about a
 MAX_KEPT = 500  # verdicts for one source
 MAX_PROBLEMS = 15  # told to an agent at once
 MAX_UNCITED = 5
+_ASIDE = "w"  # ends the ID of a sentence of which only the wording is looked at
 _PAIRS = 20  # citations in one question
 _SOURCES = 12
 _CONTEXT = 250
@@ -81,11 +82,21 @@ _SAID: dict[str, Verdict] = {
     "NOT FOUND": "not_found",
 }
 Verdict = Literal[
-    "ok", "overstated", "contradicted", "not_found", "unproven", "uncited", "unchecked", "new"
+    "ok",
+    "overstated",
+    "contradicted",
+    "not_found",
+    "unproven",
+    "copied",
+    "uncited",
+    "unchecked",
+    "new",
 ]
+# "copied": true, but in the paper's words instead of the writers' own.
 # "uncited": a number without a citation, after a paper that does not have it: perhaps the writers'
 # own. "unchecked": it cannot be asked (no source). "new": it was not asked yet.
-WRONG: tuple[Verdict, ...] = ("overstated", "contradicted", "not_found", "unproven")
+_COPIED = "These are the paper's words. Write what it found in your own, and keep the citation."
+WRONG: tuple[Verdict, ...] = ("overstated", "contradicted", "not_found", "unproven", "copied")
 
 
 class Kept(BaseModel):
@@ -108,7 +119,8 @@ class Finding(Kept):
     citekey: str
     file: str = ""
     line: int = 0
-    after: str = ""  # see `Claim.after`
+    after: str = ""  # see `Claim`
+    aside: bool = False
 
     @property
     def place(self) -> str:
@@ -121,7 +133,9 @@ class Finding(Kept):
     def compact(self) -> dict[str, Any]:
         """What an agent needs to correct the sentence."""
         short = self.model_copy(update={"text": self.text[:300], "quote": self.quote[:300]})
-        return short.model_dump(exclude_defaults=True, exclude={"id", "checked_at", "after"})
+        return short.model_dump(
+            exclude_defaults=True, exclude={"id", "checked_at", "after", "aside"}
+        )
 
 
 class Report(BaseModel):
@@ -132,8 +146,10 @@ class Report(BaseModel):
     findings: list[Finding] = Field(default_factory=list)  # wrong, unchecked and new ones
     degraded: str = ""  # why NotebookLM did not answer
 
-    def count(self, verdict: Verdict) -> int:
-        return sum(finding.verdict == verdict for finding in self.findings)
+    @property
+    def pending(self) -> int:
+        """How many sentences were not looked at yet."""
+        return len({(f.file, f.line, f.text) for f in self.findings if f.verdict == "new"})
 
     @property
     def wrong(self) -> list[Finding]:
@@ -148,7 +164,7 @@ class Report(BaseModel):
             "problems": [finding.compact() for finding in wrong[:MAX_PROBLEMS]],
             "more_problems": max(0, len(wrong) - MAX_PROBLEMS),
             "uncited": [f.compact() for f in self.findings if f.verdict == "uncited"][:MAX_UNCITED],
-            "pending": self.count("new"),  # call again
+            "pending": self.pending,  # call again
             "unchecked": {finding.citekey: finding.note for finding in unchecked},
             "degraded": self.degraded,
         }
@@ -207,7 +223,10 @@ class ClaimCheck:
         root, path = self.query.store.root, self._path(source_id)
         with FileLock(root / ".leafgit" / "claim_checks.lock"):
             known = {i: row for i, row in self._kept(source_id).items() if i not in rows} | rows
-            data = {i: row.model_dump() for i, row in list(known.items())[-MAX_KEPT:]}
+            # Those about the wording alone are many, and must not push out the others.
+            asides = [i for i in known if i.endswith(_ASIDE)][:-MAX_KEPT]
+            others = [i for i in known if not i.endswith(_ASIDE)][:-MAX_KEPT]
+            data = {i: r.model_dump() for i, r in known.items() if i not in {*asides, *others}}
             _write(path, data)
             _write(root / _WRITTEN, _written(root) | {path.name: _sha(path.read_bytes())})
 
@@ -217,6 +236,7 @@ class ClaimCheck:
         for claim in claims:
             for key in claim.keys:
                 ident, source_id = _sentence_id(claim.text, key), self.query.sources.get(key, "")
+                ident += _ASIDE * claim.aside
                 known = Kept(text=claim.text, verdict="new")
                 if key not in self.query.entries:
                     known = known.model_copy(
@@ -229,6 +249,8 @@ class ClaimCheck:
                     if source_id not in kept:
                         kept[source_id] = self._kept(source_id)
                     known = kept[source_id].get(ident, known)
+                if claim.aside and known.verdict in ("ok", "unchecked"):
+                    continue  # it claims nothing that could be counted
                 if known.verdict == "ok":
                     report.ok += 1
                     continue
@@ -236,6 +258,7 @@ class ClaimCheck:
                 data: dict[str, Any] = {**known.model_dump(), "text": claim.text}
                 data |= {"id": f"{key}:{ident}", "citekey": key}
                 data |= {"file": claim.file, "line": claim.line, "after": claim.after}
+                data["aside"] = claim.aside
                 report.findings.append(Finding(**data))
         return report
 
@@ -243,7 +266,7 @@ class ClaimCheck:
 
     def check(self, claims: list[Claim], seconds: float = CHECK_SECONDS) -> Report:
         """Ask about what is new, in the background, and report after at most `seconds`."""
-        if self.report(claims).count("new"):
+        if self.report(claims).pending:
             root = self.query.store.root
             JOBS.start(root, "check", lambda stop: self.checking(claims, stop))
             degraded = JOBS.wait(root, "check", seconds)
@@ -257,6 +280,7 @@ class ClaimCheck:
         new = [f for f in self.report(claims).findings if f.verdict == "new"]
         new = sorted({f.id: f for f in new}.values(), key=lambda f: f.citekey)
         try:
+            asides, new = [f for f in new if f.aside], [f for f in new if not f.aside]
             for last in (False, True):  # what an answer left out is asked about once more
                 parts, new = _parts(new), []
                 asked = at_once(partial(self._ask, last=last), parts, stop)
@@ -264,6 +288,13 @@ class ClaimCheck:
                     new += unanswered
                     for key in dict.fromkeys(f.citekey for f in part):
                         yield Step(citekey=key, status="checked")
+            for key in dict.fromkeys(f.citekey for f in asides):
+                if stop():
+                    return
+                rows = {
+                    f.id.rpartition(":")[2]: self._wording(f) for f in asides if f.citekey == key
+                }
+                self._keep(self.query.sources[key], rows)
         except NotebookLMError as exc:
             yield Step(status="failed", detail=str(exc)[:300])
 
@@ -288,6 +319,7 @@ class ClaimCheck:
                 verdict, rest = said[i]
                 quote, _, note = rest.strip().strip("|").rpartition("|")
                 kept = self._judge(finding, _SAID[verdict.upper()], _clean(quote), _clean(note))
+                kept = self._worded(finding, kept)
             elif last:
                 note = "NotebookLM gave no verdict on this sentence. Make it simpler."
                 kept = Kept(text=finding.text, verdict="unproven", note=note)
@@ -327,6 +359,22 @@ class ClaimCheck:
                 if claimed <= numbers(near, everywhere=True):
                     known.page, known.quote = page, near
         return known
+
+    def _worded(self, finding: Finding, known: Kept) -> Kept:
+        """A sentence that is right has to be in the writers' own words, too."""
+        key = finding.citekey
+        title = re.escape(re.sub(r"[{}]", "", self.query.entries[key].title))
+        text = re.sub(title, "“”", finding.text, flags=re.IGNORECASE) if title else finding.text
+        if known.verdict == "ok" and (same := copied_from(text, self._text(key))):
+            known.verdict, known.quote = "copied", same
+            known.note = _COPIED
+            pages = self.query.pages(key)
+            known.page = next((n for n, page in enumerate(pages, 1) if is_quote_of(same, page)), 0)
+        return known
+
+    def _wording(self, finding: Finding) -> Kept:
+        kept = self._worded(finding, Kept(text=finding.text, verdict="ok"))
+        return kept if kept.verdict == "copied" else Kept(text="", verdict="ok")
 
     def _text(self, key: str) -> str:
         """All words of a paper: of its PDF, or as NotebookLM reads it."""
@@ -407,20 +455,21 @@ def literature_gate(
         if report.wrong:
             raise ValueError(
                 f"The Literature step is not done: papers do not support {len(report.wrong)} "
-                "citation(s). Correct them and run `ref_check()` again. Only the author can "
-                "accept one as it is, in the References tab or with `lgit ref accept`.\n"
+                "sentence(s), or the text copies their words. Correct them and run "
+                "`ref_check()` again. Only the author can accept one as it is, in the "
+                "References tab or with `lgit ref accept`.\n"
                 + "\n".join(
                     f"- {f.place}: {f.verdict}. {f.note}" for f in report.wrong[:MAX_PROBLEMS]
                 )
             )
         failed = report.degraded or failed
-        pending += report.count("new")
+        pending += report.pending
     if pending and not failed:
         raise ValueError(
-            f"{pending} citation(s) are still being checked against their papers. Run "
+            f"{pending} sentence(s) are still being checked against their papers. Run "
             "`ref_check()` until nothing is pending, then ask again."
         )
-    return f"\n\n{pending} citation(s) could not be checked: {failed}" if pending else ""
+    return f"\n\n{pending} sentence(s) could not be checked: {failed}" if pending else ""
 
 
 def _parts(findings: list[Finding]) -> list[list[Finding]]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from leafgit.claims import claims_in, is_quote_of, numbers, readable
+from leafgit.claims import claims_in, copied_from, is_quote_of, numbers, readable
 
 PAPER = r"""\documentclass{article}
 \newcommand{\nope}{not here \cite{preamble}}
@@ -84,6 +84,55 @@ def test_numbers_that_are_results(text: str, found: set[str]) -> None:
 def test_all_numbers_of_a_paper() -> None:
     assert numbers("LeNet-5 since 1998, two layers", everywhere=True) == {"5", "1998", "2"}
     assert numbers("4.33 26.4 213 28 512", everywhere=True) >= {"26.4", "213", "28", "512"}
+
+
+SOURCE = (
+    """The dominant models are based on complex recurrent or convolutional neural
+networks that include an en-
+coder and a decoder [5]. We show this."""
+    + " Then comes something else." * 20
+    + """
+There is also a language model with 175 billion parameters."""
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "copied"),
+    [
+        # As it stands, over line breaks, hyphens and citation marks.
+        (
+            "Networks that include an encoder and a decoder. We show [a] this.",
+            "Networks that include an encoder and a decoder. We show this.",
+        ),
+        # A few words changed.
+        (
+            "The leading models are based on complicated recurrent or convolutional neural nets "
+            "that include an encoder.",
+            "models are based on ... recurrent or convolutional neural ... "
+            "that include an encoder.",
+        ),
+        ("GPT-3 is a language model with 175 billion parameters [a].", ""),  # names and numbers
+        ("Earlier work used recurrence or convolution in both halves of the network [a].", ""),
+        # The same words, but from all over the paper or in another order.
+        (
+            "A language model with 175 billion parameters is unlike what others call complex "
+            "recurrent or convolutional networks today.",
+            "",
+        ),
+        ("They write that ``networks that include an encoder and a decoder'' win [a].", ""),
+        ("They write: “networks that include an encoder and a decoder. We show", ""),
+        ("networks that include an encoder and a decoder. We show a'' [a].", ""),
+    ],
+)
+def test_words_taken_over_from_a_paper(text: str, copied: str) -> None:
+    assert copied_from(text, SOURCE) == copied
+
+
+def test_the_wording_of_a_paragraph_that_cites() -> None:
+    long = "This one has no number and no citation but quite a few words."
+    text = f"{long}\nIt is so~\\cite{{a}}. Short one. {long} And~\\cite{{b}}.\n\n{long}"
+    found = [(c.text, c.keys, c.after) for c in claims_in(text) if c.aside]
+    assert found == [(long, ["a", "b"], "")] * 2  # the last paragraph cites nothing
 
 
 def test_a_quote_may_differ_in_layout_only() -> None:

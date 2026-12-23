@@ -135,7 +135,9 @@ _INSTRUCTIONS = (
     "than read whole PDFs. What you ask and how you write is up to you: readers of a literature "
     "review want an argument about the field, not a list of papers. Two things count in the "
     "result: nothing about a paper from memory, and `ref_check` finds nothing wrong in a text "
-    "with citations before you call it done."
+    "with citations before you call it done. Write as a researcher writes an article: take "
+    "what a paper found, say it in new sentences that serve this paper's argument, and cite it. "
+    "Never copy a paper's sentences or change them only a little."
 )
 
 mcp = _AuditedFastMCP("leafgit", instructions=_INSTRUCTIONS)
@@ -834,8 +836,8 @@ def ref_check(
     bib_file: str = "refs.bib",
     project: str | None = None,
 ) -> dict[str, Any]:
-    """Check that the cited papers really say what the text claims. Run it before you say a
-    text with citations is done.
+    """Check that the cited papers really say what the text claims, and that the text says it in
+    its own words. Run it before you say a text with citations is done.
 
     Pass LaTeX sentences with their \\cite in `text`, or a .tex `file`, or neither for the whole
     paper. NotebookLM judges every citing sentence, and LeafGit checks its quote and the numbers
@@ -843,8 +845,11 @@ def ref_check(
     `problems` lists the sentences to correct, with the paper's own words: correct the sentence
     or the citation key (`closest` may be the right one). If you are sure that a sentence is
     right, tell the author: only they can accept it. `uncited` numbers are not in the paper cited
-    before them: add the citation, unless they are the author's own. `pending` sentences are
-    still being checked: call again. Checked sentences are remembered.
+    before them: add the citation, unless they are the author's own. A `copied` sentence has the
+    paper's wording, or nearly so (`quote`): write what the paper found in a sentence of
+    your own and keep the \\cite, rather than exchange a few words. Sentences without a citation
+    are compared with the papers that their paragraph cites. `pending` sentences are still being
+    checked: call again. Checked sentences are remembered.
     """
     from leafgit.claim_check import ClaimCheck
     from leafgit.claims import claims_in
