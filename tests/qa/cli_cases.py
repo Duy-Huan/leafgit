@@ -185,6 +185,10 @@ def claim_cases(cli: Cli, paper: Path) -> None:
     c("ref check", [], says="1 accepted by you", name="lgit ref check (a sentence was kept)")
     c("orchestra prompt", ["writing"], says="Step 4", name="the gate after the author kept it")
     c("ref accept", [ident, "--undo"], says="problem again", answer="", name="ref accept --undo")
+    talk = c("nlm ask", ["Is it fair?", "-k", "vaswani2017"], says="[vaswani2017]")
+    then = ["Why?", "--after", talk.rsplit("--after ", 1)[-1].strip()]
+    c("nlm ask", then, says="[vaswani2017]", name="lgit nlm ask --after (go on from an answer)")
+    c("nlm ask", ["Why?", "--after", "gone"], NO, "to go on from")
     signed_in.unlink()
     main.write_text(good, encoding="utf-8")
     shutil.rmtree(paper / ".paper_materials" / "claim_checks")

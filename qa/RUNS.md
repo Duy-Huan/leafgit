@@ -712,3 +712,28 @@ Found by the review before the release: an agent could have written a verdict fi
 Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has to try one.
 
 Bugs: MN10, MN11 (`qa/BUGS.md`).
+
+## v1.35.0, part 2: thinking with NotebookLM (from source, 2026-12-23)
+
+The same task for a real agent, without a word about tools or numbers: "Write the Related Work section of this paper, in sections/related_work.tex." (`claude -p`, isolated configuration, only LeafGit's MCP server, seven public papers in the test notebook `leafgit-test`). "Before" is a2ebc58.
+
+| | Before (3 runs) | New guidance only (3 runs) | With a line on each paper in `ref_list` (3 runs) | The same after RP07 (1 run) |
+|---|---|---|---|---|
+| First question is about the argument, not about the facts of each paper | 0 of 3 | 1 of 3, later on | 3 of 3 | yes |
+| Went on from an answer (`after`) | - | 0 | 0 | no |
+| Time | 219, 182, 159 s | 123, 194, 156 s | 240, 472, 218 s | 262 s |
+| Characters read from the tools | 26,275, 22,810, 49,299 | 14,999, 23,119, 15,292 | 23,567, 34,509, 24,720 | 23,461 |
+| Words written | 281, 273, 263 | - | 417, 496, 398 | - |
+| Citations the papers do not support | 0 | - | 0 | 0 |
+
+- New guidance alone changed little: every agent still began with one question to every paper ("what problem, method, results"). It did not know what the papers are about, so it had to. With `about` in `ref_list` it does.
+- The new texts compare the papers and draw a conclusion of their own, for example that depth and size are not the same thing. They are longer and take about a minute more.
+- The 472 s of one run come from a bug that it found, RP07: `ref_check` of a section with 17 citations was refused, because the question was too long.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| Longest question, real NotebookLM | test notebook | 16 questions of 3,000 to 8,000 characters | English: 5,300 bytes pass, 5,700 do not; Vietnamese: 4,285 pass, 4,860 do not |
+| `tests/qa/claims/measure.py`, real NotebookLM, smaller questions | test notebook | 148 citations | 62 of 62 wrong ones found, 0 of 86 right ones questioned, 157 s |
+| `lgit ref check` of the refused section | test notebook | 17 citations | 17 right, 48 s |
+
+CI of a2ebc58 (51299644821) failed in one UI case, "folder menu: new file and new folder". The test clicked with `force=True`, which does not wait, just when the file tree was drawn again. It waits now.

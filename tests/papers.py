@@ -29,6 +29,9 @@ BIB = """@article{one,
   abstract={We measure four things.}
 }
 """
+# The real one takes a little more than this, or refuses with these words.
+LONGEST_QUESTION = 4300
+REFUSED = "Error: Chat request was rejected by the server (status 3). This usually means the ..."
 ANSWER = {
     "answer": "**A** uses COCO [1, 2]. B reaches 91.2% [2-3]. Nobody says why [9].",
     "references": [
@@ -58,6 +61,8 @@ class Notebook:
         if self.fail:
             raise NotebookLMError(self.fail)
         kind = args[1] if args[0] == "source" else args[0]
+        if kind == "ask" and len(args[-1].encode()) > LONGEST_QUESTION:
+            raise NotebookLMError(REFUSED)
         said = {
             "ask": self.answer,
             "guide": self.guide,

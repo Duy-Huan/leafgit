@@ -1,27 +1,19 @@
 ---
 name: notebooklm-corpus-registry
-description: Maintain a deterministic 1-to-1 registry between NotebookLM CLI notebooks/sources and local BibTeX citation keys. Enforce corpus hygiene, topic partitioning, and unmapped-source blocking before any literature retrieval or drafting.
+description: Which cited papers NotebookLM has, and what to do about one it does not have. Use it when a reference cannot be asked about, or when papers are added to the project.
 ---
 
-# NotebookLM Corpus & Citation Registry
+# Which papers NotebookLM has
 
-Maintain strict alignment between remote NotebookLM sources and local LaTeX `.bib` keys so every retrieved fact resolves deterministically to a valid citation.
+LeafGit keeps the match between the `.bib` and the notebook itself. There is no file to maintain: `ref_list()` shows it.
 
-## 1. Mandatory Registry File (`.leafgit/corpus-map.yaml`)
+| Status | The paper |
+|---|---|
+| `synced`, `remote-only` | is in NotebookLM: ask about it |
+| `pending-sync` | has only a PDF on this computer: `ref_query` quotes it |
+| `no-pdf` | is known by its BibTeX entry only |
 
-Maintain a lightweight local manifest mapping every NotebookLM source to its exact BibTeX key:
-
-- Required fields per entry: `bibkey`, `notebook_id`, `source_id`, `source_title`, `year`, `role` (`related_work | baseline | theory | dataset | survey`).
-- **Pre-Query Lookup:** Before invoking NotebookLM CLI, inspect `.leafgit/corpus-map.yaml` to resolve exact `notebook_id` and `source_id` values. Never guess source identifiers or citation keys from memory.
-- **Sync Discipline:** Whenever a new paper is added via NotebookLM CLI or `.bib`, update `.leafgit/corpus-map.yaml` immediately and verify zero duplicate source uploads.
-
-## 2. Corpus Partitioning Rules
-
-Prevent retrieval dilution and token bloat as the literature pool grows:
-- Keep notebooks scoped by research role rather than dumping all PDFs into one monolith when the corpus exceeds ~25 papers (e.g., separate notebooks for `core-sota`, `baselines-and-metrics`, and `theoretical-foundations`).
-- Prefer clean text/PDF primary sources over secondary blog summaries.
-
-## 3. Unmapped-Source Gate
-
-- If a target `\cite{bibkey}` exists in `.bib` but has no mapped `source_id` in `.leafgit/corpus-map.yaml`, tag it `[UNMAPPED_SOURCE]` and halt factual extraction for that paper until the source is ingested or explicitly provided by the author.
-- NEVER fill in technical details of an unmapped paper using pretrained parametric memory.
+- For a paper without a PDF, `ref_draft_pdf(doi)` and `ref_commit_pdf` file an open copy and upload it. Without an open copy, ask the author for the PDF.
+- What such a paper says stays unknown until someone has read it. Its title and what you remember of it are no source.
+- `notebooklm_sync_sources(sync_bib_urls=True)` adds the arXiv and DOI pages of the `.bib`.
+- One paper has one notebook, linked by the author. Never create, choose or split notebooks.

@@ -28,7 +28,12 @@ from leafgit.claims import OWN_RE, Claim, claims_in, is_quote_of, numbers
 from leafgit.event_bus import FileLock
 from leafgit.latex_tools import source_files
 from leafgit.materials import MATERIALS_DIR_NAME
-from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
+from leafgit.notebooklm_bridge import (
+    ASK_BYTES,
+    NotebookLMBridge,
+    NotebookLMError,
+    QuestionTooLong,
+)
 from leafgit.overleaf_wrapper import IGNORED_DIRS
 from leafgit.ref_query import RefQuery, _load, _write, at_once, passages
 from leafgit.ref_sync import JOBS, Step, _workspace
@@ -267,7 +272,12 @@ class ClaimCheck:
         keys = list(dict.fromkeys(f.citekey for f in part))
         lines = [f"{i}. [{f.citekey}] {_in_context(f)}" for i, f in enumerate(part, 1)]
         ids = [self.query.sources[key] for key in keys]
-        answer, _ = self.query.bridge.ask_sources(_QUESTION + "\n".join(lines), ids)
+        try:
+            answer, _ = self.query.bridge.ask_sources(_QUESTION + "\n".join(lines), ids)
+        except QuestionTooLong:
+            if half := len(part) // 2:
+                return self._ask(part[:half], last) + self._ask(part[half:], last)
+            answer, last = "", True  # a single sentence: no use in asking again
         said = {int(m.group(1)): (m.group(2), m.group(3)) for m in _LINE_RE.finditer(answer)}
         if not said and not last:
             raise NotebookLMError("NotebookLM gave no verdict. Check again later.")
@@ -414,14 +424,19 @@ def literature_gate(
 
 
 def _parts(findings: list[Finding]) -> list[list[Finding]]:
-    """What goes into one question: at most `_PAIRS` citations of `_SOURCES` papers."""
+    """What goes into one question: at most `_PAIRS` citations of `_SOURCES` papers, and no more
+    than NotebookLM takes."""
     parts: list[list[Finding]] = []
+    room = 0
     for finding in findings:
         keys = {f.citekey for f in parts[-1]} if parts else set[str]()
-        full = not parts or len(parts[-1]) == _PAIRS
+        size = len(f"20. [{finding.citekey}] {_in_context(finding)}\n".encode())
+        full = not parts or len(parts[-1]) == _PAIRS or size > room
         if full or len(keys | {finding.citekey}) > _SOURCES:
             parts.append([])
+            room = ASK_BYTES - len(_QUESTION.encode())
         parts[-1].append(finding)
+        room -= size
     return parts
 
 

@@ -275,6 +275,8 @@ elif args[0] == "source" and args[1] == "search":
     print(json.dumps([{"source_id": one, "text": "It reaches 91.2 percent."} for one in ids]))
 elif args[0] == "suggest-next-steps":
     print(json.dumps({"suggestions": [{"question": "Which paper is the most accurate?"}]}))
+elif args[0] == "ask" and len(args[-1].encode()) > 4300:  # like the real one
+    sys.exit("Error: Chat request was rejected by the server (status 3).")
 elif args[0] == "ask" and args[-1].startswith("Check statements"):
     # A sentence with the word "wrong" is wrong, and no paper says anything about memory.
     said = []

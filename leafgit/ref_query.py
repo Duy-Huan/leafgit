@@ -40,10 +40,13 @@ ANSWER_CHARS = 3000
 PASSAGE_CHARS = 1500  # for one paper
 TOTAL_CHARS = 3000  # for several
 CARD_SECONDS = 40  # an agent's client gives up on a tool after about a minute
+ABOUT_SECONDS = 20  # for the summaries that a list of references lacks
 MAX_EVIDENCE = 5  # quotes under an answer of NotebookLM
 MAX_FOUND = 8  # passages of one search
 AT_ONCE = 4  # questions side by side: 27 s for four, against 21 s for one
 _EVIDENCE = 300
+_ABOUT = 240  # one line in a list of references; none in a list of more than 50
+_ABOUT_ALL = 6000
 _CHUNK = 450
 _STYLE = (
     "Answer in at most 120 words. Keep numbers, units and dataset names exactly as the sources "
@@ -148,6 +151,16 @@ class RefQuery:
         if len(chosen) > MAX_PAPERS:
             raise ValueError(f"Ask about at most {MAX_PAPERS} papers at a time.")
         return chosen
+
+    def sources_of(self, keys: Iterable[str]) -> list[str]:
+        """The NotebookLM sources of these papers; an error names those it does not have."""
+        chosen = self._chosen(keys)
+        if absent := [key for key in chosen if key not in self.sources]:
+            raise ValueError(
+                f"NotebookLM does not have {', '.join(absent)}. Leave them out, or use "
+                "`ref_query`, which quotes their PDFs."
+            )
+        return [self.sources[key] for key in chosen]
 
     def ask(self, keys: Iterable[str], question: str, mode: Mode = "auto") -> RefAnswer:
         """NotebookLM first (or its earlier answer), then passages of the PDFs."""
@@ -338,13 +351,16 @@ class RefQuery:
                 continue
         return kept
 
+    def _card_path(self, key: str) -> Path:
+        # The ID comes from a file in Git: as a file name it may not leave the folder.
+        return self.cards_folder / (re.sub(r"[^\w-]", "_", self.sources[key])[:80] + ".json")
+
     def card(self, key: str) -> Card | None:
         """The summary of one paper; NotebookLM is asked the first time. None without a source."""
         source_id = self.sources.get(key)
         if not source_id:
             return None
-        # The ID comes from a file in Git: as a file name it may not leave the folder.
-        path = self.cards_folder / (re.sub(r"[^\w-]", "_", source_id)[:80] + ".json")
+        path = self._card_path(key)
         try:
             return Card.model_validate(_load(path))
         except ValidationError:
@@ -357,6 +373,27 @@ class RefQuery:
         with contextlib.suppress(OSError):
             _write(path, {"title": self.entries[key].title, **card.model_dump()})
         return card
+
+    def about(self, keys: list[str], seconds: float = ABOUT_SECONDS) -> dict[str, str]:
+        """One line on what each paper is about, so that nobody has to ask that first. Cards that
+        are not here yet are fetched in the background, and the next call has them."""
+        if not keys or (size := min(_ABOUT, _ABOUT_ALL // len(keys))) < _ABOUT // 2:
+            return {}
+        new = [key for key in keys if key in self.sources and not self._card_path(key).is_file()]
+        if new:
+            JOBS.start(self.store.root, "cards", lambda stop: self._fetch_cards(new, stop))
+            JOBS.wait(self.store.root, "cards", seconds)
+        lines = {}
+        for key in keys:
+            card = _load(self._card_path(key)) if key in self.sources else None
+            text = str(card.get("summary") or "") if isinstance(card, dict) else ""
+            if text := text or "".join(words for _, words in self._abstract(key, size * 2)):
+                lines[key] = textwrap.shorten(text, size, placeholder=" ...")
+        return lines
+
+    def _fetch_cards(self, keys: list[str], stop: Callable[[], bool]) -> Iterator[Step]:
+        for _ in at_once(self.card, keys, stop):
+            yield Step(status="asked")
 
     # -- what is on this computer ----------------------------------------------------------------
 

@@ -8,10 +8,10 @@ description: Orchestrates PaperOrchestra Stage 2-3 (Plot & Lit). Coordinates par
 Execute visual asset generation and literature verification concurrently, then freeze all external facts and graphics before releasing the pipeline to `4. Writing Agent`.
 
 ## 1. Track A — Literature & BibTeX Resolution
-Invoke `notebooklm_research` to satisfy every `required_citations[]` slot and clear every item in Step 1 `bib_issues[]`:
+Think the literature through with NotebookLM (`notebooklm_research`), cover every `required_citations[]` slot, and clear every item in Step 1 `bib_issues[]`:
 - Map every citation key 1-to-1 to a verified NotebookLM source; block unmapped keys from entering prose.
 - Fix broken BibTeX keys (remove `$`, math tokens, or special characters), restore missing publication venues/years, and replace stale arXiv records with published proceedings/journal entries.
-- Cache compact, single-source verified facts in the local evidence ledger so Stage 4 consumes dense facts rather than raw PDFs.
+- LeafGit keeps the answers, so Stage 4 can ask again at no cost instead of reading PDFs.
 
 ## 2. Track B — Visual & Tabular Asset Construction
 Invoke `tikz_diagram` (and venue table standards) for every entry in `planned_assets[]`:

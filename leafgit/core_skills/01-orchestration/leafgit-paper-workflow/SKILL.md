@@ -1,6 +1,6 @@
 ---
 name: leafgit-paper-workflow
-description: Orchestrate multi-stage IEEE Q1-Q2 manuscript authoring, TikZ/PGFPlots visual engineering, and peer-review revision inside LeafGit with NotebookLM CLI grounding. Prevents single-shot monolith generation, citation hallucinations, and unverified graphics by enforcing corpus registration, Evidence Ledger caching, incremental section drafting, visual QA, and fail-closed verification gates.
+description: Orchestrate multi-stage IEEE Q1-Q2 manuscript authoring, TikZ/PGFPlots visual engineering, and peer-review revision inside LeafGit with NotebookLM grounding. Prevents single-shot monolith generation, citation hallucinations, and unverified graphics through incremental section drafting, visual QA, and fail-closed verification gates.
 ---
 
 # LeafGit IEEE Q1-Q2 Paper Authoring Workflow
@@ -25,8 +25,7 @@ Load ONLY the skills required for the active stage to keep agent context lean:
 Before writing or editing any prose, table, or figure:
 1. **Local Experiment Fact Sheet:** Inspect workspace artifacts (experimental logs, CSV/JSON tables, scripts, figures, and existing `.tex`/`.bib` files) to lock exact internal metrics, hardware specs, dataset splits, sample sizes, and notation.
 2. **External Literature Grounding (`00-grounding/`):**
-   - Run `notebooklm-corpus-registry` to verify `.leafgit/corpus-map.yaml` maps every target `\cite{bibkey}` to its NotebookLM `(notebook_id, source_id)`.
-   - Run `notebooklm-query-protocol` to extract only missing external facts via schema-constrained micro-queries and cache them in `.leafgit/evidence-ledger.md`. NEVER dump raw reference PDFs into agent context.
+   - NotebookLM has read the cited papers. Think the literature through with it, in your own way (`notebooklm-query-protocol`), instead of loading reference PDFs into your context. `ref_list()` shows which papers it has.
 3. **Zero Fabrication Rule:** Never invent, interpolate, or extrapolate unverified internal or external numbers. Insert `\todo{...}` or `% TODO(verify:<bibkey>): ...` whenever data is missing.
 
 ---
@@ -40,7 +39,7 @@ Draft or revise **at most one major section per turn** to prevent context diluti
    - Govern statistical aggregation, precision, and missing-data markers via `ieee-scientific-data-representation`.
    - Typeset adaptive single-column (50%) or double-column (100%) `booktabs`/`siunitx` tables via `ieee-table-architecture`.
    - Write root-cause, ablation, sensitivity, and failure-case analyses via `ieee-experiment-analysis` paired with source-verified baseline protocols (`notebooklm-grounded-synthesis`).
-3. **Section I (Introduction) & Section II (Related Work):** Frame motivation, thematic taxonomy, and gap-to-design alignment strictly from `.leafgit/evidence-ledger.md` (`notebooklm-grounded-synthesis`, `ieee-literature-synthesis`).
+3. **Section I (Introduction) & Section II (Related Work):** Frame motivation, thematic taxonomy, and gap-to-design alignment from what the cited papers say (`notebooklm-query-protocol`, `notebooklm-grounded-synthesis`, `ieee-literature-synthesis`).
 4. **Abstract, `Index Terms`, & Section V (Conclusion) — ALWAYS LAST:**
    - Draft the Abstract and `Index Terms` strictly via `ieee-abstract-craft` (5-move blueprint + IEEE Xplore self-containment + 5-Point Abstract Audit).
    - Synthesize Section V as architectural takeaways and future directions without cloning Abstract phrasing.

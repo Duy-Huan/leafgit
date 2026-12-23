@@ -2147,20 +2147,26 @@ def nlm_sync_cmd(
 @nlm_app.command("ask")
 def nlm_ask_cmd(
     question: str = typer.Argument(..., help="Grounded literature question to ask NotebookLM."),
+    keys: list[str] = typer.Option([], "--key", "-k", help="Only this citation key; repeatable."),
+    after: str = typer.Option("", "--after", help="Go on from the answer with this ID."),
     no_cache: bool = typer.Option(False, "--no-cache", help="Bypass local Q&A cache."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Query the paper's bound NotebookLM via notebooklm-py and print grounded answer."""
     from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
+    from leafgit.ref_query import RefQuery
 
     proj = _get_project(project)
     with _cli_errors(ValueError, NotebookLMError):
-        res = NotebookLMBridge(proj.path).query(question=question, use_cache=not no_cache)
+        papers = RefQuery(proj.path, proj.path / "refs.bib").sources_of(keys) if keys else []
+        res = NotebookLMBridge(proj.path).query(question, not no_cache, papers, after)
     if res.degraded:
         console.print(res.answer, markup=False)
         return
     tag = "[cyan](cached)[/cyan]" if res.cached else "[green](live notebooklm-py)[/green]"
-    console.print(f"{tag} {res.answer}")
+    console.print(tag)
+    _say(res.named)
+    _say(f"\nTo go on from this answer: --after {res.id}")
 
 
 @app.command("worktrees")

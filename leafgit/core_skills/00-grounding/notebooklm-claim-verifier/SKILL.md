@@ -1,34 +1,23 @@
 ---
 name: notebooklm-claim-verifier
-description: Audit every citation-bearing sentence in a LaTeX draft against its mapped NotebookLM source to detect fabricated claims, misattributions, inexact metrics, and overstated scopes prior to commit or submission.
+description: Check that the cited papers really say what a LaTeX text claims, and correct it where they do not. Use it before a text with citations is called done, and after polishing.
 ---
 
-# NotebookLM Post-Draft Claim & Citation Verifier
+# Do the papers say so?
 
-Perform a fail-closed factual audit of all external claims in a drafted `.tex` section against the ground-truth papers indexed in NotebookLM.
+`ref_check(text="...")` or `ref_check(file="sections/related.tex")` reads every sentence with a citation against its paper. Without arguments it reads the whole paper. NotebookLM judges, and LeafGit compares its quote and your numbers with the paper's text. Sentences with a number that follow on a citation are read too. While `pending` is not 0, call it again.
 
-## 1. Verification Workflow
+- `problems` come with the paper's own words. Usually the sentence says too much, a number belongs elsewhere, or the key is wrong (`closest` may name the right paper).
+- `uncited` numbers are not in the paper cited before them: cite their source, or leave them when they are the author's own.
+- If you are sure that a sentence is right all the same, look for the proof with `ref_search` and tell the author. Only they can accept it.
 
-1. **Extract Citation-Bearing Claims:** Parse every sentence in the target `.tex` file containing `\cite{...}`. Split compound sentences into atomic `(claim_text, bibkey)` pairs.
-2. **Resolve Source Mapping:** Map each `bibkey` via `.leafgit/corpus-map.yaml` to its exact `(notebook_id, source_id)`. Flag any unmapped key immediately.
-3. **Targeted Ground-Truth Check:**
-   - First check `.leafgit/evidence-ledger.md` for an exact verified match.
-   - For any claim not conclusively covered by the ledger (or altered during stylistic polishing), issue a focused **single-source** NotebookLM CLI verification query asking whether the source explicitly supports, contradicts, or omits the exact claim.
+## What it does not see
 
-## 2. Audit Dimensions
+Read these yourself, with `ref_query([key], "the row's own words", mode="verify")` where it helps:
 
-Evaluate every `(claim_text, bibkey)` pair across five strict checks:
-1. **Key & Source Integrity:** Cited `bibkey` matches the intended paper in both `.bib` and `.leafgit/corpus-map.yaml`.
-2. **Mechanistic Fidelity:** Described algorithm, loss, architecture, or proof accurately reflects the source.
-3. **Quantitative Exactness:** Numbers, metrics, datasets, units, and hardware settings match the source without rounding errors or swapped columns.
-4. **Attribution Purity:** No conflation between Paper A and Paper B (e.g., assigning one paper's limitation or result to another).
-5. **Scope Calibration:** Polishing passes did not silently exaggerate empirical scope or drop critical caveats/assumptions.
+- tables, formulas, and numbers that stand before the citation in another sentence;
+- a comparison of numbers that were not measured alike;
+- a limit that belongs to another paper, or a caveat that was polished away;
+- a paper described fairly in each sentence and unfairly as a whole.
 
-## 3. Verdict Taxonomy & Fail-Closed Gate
-
-Emit a concise verification table in the review output (never modify facts silently without reporting):
-- **`[VERIFIED]`** — Directly substantiated by the mapped source.
-- **`[OVERSTATED]`** — Directionally true, but prose exaggerates certainty or scope -> narrow wording.
-- **`[INEXACT]`** — Metric, setting, or technical term deviates slightly -> replace with exact source value.
-- **`[MISATTRIBUTED]`** — Fact belongs to a different paper -> correct `\cite{key}`.
-- **`[UNSUPPORTED / FABRICATED]`** — Absent from or contradicted by the source -> **HARD BLOCKER**; remove claim or replace with verified evidence before commit.
+No matching passage is no contradiction: try the words the paper would use, and otherwise report the value as not verified.

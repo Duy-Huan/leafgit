@@ -405,3 +405,23 @@ def test_cli_ref_ask(repo: Path, notebook: Notebook, monkeypatch: pytest.MonkeyP
     )
     assert "[one, p. 3] T" in runner.invoke(cli_app, ["ref", "ask", "one", "-q", "x"]).output
     assert runner.invoke(cli_app, ["ref", "ask", "one", "--bib", "no.bib"]).exit_code == 1
+
+
+def test_a_list_says_what_each_paper_is_about(repo: Path, notebook: Notebook) -> None:
+    found = {row["citekey"]: row.get("about") for row in mcp_server.ref_list()["refs"]}
+    assert found["one"] == "It is about COCO." and found["four"] == "We measure four things."
+    assert found["three"] is None  # nobody knows yet
+    asked = len(notebook.asked("guide"))
+    assert asked == 2 and mcp_server.ref_list()["refs"] and len(notebook.asked("guide")) == asked
+
+    query = RefQuery(repo, repo / "refs.bib")
+    long = dict.fromkeys(query.entries, query.entries["four"])
+    long |= {f"k{i}": query.entries["four"] for i in range(60)}
+    query.entries = long
+    assert query.about(list(long)) == {} == query.about([])  # it would be too much to read
+
+
+def test_a_list_without_notebooklm(notebook: Notebook) -> None:
+    notebook.fail = "signed out"
+    found = {row["citekey"]: row.get("about") for row in mcp_server.ref_list()["refs"]}
+    assert found["one"] is None and found["four"] == "We measure four things."

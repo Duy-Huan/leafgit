@@ -405,7 +405,7 @@ LeafGit works with Claude Code (`claude`), Antigravity (`agy`) and Codex (`codex
 claude mcp add leafgit -- lgit mcp
 ```
 
-For other clients: `{"mcpServers": {"leafgit": {"command": "lgit", "args": ["mcp"]}}}`. While the server runs, MCP is also at `http://127.0.0.1:8765/mcp?agent=<name>`. LeafGit has 64 MCP tools (files, compile, layout, Git and sync, references, NotebookLM, reviews, tickets, skills, session log) and 4 MCP prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`. **Agents → MCP tools** lists and runs them.
+For other clients: `{"mcpServers": {"leafgit": {"command": "lgit", "args": ["mcp"]}}}`. While the server runs, MCP is also at `http://127.0.0.1:8765/mcp?agent=<name>`. LeafGit has 71 MCP tools (files, compile, layout, Git and sync, references, NotebookLM, reviews, tickets, skills, session log) and 4 MCP prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`. **Agents → MCP tools** lists and runs them.
 
 No tool can link or unlock Overleaf or a notebook, approve a ticket or resolve a conflict.
 
@@ -591,7 +591,9 @@ Removing an entry from the `.bib` does not delete its PDF. Only you delete a PDF
 
 NotebookLM can be wrong. Check what matters in the PDF.
 
-Agents decide themselves how they use these tools. NotebookLM has one conversation per notebook, so their questions show in its chat; LeafGit never deletes that conversation.
+Agents also talk ideas through with NotebookLM: where your papers disagree, what they all take for granted, what speaks against a sentence. They decide themselves what they ask and when they know enough; LeafGit only checks what they write (next section). In a terminal, `lgit nlm ask "question"` does the same, `-k KEY` keeps it to some papers, and `--after ID` goes on from an answer.
+
+NotebookLM has one conversation per notebook, so these questions show in its chat. LeafGit never deletes that conversation.
 
 #### Do the papers say so?
 
@@ -600,7 +602,7 @@ Agents decide themselves how they use these tools. NotebookLM has one conversati
 - What does not hold is listed with its line, the paper's own words and, when you seem to have cited the wrong paper, the one you may have meant. Click the place to open the line.
 - Correct the sentence, or keep it with **It is right…** and a reason (in a terminal: `lgit ref accept`). Only you can keep a sentence; agents have no tool for it. When you change the sentence later, it is checked again.
 - A sentence without a citation is checked too when it has a number and follows on one that cites a single paper. If that paper does not have the number, LeafGit only points it out: cite the source, or leave it when the number is yours.
-- Only new and changed sentences are asked about. About 150 citations take two minutes, a section less than one.
+- Only new and changed sentences are asked about. About 150 citations take two to three minutes, a section about one.
 
 The paper needs a linked notebook that has the papers as sources. **Your sentences are sent to that notebook** and show in its chat. The verdicts are kept in `.paper_materials/claim_checks/` and go to GitHub with the paper.
 
@@ -612,7 +614,7 @@ PaperOrchestra does not go on to **Writing** or **Refinement** while a sentence 
 
 **✓ Verify Citations** (or `lgit bib verify`) lists the keys that are cited but not in the `.bib`, with file and line, and the references that are never cited. Click a place to open that line, or an unused reference to show its card. Commented-out text does not count, and `\nocite{*}` uses every reference.
 
-Agents can list the references (`ref_list`), ask about them (`ref_query`, `ref_search`), check their text (`ref_check`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
+Agents can list the references with a line on what each is about (`ref_list`), ask about them (`ref_query`, `ref_search`), check their text (`ref_check`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
 
 ### NotebookLM
 
@@ -794,7 +796,7 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit nlm status` | The paper's notebook |
 | `lgit nlm bind ID` | Same as `lgit link notebooklm ID` |
 | `lgit nlm sync` | Sync sources |
-| `lgit nlm ask QUESTION [--no-cache]` | Ask the notebook |
+| `lgit nlm ask QUESTION [-k KEY] [--after ID] [--no-cache]` | Ask the notebook, or go on from an answer |
 | `lgit materials import FILE --kind K` | Add a material |
 | `lgit materials list [-k K]` | List materials |
 | `lgit materials remove KIND NAME` | Delete one |

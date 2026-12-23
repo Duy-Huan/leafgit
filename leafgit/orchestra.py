@@ -163,14 +163,13 @@ class PaperOrchestra:
             ),
             "literature": (
                 "[PaperOrchestra Step 3 — Literature Review Agent]\n"
-                "Verify every citation using official Semantic Scholar/Crossref/arXiv APIs via "
-                "`enrich_bib_metadata()`. NotebookLM has read the papers: survey them through it, "
-                "not by reading PDFs, in the way you think best. `ref_query(cite_keys, question)` "
-                "compares papers and reads each closer with `each=True`; `notebooklm_query(...)` "
-                "finds themes, disagreements and gaps; `ref_search(words)` finds the exact words. "
-                "Write no number that you did not see in the paper's words. Draft a grounded "
-                "Intro & Related Work, and correct it until `ref_check()` lists no problem and "
-                "`verify_citations()` is clean: the Writing step does not start before."
+                "Write the Introduction and Related Work: what the field knows, where it "
+                "disagrees or stops, and why this paper is needed there. NotebookLM has read the "
+                "papers. Think it through with it as with a colleague (`notebooklm_query`), get "
+                "facts with `ref_query` and exact words with `ref_search`; what you ask and how "
+                "you build the argument is up to you. `enrich_bib_metadata()` completes the "
+                "BibTeX. The Writing step starts when `ref_check()` finds nothing wrong and "
+                "`verify_citations()` is clean."
             ),
             "writing": (
                 f"[PaperOrchestra Step 4 — Section Writing Agent]\n"

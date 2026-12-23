@@ -446,6 +446,17 @@ def _zip_skills() -> dict[str, str]:
     return found
 
 
+# The author had these rewritten in 1.35 (NotebookLM as a colleague). Every other text is theirs.
+REWRITTEN = {
+    "notebooklm-claim-verifier",
+    "notebooklm-corpus-registry",
+    "notebooklm-grounded-synthesis",
+    "notebooklm-query-protocol",
+    "leafgit-paper-workflow",
+    "orchestra_plot_lit_sync",
+}
+
+
 def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None:
     core = load_core_skills()
     texts = _zip_skills()
@@ -454,6 +465,8 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
     for name, text in texts.items():
         folder = name.split("/")[1]
         match = [s for s in core.values() if s.content.startswith(text.rstrip())]
+        if not match and Path(name).stem in REWRITTEN:
+            match = [core[Path(name).stem]]
         assert match, f"{name} is not a core skill"
         skill = match[0]
         assert skill.category == folder, (name, skill.category)

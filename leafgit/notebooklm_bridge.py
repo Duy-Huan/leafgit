@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,6 +105,10 @@ class NotebookLMError(Exception):
     """Raised when notebooklm-py CLI is missing, unauthenticated, or fails."""
 
 
+class QuestionTooLong(NotebookLMError):
+    """NotebookLM did not take the question; a shorter one can be answered."""
+
+
 class NotebookLMConfig(BaseModel):
     """1-to-1 paper repository binding to a Google NotebookLM notebook."""
 
@@ -116,9 +121,23 @@ class NotebookLMConfig(BaseModel):
     updated_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
+_BRIEF = "Answer in at most 250 words, and say so when the sources do not tell."
+_GOING_ON = "Go on from this part of our conversation, whatever was asked in between.\n\n"
+MAX_TURNS = 3  # of a conversation, sent along with a question that goes on from it
+_TURN_CHARS = 1200
+# NotebookLM refuses a long question. Measured on 2026-12-23: English text of 5,300 bytes passed and
+# 5,700 did not, Vietnamese of 4,285 passed and 4,860 did not.
+ASK_BYTES = 4200
+_REFUSED = "rejected by the server (status 3)"  # also said of other bad requests
+
+
 class NotebookLMQueryResult(BaseModel):
     """Compact grounded answer + citations returned from NotebookLM or local Q&A cache."""
 
+    id: str = ""  # to go on from this answer with `after`
+    after: str = ""
+    sources: list[str] = Field(default_factory=list)  # asked about these only; empty: all
+    names: dict[int, str] = Field(default_factory=dict)  # number in the answer -> citation key
     question: str
     answer: str
     citations: list[str] = Field(default_factory=list)
@@ -128,6 +147,24 @@ class NotebookLMQueryResult(BaseModel):
     cached: bool = False
     degraded: str = ""  # why NotebookLM was not asked; `answer` then quotes local files
     timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+    @property
+    def named(self) -> str:
+        """The answer with `[citekey]` (or a title) in place of NotebookLM's numbers."""
+        from leafgit.ref_query import _OFFER_RE, _name_papers
+
+        plain = _OFFER_RE.sub("", self.answer.replace("**", ""))
+        return _name_papers(plain, {n: (name, "") for n, name in self.names.items()})
+
+    def for_agent(self) -> dict[str, Any]:
+        """What an agent needs to use the answer and to go on from it."""
+        found: dict[str, Any] = {"id": self.id, "answer": self.named, "evidence": self.evidence}
+        if _CITATION_MARKER_RE.search(self.named) or not self.names:
+            found["citations"] = self.citations  # numbers that no name stands for
+        if self.degraded:
+            found["backend"] = self.backend
+        found |= {"cached": self.cached, "degraded": self.degraded}
+        return {name: value for name, value in found.items() if value}
 
 
 def _quotes(answer: str, references: list[Any], names: dict[str, str]) -> list[str]:
@@ -139,6 +176,21 @@ def _quotes(answer: str, references: list[Any], names: dict[str, str]) -> list[s
         if given.strip():
             found[f"[{name}] {closest_words(given, statement)}"] = None
     return list(found)[:MAX_EVIDENCE]
+
+
+def _said_before(turns: list[NotebookLMQueryResult], room: int) -> str:
+    """The turns of a conversation in at most about `room` bytes; the oldest is cut first."""
+    said = ""
+    for turn in reversed(turns):
+        text = f"I asked: {turn.question}\nYou said: {turn.named[:_TURN_CHARS]}"
+        text = text.encode()[: max(0, room)].decode(errors="ignore")
+        said = f"{text}\n\n{said}" if text else said
+        room -= len(text.encode())
+    return said
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:6]
 
 
 def _json(raw: str) -> Any:
@@ -839,10 +891,18 @@ class NotebookLMBridge:
     ) -> tuple[str, list[Any]]:
         """The answer and its references; `sources` limits the question to these source IDs."""
         only = [arg for source_id in sources for arg in ("-s", source_id)]
-        raw = self._run_cli(
-            ["ask", *only, "--notebook", cfg.notebook_id, "--json", "--", question],
-            timeout=_ASK_TIMEOUT,
-        )
+        try:
+            raw = self._run_cli(
+                ["ask", *only, "--notebook", cfg.notebook_id, "--json", "--", question],
+                timeout=_ASK_TIMEOUT,
+            )
+        except NotebookLMError as exc:
+            if _REFUSED not in str(exc) or len(question.encode()) <= ASK_BYTES:
+                raise
+            raise QuestionTooLong(
+                "NotebookLM does not take a question this long. Keep it under 4,000 characters, "
+                "or 3,000 in a language with many accents."
+            ) from exc
         parsed = _json(raw)
         if not isinstance(parsed, dict):
             parsed = {"answer": raw}
@@ -917,22 +977,47 @@ class NotebookLMBridge:
             raise NotebookLMError("NotebookLM has no summary of this source yet.")
         return guide
 
-    def _asked_before(self, notebook_id: str, question: str) -> NotebookLMQueryResult | None:
-        same = _normalize_question(question)
+    def _asked_before(
+        self, notebook_id: str, question: str, sources: list[str], after: str
+    ) -> NotebookLMQueryResult | None:
+        same = (notebook_id, _normalize_question(question), sources, after)
         with self._lock("-cache"):
             cache = self._load_cache()
             for item in reversed(cache):
-                if item.notebook_id == notebook_id and _normalize_question(item.question) == same:
+                asked = _normalize_question(item.question)
+                if (item.notebook_id, asked, item.sources, item.after) == same:
                     # Asked again: the answer moves to the end of the history, so the
                     # chat shows it where the user just typed instead of far above.
-                    hit = item.model_copy(update={"timestamp": datetime.now(UTC).isoformat()})
+                    now = datetime.now(UTC).isoformat()
+                    hit = item.model_copy(update={"timestamp": now, "id": item.id or _new_id()})
                     cache.remove(item)
                     self._save_cache([*cache, hit])
                     return hit.model_copy(update={"cached": True})
         return None
 
-    def query(self, question: str, use_cache: bool = True) -> NotebookLMQueryResult:
-        """Ask the bound NotebookLM notebook via `notebooklm ask --json` with local Q&A cache."""
+    def _turns(self, last: str) -> list[NotebookLMQueryResult]:
+        """The answer with this ID and those it went on from, oldest first."""
+        known = {item.id: item for item in self._load_cache() if item.id}
+        turns: list[NotebookLMQueryResult] = []
+        while last in known and len(turns) < MAX_TURNS:
+            turns.insert(0, known[last])
+            last = known[last].after
+        return turns
+
+    def query(
+        self,
+        question: str,
+        use_cache: bool = True,
+        sources: Iterable[str] = (),
+        after: str = "",
+        brief: bool = False,
+    ) -> NotebookLMQueryResult:
+        """Ask the bound NotebookLM notebook via `notebooklm ask --json` with local Q&A cache.
+
+        `sources` limits the question to these source IDs. `after` is the ID of the answer that it
+        goes on from. NotebookLM has one conversation for everybody who asks, so what was said is
+        sent along: another question in between does no harm.
+        """
         clean_q = question.strip()
         if not clean_q:
             raise ValueError("Question cannot be empty.")
@@ -940,12 +1025,23 @@ class NotebookLMBridge:
         if not cfg.notebook_id:
             return self._local_answer(clean_q, NO_NOTEBOOK)
 
-        if use_cache and (hit := self._asked_before(cfg.notebook_id, clean_q)):
+        only, turns = sorted(sources), self._turns(after)
+        if after and not turns:
+            raise ValueError(f"There is no answer '{after}' to go on from. Ask without `after`.")
+        only = only or (turns[-1].sources if turns else [])
+        if use_cache and (hit := self._asked_before(cfg.notebook_id, clean_q, only, after)):
             return hit
+        full = f"{clean_q}\n\n{_BRIEF}" if brief else clean_q
+        if turns:
+            full = f"{_GOING_ON}{_said_before(turns, ASK_BYTES - len(full.encode()))}Now: {full}"
         try:
-            answer, raw_cites = self._ask(cfg, clean_q)
+            answer, raw_cites = self._ask(cfg, full, only)
+        except QuestionTooLong as exc:
+            raise ValueError(str(exc)) from exc
         except NotebookLMError as exc:
             return self._local_answer(clean_q, str(exc))
+        from leafgit.ref_query import _cited
+
         titles_by_id, names = {}, {}
         for s in cfg.synced_sources:
             if s.get("remote_id"):
@@ -957,6 +1053,10 @@ class NotebookLMBridge:
             citations = [f"[{m}]" for m in dict.fromkeys(_CITATION_MARKER_RE.findall(answer))]
 
         result = NotebookLMQueryResult(
+            id=_new_id(),
+            after=after,
+            sources=only,
+            names={n: name for n, (name, _) in _cited(raw_cites, names).items()},
             question=clean_q,
             answer=answer,
             citations=citations,

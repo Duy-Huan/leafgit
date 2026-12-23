@@ -173,9 +173,10 @@ def build_agent_context(
             f"- Language rule: {writing_rule(language)}",
             f"- LeafGit MCP tools available: {_MCP_TOOL_HIGHLIGHTS}"
             + (f" (endpoint: {mcp_url})" if mcp_url else ""),
-            "- Cited papers: ask NotebookLM with `ref_query(cite_keys, question)`, or find exact "
-            "words with `ref_search`. Never read a reference PDF or `.ref/` yourself. Run "
-            "`ref_check` on every text with citations before you say it is done.",
+            "- Cited papers: NotebookLM has read them. Think with it (`notebooklm_query`, "
+            "`ref_query`, `ref_search`) rather than read PDFs or `.ref/`, in the way that suits "
+            "the task. Write nothing about a paper from memory, and let `ref_check` find nothing "
+            "wrong before you call a text with citations done.",
         ]
     )
     if locked:

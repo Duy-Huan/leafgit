@@ -317,7 +317,7 @@ def files(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
 
     def menu(path: str, action: str) -> None:
-        ui.page.locator(f'[data-menu="{path}"]').click(force=True)
+        ui.page.locator(f'[data-menu="{path}"]').click(timeout=5000)
         ui.click(f'#entryMenu button[data-action="{action}"]')
 
     with ui.case(

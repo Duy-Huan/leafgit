@@ -204,6 +204,11 @@ def checked_claims(api: Api, paper: Path) -> None:
     tool("ref_query", cite_keys=["vaswani2017"], question="How good?", each=True, says="answers")
     tool("ref_search", NO, query=" ", says="what to look for")
     tool("notebooklm_query", says="Which paper is the most accurate?")
+    talk = {"question": "Is it fair?", "cite_keys": ["vaswani2017"]}
+    said = tool("notebooklm_query", **talk, says="Paper 1 says so [vaswani2017]")
+    tool("notebooklm_query", question="Why?", after=said.get("id", ""), says="[vaswani2017]")
+    tool("notebooklm_query", NO, question="Why?", after="gone", says="to go on from")
+    tool("notebooklm_query", NO, question="Why?", cite_keys=["ghost"], says="Not in refs.bib")
     word = {"id": blocked[0]["id"] if blocked else "none", "reason": "Table 2 says so"}
     g("POST", "/api/refs/claims/accept", json=word, name="the author keeps the sentence")
     tool("orchestra_get_stage_prompt", stage="writing", says="Step 4")

@@ -9,12 +9,13 @@ from typing import Any
 
 import pytest
 
-from leafgit import claim_check, mcp_server
+from leafgit import claim_check, mcp_server, notebooklm_bridge
 from leafgit.claim_check import ClaimCheck, _parts
 from leafgit.claims import claims_in
 from leafgit.git_ops import GitManager
 from leafgit.notebooklm_bridge import NotebookLMBridge
 from leafgit.orchestra import PaperOrchestra
+from tests import papers
 from tests.papers import Notebook, file_pdf, link_paper
 
 MAIN = r"""\documentclass{article}
@@ -264,6 +265,32 @@ def test_questions_have_a_limited_size(repo: Path) -> None:
     assert [len(part) for part in _parts(many)] == [20, 10]
     one_each = [f.model_copy(update={"citekey": f.id}) for f in many]
     assert [len(part) for part in _parts(one_each)] == [12, 12, 6]
+    # Longer sentences, or the same length with accents: fewer of them.
+    for text, most in (("T" * 280, 10), ("ế" * 280, 3)):
+        parts = _parts([f.model_copy(update={"text": text}) for f in many])
+        assert max(len(part) for part in parts) == most and sum(map(len, parts)) == 30
+
+
+def test_a_long_section_is_checked(
+    repo: Path, notebook: Notebook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long = ", which holds for every road and every hour of the day that was measured" * 4
+    text = " ".join(
+        rf"Traffic falls by 12 percent in case {n}{long}~\cite{{two}}." for n in "abcdefghijkl"
+    )
+    (repo / "main.tex").write_text(MAIN + text)
+    assert mcp_server.ref_check() == {"project": "paper", "ok": 14}
+    assert len(notebook.asked()) == 2
+    # What is refused all the same is asked in halves, down to a sentence that nobody can check.
+    monkeypatch.setattr(papers, "LONGEST_QUESTION", 1900)
+    monkeypatch.setattr(notebooklm_bridge, "ASK_BYTES", 1500)
+    (repo / "main.tex").write_text(MAIN.replace("falls", "fell") + text.replace("falls", "fell"))
+    found = mcp_server.ref_check(
+        text=f"{text.replace('falls', 'fell')} It is so{long * 12}~\\cite{{one}}."
+    )
+    assert found["ok"] == 12
+    (problem,) = found["problems"]
+    assert "Make it simpler" in problem["note"] and problem["verdict"] == "unproven"
 
 
 # -- the way from Literature to Writing ------------------------------------------------------------

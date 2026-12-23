@@ -178,11 +178,15 @@ def test_a_conversation_with_the_whole_notebook(repo: Path, notebook: Notebook) 
         ],
     }
     found = mcp_server.notebooklm_query("Group them")
-    assert found["citations"] == ["[1, 2] Low Power (one)", "[3] x (two)"]
+    assert found["answer"] == "Two groups [one]. The error is 3.5 [two]."
     assert found["evidence"] == ["[two] The error is 3.5 here.", "[one] Cover. Two groups exist."]
-    assert "question" not in found and not found["cached"]
+    assert set(found) == {"project", "id", "answer", "evidence"}  # an agent pays for the rest
     assert mcp_server.notebooklm_query("Group them")["cached"]
-    assert not mcp_server.notebooklm_query("Group them", use_cache=False)["cached"]
+    assert "cached" not in mcp_server.notebooklm_query("Group them", use_cache=False)
+    # The Web UI shows the same answer with its numbers and their sources.
+    kept = NotebookLMBridge(repo)._load_cache()[-1]
+    assert kept.answer == "Two groups [1-2]. The error is 3.5 [3]."
+    assert kept.citations == ["[1, 2] Low Power (one)", "[3] x (two)"]
     assert mcp_server.notebooklm_query()["suggestions"] == ["Which is fastest?"]
     notebook.next = "not JSON"
     assert mcp_server.notebooklm_query(" ")["suggestions"] == []
