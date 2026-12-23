@@ -427,6 +427,14 @@ class Jobs:
     def get(self, repo: Path, kind: str) -> Job | None:
         return self._jobs.get((str(repo), kind))
 
+    def wait(self, repo: Path, kind: str, seconds: float) -> str:
+        """Wait for the end of a job, but not longer than `seconds`; why it failed, or ""."""
+        end = time.monotonic() + seconds
+        while (job := self.get(repo, kind)) and job.running and time.monotonic() < end:
+            time.sleep(0.05)
+        failed = [step.detail for step in job.steps if step.status == "failed"] if job else []
+        return failed[0] if failed else job.error if job else ""
+
     def stop(self, repo: Path, kind: str) -> None:
         with self._guard:
             self._stopped.add((str(repo), kind))

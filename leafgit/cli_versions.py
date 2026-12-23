@@ -5,9 +5,9 @@ from __future__ import annotations
 import sys
 
 import typer
-from rich.console import Console
 
 from leafgit import versions
+from leafgit.console import Console
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError
 from leafgit.github_repo import GitHubError

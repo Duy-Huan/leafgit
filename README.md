@@ -16,7 +16,7 @@
 
 ## 1. Install
 
-Each GitHub release carries, side by side, a package for every system and `SHA256SUMS`. There is no npm package, and nothing is signed (signing needs paid accounts).
+Each GitHub release carries, side by side, a package for every system and `SHA256SUMS`. The npm package is `@winxkin/leafgit`. Nothing is signed (signing needs paid accounts).
 
 | System | File | Install |
 |---|---|---|

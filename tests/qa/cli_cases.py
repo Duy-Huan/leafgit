@@ -20,7 +20,7 @@ from pathlib import Path
 import fake_code_server
 import sandbox
 import typer
-from sandbox import OL_ID, git, make_paper
+from sandbox import OL_ID, git, link_notebook, make_paper
 from tiny_pdf import paper as pdf_paper
 
 OK, NO = "ok", "refused"
@@ -158,6 +158,44 @@ class Cli:
         self.check(command, name, good and "Traceback" not in out, detail=out)
 
 
+def claim_cases(cli: Cli, paper: Path) -> None:
+    """Sentences that their paper does not support: found, corrected or kept by the author."""
+    c, main = cli.case, paper / "main.tex"
+    good = main.read_text(encoding="utf-8")
+    signed_in = cli.base / "notebooks" / "signed-in"
+    c("ref check", [], says="not checked", name="lgit ref check (no notebook)")
+    c("ref check", ["../main.tex"], NO, "Not a .tex file")
+    link_notebook(paper, vaswani2017="src-1")
+    c("ref check", [], NO, "sign in", name="lgit ref check (signed out)")
+    c("orchestra prompt", ["writing"], says="could not be checked", name="signed out: no gate")
+    signed_in.touch()
+    c("ref check", [], says="1 right, 0 to correct")
+    c("orchestra prompt", ["writing"], says="Step 4", name="the gate is open")
+    wrong = "A wrong claim~\\cite{vaswani2017}.\n\\end{document}"
+    main.write_text(good.replace("\\end{document}", wrong), encoding="utf-8")
+    c("orchestra prompt", ["writing"], NO, "Literature step is not done", name="the gate is closed")
+    out = c("ref check", ["main.tex"], NO, "1 to correct", name="lgit ref check (a wrong sentence)")
+    c("ref check", ["--json"], NO, '"problems"')
+    ident = next((line.split()[-1] for line in out.splitlines() if "ID: " in line), "none")
+    c("ref accept", [ident, "-r", "Table 2"], NO, "terminal", name="lgit ref accept (no terminal)")
+    c("ref accept", ["vaswani2017:x"], NO, "nothing to accept", answer="y")
+    accepts = [ident, "-r", "Table 2"]
+    c("ref accept", accepts, NO, "Aborted", answer="n", name="lgit ref accept (declined)")
+    c("ref accept", accepts, says="Accepted", answer="y", name="lgit ref accept")
+    c("ref check", [], says="1 accepted by you", name="lgit ref check (a sentence was kept)")
+    c("orchestra prompt", ["writing"], says="Step 4", name="the gate after the author kept it")
+    c("ref accept", [ident, "--undo"], says="problem again", answer="", name="ref accept --undo")
+    talk = c("nlm ask", ["Is it fair?", "-k", "vaswani2017"], says="[vaswani2017]")
+    then = ["Why?", "--after", talk.rsplit("--after ", 1)[-1].strip()]
+    c("nlm ask", then, says="[vaswani2017]", name="lgit nlm ask --after (go on from an answer)")
+    c("nlm ask", ["Why?", "--after", "gone"], NO, "to go on from")
+    signed_in.unlink()
+    main.write_text(good, encoding="utf-8")
+    shutil.rmtree(paper / ".paper_materials" / "claim_checks")
+    (paper / ".paper_materials" / "notebooklm_config.json").unlink()
+    c("orchestra reset", [], name="lgit orchestra reset (after the gate)")
+
+
 def run_matrix(base: Path) -> list[Result]:
     cli = Cli(base)
     c = cli.case
@@ -276,6 +314,12 @@ def run_matrix(base: Path) -> list[Result]:
     c("ref ask", ["vaswani2017"], says="Abstract", name="lgit ref ask (no question: a card)")
     c("ref ask", ["vaswani2017", "-q", "91.2", "--verify", "--json"], says='"page": 2')
     c("ref ask", ["ghost", "-q", "x"], NO, "Not in refs.bib")
+    c("ref ask", ["vaswani2017", "-q", "91.2 percent", "--each"], says="p. 2")
+    c("ref ask", ["vaswani2017", "--each", "--verify"], NO, "not both")
+    c("ref search", ["91.2 percent accuracy"], says="p. 2", name="lgit ref search (the PDFs here)")
+    c("ref search", ["91.2 percent", "-k", "vaswani2017", "--json"], says='"page": 2')
+    c("ref search", ["x1", "-k", "ghost"], NO, "Not in refs.bib")
+    claim_cases(cli, paper)
     c("ref scan", [], says="inbox")
     shutil.copy(unknown, paper / ".ref" / "inbox" / "copied.pdf")
     c("ref scan", ["--yes"], says="unknown", name="lgit ref scan --yes (a PDF in the inbox)")

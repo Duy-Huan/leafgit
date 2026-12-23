@@ -6,10 +6,10 @@ import contextlib
 from collections.abc import Iterator
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
 from leafgit import advisor, pre_submit, presentation, submissions
+from leafgit.console import Console
 from leafgit.registry import ProjectConfig, ProjectNotFoundError, ProjectRegistry
 
 submit_app = typer.Typer(

@@ -11,9 +11,10 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio.to_thread
 from mcp.server.fastmcp import FastMCP
@@ -28,6 +29,9 @@ from leafgit.language import writing_rule
 from leafgit.overleaf_wrapper import OverleafClient, source_files
 from leafgit.registry import ProjectConfig, ProjectRegistry, get_default_config_dir
 from leafgit.server import app_dir
+
+if TYPE_CHECKING:
+    from leafgit.ref_query import RefQuery
 
 # A Git hook or agent setting written by a tool call would run code later.
 _OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
@@ -65,20 +69,24 @@ def _record_tool_action(
 _project_locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
-# These wait for NotebookLM, up to minutes, and change nothing in the paper.
-_ASKS = ("ref_query", "notebooklm_query")
+# These wait for NotebookLM, up to a minute, and change nothing in the paper. NotebookLM answers
+# several questions side by side, so they wait neither for each other nor for other tools.
+_ASKS = ("ref_query", "ref_search", "ref_check", "notebooklm_query")
 
 
 def _lock_key(fn: Callable[..., Any], arguments: dict[str, Any]) -> str:
-    """Name of the project a call works on, or "" for calls about LeafGit itself. Questions to
-    NotebookLM only wait for each other, not the other agents of the project for them."""
+    """Name of the project a call works on, or "" for calls about LeafGit itself."""
     if "project" not in inspect.signature(fn).parameters:
         return ""
     try:
-        name = _resolve_project(arguments.get("project")).name
-        return f"{name}/questions" if fn.__name__ in _ASKS else name
+        return _resolve_project(arguments.get("project")).name
     except Exception:
         return ""  # the tool itself reports the problem
+
+
+def _lock(fn: Callable[..., Any], arguments: dict[str, Any]) -> AbstractContextManager[Any]:
+    asks = fn.__name__ in _ASKS
+    return nullcontext() if asks else _project_locks[_lock_key(fn, arguments)]
 
 
 class _AuditedFastMCP(FastMCP):
@@ -91,7 +99,7 @@ class _AuditedFastMCP(FastMCP):
 
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
             def locked(arguments: dict[str, Any]) -> Any:
-                with _project_locks[_lock_key(fn, arguments)]:
+                with _lock(fn, arguments):
                     return fn(**arguments)
 
             @functools.wraps(fn)
@@ -119,10 +127,17 @@ class _AuditedFastMCP(FastMCP):
 
 # Clients show this to the agent from the start, also those that load tools only by name.
 _INSTRUCTIONS = (
-    "LeafGit: the author's LaTeX papers. To learn what cited papers say, call `ref_query` first: "
-    "one question about up to 12 citation keys, answered in a few lines by NotebookLM or from "
-    "their PDFs. `ref_list` shows the keys. Do not read reference PDFs yourself, and use "
-    "`read_cited_paper` with `full_text` only when `ref_query` did not answer."
+    "LeafGit: the author's LaTeX papers. NotebookLM has read the cited papers. Work with it as "
+    "with a colleague who knows them, in your own way and as often as it helps: "
+    "`notebooklm_query` talks an idea through (where papers disagree, what they all take for "
+    "granted, what speaks against a sentence), `ref_query` gets facts about certain papers, "
+    "`ref_search` finds exact words, and `ref_list` tells what each paper is about. Ask rather "
+    "than read whole PDFs. What you ask and how you write is up to you: readers of a literature "
+    "review want an argument about the field, not a list of papers. Two things count in the "
+    "result: nothing about a paper from memory, and `ref_check` finds nothing wrong in a text "
+    "with citations before you call it done. Write as a researcher writes an article: take "
+    "what a paper found, say it in new sentences that serve this paper's argument, and cite it. "
+    "Never copy a paper's sentences or change them only a little."
 )
 
 mcp = _AuditedFastMCP("leafgit", instructions=_INSTRUCTIONS)
@@ -278,6 +293,8 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
     parts = [part.lower() for part in target.relative_to(ws_root.resolve()).parts]
     if parts[:2] == [".agents", "issues"]:
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
+    if parts[:2] == [".paper_materials", "claim_checks"]:
+        raise ValueError("Verdicts on citations come from ref_check. Only the author accepts one.")
     _refuse_locked_target(proj, ws_root, target)
     atomic_write_text(target, content)
     EventBus().publish_sync(
@@ -627,6 +644,8 @@ def orchestra_get_stage_prompt(stage: str, project: str | None = None) -> dict[s
     """Official PaperOrchestra prompt for outline|plotting|literature|writing|refinement.
 
     Asking for a stage's prompt starts that stage (the pipeline moves forward, never back).
+    `writing` and `refinement` are refused while a sentence cites a paper that does not support
+    it: correct what `ref_check()` lists.
     """
     from leafgit.orchestra import PaperOrchestra
 
@@ -634,7 +653,9 @@ def orchestra_get_stage_prompt(stage: str, project: str | None = None) -> dict[s
     return {
         "project": proj.name,
         "stage": stage,
-        "prompt": PaperOrchestra(proj.path).get_stage_prompt(stage),
+        "prompt": PaperOrchestra(proj.path, _workspace_root(proj), proj.main_tex).get_stage_prompt(
+            stage
+        ),
     }
 
 
@@ -650,7 +671,7 @@ def orchestra_record_review(
     from leafgit.orchestra import PaperOrchestra
 
     proj = _resolve_project(project)
-    entry = PaperOrchestra(proj.path).record_review(
+    entry = PaperOrchestra(proj.path, _workspace_root(proj), proj.main_tex).record_review(
         verdict=verdict, feedback=feedback, score=score, auto_rollback=auto_rollback
     )
     return {"project": proj.name, **entry}
@@ -717,16 +738,21 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
 def ref_list(
     status: str = "", bib_file: str = "refs.bib", project: str | None = None
 ) -> dict[str, Any]:
-    """List references compactly: key, short title, year, and whether the paper is in NotebookLM.
+    """List the references: key, title, year, what each paper is about, and whether NotebookLM has
+    it.
 
     `status`: `synced` and `remote-only` papers can be asked about in NotebookLM; `pending-sync`
     has only a PDF here; `no-pdf` has neither. Use this instead of `list_references`, which
     returns the whole BibTeX.
     """
     from leafgit import ref_sync
+    from leafgit.ref_query import RefQuery
 
     proj = _resolve_project(project)
-    data = ref_sync.overview(proj.path, _safe_project_path(_workspace_root(proj), bib_file))
+    bib_path = _safe_project_path(_workspace_root(proj), bib_file)
+    data = ref_sync.overview(proj.path, bib_path)
+    rows = [row for row in data["refs"] if status in ("", row["status"])]
+    about = RefQuery(proj.path, bib_path).about([row["citekey"] for row in rows])
     return {
         "project": proj.name,
         "bib_file": bib_file,
@@ -738,9 +764,9 @@ def ref_list(
                 "title": row["title"][:90],
                 "year": row["year"],
                 "status": row["status"],
+                **({"about": about[row["citekey"]]} if row["citekey"] in about else {}),
             }
-            for row in data["refs"]
-            if status in ("", row["status"])
+            for row in rows
         ],
     }
 
@@ -750,26 +776,91 @@ def ref_query(
     cite_keys: list[str],
     question: str = "",
     mode: str = "auto",
+    each: bool = False,
     bib_file: str = "refs.bib",
     project: str | None = None,
 ) -> dict[str, Any]:
-    """Ask about cited papers without reading them. Use this first when you survey papers.
+    """Get facts about cited papers from NotebookLM, instead of reading them. What the papers mean
+    together, or whether an idea of yours holds, is a talk for `notebooklm_query`.
 
-    NotebookLM answers in a few lines, for up to 12 papers in one question ("Compare the datasets
-    and the best accuracy"); `[citekey]` marks the source of a statement. Without a question the
-    result is a short card of each paper. Papers NotebookLM does not have are quoted from their
-    PDF here. `mode="verify"` quotes the PDF word for word with its page: use it before you write
-    a number or a formula into the paper. Quotes are flat text: 10−4 may be 10^-4.
+    One question may name up to 12 papers ("Compare the datasets and the best accuracy");
+    `[citekey]` marks the source of a statement, and `evidence` holds the papers' own words.
+    `each=True` puts the question to every paper alone, side by side: NotebookLM then reads
+    closer and gives more detail. Prefer it for facts, and ask again with it when a shared answer
+    says "not stated": that alone is no proof. `pending` papers are still being asked: call again.
+    Without a question the result is a short card of each paper. `mode="verify"` asks nobody and
+    quotes the PDF word for word with its page: for a number or formula you are about to write.
+    Papers NotebookLM does not have are quoted from their PDF. Quotes are flat text: 10−4 may be
+    10^-4.
     """
-    from leafgit.ref_query import RefQuery
-
     if mode not in ("auto", "verify"):
         raise ValueError('mode is "auto" or "verify".')
+    name, query = _references(bib_file, project)
+    if each and mode == "auto":
+        answer = query.ask_each(cite_keys, question)
+    else:
+        answer = query.ask(cite_keys, question, "verify" if mode == "verify" else "auto")
+    return {"project": name, **answer.compact()}
+
+
+def _references(bib_file: str, project: str | None) -> tuple[str, RefQuery]:
+    from leafgit.ref_query import RefQuery
+
+    proj = _resolve_project(project)
+    root = _workspace_root(proj)
+    return proj.name, RefQuery(proj.path, _safe_project_path(root, bib_file))
+
+
+@mcp.tool()
+def ref_search(
+    query: str,
+    cite_keys: list[str] | None = None,
+    limit: int = 5,
+    bib_file: str = "refs.bib",
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Find where cited papers say something, word for word: a value, a table row, a definition.
+
+    It takes seconds and asks no question. Without `cite_keys` it searches every paper NotebookLM
+    has, which also tells you which paper a statement comes from. Use the words the paper would
+    use ("BLEU WMT 2014 English-to-German"), not a question.
+    """
+    name, references = _references(bib_file, project)
+    return {"project": name, **references.search(query, cite_keys or [], limit).compact()}
+
+
+@mcp.tool()
+def ref_check(
+    text: str = "",
+    file: str = "",
+    bib_file: str = "refs.bib",
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Check that the cited papers really say what the text claims, and that the text says it in
+    its own words. Run it before you say a text with citations is done.
+
+    Pass LaTeX sentences with their \\cite in `text`, or a .tex `file`, or neither for the whole
+    paper. NotebookLM judges every citing sentence, and LeafGit checks its quote and the numbers
+    against the paper; so are the sentences with a number that follow on a citation of one paper.
+    `problems` lists the sentences to correct, with the paper's own words: correct the sentence
+    or the citation key (`closest` may be the right one). If you are sure that a sentence is
+    right, tell the author: only they can accept it. `uncited` numbers are not in the paper cited
+    before them: add the citation, unless they are the author's own. A `copied` sentence has the
+    paper's wording, or nearly so (`quote`): write what the paper found in a sentence of
+    your own and keep the \\cite, rather than exchange a few words. Sentences without a citation
+    are compared with the papers that their paragraph cites. `pending` sentences are still being
+    checked: call again. Checked sentences are remembered.
+    """
+    from leafgit.claim_check import ClaimCheck
+    from leafgit.claims import claims_in
+
+    if text.strip() and file:
+        raise ValueError("Pass `text` or `file`, not both.")
     proj = _resolve_project(project)
     bib_path = _safe_project_path(_workspace_root(proj), bib_file)
-    query = RefQuery(proj.path, bib_path)
-    answer = query.ask(cite_keys, question, "verify" if mode == "verify" else "auto")
-    return {"project": proj.name, **answer.compact()}
+    check = ClaimCheck(proj.path, bib_path, proj.main_tex)
+    claims = claims_in(text) if text.strip() else check.claims([file] if file else [])
+    return {"project": proj.name, **check.check(claims).compact()}
 
 
 @mcp.tool()
@@ -1346,18 +1437,18 @@ def export_rebuttal_letter(
 
 @mcp.prompt(name="leafgit-notebooklm-research")
 def notebooklm_research_prompt(topic: str = "") -> str:
-    """Query the paper's bound NotebookLM (notebooklm-py) for grounded, token-saving facts."""
+    """Research a topic in the paper's references together with its NotebookLM notebook."""
     topic_hint = topic.strip() or "<specific literature, baseline, or method question>"
     return (
-        "# /leafgit-notebooklm-research — Grounded Literature Query (notebooklm-py)\n\n"
-        "1. Call `notebooklm_status()` to verify the paper's bound NotebookLM notebook.\n"
-        "2. `ref_list()` shows which cited papers the notebook has. For these call "
-        f"`ref_query(cite_keys, {topic_hint!r})`, up to 12 papers in one question. Without a "
-        "question it returns a short card of each paper.\n"
-        f"3. To search the whole notebook, call `notebooklm_query(question={topic_hint!r})`.\n"
-        "4. Before you write a number, confirm it with `ref_query(..., mode='verify')`. Do not "
-        "load PDFs into context.\n"
-        "5. Cross-check cited papers against `refs.bib` via `verify_citations()`.\n"
+        "# /leafgit-notebooklm-research — Think the literature through with NotebookLM\n\n"
+        f"Topic: {topic_hint}\n\n"
+        "NotebookLM has read the papers of this project (`ref_list()` shows which). Work on the "
+        "topic with it as with a colleague: `notebooklm_query` to talk ideas through and to go on "
+        "from an answer, `ref_query` for facts about certain papers, `ref_search` for exact "
+        "words. Follow what turns out to be interesting. Say in the end what you found, what the "
+        "papers disagree on, and what they do not answer, with `[citekey]` for each statement.\n\n"
+        "State nothing about a paper from memory. When you write it into the paper, check the "
+        "text with `ref_check(text=...)`.\n"
     )
 
 
@@ -1411,19 +1502,37 @@ def notebooklm_delete_source(
 
 @mcp.tool()
 def notebooklm_query(
-    question: str,
+    question: str = "",
+    cite_keys: list[str] | None = None,
+    after: str = "",
     use_cache: bool = True,
+    bib_file: str = "refs.bib",
     project: str | None = None,
 ) -> dict[str, Any]:
-    """Ask the bound NotebookLM (notebooklm-py) a focused question for grounded, low-token facts.
+    """Think a question through with NotebookLM, which has read the paper's references.
 
-    When NotebookLM cannot be used, `degraded` says why and `answer` quotes the paper's .bib files
-    and REFERENCES.md instead: read those and keep writing."""
+    Ask what you would ask a colleague who knows them: where the papers disagree, what they all
+    take for granted, what speaks against a sentence you want to write, whether a draft is fair
+    to them. It does not know the author's own paper: say what it needs to know about it.
+    `cite_keys` keeps the talk to some papers; without them it is about the whole notebook. To go
+    on from an answer, pass its `id` as `after`. `[citekey]` marks where a statement comes from,
+    and `evidence` holds the papers' own words. Without a question it suggests some. When
+    NotebookLM cannot be used, `degraded` says why and `answer` quotes the .bib files and
+    REFERENCES.md instead: use those and keep writing.
+    """
     from leafgit.notebooklm_bridge import NotebookLMBridge
+    from leafgit.ref_query import RefQuery
 
     proj = _resolve_project(project)
-    res = NotebookLMBridge(proj.path).query(question=question, use_cache=use_cache)
-    return {"project": proj.name, **res.model_dump()}
+    bridge = NotebookLMBridge(proj.path)
+    if not question.strip():
+        return {"project": proj.name, "suggestions": bridge.suggest_questions()}
+    sources: list[str] = []
+    if cite_keys:
+        bib_path = _safe_project_path(_workspace_root(proj), bib_file)
+        sources = RefQuery(proj.path, bib_path).sources_of(cite_keys)
+    res = bridge.query(question, use_cache, sources, after, brief=True)
+    return {"project": proj.name, **res.for_agent()}
 
 
 @mcp.tool()
@@ -1615,6 +1724,8 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "verify_citations": verify_citations,
     "ref_list": ref_list,
     "ref_query": ref_query,
+    "ref_search": ref_search,
+    "ref_check": ref_check,
     "ref_draft_pdf": ref_draft_pdf,
     "ref_commit_pdf": ref_commit_pdf,
     "list_paper_skills": list_paper_skills,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ import fake_code_server
 import httpx
 import sandbox
 from cli_cases import NO, OK, Result, free_port
-from sandbox import OL_ID, git, make_paper
+from sandbox import OL_ID, git, link_notebook, make_paper
 from tiny_pdf import paper as pdf_paper
 from websockets.sync.client import connect as ws_connect
 
@@ -168,6 +169,63 @@ def reference_pdfs(api: Api, paper: Path) -> None:
     status = git(paper, "status", "--short")
     api.check("POST /api/refs/commit", ".ref/ never shows up in Git", ".ref" not in status)
     (paper / "pdfs.bib").unlink()
+
+
+def checked_claims(api: Api, paper: Path) -> None:
+    """Sentences that their paper does not support, over HTTP and for agents over MCP."""
+    g, tool, main = api.call, api.tool, paper / "main.tex"
+    good = main.read_text(encoding="utf-8")
+    signed_in = paper.parent.parent / "notebooks" / "signed-in"
+    g("GET", "/api/refs/claims")
+    g("GET", "/api/refs/claims?bib_file=../x.bib", NO)
+    g("POST", "/api/refs/claims/check", NO, json={}, name="check without a notebook")
+    g("POST", "/api/refs/claims/accept", NO, json={"id": "vaswani2017:x", "reason": "Mine"})
+    tool("ref_search", query="91.2 percent accuracy", says="degraded")
+    tool("ref_check", says="not in NotebookLM")
+    link_notebook(paper, vaswani2017="src-1")
+    signed_in.touch()
+    wrong = "A wrong claim~\\cite{vaswani2017}.\n\\end{document}"
+    main.write_text(good.replace("\\end{document}", wrong), encoding="utf-8")
+    g("POST", "/api/refs/claims/check", json={}, name="check the paper")
+    for _ in range(100):
+        if not g("GET", "/api/refs")["jobs"]["check"]["running"]:
+            break
+        time.sleep(0.1)
+    state = g("GET", "/api/refs/claims", name="after the check")
+    blocked = [f for f in state.get("findings", []) if f["blocks"]]
+    fair = state.get("ok") == 1 and len(blocked) == 1 and blocked[0]["file"] == "main.tex"
+    api.check("GET /api/refs/claims", "finds the wrong sentence only", fair, detail=str(state))
+    tool("ref_check", says="problems")
+    tool("ref_check", file="main.tex", says="The number is 91.2")
+    tool("ref_check", text="Fine~\\cite{vaswani2017}.", says='"ok":1')
+    copied = "Here the signal passes nine small gates in a row before it reaches the reader"
+    tool("ref_check", text=f"{copied}~\\cite{{vaswani2017}}.", says='"verdict":"copied"')
+    aside = f"Gates are common~\\cite{{vaswani2017}}. {copied}."
+    tool("ref_check", text=aside, says='"verdict":"copied"')
+    tool("ref_check", NO, text="x", file="main.tex", says="not both")
+    tool("ref_check", NO, file="../../x.tex", says="Not a .tex file")
+    tool("orchestra_get_stage_prompt", NO, stage="writing", says="Literature step is not done")
+    tool("ref_query", cite_keys=["vaswani2017"], question="How good?", each=True, says="answers")
+    tool("ref_search", NO, query=" ", says="what to look for")
+    tool("notebooklm_query", says="Which paper is the most accurate?")
+    talk = {"question": "Is it fair?", "cite_keys": ["vaswani2017"]}
+    said = tool("notebooklm_query", **talk, says="Paper 1 says so [vaswani2017]")
+    tool("notebooklm_query", question="Why?", after=said.get("id", ""), says="[vaswani2017]")
+    tool("notebooklm_query", NO, question="Why?", after="gone", says="to go on from")
+    tool("notebooklm_query", NO, question="Why?", cite_keys=["ghost"], says="Not in refs.bib")
+    word = {"id": blocked[0]["id"] if blocked else "none", "reason": "Table 2 says so"}
+    g("POST", "/api/refs/claims/accept", json=word, name="the author keeps the sentence")
+    tool("orchestra_get_stage_prompt", stage="writing", says="Step 4")
+    undo = g(
+        "POST", "/api/refs/claims/accept", json={**word, "reason": ""}, name="and takes it back"
+    )
+    api.check("POST /api/refs/claims/accept", "is undone", undo.get("accepted") == "")
+    g("POST", "/api/refs/stop/check")
+    signed_in.unlink()
+    main.write_text(good, encoding="utf-8")
+    shutil.rmtree(paper / ".paper_materials" / "claim_checks")
+    (paper / ".paper_materials" / "notebooklm_config.json").unlink()
+    g("POST", "/api/orchestra/reset", name="after the gate")
 
 
 def _settled(g: Any) -> dict[str, Any]:
@@ -614,6 +672,7 @@ def cases(api: Api, paper: Path) -> None:
     )
     g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False})
     reference_pdfs(api, paper)
+    checked_claims(api, paper)
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})
     g("POST", "/api/materials/text", NO, json={"kind": "nonsense", "name": "i.md", "content": ""})
     g(
@@ -1380,6 +1439,7 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("write_latex_file", rel_path="sections/m.tex", content="x\n")
     tool("write_latex_file", NO, rel_path=".git/config", content="x")
     tool("write_latex_file", NO, rel_path=".agents/issues/REV-001.md", content="x")
+    tool("write_latex_file", NO, rel_path=".paper_materials/claim_checks/s1.json", content="{}")
     tool("grep_project", query="Attention")
     tool("grep_project", NO, query="(", regex=True)
     tool("compile_project")

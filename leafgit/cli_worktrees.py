@@ -6,9 +6,9 @@ from collections.abc import Callable
 from typing import Any
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
+from leafgit.console import Console
 from leafgit.worktree_lifecycle import WorkspacePinRegistry, cleanup_worktree
 from leafgit.worktree_manager import (
     WorktreeError,

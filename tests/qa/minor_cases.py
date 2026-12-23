@@ -499,6 +499,7 @@ READ_COMMANDS = (
     ["skills", "list"],
     ["bib", "list"],
     ["ref", "list"],
+    ["ref", "check"],
     ["materials", "list"],
     ["issue", "list"],
     ["worktrees"],
@@ -512,6 +513,7 @@ DEGRADED_ROUTES = (
     "/api/files",
     "/api/worktrees",
     "/api/refs",
+    "/api/refs/claims",
 )
 
 
@@ -621,6 +623,42 @@ def degraded_cli(env: dict[str, str], paths: dict[str, Path], add: Callable[...,
             one_command(env, "broken projects.yaml", args, add)
     finally:
         registry.write_text(saved, encoding="utf-8")
+    kept_words(env, paths, add)
+
+
+# Words in square brackets look like a colour to the library that prints them (MN10).
+ODD_NAME = "[t]alk"
+NAMING = (
+    ("bib", "read"),
+    ("guide",),
+    ("latex", "lint"),
+    ("orchestra", "prompt"),
+    ("project", "use"),
+    ("ref", "ask"),
+    ("ref", "check"),
+    ("remote", "open"),
+    ("skills", "show"),
+)
+
+
+def kept_words(env: dict[str, str], paths: dict[str, Path], add: Callable[..., None]) -> None:
+    """What the author named, or wrote in the paper, is printed with its brackets."""
+    folder = make_paper(Path(tempfile.mkdtemp(prefix="odd-", dir=paths["base"])) / "p")
+    (folder / "refs.bib").write_text("@article{one,\n  title={[t]alk of the day}\n}\n", "utf-8")
+    git(folder, "commit", "-qam", ODD_NAME)
+    (folder / "skills").mkdir(exist_ok=True)
+    (folder / "skills" / "odd.md").write_text(f"# Odd\n\\begin{{figure}}{ODD_NAME}\n", "utf-8")
+    _lgit(env, "project", "add", "deg-odd", str(folder))
+    _lgit(env, "project", "use", "deg-odd")
+    given = [((*command, ODD_NAME), "a name") for command in NAMING]
+    held = [(("bib", "list"), "a title"), (("skills", "show", "odd"), "LaTeX")]
+    for args, what in [*given, *held]:
+        done = _lgit(env, *args)
+        out = done.stdout + done.stderr
+        shown = f"lgit {' '.join(args)}"
+        kept = ODD_NAME in out and "alk" not in out.replace(ODD_NAME, "").replace("%5Bt%5Dalk", "")
+        add("M3", shown, f"{what} in brackets is printed whole: {shown}", kept, out.strip()[-300:])
+    restore(env, "deg-odd")
 
 
 def one_command(env: dict[str, str], state: str, args: list[str], add: Callable[..., None]) -> None:

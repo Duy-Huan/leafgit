@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 
 import typer
-from rich.console import Console
 
 from leafgit import template_store
+from leafgit.console import Console
 from leafgit.overleaf_wrapper import OverleafError
 from leafgit.registry import get_default_config_dir
 from leafgit.scaffold import ScaffoldError, list_templates

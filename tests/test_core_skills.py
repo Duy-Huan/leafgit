@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
+from leafgit.mcp_server import MCP_TOOL_FUNCTIONS
 from leafgit.skills_manager import (
+    CORE_SKILLS_DIR,
     DEFAULT_SKILLS,
     MAX_TURN_SKILLS,
     SKILL_ALIASES,
@@ -254,3 +257,15 @@ def test_self_review_orchestrator_names_resolve() -> None:
         assert core_skill(name) is not None
     assert STAGE_SUGGESTIONS["refinement"][0] == "orchestra_review_rollback"
     assert STAGE_SUGGESTIONS["refinement"][-1] == "self-review-orchestrator"
+
+
+def test_the_grounding_skills_name_real_tools_and_no_files_to_keep() -> None:
+    """They describe how to think with NotebookLM; LeafGit keeps the answers and the sources."""
+    for skill in load_core_skills().values():
+        named = set(re.findall(r"`((?:ref|notebooklm)_[a-z_]+)\(", skill.content))
+        assert named <= set(MCP_TOOL_FUNCTIONS), skill.id
+        if skill.category in ("00-grounding", "01-orchestration", "02-drafting"):
+            assert not re.search(r"evidence-ledger|corpus-map|NOT_FOUND_IN", skill.content), (
+                skill.id
+            )
+    assert not list(CORE_SKILLS_DIR.glob("00-grounding/*/LEAFGIT.md"))  # one text, one voice

@@ -16,7 +16,6 @@ from typing import Any, cast
 
 import typer
 import uvicorn
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup
@@ -31,6 +30,7 @@ from leafgit.cli_templates import templates_app
 from leafgit.cli_versions import versions_app
 from leafgit.cli_vscode import vscode_app
 from leafgit.compiler import LatexCompiler
+from leafgit.console import Console
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitError, GitManager
@@ -491,7 +491,7 @@ def bib_search(
             "[yellow]No matching paper found (Crossref, OpenAlex, arXiv, Scholar).[/yellow]"
         )
         raise typer.Exit(code=1)
-    console.print(res.bibtex)
+    _say(res.bibtex)
     console.print(
         f"[cyan]Source:[/cyan] {res.source} | [cyan]Scholar URL:[/cyan] {res.scholar_url}"
     )
@@ -792,7 +792,9 @@ def orchestra_prompt_cmd(
 
     proj = _get_project(project)
     with _cli_errors(ValueError):
-        console.print(PaperOrchestra(proj.path).get_stage_prompt(stage))
+        # What a check in the background had not finished would end with this command.
+        orchestra = PaperOrchestra(proj.path, main_tex=proj.main_tex, patience=float("inf"))
+        _say(orchestra.get_stage_prompt(stage))
 
 
 @orchestra_app.command("reset")
@@ -846,7 +848,7 @@ def skills_show_cmd(
 
     proj = _get_project(project)
     with _cli_errors(FileNotFoundError, ValueError):
-        console.print(SkillsManager(proj.path).get_skill(skill_name))
+        _say(SkillsManager(proj.path).get_skill(skill_name))
 
 
 @skills_app.command("add")
@@ -2145,20 +2147,26 @@ def nlm_sync_cmd(
 @nlm_app.command("ask")
 def nlm_ask_cmd(
     question: str = typer.Argument(..., help="Grounded literature question to ask NotebookLM."),
+    keys: list[str] = typer.Option([], "--key", "-k", help="Only this citation key; repeatable."),
+    after: str = typer.Option("", "--after", help="Go on from the answer with this ID."),
     no_cache: bool = typer.Option(False, "--no-cache", help="Bypass local Q&A cache."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Query the paper's bound NotebookLM via notebooklm-py and print grounded answer."""
     from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
+    from leafgit.ref_query import RefQuery
 
     proj = _get_project(project)
     with _cli_errors(ValueError, NotebookLMError):
-        res = NotebookLMBridge(proj.path).query(question=question, use_cache=not no_cache)
+        papers = RefQuery(proj.path, proj.path / "refs.bib").sources_of(keys) if keys else []
+        res = NotebookLMBridge(proj.path).query(question, not no_cache, papers, after)
     if res.degraded:
         console.print(res.answer, markup=False)
         return
     tag = "[cyan](cached)[/cyan]" if res.cached else "[green](live notebooklm-py)[/green]"
-    console.print(f"{tag} {res.answer}")
+    console.print(tag)
+    _say(res.named)
+    _say(f"\nTo go on from this answer: --after {res.id}")
 
 
 @app.command("worktrees")

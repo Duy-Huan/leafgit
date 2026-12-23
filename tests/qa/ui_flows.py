@@ -317,7 +317,7 @@ def files(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
 
     def menu(path: str, action: str) -> None:
-        ui.page.locator(f'[data-menu="{path}"]').click(force=True)
+        ui.page.locator(f'[data-menu="{path}"]').click(timeout=5000)
         ui.click(f'#entryMenu button[data-action="{action}"]')
 
     with ui.case(
@@ -412,7 +412,7 @@ def files(ui: UI, paths: Paths) -> None:
             b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n170\n%%EOF\n"
         )
         (paper / "images" / "fig.pdf").write_bytes(min_pdf)
-        ui.js("loadFiles()")
+        ui.js("openFolders.add('images'), loadFiles()")  # whatever the case before it did
         ui.click('#fileList button[data-file="images/p.png"]')
         ui.shown("#ideAssetPreview")
         ui.shown("#assetPreviewImg")
@@ -2619,6 +2619,87 @@ REF_BIB = """@inproceedings{smith2024known,
 """
 
 
+def checked_sentences(ui: UI, paper: Path, signed_in: Path) -> None:
+    """The sentences that their paper does not support, in the References tab."""
+    box = "#refClaimsBox"
+    (paper / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\n"
+        "A wrong claim~\\cite{smith2024known}.\nIt is known~\\cite{doe2023sparse}.\n"
+        "\\end{document}\n",
+        "utf-8",
+    )
+    signed_in.unlink()
+    with ui.case("Checked sentences", "signed out: the check says how to sign in", NO):
+        ui.js("loadRefs()")
+        ui.has("#btnRefCheck", "Check 2 sentences")
+        ui.click("#btnRefCheck")
+        ui.has("#refJobBox", "Sign in under Settings", 20)
+        ui.gone(box)
+        ui.click(ui.on("hideRefJobs()"))
+        ui.gone("#refJobBox")
+    signed_in.touch()
+    with ui.case("Checked sentences", "NotebookLM finds the sentence its paper does not support"):
+        ui.click("#btnRefCheck")
+        ui.has(box, "1 to correct", 20)
+        ui.has(box, "1 citation agrees with its paper")
+        ui.has(box, "The number is 91.2")
+        ui.gone("#btnRefCheck")
+    with ui.case("Checked sentences", "the citation key shows the reference"):
+        ui.click(f"{box} [data-claim] {ui.on('showBibCard(')}")
+        ui.page.wait_for_function(
+            "document.getElementById('bibRawEditor').value.includes('smith2024known')"
+        )
+    with ui.case("Checked sentences", "its place opens the line in the editor"):
+        ui.click(f"{box} {ui.on('openCitation(')}")
+        ui.has("#currentFileLabel", "main.tex")
+        # The file changed on disk after the editor opened it.
+        ui.page.wait_for_function(
+            "(() => { const { state } = window.cmView, { from, to } = state.selection.main;"
+            " return state.sliceDoc(from, to).startsWith('A wrong claim'); })()"
+        )
+        tab(ui, "Bib")
+        ui.has(box, "1 to correct", 20)
+    with ui.case("Checked sentences", "without a reason nothing is kept", NO):
+        ui.click(f"{box} {ui.on('acceptRefClaim(')}")
+        ui.page.wait_for_timeout(300)
+        ui.has(box, "1 to correct")
+    with ui.case("Checked sentences", "the author keeps a sentence, and takes that back"):
+        ui.answer = "Table 2 says so"
+        ui.click(f"{box} {ui.on('acceptRefClaim(')}")
+        ui.has(box, "1 kept by you", 20)
+        ui.answer = ""
+        ui.click(f"{box} details[data-part='accepted'] summary")
+        ui.has(box, "You kept it: Table 2 says so")
+        ui.click(f"{box} {ui.on('acceptRefClaim(')}")
+        ui.has(box, "1 to correct", 20)
+    with ui.case("Checked sentences", "a corrected sentence is asked about again"):
+        text = (paper / "main.tex").read_text("utf-8").replace("A wrong", "A true")
+        (paper / "main.tex").write_text(text, "utf-8")
+        ui.js("loadRefs()")
+        ui.has("#btnRefCheck", "Check 1 sentence")
+        ui.click("#btnRefCheck")
+        ui.has(box, "2 citations agree with their papers", 20)
+    with ui.case("Checked sentences", "a number that nobody cited is pointed out, no more"):
+        text = text.replace("sparse}.", "sparse}. It takes 8 GB of memory.")
+        (paper / "main.tex").write_text(text, "utf-8")
+        ui.js("loadRefs()")
+        ui.click("#btnRefCheck")
+        ui.has(box, "1 to cite, unless the numbers are yours", 20)
+        ui.click(f"{box} details[data-part='uncited'] summary")
+        ui.has(box, "It takes 8 GB of memory.")
+        ui.gone(f"{box} {ui.on('acceptRefClaim(')}")
+    with ui.case("Checked sentences", "a sentence in the paper's words has to be written anew"):
+        copied = (
+            "It is good. The signal passes nine small gates in a row before it reaches the reader."
+        )
+        (paper / "main.tex").write_text(text.replace("It takes 8 GB of memory.", copied), "utf-8")
+        ui.js("loadRefs()")
+        ui.has("#btnRefCheck", "Check 1 sentence")
+        ui.click("#btnRefCheck")
+        ui.has(box, "The words of the paper", 20)
+        ui.has(box, "keep the citation")
+
+
 @flow
 def reference_pdfs(ui: UI, paths: Paths) -> None:
     """PDFs of the references: `.ref/`, the import window, NotebookLM IDs."""
@@ -2927,6 +3008,7 @@ def reference_pdfs(ui: UI, paths: Paths) -> None:
         badge("late2025", "pending-sync")
         ui.shown(f"{card} [data-ref-status='pending-sync'][title*='source add failed']", 20)
         (notebooks / "no-sources").unlink()
+    checked_sentences(ui, paper, notebooks / "signed-in")
     (notebooks / "signed-in").unlink()
     git(paper, "clean", "-qfd", ".paper_materials")
     git(paper, "checkout", "-q", "--", ".")

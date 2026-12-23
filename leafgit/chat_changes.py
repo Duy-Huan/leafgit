@@ -12,13 +12,15 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
+from leafgit.claim_check import VERDICTS_DIR, is_ours
 from leafgit.fsutil import atomic_write_text
 
 MAX_FILE = 1_000_000  # larger files are compared by size and time only, and cannot be undone
 MAX_DIFF_LINES = 400
 # Only their own tools may change these; whatever a turn did to them is put back at once.
 PROTECTED = (".agents/issues/",)
-_SKIPPED = (".leafgit/", ".paper_materials/agent_sessions/")
+# Written by LeafGit itself while an agent asks about the references: nothing to undo.
+_SKIPPED = (".leafgit/", ".paper_materials/agent_sessions/", ".paper_materials/ref_cards/")
 _ID = re.compile(r"[0-9a-f]{12}\Z")
 
 Snapshot = dict[str, bytes | str]
@@ -227,6 +229,11 @@ def record(repo: Path, before: Snapshot, locked: Collection[str] = ()) -> dict[s
         if name.startswith(PROTECTED) and not isinstance(old, str):
             _put(repo, name, old)
             refused.append(name)
+            continue
+        if name.startswith(VERDICTS_DIR):  # `ref_check` wrote it, or the agent did, to pass
+            if isinstance(new, bytes) and not isinstance(old, str) and not is_ours(repo, name, new):
+                _put(repo, name, old)
+                refused.append(name)
             continue
         if name in locked and not isinstance(old, str):
             _put(repo, name, old)

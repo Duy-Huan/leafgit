@@ -7,10 +7,10 @@ import sys
 from collections.abc import Iterator
 
 import typer
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from leafgit.console import Console
 from leafgit.issues import STATUSES, TYPES, IssueError, IssueStore
 from leafgit.registry import ProjectNotFoundError, ProjectRegistry
 

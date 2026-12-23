@@ -5,9 +5,9 @@ from __future__ import annotations
 import sys
 
 import typer
-from rich.console import Console
 
 from leafgit import vscode_server
+from leafgit.console import Console
 
 vscode_app = typer.Typer(help="VS Code inside the Web IDE (code-server).", no_args_is_help=True)
 console = Console()

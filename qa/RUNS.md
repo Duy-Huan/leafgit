@@ -658,3 +658,147 @@ A real agent (`claude -p` with an isolated configuration and only LeafGit's MCP 
 Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has to try one.
 
 Bugs: RP06, MN09 (`qa/BUGS.md`).
+
+## v1.34.0: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #50 was merged; its release run (51275324808) was green. The release was published with the rpm, 2 deb, exe and SHA256SUMS. `lgit update` brought the toolbox to `leafgit-1.34.0-1.noarch` and restarted the running server on the address it had.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py --expected-version 1.34.0` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED (R01-R06), `HOST_READY`/`CLIENT_READY: LeafGit 1.34.0`. No container, network or base image left |
+| Matrix against the installed library (run from `git archive v1.34.0`), with M5a | cli 372, api 836, ui 553, combo 2598, audit 4, minor 241 | cli 27 and ui 1 fail because of the environment, as in 1.33.0; `minor` has no failure any more (MN09 is fixed). 0 gaps |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+| Real NotebookLM | `/usr/bin/lgit ref ask` about two papers, and `--verify`, isolated config, a scratch paper, the test notebook `leafgit-test` | the answer names the paper behind each statement; `--verify` quotes the PDF with its page |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine. The CI evals passed |
+
+## v1.35.0: do the papers say so? (from source, 2026-12-23)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4582 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 394, api 864, ui 561, combo 2598, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| The list of checked sentences in the References tab | venv, 1366 and 390 px wide, light and dark | looked at by eye | nothing overlaps, no page error |
+| New eval `mcp_checks_its_citations` | by hand, as `coder_eval` runs it, with the real `claude` and only LeafGit's MCP server | 1 | passed: 11 turns, 16 s; the agent found the wrong number with `ref_check`, looked it up and corrected only that line |
+
+**How well `ref_check` tells right from wrong** (`tests/qa/claims/`, real NotebookLM, seven well-known public papers in the test notebook `leafgit-test`):
+
+| Citations | Wrong ones found | Right ones questioned | Time |
+|---|---|---|---|
+| 93, one question after another | 39 of 39 | 3 of 54 | 247 s |
+| 107, with sentences about the writers' own work | 44 of 44 | 2 of 63 | 277 s |
+| 107, four questions at once | 44 of 44 | 2 of 63 | 105 s |
+| 136, with sentences that follow on a citation, twice | 56 of 56 | 0 of 80 | 106 s, 97 s |
+| **148, with sentences as a real agent writes them, twice (final)** | **62 of 62** | **0 of 86** | 117 s, 108 s |
+
+The goal was at least 95% found and at most 10% questioned. When a wrong paper is cited, `closest` names the right one in 20 of 21 cases. These papers are famous: NotebookLM may do worse with papers that few people know.
+
+**A real agent** (`claude -p`, isolated configuration, only LeafGit's MCP server) wrote a Related Work section of three paragraphs from seven papers. It was not told how:
+
+| | 1.35 (from source) | 1.34 (installed) |
+|---|---|---|
+| Turns, time | 19, 143 s | 21, 128 s |
+| Characters it read from the tools | 26,225 | 65,119, of which 41,830 were one whole PDF |
+| Tools it chose for the papers | `ref_list`, `ref_query` 3 times, `ref_search` 3, `ref_check` 3 | `ref_list`, `ref_query` 10 times, `read_cited_paper`, `verify_citations` |
+| Wrong sentences in the result | 0 of 13 | 0 of 12 |
+
+Both texts are right, so this run shows fewer tokens, not fewer mistakes. Its texts did change the check: agents put most numbers into the sentence after the citation, which the first version did not look at, and 7 of 25 right sentences were questioned because NotebookLM joins quotes with "..." and a table row reads "26.4 213". Both are fixed, and such sentences are part of the 148.
+
+Found by the review before the release: an agent could have written a verdict file itself (`write_latex_file`, or a file tool in a chat turn) and so accepted its own sentence. Now refused, and put back after the turn (`tests/test_claim_front_ends.py`).
+
+Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has to try one.
+
+Bugs: MN10, MN11 (`qa/BUGS.md`).
+
+## v1.35.0, part 2: thinking with NotebookLM (from source, 2026-12-23)
+
+The same task for a real agent, without a word about tools or numbers: "Write the Related Work section of this paper, in sections/related_work.tex." (`claude -p`, isolated configuration, only LeafGit's MCP server, seven public papers in the test notebook `leafgit-test`). "Before" is a2ebc58.
+
+| | Before (3 runs) | New guidance only (3 runs) | With a line on each paper in `ref_list` (3 runs) | The same after RP07 (1 run) |
+|---|---|---|---|---|
+| First question is about the argument, not about the facts of each paper | 0 of 3 | 1 of 3, later on | 3 of 3 | yes |
+| Went on from an answer (`after`) | - | 0 | 0 | no |
+| Time | 219, 182, 159 s | 123, 194, 156 s | 240, 472, 218 s | 262 s |
+| Characters read from the tools | 26,275, 22,810, 49,299 | 14,999, 23,119, 15,292 | 23,567, 34,509, 24,720 | 23,461 |
+| Words written | 281, 273, 263 | - | 417, 496, 398 | - |
+| Citations the papers do not support | 0 | - | 0 | 0 |
+
+- New guidance alone changed little: every agent still began with one question to every paper ("what problem, method, results"). It did not know what the papers are about, so it had to. With `about` in `ref_list` it does.
+- The new texts compare the papers and draw a conclusion of their own, for example that depth and size are not the same thing. They are longer and take about a minute more.
+- The 472 s of one run come from a bug that it found, RP07: `ref_check` of a section with 17 citations was refused, because the question was too long.
+
+**Against the installed 1.34.0, the same task with a length** ("in about 350 words"), three runs each. Without one, 1.34.0 wrote 1,787 to 1,854 characters and 1.35 wrote 2,939 to 3,614, which would have made any comparison one of length.
+
+| | 1.34.0 (installed) | 1.35.0 |
+|---|---|---|
+| Words | 352, 328, 337 | 337, 318, 332 |
+| First question is about the argument | 0 of 3 | 3 of 3 |
+| Time | 78, 83, 81 s | 244, 246, 334 s |
+| Characters read from the tools | 12,489, 13,112, 9,180 | 20,826, 20,624, 21,942 |
+| Cost of the agent's model per run | 0.11 to 0.14 USD | 0.16 to 0.18 USD |
+| Checked its sentences before it ended | 0 of 3 (it has no such tool) | 3 of 3 |
+| Citations the papers do not support | 0 | 0 |
+
+Two models (Sonnet and Opus) then read every pair without knowing which was which, in both orders, 36 readings in all. "Facts are verified, do not reward length" was part of the question.
+
+| Better at | 1.35.0 | 1.34.0 | Tie |
+|---|---|---|---|
+| Relating the papers to each other | 35 | 0 | 1 |
+| Conclusions beyond the abstracts | 36 | 0 | 0 |
+| Why this paper is needed | 35 | 1 | 0 |
+| Few wasted words | 26 | 9 | 1 |
+| The one a reviewer would rather see | 35 | 1 | 0 |
+
+What this does not show: it is one topic, seven famous papers, one writing model, and judges of the same family as the writer. Correctness did not differ, because 1.34.0 made no mistake here either; what 1.35 adds there is the check itself. People have not judged the texts yet.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4592 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 397, api 867, ui 561, combo 2598, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E, `qa/run_stress_qa.py` | venv | 24 screens, S01-S08 | 24/24 PASS; 8 of 8, CERTIFIED |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| The [Files] flow six times at once | venv, busy computer | 6 x 20 cases | 0 failed |
+| Longest question, real NotebookLM | test notebook | 16 questions of 3,000 to 8,000 characters | English: 5,300 bytes pass, 5,700 do not; Vietnamese: 4,285 pass, 4,860 do not |
+| `tests/qa/claims/measure.py`, real NotebookLM, smaller questions | test notebook | 148 citations | 62 of 62 wrong ones found, 0 of 86 right ones questioned, 157 s |
+| `lgit ref check` of the refused section | test notebook | 17 citations | 17 right, 48 s |
+
+CI of a2ebc58 (51299644821) failed in one UI case, "folder menu: new file and new folder". The test clicked with `force=True`, which does not wait, just when the file tree was drawn again. It waits now. The two [Files] cases that failed once in the pull request of 1.34.0 had the same cause: the upload case clicked in the same way, and the preview case needed the folder that the upload would have opened. It opens the folder itself now.
+
+Bugs: RP07 (`qa/BUGS.md`).
+
+**The review skill `self-review-literature-novelty`**, before and after it was told to talk doubts through with NotebookLM. A real agent reviewed a scratch paper with five planted faults: two contributions that a cited paper already has, a wrong number, and two false statements about what authors did not consider.
+
+| | Before | After (2 runs) |
+|---|---|---|
+| Faults found | 5 of 5, 5 of 5 (444 and 498 s) | 5 of 5, 5 of 5 (316 and 148 s) |
+| Evidence in the report | page numbers, mostly in the reviewer's words | the papers' own sentences for every finding |
+| Went on from an answer (`after`) | no | 1 of 2 |
+
+So the addition did not find more here; it changed how findings are shown. `ref_check` alone flagged only the wrong number: it passes over sentences with neither a citation nor a number. The skill and the release notes say so now.
+
+**Copied wording (`copied`).** The author asked that agents never take over a paper's sentences. The threshold was measured on six papers with their PDFs, not guessed:
+
+| Text | Sentences | Flagged |
+|---|---|---|
+| Written by agents that had read the papers | 195 | 0 (longest run of shared words: 6) |
+| The right and wrong sentences of `tests/qa/claims/` | 136 | 0 |
+| Taken from the papers as they stand | 240 | 240 |
+| One word in 12, or in 10, changed | 240 | 240 |
+| One word in 8, 6, or 5 changed | 240 | 231, 236, 232 |
+| One word in 4 changed | 240 | 0 |
+
+`tests/qa/claims/measure.py` with the real NotebookLM: 62 of 62 wrong ones found, 0 of 86 right ones questioned, 207 s (three agents were at work in the same notebook).
+
+Real agents: two wrote a Related Work from nothing, with no copied sentence at any time. One was told to finish a draft of three sentences taken from two abstracts. Its first `ref_check` listed them, it wrote all of them anew with their citations, and the last check found nothing wrong. All three ended with nothing to correct (287 to 351 s).
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4606 tests | 1 failed (below), then 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 397, api 870, ui 562, combo 2598, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E, `qa/run_stress_qa.py` | venv | 24 screens, S01-S08 | 24/24 PASS; 8 of 8, CERTIFIED |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+The failed test, `test_run_registry_stop_kills_process_group_and_keeps_partial`, stopped its fake agent after 0.25 seconds, which was too early on a busy computer: it had not answered yet. The test waits for the answer now; it passed six times at once, and the file again with coverage.

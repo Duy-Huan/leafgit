@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import typer
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
 from leafgit import conflicts as cf
+from leafgit.console import Console
 from leafgit.event_bus import EventBus
 from leafgit.git_ops import GitError
 from leafgit.overleaf_wrapper import OverleafClient, OverleafError

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -266,6 +267,27 @@ elif args[0] == "source" and args[1] in ("list", "add", "rename", "delete"):
     print(json.dumps(answer))
 elif args[0] == "source" and args[1] == "guide":
     print(json.dumps({"summary": "**Summary** of " + args[-1], "keywords": ["one", "two"]}))
+elif args[0] == "source" and args[1] == "fulltext":
+    print(json.dumps({"content": "It reaches 91.2 percent accuracy. "
+        "The signal passes nine small gates in a row before it reaches the reader."}))
+elif args[0] == "source" and args[1] == "search":
+    kept = root / "searched.json"  # source IDs, for the cases that search
+    ids = json.loads(kept.read_text()) if kept.is_file() else []
+    print(json.dumps([{"source_id": one, "text": "It reaches 91.2 percent."} for one in ids]))
+elif args[0] == "suggest-next-steps":
+    print(json.dumps({"suggestions": [{"question": "Which paper is the most accurate?"}]}))
+elif args[0] == "ask" and len(args[-1].encode()) > 4300:  # like the real one
+    sys.exit("Error: Chat request was rejected by the server (status 3).")
+elif args[0] == "ask" and args[-1].startswith("Check statements"):
+    # A sentence with the word "wrong" is wrong, and no paper says anything about memory.
+    said = []
+    for line in args[-1].splitlines():
+        number, _, text = line.partition(". [")
+        if number.isdigit():
+            wrong = "CONTRADICTED | It reaches 91.2 percent | The number is 91.2"
+            fine = "NOT FOUND" if text.endswith("of memory.") else "GENERAL"
+            said.append(number + " | " + (wrong if "wrong" in text else fine + " | none | none"))
+    print(json.dumps({"answer": "\\n".join(said)}))
 elif args[0] == "ask" and "-s" in args:  # a whole-notebook question stays unanswered
     asked = [args[i + 1] for i, arg in enumerate(args) if arg == "-s"]
     cited = [{"source_id": one, "citation_number": n} for n, one in enumerate(asked, 1)]
@@ -274,6 +296,19 @@ elif args[0] == "ask" and "-s" in args:  # a whole-notebook question stays unans
 else:
     sys.exit("notebooklm: not available in the matrix")
 """
+
+
+def link_notebook(paper: Path, **sources: str) -> None:
+    """Tie a paper to the notebook above, as `lgit link notebooklm` does: citekey=source ID."""
+    synced = [
+        {"source": f".ref/pdfs/{key}.pdf", "remote_id": one, "title": key, "cite_key": key}
+        for key, one in sources.items()
+    ]
+    config = {"notebook_id": "nb-old", "notebook_title": "Reading", "synced_sources": synced}
+    path = paper / ".paper_materials" / "notebooklm_config.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(config), encoding="utf-8")
+
 
 # Only "reciever" is misspelt.
 FAKE_HUNSPELL = """

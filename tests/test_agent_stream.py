@@ -470,6 +470,7 @@ def test_run_registry_stop_kills_process_group_and_keeps_partial(
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
         "print(json.dumps({'type': 'stream_event', 'event': {'type': 'content_block_delta', "
         "'delta': {'type': 'text_delta', 'text': 'Halfway answer'}}}), flush=True)\n"
+        "open('answered', 'w').close()\n"
         "time.sleep(30)\n",
     )
     monkeypatch.setenv("PATH", str(script.parent))
@@ -482,6 +483,9 @@ def test_run_registry_stop_kills_process_group_and_keeps_partial(
     assert reg.is_running(42)
 
     def _stop_soon() -> None:
+        deadline = time.monotonic() + 20  # a busy computer starts Python slowly
+        while not (tmp_path / "answered").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
         time.sleep(0.25)
         assert reg.stop(42, grace=0.1)
 
@@ -495,7 +499,7 @@ def test_run_registry_stop_kills_process_group_and_keeps_partial(
         on_start=lambda p: reg.attach_proc(42, p, grace=0.1),
         cancel_event=active.cancel_event,
     )
-    stopper.join(timeout=5)
+    stopper.join(timeout=25)
     reg.unregister(42, "wrong-id")
     assert reg.is_running(42)
     reg.unregister(42, "run-1")

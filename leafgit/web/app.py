@@ -666,7 +666,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.34.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.35.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1856,7 +1856,7 @@ def create_app(
 
         proj = _active_project()
         try:
-            entry = PaperOrchestra(proj.path).record_review(
+            entry = PaperOrchestra(proj.path, main_tex=proj.main_tex).record_review(
                 verdict=str(payload.get("verdict", "")),
                 feedback=str(payload.get("feedback", "")),
                 score=payload.get("score"),

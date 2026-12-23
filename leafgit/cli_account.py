@@ -5,9 +5,9 @@ from __future__ import annotations
 import sys
 
 import typer
-from rich.console import Console
 
 from leafgit import account
+from leafgit.console import Console
 from leafgit.git_ops import GitError
 from leafgit.github_repo import GitHubError
 from leafgit.registry import RegistryError, get_default_config_dir

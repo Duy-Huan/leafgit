@@ -1,29 +1,20 @@
 ---
 name: notebooklm-grounded-synthesis
-description: Transform verified NotebookLM Evidence Ledger entries into original, hallucination-free IEEE LaTeX prose. Enforces zero-extrapolation grounding, attribute-locked taxonomy synthesis, multi-citation purity, and anti-plagiarism paraphrasing.
+description: Turn what the cited papers say into an argument in your own words, true to their strength and limits. Use it when writing related work, positioning, baselines or a comparison from NotebookLM's answers.
 ---
 
-# Grounded Academic Synthesis from NotebookLM Evidence
+# From the papers to your argument
 
-Convert structured facts in `.leafgit/evidence-ledger.md` into publication-grade LaTeX sections without introducing unverified claims or verbatim text leakage.
+Readers want to know what the field understands, where it disagrees or stops, and why this paper is needed there. A list of what each paper did does not tell them. Decide what the paragraph has to show, then choose the papers and the numbers that show it. A number belongs in the text when the argument needs it.
 
-## 1. Strict Grounding & Zero-Extrapolation Rules
+If you cannot say yet what the paragraph shows, you do not need more facts but a better conversation: `notebooklm_query` (see `notebooklm-query-protocol`).
 
-1. **Ledger-Only External Claims**
-   - Every external technical claim (prior-art mechanism, complexity, dataset, baseline score, or stated limitation) written into `.tex` MUST trace to an entry in `.leafgit/evidence-ledger.md` paired with a verified `bibkey` from `.leafgit/corpus-map.yaml`.
-   - NEVER supplement missing details from pretrained model memory.
-2. **Missing-Fact Handling**
-   - When an attribute resolves to `"NOT_FOUND_IN_SOURCE"`, either issue one narrowed single-source CLI query targeting the relevant section (e.g., experimental setup or appendix), or omit the claim and insert `% TODO(verify:<bibkey>): <missing_attribute>`.
-3. **Epistemic Scope Fidelity**
-   - Preserve the exact strength and boundary conditions of each retrieved fact. Never inflate a bounded empirical observation into a universal claim, and never convert an assumption into a proven theorem during stylistic rewriting.
+## True to the sources
 
-## 2. Synthesis Patterns for IEEE Sections
+- Keep the strength of a finding. One experiment is no general law, and an assumption is no theorem.
+- Numbers compare only when they were measured alike: same data split, same metric, same setting. Say so when they were not.
+- With several keys in one `\cite`, the sentence has to be true for each of them.
+- NotebookLM often repeats the papers' own phrases. Put them aside, and write what the finding means for your argument. Exchanging a few words of a sentence is still copying. Terms, names and numbers stay as they are, and the rare quotation gets quotation marks.
+- When the papers do not say something, leave it out, or say that they do not. For a gap that the author has to fill, write `% TODO(verify:<key>): what is missing`.
 
-- **Taxonomy & Related Work (`ieee-literature-synthesis`):** Populate a fixed-axis comparison matrix (rows = `bibkey`, columns = architectural paradigm, assumptions, complexity, limitations) exclusively from ledger entries before writing prose. Draft contrasts strictly from populated cells.
-- **Baseline & Method Attribution (`ieee-experiment-analysis`):** Report external baseline numbers only alongside their exact evaluation protocol (dataset split, resolution, metric definition) verified from single-source queries. Flag protocol mismatches explicitly rather than comparing incompatible numbers silently.
-- **Multi-Citation Cluster Purity:** When grouping multiple references in one citation (`~\cite{k1,k2,k3}`), verify that the exact clause holds true for **every** paper in the cluster. Never attach tangential papers to pad citation count.
-
-## 3. Anti-Plagiarism Paraphrasing Discipline
-
-- NotebookLM responses frequently echo phrasing from source PDFs. NEVER copy NotebookLM prose verbatim into `.tex`.
-- Synthesize exclusively from atomic structured facts (entities, mechanisms, numbers, trade-offs) and render fresh prose adhering strictly to `ieee-academic-style`.
+`evidence` in an answer shows the papers' own words. Look at it when a statement carries weight. `ref_check` reads the finished text once more.

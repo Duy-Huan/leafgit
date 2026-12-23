@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from rich.console import Console
 
 from leafgit import remotes
+from leafgit.console import Console
 from leafgit.git_ops import GitError
 from leafgit.language import LANGUAGES
 from leafgit.registry import (
