@@ -730,7 +730,7 @@ The same task for a real agent, without a word about tools or numbers: "Write th
 - The new texts compare the papers and draw a conclusion of their own, for example that depth and size are not the same thing. They are longer and take about a minute more.
 - The 472 s of one run come from a bug that it found, RP07: `ref_check` of a section with 17 citations was refused, because the question was too long.
 
-**Against the installed 1.34.0, the same task with a length** ("in about 350 words"), three runs each. Without one, 1.34.0 wrote 186 to 232 words and 1.35 about 420, which would have made any comparison one of length.
+**Against the installed 1.34.0, the same task with a length** ("in about 350 words"), three runs each. Without one, 1.34.0 wrote 1,787 to 1,854 characters and 1.35 wrote 2,939 to 3,614, which would have made any comparison one of length.
 
 | | 1.34.0 (installed) | 1.35.0 |
 |---|---|---|
