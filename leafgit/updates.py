@@ -20,6 +20,7 @@ from pathlib import Path
 
 from leafgit import __version__, platforms, plugins, server
 from leafgit.desktop import Desktop
+from leafgit.fsutil import os_error_text
 
 REPOSITORY = "Duy-Huan/leafgit"
 RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -49,8 +50,10 @@ def latest_release() -> tuple[str, str, str]:
         version_tuple(version)
         digests = {a["name"]: str(a.get("digest") or "") for a in data.get("assets", [])}
         notes = str(data.get("html_url", ""))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise UpdateError(f"Could not ask GitHub: {exc}") from exc
+    except OSError as exc:
+        raise UpdateError(f"Could not ask GitHub: {os_error_text(exc)}") from exc
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UpdateError("Could not ask GitHub: it gave an unexpected answer.") from exc
     digest = digests.get(package_name(version), "").removeprefix("sha256:")
     return version, notes, digest
 
@@ -163,7 +166,7 @@ def download(version: str, digest: str, folder: Path) -> Path:
         with urllib.request.urlopen(address, timeout=300) as response:
             content = response.read(MAX_PACKAGE + 1)
     except OSError as exc:
-        raise UpdateError(f"Download failed: {exc}") from exc
+        raise UpdateError(f"Download failed: {os_error_text(exc)}") from exc
     if len(content) > MAX_PACKAGE or hashlib.sha256(content).hexdigest() != digest:
         raise UpdateError("The downloaded file does not match the release; nothing installed.")
     target = folder / package_name(version)

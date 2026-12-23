@@ -65,12 +65,18 @@ def _record_tool_action(
 _project_locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
+# These wait for NotebookLM, up to minutes, and change nothing in the paper.
+_ASKS = ("ref_query", "notebooklm_query")
+
+
 def _lock_key(fn: Callable[..., Any], arguments: dict[str, Any]) -> str:
-    """Name of the project a call works on, or "" for calls about LeafGit itself."""
+    """Name of the project a call works on, or "" for calls about LeafGit itself. Questions to
+    NotebookLM only wait for each other, not the other agents of the project for them."""
     if "project" not in inspect.signature(fn).parameters:
         return ""
     try:
-        return _resolve_project(arguments.get("project")).name
+        name = _resolve_project(arguments.get("project")).name
+        return f"{name}/questions" if fn.__name__ in _ASKS else name
     except Exception:
         return ""  # the tool itself reports the problem
 
@@ -111,7 +117,15 @@ class _AuditedFastMCP(FastMCP):
         return result
 
 
-mcp = _AuditedFastMCP("leafgit")
+# Clients show this to the agent from the start, also those that load tools only by name.
+_INSTRUCTIONS = (
+    "LeafGit: the author's LaTeX papers. To learn what cited papers say, call `ref_query` first: "
+    "one question about up to 12 citation keys, answered in a few lines by NotebookLM or from "
+    "their PDFs. `ref_list` shows the keys. Do not read reference PDFs yourself, and use "
+    "`read_cited_paper` with `full_text` only when `ref_query` did not answer."
+)
+
+mcp = _AuditedFastMCP("leafgit", instructions=_INSTRUCTIONS)
 mcp._mcp_server.version = __version__
 
 
@@ -662,13 +676,31 @@ def read_cited_paper(
     bib_file: str = "refs.bib",
     max_chars: int = 8000,
     project: str | None = None,
+    full_text: bool = False,
 ) -> dict[str, Any]:
-    """Read verified abstract, TLDR, and open-access PDF text for a cited paper in .bib."""
+    """The abstract and TLDR of one cited paper. For what the paper says, use `ref_query`.
+
+    `full_text=True` adds the first `max_chars` of its PDF, about ten times the tokens of an
+    answer of `ref_query`. Without it the text comes only when no abstract is known.
+    """
     from leafgit.bib_manager import PaperReader
+    from leafgit.ref_query import RefQuery
 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
-    return PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars=max_chars)
+    paper = PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars)
+    if full_text:
+        return paper
+    if not paper.get("abstract"):
+        query = RefQuery(proj.path, bib_path)
+        card = query.cards([cite_key]).cards.get(cite_key) if cite_key in query.sources else None
+        if card is None:
+            return paper
+        paper["card"] = card.model_dump()
+    return {
+        **{name: value for name, value in paper.items() if value and name != "pdf_text_excerpt"},
+        "hint": f'ref_query(["{cite_key}"], "your question") answers from the paper itself.',
+    }
 
 
 @mcp.tool()
@@ -711,6 +743,33 @@ def ref_list(
             if status in ("", row["status"])
         ],
     }
+
+
+@mcp.tool()
+def ref_query(
+    cite_keys: list[str],
+    question: str = "",
+    mode: str = "auto",
+    bib_file: str = "refs.bib",
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Ask about cited papers without reading them. Use this first when you survey papers.
+
+    NotebookLM answers in a few lines, for up to 12 papers in one question ("Compare the datasets
+    and the best accuracy"); `[citekey]` marks the source of a statement. Without a question the
+    result is a short card of each paper. Papers NotebookLM does not have are quoted from their
+    PDF here. `mode="verify"` quotes the PDF word for word with its page: use it before you write
+    a number or a formula into the paper. Quotes are flat text: 10−4 may be 10^-4.
+    """
+    from leafgit.ref_query import RefQuery
+
+    if mode not in ("auto", "verify"):
+        raise ValueError('mode is "auto" or "verify".')
+    proj = _resolve_project(project)
+    bib_path = _safe_project_path(_workspace_root(proj), bib_file)
+    query = RefQuery(proj.path, bib_path)
+    answer = query.ask(cite_keys, question, "verify" if mode == "verify" else "auto")
+    return {"project": proj.name, **answer.compact()}
 
 
 @mcp.tool()
@@ -1292,9 +1351,13 @@ def notebooklm_research_prompt(topic: str = "") -> str:
     return (
         "# /leafgit-notebooklm-research — Grounded Literature Query (notebooklm-py)\n\n"
         "1. Call `notebooklm_status()` to verify the paper's bound NotebookLM notebook.\n"
-        f"2. Call `notebooklm_query(question={topic_hint!r})` to retrieve compact, grounded "
-        "answers with source citations without loading raw PDFs into context.\n"
-        "3. Cross-check cited papers against `refs.bib` via `verify_citations()`.\n"
+        "2. `ref_list()` shows which cited papers the notebook has. For these call "
+        f"`ref_query(cite_keys, {topic_hint!r})`, up to 12 papers in one question. Without a "
+        "question it returns a short card of each paper.\n"
+        f"3. To search the whole notebook, call `notebooklm_query(question={topic_hint!r})`.\n"
+        "4. Before you write a number, confirm it with `ref_query(..., mode='verify')`. Do not "
+        "load PDFs into context.\n"
+        "5. Cross-check cited papers against `refs.bib` via `verify_citations()`.\n"
     )
 
 
@@ -1551,6 +1614,7 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "read_cited_paper": read_cited_paper,
     "verify_citations": verify_citations,
     "ref_list": ref_list,
+    "ref_query": ref_query,
     "ref_draft_pdf": ref_draft_pdf,
     "ref_commit_pdf": ref_commit_pdf,
     "list_paper_skills": list_paper_skills,

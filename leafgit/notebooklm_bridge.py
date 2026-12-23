@@ -8,7 +8,8 @@ import json
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,8 @@ _DOI_RE = re.compile(r"doi\s*=\s*[\{\"](10\.[^\s\}\"]+)[\}\"]", re.I)
 _CITATION_MARKER_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _SOURCE_ADD_TIMEOUT = 180
 _ASK_TIMEOUT = 240
+_NO_CONNECTION = "connection attempts failed"
+_RETRY_PAUSE = 1.0
 
 
 def _said(proc: subprocess.CompletedProcess[str]) -> str:
@@ -324,6 +327,16 @@ class NotebookLMBridge:
         return shutil.which(self.cli_binary)
 
     def _run_cli(self, args: list[str], timeout: int = 60) -> str:
+        """Run the tool; once more when it could not even connect (nothing was sent then)."""
+        try:
+            return self._run_once(args, timeout)
+        except NotebookLMError as exc:
+            if _NO_CONNECTION not in str(exc):
+                raise
+        time.sleep(_RETRY_PAUSE)
+        return self._run_once(args, timeout)
+
+    def _run_once(self, args: list[str], timeout: int) -> str:
         bin_path = self._cli_path()
         if not bin_path:
             raise NotebookLMError(
@@ -790,6 +803,50 @@ class NotebookLMBridge:
             degraded=reason[:300],
         )
 
+    def _ask(
+        self, cfg: NotebookLMConfig, question: str, sources: Iterable[str] = ()
+    ) -> tuple[str, list[Any]]:
+        """The answer and its references; `sources` limits the question to these source IDs."""
+        only = [arg for source_id in sources for arg in ("-s", source_id)]
+        raw = self._run_cli(
+            ["ask", *only, "--notebook", cfg.notebook_id, "--json", "--", question],
+            timeout=_ASK_TIMEOUT,
+        )
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            parsed = {"answer": raw}
+        answer = str(parsed.get("answer") or parsed.get("response") or "").strip()
+        if not answer:
+            raise NotebookLMError(
+                f"NotebookLM gave no answer. {parsed.get('empty_answer_reason') or ''}".strip()
+            )
+        cites = parsed.get("citations") or parsed.get("references") or []
+        return answer, cites if isinstance(cites, list) else []
+
+    def ask_sources(self, question: str, sources: Iterable[str]) -> tuple[str, list[Any]]:
+        """Ask about some sources only; raise when NotebookLM cannot answer."""
+        cfg = self._load_config()
+        if not cfg.notebook_id:
+            raise NotebookLMError(NO_NOTEBOOK)
+        return self._ask(cfg, question, sources)
+
+    def source_guide(self, source_id: str) -> dict[str, Any]:
+        """NotebookLM's own summary and keywords of a source. It costs no question."""
+        cfg = self._load_config()
+        raw = self._run_cli(
+            ["source", "guide", "--notebook", cfg.notebook_id, "--json", "--", source_id]
+        )
+        try:
+            guide = json.loads(raw)
+        except json.JSONDecodeError:
+            guide = None
+        if not isinstance(guide, dict) or not str(guide.get("summary") or "").strip():
+            raise NotebookLMError("NotebookLM has no summary of this source yet.")
+        return guide
+
     def query(self, question: str, use_cache: bool = True) -> NotebookLMQueryResult:
         """Ask the bound NotebookLM notebook via `notebooklm ask --json` with local Q&A cache."""
         clean_q = question.strip()
@@ -815,32 +872,16 @@ class NotebookLMBridge:
                     self._save_cache(cache)
                     return hit.model_copy(update={"cached": True})
 
-        ask_args = (
-            ["ask", "--notebook", cfg.notebook_id, "--json", "--", clean_q]
-            if clean_q.startswith("-")
-            else ["ask", clean_q, "--notebook", cfg.notebook_id, "--json"]
-        )
         try:
-            raw_out = self._run_cli(ask_args, timeout=_ASK_TIMEOUT)
+            answer, raw_cites = self._ask(cfg, clean_q)
         except NotebookLMError as exc:
             return self._local_answer(clean_q, str(exc))
-        answer = raw_out
-        citations: list[str] = []
         titles_by_id = {
             s["remote_id"]: (s.get("title") or s["source"])
             for s in cfg.synced_sources
             if s.get("remote_id")
         }
-        try:
-            parsed = json.loads(raw_out)
-            if isinstance(parsed, dict):
-                answer = str(parsed.get("answer") or parsed.get("response") or raw_out).strip()
-                raw_cites = parsed.get("citations") or parsed.get("references") or []
-                if isinstance(raw_cites, list):
-                    citations = [_format_citation(c, titles_by_id) for c in raw_cites]
-        except json.JSONDecodeError:
-            pass
-
+        citations = [_format_citation(c, titles_by_id) for c in raw_cites]
         if not citations:
             citations = [f"[{m}]" for m in dict.fromkeys(_CITATION_MARKER_RE.findall(answer))]
 

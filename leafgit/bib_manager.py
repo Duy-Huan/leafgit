@@ -13,6 +13,8 @@ import time
 import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from leafgit import __version__
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, os_error_text
 
 _POLITE_UA = f"LeafGit/{__version__} (https://github.com/Duy-Huan/leafgit)"
 
@@ -369,7 +371,7 @@ class ScholarBibClient:
         try:
             resp = client.get(url, headers=self._headers(), follow_redirects=True)
         except httpx.HTTPError as exc:
-            raise ScholarError(f"Google Scholar request failed: {exc}") from exc
+            raise ScholarError(f"Google Scholar request failed: {os_error_text(exc)}") from exc
         if resp.status_code == 429:
             raise ScholarRateLimitError("Google Scholar rate limit (HTTP 429). Try later or proxy.")
         if resp.status_code >= 400:
@@ -886,7 +888,7 @@ class SemanticScholarClient:
                 return None
             payload = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            self.last_error = f"Semantic Scholar could not be reached: {exc}"
+            self.last_error = f"Semantic Scholar could not be reached: {os_error_text(exc)}"
             return None
         items = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(items, list) or not items or not isinstance(items[0], dict):
@@ -1369,6 +1371,9 @@ _MULTICITE_RE = re.compile(
 )
 _KEY_GROUP_RE = re.compile(r"(\{)([^}]*)(\})")
 _MULTICITE_HEAD_RE = re.compile(r"\\[a-zA-Z]*[cC]ites\*?(?![a-zA-Z])")
+# Commands with "cite" in their name whose argument is no key.
+_CITE_SETUP_RE = re.compile(r"\\(?:(?:set)?citestyle|Declare\w*Cite\w*|citetext)\b")
+_MAX_PLACES = 5  # where a missing key is cited; more would only cost an agent tokens
 
 
 def _unique_cite_key(desired: str, taken: set[str]) -> str:
@@ -1587,26 +1592,35 @@ def _tex_files(root: Path) -> list[Path]:
     ]
 
 
-def cited_key_counts(repo_path: Path) -> dict[str, int]:
-    """How often each key is cited in the .tex files: `\\cite`, `\\parencite`, `\\Citep`,
-    and every group of multicite commands such as `\\parencites{a}{b}`."""
-    counts: dict[str, int] = {}
+def citations(repo_path: Path) -> Iterator[tuple[str, str, int]]:
+    """(key, file, line) of every citation LaTeX sees: `\\cite`, `\\parencite`, `\\Citep`, and
+    every group of multicite commands such as `\\parencites{a}{b}`. `\\nocite{*}` gives `*`;
+    comments and verbatim text give nothing."""
+    from leafgit.latex_lint import _code_only
 
-    def _count(keys_raw: str) -> None:
-        for raw_key in keys_raw.split(","):
-            key = raw_key.strip()
-            if key:
-                counts[key] = counts.get(key, 0) + 1
-
-    for tex_file in _tex_files(repo_path.resolve()):
-        text = tex_file.read_text(encoding="utf-8", errors="replace")
-        for m in _CITE_REWRITE_RE.finditer(text):
-            if not _MULTICITE_HEAD_RE.match(m.group(1)):
-                _count(m.group(2))
+    root = repo_path.resolve()
+    for tex_file in _tex_files(root):
+        text = _code_only(tex_file.read_text(encoding="utf-8", errors="replace"))
+        text = _CITE_SETUP_RE.sub(lambda m: " " * len(m.group(0)), text)
+        groups = [
+            (m.start(2), m.group(2))
+            for m in _CITE_REWRITE_RE.finditer(text)
+            if not _MULTICITE_HEAD_RE.match(m.group(1))
+        ]
         for m in _MULTICITE_RE.finditer(text):
-            for g in _KEY_GROUP_RE.finditer(m.group(0)):
-                _count(g.group(2))
-    return counts
+            groups += [
+                (m.start() + g.start(), g.group(2)) for g in _KEY_GROUP_RE.finditer(m.group(0))
+            ]
+        name = tex_file.relative_to(root).as_posix()
+        for start, keys in sorted(groups):
+            line = text.count("\n", 0, start) + 1
+            for key in filter(None, map(str.strip, keys.split(","))):
+                yield key, name, line
+
+
+def cited_key_counts(repo_path: Path) -> dict[str, int]:
+    """How often each key is cited in the .tex files."""
+    return dict(Counter(key for key, *_ in citations(repo_path) if key != "*"))
 
 
 def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
@@ -1614,12 +1628,16 @@ def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
     root = repo_path.resolve()
     bib_entries = {e.cite_key for e in BibManager().list_entries(bib_path)}
     knowledge = PaperReader(root).load_knowledge()
-    cited_keys = set(cited_key_counts(root))
+    places: dict[str, list[dict[str, Any]]] = {}
+    for key, file, line in citations(root):
+        places.setdefault(key, []).append({"file": file, "line": line})
+    everything = places.pop("*", None)  # \\nocite{*} lists the whole .bib
+    cited_keys = set(places)
 
     bib_missing = not bib_path.is_file()
     valid_keys = sorted(cited_keys & bib_entries)
     missing_in_bib = sorted(cited_keys - bib_entries)
-    uncited_in_tex = sorted(bib_entries - cited_keys)
+    uncited_in_tex = [] if everything else sorted(bib_entries - cited_keys)
     verified_metadata = sorted(k for k in valid_keys if k in knowledge)
 
     return {
@@ -1627,6 +1645,7 @@ def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
         "bib_missing": bib_missing,
         "valid_keys": valid_keys,
         "missing_in_bib": missing_in_bib,
+        "missing_at": {key: places[key][:_MAX_PLACES] for key in missing_in_bib},
         "uncited_in_tex": uncited_in_tex,
         "verified_metadata": verified_metadata,
     }

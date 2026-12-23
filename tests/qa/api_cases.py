@@ -1443,6 +1443,10 @@ def mcp_cases(api: Api, paper: Path) -> None:
     marked = '"added_by": "agent"' in index
     api.check("POST /api/mcp/call", "a PDF an agent filed is marked so", marked, detail=index)
     tool("ref_list", status="pending-sync", says=key)
+    tool("ref_query", cite_keys=[key], question="91.2 percent accuracy", says="passages")
+    tool("ref_query", cite_keys=[key], says="Abstract")
+    tool("ref_query", NO, cite_keys=["ghost"], question="x", says="Not in refs.bib")
+    tool("ref_query", NO, cite_keys=[key], question="x", mode="all", says="verify")
     tool("list_paper_skills")
     tool("list_paper_skills", NO, project="ghost")
     tool("save_paper_skill", skill_name="mcp-skill", content="# S")

@@ -24,6 +24,7 @@ RAW = [
     "${r.feedback}",
     "${r.verdict}",
     "${d.missing_in_bib.join",
+    "${key}</b>",
 ]
 
 

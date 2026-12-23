@@ -60,7 +60,10 @@ Git-ignored files never go to Overleaf (except PDF figures included via `\includ
 3. **TikZ Figures (`images/` folder — Synced to Overleaf):**
    - ALL figures (papers & theses) MUST live in `images/`.
    - Always use `create_and_compile_tikz_figure(figure_name, tikz_code, layout, caption)` to create standalone `images/<name>.tex`, compile to `images/<name>.pdf`, and import into `main.tex`.
-4. **Literature Grounding:** Run `enrich_bib_metadata()`, `read_cited_paper(cite_key)`, and `verify_citations()` before drafting *Introduction* & *Related Work*.
+4. **Literature Grounding:** Before drafting *Introduction* & *Related Work*, run `enrich_bib_metadata()`, survey the papers through NotebookLM, and finish with `verify_citations()`:
+   - `ref_list()` tells which references NotebookLM has. `ref_query(cite_keys)` returns a short card of each paper, and `ref_query(cite_keys, question)` answers one question about up to 12 of them.
+   - Confirm every number or formula you write with `ref_query(cite_keys, question, mode="verify")`, which quotes the PDF with its page.
+   - Do not read reference PDFs or `.ref/` yourself. `read_cited_paper(cite_key, full_text=True)` is the last resort: it costs about ten times the tokens.
 5. **Reviewer Revisions (`.paper_materials/reviews/`):**
    - Before editing `.tex` for any reviewer feedback (Stanford Agentic Reviewer, IEEE/Scopus), you **MUST** call `apply_reviewer_revision(paper_name, review_file, revision_matrix=[...])` with the 4-column Point-by-Point Revision Matrix (`reviewer_comment`, `severity`, `target_location`, `response_plan`).
 6. **Layout Check, Compile, Commit, Sync & Session Log:** Before syncing, call `check_repo_layout()` and resolve all `error` findings (and warnings where practical). Then run `compile_project()`, `git_commit_and_push()`, `sync_3way()`, and **always** call `log_agent_session(...)` at the end of every task.

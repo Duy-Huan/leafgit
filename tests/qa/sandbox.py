@@ -264,6 +264,13 @@ elif args[0] == "source" and args[1] in ("list", "add", "rename", "delete"):
         sources = [s for s in sources if s["id"] != args[2]]
     kept.write_text(json.dumps(sources))
     print(json.dumps(answer))
+elif args[0] == "source" and args[1] == "guide":
+    print(json.dumps({"summary": "**Summary** of " + args[-1], "keywords": ["one", "two"]}))
+elif args[0] == "ask" and "-s" in args:  # a whole-notebook question stays unanswered
+    asked = [args[i + 1] for i, arg in enumerate(args) if arg == "-s"]
+    cited = [{"source_id": one, "citation_number": n} for n, one in enumerate(asked, 1)]
+    marks = " ".join("Paper %d says so [%d]." % (n, n) for n in range(1, len(asked) + 1))
+    print(json.dumps({"answer": "**Answer.** " + marks, "references": cited}))
 else:
     sys.exit("notebooklm: not available in the matrix")
 """

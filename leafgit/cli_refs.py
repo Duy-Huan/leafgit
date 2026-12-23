@@ -173,6 +173,36 @@ def list_cmd(
     _say(", ".join(f"{count} {name}" for name, count in data["counts"].items()))
 
 
+@ref_app.command("ask")
+def ask_cmd(
+    keys: list[str] = typer.Argument(..., help="Citation keys, up to 12."),
+    question: str = typer.Option("", "--question", "-q", help="Empty: what each paper is about."),
+    verify: bool = typer.Option(False, "--verify", help="Quote the PDFs here word for word."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output for agents."),
+    bib_file: str = _BIB,
+    project: str | None = _PROJECT,
+) -> None:
+    """Ask NotebookLM about these papers; the PDFs here answer when it cannot."""
+    from leafgit.ref_query import RefQuery
+
+    with _paper(project, bib_file) as (proj, bib_path):
+        found = RefQuery(proj.path, bib_path).ask(keys, question, "verify" if verify else "auto")
+    if as_json:
+        typer.echo(json.dumps(found.compact(), ensure_ascii=False))
+        return
+    if found.degraded:
+        _say(f"NotebookLM did not answer: {found.degraded}", "yellow")
+    if found.answer:
+        _say(found.answer)
+    for key, card in found.cards.items():
+        _say(f"[{key}] {card.summary}")
+    for passage in found.passages:
+        where = f"p. {passage.page}" if passage.page else "abstract"
+        _say(f"[{passage.citekey}, {where}] {passage.text}")
+    for key, why in found.missing.items():
+        _say(f"{key}: {why}", "yellow")
+
+
 @ref_app.command("pull")
 def pull_cmd(
     keys: list[str] = typer.Argument(None, help="Only these citation keys."),

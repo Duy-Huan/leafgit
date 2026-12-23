@@ -2423,14 +2423,14 @@
         <div id="refJobBox" class="hidden w-full space-y-0.5 max-h-40 overflow-y-auto"></div>
         <div id="refUnlinkedBox" class="hidden w-full space-y-1"></div>
       </div>
-      <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono"></div>
+      <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs space-y-1.5 max-h-64 overflow-y-auto"></div>
       <div id="bibCiteSyncBox" class="hidden bg-slate-950 border border-amber-800/60 rounded p-3 text-xs space-y-2"></div>
     </div>
 
     <!-- Split Layout: Reference Cards (Left) + Inspector & BibTeX Editor (Right) -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
       <!-- Left: Filterable Visual Reference Cards -->
-      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col space-y-3 max-h-[640px]">
+      <div id="bibListPane" class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col space-y-3 max-h-[640px]">
         <div class="flex items-center justify-between gap-2">
           <input id="bibFilterInput" oninput="renderBibCards()" type="text" placeholder="Filter references by title, author, key, or year..." class="flex-1 bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500" />
           <button onclick="loadBibEntries()" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">↻ Refresh</button>
@@ -2438,8 +2438,21 @@
         <div id="bibCardList" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
       </div>
 
+      <!-- Right: the PDF of the selected reference, in place of the inspector -->
+      <div id="refPreview" class="hidden lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-col gap-2 h-[640px]">
+        <div class="flex items-center gap-2 flex-wrap text-xs">
+          <span id="refPreviewTitle" class="basis-full sm:basis-0 flex-1 min-w-0 truncate font-semibold text-slate-100"></span>
+          <span id="refPreviewPage" class="text-slate-400 tabular-nums"></span>
+          <button onclick="zoomRefPreview(1 / 1.25)" aria-label="Zoom out" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">−</button>
+          <button onclick="zoomRefPreview(1.25)" aria-label="Zoom in" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">+</button>
+          <a id="refPreviewOpen" target="_blank" rel="noopener" title="Open in a new tab, to search and copy text" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">New tab ↗</a>
+          <button id="btnRefPreviewClose" onclick="closeRefPreview()" title="Back to the BibTeX" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">✕ Close</button>
+        </div>
+        <div id="refPreviewPages" onscroll="showRefPreviewPage()" class="relative flex-1 min-h-0 overflow-auto bg-slate-950 border border-slate-800 rounded p-2 space-y-2 text-xs text-slate-400"></div>
+      </div>
+
       <!-- Right: Selected Reference Inspector + Quick Add BibTeX -->
-      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col space-y-3">
+      <div id="bibInspector" class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col space-y-3">
         <div class="flex items-start justify-between gap-2">
           <div>
             <h3 id="bibDetailTitle" class="text-sm font-semibold text-emerald-400">Select a reference card</h3>
@@ -7259,6 +7272,7 @@
       } else {
         // An empty file has nothing to act on; do not keep the last file's entry selected.
         selectedBibEntry = null;
+        closeRefPreview();
         document.getElementById('bibDetailTitle').textContent = 'No reference selected';
         document.getElementById('bibDetailMeta').textContent = '';
         document.getElementById('bibDetailLinks').innerHTML = '';
@@ -7358,6 +7372,7 @@
       renderBibLinks(entry);
       loadField('bibRawEditor', entry.raw_bibtex || '', since);
       renderBibCards();
+      if (refPreview.key && refPreview.key !== entry.cite_key) openRefPreview(entry.cite_key);
     }
 
     function renderBibLinks(entry) {
@@ -7407,6 +7422,7 @@
           (data.paper_url ? `<a href="${safeUrl(data.paper_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-xs font-semibold text-white">🔗 Open Paper ↗</a>` : '');
         document.getElementById('bibRawEditor').value = data.bibtex;
         bibEditorFromSearch = true;
+        closeRefPreview();  // it covers the result
         const rbox = document.getElementById('bibReaderBox');
         if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
         showToast(`Fetched official BibTeX via ${srcName}!`);
@@ -7681,16 +7697,43 @@
 
     async function verifyCitationsUi() {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
-      const res = await fetch(`/api/bib/verify?bib_file=${encodeURIComponent(bib_file)}`);
-      if (!res.ok) return;
-      const d = await res.json();
       const box = document.getElementById('bibVerifyBox');
+      let d;
+      try {
+        d = await refCall(`/api/bib/verify?bib_file=${encodeURIComponent(bib_file)}`, null, 'GET');
+      } catch (err) {
+        return showToast(err.message, true);
+      }
       box.classList.remove('hidden');
-      const uncited = (d.uncited_in_tex || []).length;
-      const uncitedHtml = uncited ? ` | <span class="text-amber-300">Uncited in .tex: ${uncited}</span>` : '';
-      box.innerHTML = d.all_valid
-        ? `<span class="text-emerald-400">✓ All ${d.valid_keys.length} cited keys verified in ${escHtml(bib_file)}</span> (metadata verified: ${d.verified_metadata.length})${uncitedHtml}`
-        : `<span class="text-rose-400">✗ ${d.bib_missing ? `${escHtml(bib_file)} missing` : `Missing in ${escHtml(bib_file)}: ${escHtml(d.missing_in_bib.join(', '))}`}</span> | Valid: ${d.valid_keys.length}${uncitedHtml}`;
+      const chip = 'px-1.5 py-0.5 rounded border font-mono text-[11px]';
+      const missing = d.missing_in_bib.map(key => {
+        const places = d.missing_at[key].map(p =>
+          `<button onclick="openCitation(${jsArg(p.file)}, ${p.line})" title="Open this line" class="text-sky-300 hover:underline">${escHtml(p.file)}:${p.line}</button>`).join(' · ');
+        return `<div data-missing-key="${escHtml(key)}"><span class="${chip} bg-rose-950/70 border-rose-700/60 text-rose-200">${escHtml(key)}</span> ${places}</div>`;
+      });
+      const unused = d.uncited_in_tex.map(key =>
+        `<button data-unused-key="${escHtml(key)}" onclick="showBibCard(${jsArg(key)})" title="Show this reference" class="${chip} bg-slate-900 hover:bg-slate-800 border-slate-700 text-amber-200">${escHtml(key)}</button>`);
+      const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      box.innerHTML = `
+        <div class="flex items-start justify-between gap-2">
+          ${d.bib_missing ? `<span class="text-rose-400">✗ ${escHtml(bib_file)} missing</span>`
+            : missing.length ? `<span class="text-rose-400">✗ Missing: ${count(missing.length, 'cited key is', 'cited keys are')} not in ${escHtml(bib_file)}</span>`
+            : `<span class="text-emerald-400">✓ ${d.valid_keys.length ? `All ${d.valid_keys.length} cited keys are in ${escHtml(bib_file)}` : 'The paper cites nothing yet'}</span>`}
+          <button onclick="document.getElementById('bibVerifyBox').classList.add('hidden')" aria-label="Close" class="text-slate-400 hover:text-slate-100">✕</button>
+        </div>
+        ${missing.join('')}
+        ${unused.length ? `<div class="text-amber-300">Unused: ${count(unused.length, 'reference is', 'references are')} never cited</div><div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto">${unused.join('')}</div>` : ''}`;
+    }
+
+    async function openCitation(file, line) {
+      switchTab('ide');
+      await jumpToMatch(file, line);
+    }
+
+    function showBibCard(key) {
+      document.getElementById('bibFilterInput').value = '';
+      selectBibByKey(key);
+      document.querySelector(`#bibCardList [data-bib-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 
     async function readSelectedPaper() {
@@ -7765,9 +7808,131 @@
 
     function refPdfLink(key) {
       const row = refRow(key);
-      if (row?.has_pdf) return `<a href="${escHtml(refPdfUrl(key))}" target="_blank" rel="noopener" title="Open the PDF kept on this computer" class="px-2 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-[11px] text-rose-200">📄 PDF</a>`;
+      if (row?.has_pdf) return `<a href="${escHtml(refPdfUrl(key))}" target="_blank" rel="noopener" onclick="return previewRefPdf(event, ${jsArg(key)})" title="Read the PDF kept on this computer" class="px-2 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-[11px] text-rose-200">📄 PDF</a>`;
       if (row?.link) return `<a href="${safeUrl(row.link)}" target="_blank" rel="noopener" title="Download the PDF from the publisher with your own account, then drop it on this page" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300">⬇ Get PDF ↗</a>`;
       return '';
+    }
+
+    // The PDF beside the list. Pages are drawn when they come near the visible part.
+    const refPreview = { key: '', doc: null, empty: false, zoom: 1, seq: 0, observer: null };
+
+    function previewRefPdf(event, key) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || !window.pdfjsLib) return true;  // a new tab
+      selectBibByKey(key);
+      openRefPreview(key);
+      return false;
+    }
+
+    function showRefPreview(open) {
+      document.getElementById('refPreview').classList.toggle('hidden', !open);
+      document.getElementById('bibInspector').classList.toggle('hidden', open);
+      const list = document.getElementById('bibListPane').classList;
+      list.toggle('lg:col-span-7', !open);
+      list.toggle('lg:col-span-5', open);
+    }
+
+    function closeRefPreview() {
+      refPreview.seq++;
+      refPreview.key = '';
+      refPreview.empty = false;
+      refPreview.observer?.disconnect();
+      refPreview.doc?.destroy();
+      refPreview.doc = null;
+      document.getElementById('refPreviewPages').replaceChildren();
+      showRefPreview(false);
+    }
+
+    async function openRefPreview(key) {
+      const box = document.getElementById('refPreviewPages');
+      const opening = !refPreview.key;
+      const seq = ++refPreview.seq;
+      refPreview.key = key;
+      refPreview.empty = false;
+      refPreview.observer?.disconnect();
+      refPreview.doc?.destroy();
+      refPreview.doc = null;
+      showRefPreview(true);
+      const title = bibEntriesCache.find(e => e.cite_key === key)?.title || key;
+      document.getElementById('refPreviewTitle').textContent = `${key}: ${title.replace(/[{}]/g, '')}`;
+      document.getElementById('refPreviewPage').textContent = '';
+      document.getElementById('refPreviewOpen').href = refPdfUrl(key);
+      box.scrollTop = 0;
+      if (opening) document.getElementById('refPreview').scrollIntoView({ block: 'nearest' });
+      const row = refRow(key);
+      if (!row?.has_pdf) {
+        refPreview.empty = true;
+        box.innerHTML = `<div class="p-4 text-center">No PDF of this paper on this computer. ${refPdfLink(key)}</div>`;
+        return;
+      }
+      box.textContent = 'Loading…';
+      try {
+        const res = await fetch(refPdfUrl(key));
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
+        const doc = await window.pdfjsLib.getDocument({ data: await res.arrayBuffer() }).promise;
+        if (seq !== refPreview.seq) return doc.destroy();  // another paper was chosen meanwhile
+        refPreview.doc = doc;
+        await layRefPreview();
+      } catch (err) {
+        if (seq === refPreview.seq) box.textContent = `Could not show the PDF: ${err?.message || err}`;
+      }
+    }
+
+    // Empty pages of the right size first, so that the scroll bar is right from the start.
+    async function layRefPreview() {
+      const { doc, seq } = refPreview;
+      const box = document.getElementById('refPreviewPages');
+      const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+      if (seq !== refPreview.seq) return;
+      const at = box.scrollTop / Math.max(1, box.scrollHeight);
+      const width = Math.floor(Math.max(200, box.clientWidth - 24) * refPreview.zoom);
+      refPreview.observer?.disconnect();
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          drawRefPage(doc, entry.target, width).catch(() => {});  // the document was closed
+        }
+      }, { root: box, rootMargin: '600px' });
+      refPreview.observer = observer;
+      box.replaceChildren(...Array.from({ length: doc.numPages }, (_, i) => {
+        const page = document.createElement('div');
+        page.dataset.refPage = i + 1;
+        page.className = 'mx-auto bg-white';
+        page.style.width = `${width}px`;
+        page.style.height = `${Math.floor(width * first.height / first.width)}px`;
+        observer.observe(page);
+        return page;
+      }));
+      box.scrollTop = at * box.scrollHeight;
+      showRefPreviewPage();
+    }
+
+    async function drawRefPage(doc, slot, width) {
+      const page = await doc.getPage(Number(slot.dataset.refPage));
+      const scale = width / page.getViewport({ scale: 1 }).width;
+      const viewport = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.className = 'w-full block';
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      slot.style.height = '';
+      slot.replaceChildren(canvas);
+    }
+
+    function zoomRefPreview(factor) {
+      if (!refPreview.doc) return;
+      refPreview.zoom = Math.min(4, Math.max(0.5, refPreview.zoom * factor));
+      layRefPreview();
+    }
+
+    function showRefPreviewPage() {
+      if (!refPreview.doc) return;
+      const box = document.getElementById('refPreviewPages');
+      const middle = box.scrollTop + box.clientHeight / 2;
+      const pages = [...box.querySelectorAll('[data-ref-page]')];
+      const seen = pages.filter(page => page.offsetTop <= middle).length || 1;
+      document.getElementById('refPreviewPage').textContent = `${seen} / ${pages.length}`;
     }
 
     function refDetailLinks(key) {
@@ -7793,6 +7958,7 @@
       renderRefBar();
       renderBibCards();
       if (selectedBibEntry && data && !bibEditorFromSearch) renderBibLinks(selectedBibEntry);
+      if (refPreview.empty && refRow(refPreview.key)?.has_pdf) openRefPreview(refPreview.key);  // it came
       // Opening the tab compares the notebook's sources with the .bib; it uploads nothing.
       const paper = data && `${data.project}/${data.bib_file}`;
       if (opened && data?.notebook.linked && Date.now() - (refIdsCheckedAt[paper] || 0) > 600000) {
@@ -8472,9 +8638,9 @@
             Pick or switch any model mid-chat across <strong>Claude · Antigravity · Codex · Gemini · Ollama</strong> with 0-token context handoff, paste screenshots (<kbd class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-mono">Ctrl+V</kbd>), or drop PDFs &amp; CSV logs.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto text-left">
-            <button onclick="fillQuickPrompt('Read our BibTeX papers with read_cited_paper and draft Section 2 Related Work following skills/ieee_conference.md.')" class="p-3.5 rounded-2xl bg-[#18181c] hover:bg-[#202026] border border-zinc-800/90 transition space-y-1">
+            <button onclick="fillQuickPrompt('Survey our BibTeX papers with ref_list and ref_query (NotebookLM), then draft Section 2 Related Work following skills/ieee_conference.md.')" class="p-3.5 rounded-2xl bg-[#18181c] hover:bg-[#202026] border border-zinc-800/90 transition space-y-1">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-100"><svg class="w-3.5 h-3.5 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Draft Related Work</span></div>
-              <div class="text-[11px] text-zinc-400">Read cited PDFs &amp; verify all \\cite keys</div>
+              <div class="text-[11px] text-zinc-400">Ask NotebookLM &amp; verify all \\cite keys</div>
             </button>
             <button onclick="fillQuickPrompt('Create a standalone TikZ architecture diagram in images/fig_arch.tex using skills/tikz_diagram.md and compile to PDF.')" class="p-3.5 rounded-2xl bg-[#18181c] hover:bg-[#202026] border border-zinc-800/90 transition space-y-1">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-100"><svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18L12 4 3 20z"/></svg><span>Draw TikZ Diagram</span></div>

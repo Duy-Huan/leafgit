@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit import platforms, server
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, os_error_text
 
 CODE_SERVER_VERSION = "4.149.1"
 # arch of the release file -> sha256 of code-server-<version>-linux-<arch>.tar.gz
@@ -154,7 +154,7 @@ def _download(url: str, target: Path, sha256: str) -> None:
                 digest.update(chunk)
                 out.write(chunk)
     except OSError as exc:
-        raise VSCodeError(f"Could not download {url}: {exc}") from exc
+        raise VSCodeError(f"Could not download {url}: {os_error_text(exc)}") from exc
     if digest.hexdigest() != sha256:
         raise VSCodeError(f"Checksum mismatch for {url}; nothing was installed.")
 
