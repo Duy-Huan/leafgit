@@ -16,7 +16,6 @@ from typing import Any, cast
 
 import typer
 import uvicorn
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup
@@ -31,6 +30,7 @@ from leafgit.cli_templates import templates_app
 from leafgit.cli_versions import versions_app
 from leafgit.cli_vscode import vscode_app
 from leafgit.compiler import LatexCompiler
+from leafgit.console import Console
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitError, GitManager
@@ -491,7 +491,7 @@ def bib_search(
             "[yellow]No matching paper found (Crossref, OpenAlex, arXiv, Scholar).[/yellow]"
         )
         raise typer.Exit(code=1)
-    console.print(res.bibtex)
+    _say(res.bibtex)
     console.print(
         f"[cyan]Source:[/cyan] {res.source} | [cyan]Scholar URL:[/cyan] {res.scholar_url}"
     )
@@ -792,7 +792,9 @@ def orchestra_prompt_cmd(
 
     proj = _get_project(project)
     with _cli_errors(ValueError):
-        console.print(PaperOrchestra(proj.path).get_stage_prompt(stage))
+        # What a check in the background had not finished would end with this command.
+        orchestra = PaperOrchestra(proj.path, main_tex=proj.main_tex, patience=float("inf"))
+        _say(orchestra.get_stage_prompt(stage))
 
 
 @orchestra_app.command("reset")
@@ -846,7 +848,7 @@ def skills_show_cmd(
 
     proj = _get_project(project)
     with _cli_errors(FileNotFoundError, ValueError):
-        console.print(SkillsManager(proj.path).get_skill(skill_name))
+        _say(SkillsManager(proj.path).get_skill(skill_name))
 
 
 @skills_app.command("add")

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from leafgit.claim_check import GATE_SECONDS, literature_gate
 from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitManager
 from leafgit.materials import MATERIALS_DIR_NAME, MaterialsManager
@@ -58,8 +59,17 @@ class OrchestraState(BaseModel):
 class PaperOrchestra:
     """5-stage scientific paper writing orchestrator modeled on google-research/paper-orchestra."""
 
-    def __init__(self, repo_path: Path) -> None:
+    def __init__(
+        self,
+        repo_path: Path,
+        root: Path | None = None,
+        main_tex: str = "main.tex",
+        patience: float = GATE_SECONDS,
+    ) -> None:
         self.repo_path = repo_path.resolve()
+        self.root = (root or repo_path).resolve()  # the worktree an agent writes in
+        self.main_tex = main_tex
+        self.patience = patience  # seconds to wait for the check of the citations
         self.materials = MaterialsManager(self.repo_path)
         self.state_path = self.repo_path / MATERIALS_DIR_NAME / "orchestra_state.json"
         self.git = GitManager(self.repo_path)
@@ -130,6 +140,7 @@ class PaperOrchestra:
         """
         if stage not in PROMPT_STAGES:
             raise ValueError(f"Unsupported PaperOrchestra stage: {stage}")
+        unchecked = self._literature_done() if stage in ("writing", "refinement") else ""
         state = self._load()
         started = self._advance(state, _STAGE_OF_PROMPT[stage])
         materials = self.materials.list_materials()
@@ -153,10 +164,13 @@ class PaperOrchestra:
             "literature": (
                 "[PaperOrchestra Step 3 — Literature Review Agent]\n"
                 "Verify every citation using official Semantic Scholar/Crossref/arXiv APIs via "
-                "`enrich_bib_metadata()`. Survey the papers with `ref_list()` and "
-                "`ref_query(cite_keys, question)`, which asks NotebookLM, not by reading PDFs; "
-                "confirm every number with `mode='verify'`. Then draft grounded Intro & Related "
-                "Work, and validate with `verify_citations()`."
+                "`enrich_bib_metadata()`. NotebookLM has read the papers: survey them through it, "
+                "not by reading PDFs, in the way you think best. `ref_query(cite_keys, question)` "
+                "compares papers and reads each closer with `each=True`; `notebooklm_query(...)` "
+                "finds themes, disagreements and gaps; `ref_search(words)` finds the exact words. "
+                "Write no number that you did not see in the paper's words. Draft a grounded "
+                "Intro & Related Work, and correct it until `ref_check()` lists no problem and "
+                "`verify_citations()` is clean: the Writing step does not start before."
             ),
             "writing": (
                 f"[PaperOrchestra Step 4 — Section Writing Agent]\n"
@@ -177,7 +191,10 @@ class PaperOrchestra:
         }
         if started:
             self._save(state)
-        return prompts[stage]
+        return prompts[stage] + unchecked
+
+    def _literature_done(self) -> str:
+        return literature_gate(self.repo_path, self.root, self.main_tex, self.patience)
 
     def _restore_checkpoint(self, sha: str) -> str:
         """Bring the paper back to a checkpoint as a new commit; return the discarded state.
@@ -207,6 +224,8 @@ class PaperOrchestra:
             )
 
         state = self._load()
+        if verdict == "improvement" and state.current_stage not in ("refinement", "ready"):
+            self._literature_done()  # an improvement moves the paper to Refinement
         rolled_back = False
         backup_sha: str | None = None
         checkpoint_sha: str | None = None

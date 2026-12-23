@@ -1592,29 +1592,36 @@ def _tex_files(root: Path) -> list[Path]:
     ]
 
 
+def cite_groups(text: str) -> list[tuple[int, int, list[str]]]:
+    """(start, end, keys) of every citation command: `\\cite`, `\\parencite`, `\\Citep`, and
+    multicite commands such as `\\parencites{a}{b}` as one. `text` has no comments."""
+    text = _CITE_SETUP_RE.sub(lambda m: " " * len(m.group(0)), text)
+    found = [
+        (m.start(), m.end(), m.group(2))
+        for m in _CITE_REWRITE_RE.finditer(text)
+        if not _MULTICITE_HEAD_RE.match(m.group(1))
+    ]
+    for m in _MULTICITE_RE.finditer(text):
+        keys = ",".join(g.group(2) for g in _KEY_GROUP_RE.finditer(m.group(0)))
+        found.append((m.start(), m.end(), keys))
+    return [
+        (start, end, [key for raw in keys.split(",") if (key := raw.strip())])
+        for start, end, keys in sorted(found)
+    ]
+
+
 def citations(repo_path: Path) -> Iterator[tuple[str, str, int]]:
-    """(key, file, line) of every citation LaTeX sees: `\\cite`, `\\parencite`, `\\Citep`, and
-    every group of multicite commands such as `\\parencites{a}{b}`. `\\nocite{*}` gives `*`;
-    comments and verbatim text give nothing."""
+    """(key, file, line) of every citation LaTeX sees. `\\nocite{*}` gives `*`; comments and
+    verbatim text give nothing."""
     from leafgit.latex_lint import _code_only
 
     root = repo_path.resolve()
     for tex_file in _tex_files(root):
         text = _code_only(tex_file.read_text(encoding="utf-8", errors="replace"))
-        text = _CITE_SETUP_RE.sub(lambda m: " " * len(m.group(0)), text)
-        groups = [
-            (m.start(2), m.group(2))
-            for m in _CITE_REWRITE_RE.finditer(text)
-            if not _MULTICITE_HEAD_RE.match(m.group(1))
-        ]
-        for m in _MULTICITE_RE.finditer(text):
-            groups += [
-                (m.start() + g.start(), g.group(2)) for g in _KEY_GROUP_RE.finditer(m.group(0))
-            ]
         name = tex_file.relative_to(root).as_posix()
-        for start, keys in sorted(groups):
+        for start, _, keys in cite_groups(text):
             line = text.count("\n", 0, start) + 1
-            for key in filter(None, map(str.strip, keys.split(","))):
+            for key in keys:
                 yield key, name, line
 
 

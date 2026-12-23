@@ -20,7 +20,7 @@ from leafgit.worktree_registry import WorktreeRecord, WorktreeRegistry
 _MCP_TOOL_HIGHLIGHTS = (
     "list_project_files, read_latex_file, write_latex_file, compile_project, "
     "grep_project, git_status_and_diff, git_commit_and_push, list_references, "
-    "verify_citations, ref_list, ref_query, list_paper_skills"
+    "verify_citations, ref_list, ref_query, ref_search, ref_check, list_paper_skills"
 )
 
 
@@ -173,8 +173,9 @@ def build_agent_context(
             f"- Language rule: {writing_rule(language)}",
             f"- LeafGit MCP tools available: {_MCP_TOOL_HIGHLIGHTS}"
             + (f" (endpoint: {mcp_url})" if mcp_url else ""),
-            "- Cited papers: ask `ref_query(cite_keys, question)`; it uses NotebookLM and saves "
-            "tokens. Never read a reference PDF or `.ref/` yourself.",
+            "- Cited papers: ask NotebookLM with `ref_query(cite_keys, question)`, or find exact "
+            "words with `ref_search`. Never read a reference PDF or `.ref/` yourself. Run "
+            "`ref_check` on every text with citations before you say it is done.",
         ]
     )
     if locked:

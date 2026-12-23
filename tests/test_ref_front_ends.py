@@ -295,6 +295,8 @@ def test_mcp_respects_a_locked_bib(repo: Path) -> None:
     assert done["notebooklm"] == "not uploaded"
 
 
-def test_no_mcp_tool_deletes_a_pdf_or_links_a_source() -> None:
+def test_no_mcp_tool_deletes_a_pdf_links_a_source_or_accepts_a_sentence() -> None:
     names = {name for name in mcp_server.MCP_TOOL_FUNCTIONS if name.startswith("ref_")}
-    assert names == {"ref_list", "ref_query", "ref_draft_pdf", "ref_commit_pdf"}
+    asks = {"ref_list", "ref_query", "ref_search", "ref_check"}
+    assert names == asks | {"ref_draft_pdf", "ref_commit_pdf"}
+    assert not [name for name in mcp_server.MCP_TOOL_FUNCTIONS if "accept" in name]

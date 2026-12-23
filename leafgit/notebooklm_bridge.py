@@ -64,6 +64,17 @@ def _extract_added_source_id(raw_out: str) -> str:
     return ""
 
 
+def _grouped(items: list[Any], titles_by_id: dict[str, str]) -> list[str]:
+    """One line for each source with all its numbers: `[1, 2] Title (key)`."""
+    numbered: dict[str, list[str]] = {}
+    for text in dict.fromkeys(_format_citation(item, titles_by_id) for item in items):
+        match = re.match(r"\[(\d+)\] (.+)", text, re.S)
+        numbered.setdefault(match.group(2) if match else text, []).extend(
+            [match.group(1)] if match else []
+        )
+    return [f"[{', '.join(n)}] {title}" if n else title for title, n in numbered.items()]
+
+
 def _format_citation(item: Any, titles_by_id: dict[str, str]) -> str:
     """Normalize citation entries from both legacy and notebooklm-py 0.8+ `ask --json`."""
     if not isinstance(item, dict):
@@ -111,11 +122,31 @@ class NotebookLMQueryResult(BaseModel):
     question: str
     answer: str
     citations: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)  # `[paper] its words` behind the answer
     notebook_id: str
     backend: str = "notebooklm-py"
     cached: bool = False
     degraded: str = ""  # why NotebookLM was not asked; `answer` then quotes local files
     timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+def _quotes(answer: str, references: list[Any], names: dict[str, str]) -> list[str]:
+    """The sources' words behind an answer, each cut to the part that fits its statement."""
+    from leafgit.ref_query import MAX_EVIDENCE, _cited, closest_words, statements
+
+    found = dict[str, None]()
+    for statement, name, given in statements(answer, _cited(references, names)):
+        if given.strip():
+            found[f"[{name}] {closest_words(given, statement)}"] = None
+    return list(found)[:MAX_EVIDENCE]
+
+
+def _json(raw: str) -> Any:
+    """What the tool printed with `--json`; None when it printed something else."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
 
 
 def _words(text: str) -> list[str]:
@@ -243,10 +274,10 @@ class NotebookLMBridge:
             json.dumps([e.model_dump() for e in entries[-100:]], indent=2) + "\n",
         )
 
-    def _lock(self) -> FileLock:
+    def _lock(self, kind: str = "") -> FileLock:
         """One writer of the source list at a time: uploads run in the background for minutes."""
         name = hashlib.sha256(str(self.repo_path).encode()).hexdigest()[:16]
-        return FileLock(get_default_config_dir() / "status" / f"notebooklm-{name}.lock")
+        return FileLock(get_default_config_dir() / "status" / f"notebooklm-{name}{kind}.lock")
 
     def _save_sources(self, cfg: NotebookLMConfig) -> None:
         self._save_config(cfg)
@@ -812,10 +843,7 @@ class NotebookLMBridge:
             ["ask", *only, "--notebook", cfg.notebook_id, "--json", "--", question],
             timeout=_ASK_TIMEOUT,
         )
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            parsed = None
+        parsed = _json(raw)
         if not isinstance(parsed, dict):
             parsed = {"answer": raw}
         answer = str(parsed.get("answer") or parsed.get("response") or "").strip()
@@ -833,19 +861,75 @@ class NotebookLMBridge:
             raise NotebookLMError(NO_NOTEBOOK)
         return self._ask(cfg, question, sources)
 
+    def search_passages(
+        self, query: str, source_id: str = "", limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """Passages that fit a query, word for word, best first; `source_id` limits it to one
+        source. It asks no question. With several sources the tool only reads the first one, so
+        a caller that wants some of them searches the whole notebook and picks."""
+        cfg = self._load_config()
+        if not cfg.notebook_id:
+            raise NotebookLMError(NO_NOTEBOOK)
+        only = ["-s", source_id] if source_id else []
+        raw = self._run_cli(
+            ["source", "search", *only, "--notebook", cfg.notebook_id]
+            + ["--limit", str(limit), "--json", "--", query]
+        )
+        rows = _json(raw)
+        return [
+            {**row, "text": str(row["text"])}
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and str(row.get("text") or "").strip()
+        ]
+
+    def source_text(self, source_id: str) -> str:
+        """The whole text NotebookLM reads of a source."""
+        cfg = self._load_config()
+        raw = self._run_cli(
+            ["source", "fulltext", "--notebook", cfg.notebook_id, "--json", "--", source_id]
+        )
+        found = _json(raw)
+        return str(found.get("content") or "") if isinstance(found, dict) else ""
+
+    def suggest_questions(self) -> list[str]:
+        """What NotebookLM would ask next about the notebook."""
+        cfg = self._load_config()
+        if not cfg.notebook_id:
+            raise NotebookLMError(NO_NOTEBOOK)
+        found = _json(
+            self._run_cli(["suggest-next-steps", "--notebook", cfg.notebook_id, "--json"])
+        )
+        rows = found.get("suggestions") if isinstance(found, dict) else None
+        return [
+            str(row["question"])
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and row.get("question")
+        ]
+
     def source_guide(self, source_id: str) -> dict[str, Any]:
         """NotebookLM's own summary and keywords of a source. It costs no question."""
         cfg = self._load_config()
         raw = self._run_cli(
             ["source", "guide", "--notebook", cfg.notebook_id, "--json", "--", source_id]
         )
-        try:
-            guide = json.loads(raw)
-        except json.JSONDecodeError:
-            guide = None
+        guide = _json(raw)
         if not isinstance(guide, dict) or not str(guide.get("summary") or "").strip():
             raise NotebookLMError("NotebookLM has no summary of this source yet.")
         return guide
+
+    def _asked_before(self, notebook_id: str, question: str) -> NotebookLMQueryResult | None:
+        same = _normalize_question(question)
+        with self._lock("-cache"):
+            cache = self._load_cache()
+            for item in reversed(cache):
+                if item.notebook_id == notebook_id and _normalize_question(item.question) == same:
+                    # Asked again: the answer moves to the end of the history, so the
+                    # chat shows it where the user just typed instead of far above.
+                    hit = item.model_copy(update={"timestamp": datetime.now(UTC).isoformat()})
+                    cache.remove(item)
+                    self._save_cache([*cache, hit])
+                    return hit.model_copy(update={"cached": True})
+        return None
 
     def query(self, question: str, use_cache: bool = True) -> NotebookLMQueryResult:
         """Ask the bound NotebookLM notebook via `notebooklm ask --json` with local Q&A cache."""
@@ -856,32 +940,19 @@ class NotebookLMBridge:
         if not cfg.notebook_id:
             return self._local_answer(clean_q, NO_NOTEBOOK)
 
-        norm_q = _normalize_question(clean_q)
-        cache = self._load_cache()
-        if use_cache:
-            for item in reversed(cache):
-                if (
-                    item.notebook_id == cfg.notebook_id
-                    and _normalize_question(item.question) == norm_q
-                ):
-                    # Asked again: the answer moves to the end of the history, so the
-                    # chat shows it where the user just typed instead of far above.
-                    hit = item.model_copy(update={"timestamp": datetime.now(UTC).isoformat()})
-                    cache.remove(item)
-                    cache.append(hit)
-                    self._save_cache(cache)
-                    return hit.model_copy(update={"cached": True})
-
+        if use_cache and (hit := self._asked_before(cfg.notebook_id, clean_q)):
+            return hit
         try:
             answer, raw_cites = self._ask(cfg, clean_q)
         except NotebookLMError as exc:
             return self._local_answer(clean_q, str(exc))
-        titles_by_id = {
-            s["remote_id"]: (s.get("title") or s["source"])
-            for s in cfg.synced_sources
-            if s.get("remote_id")
-        }
-        citations = [_format_citation(c, titles_by_id) for c in raw_cites]
+        titles_by_id, names = {}, {}
+        for s in cfg.synced_sources:
+            if s.get("remote_id"):
+                title, key = s.get("title") or s["source"], s.get("cite_key")
+                titles_by_id[s["remote_id"]] = f"{title} ({key})" if key else title
+                names[s["remote_id"]] = key or title
+        citations = _grouped(raw_cites, titles_by_id)
         if not citations:
             citations = [f"[{m}]" for m in dict.fromkeys(_CITATION_MARKER_RE.findall(answer))]
 
@@ -889,10 +960,11 @@ class NotebookLMBridge:
             question=clean_q,
             answer=answer,
             citations=citations,
+            evidence=_quotes(answer, raw_cites, names),
             notebook_id=cfg.notebook_id,
             backend="notebooklm-py",
             cached=False,
         )
-        cache.append(result)
-        self._save_cache(cache)
+        with self._lock("-cache"):  # agents ask side by side
+            self._save_cache([*self._load_cache(), result])
         return result

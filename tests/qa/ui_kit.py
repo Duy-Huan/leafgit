@@ -141,6 +141,7 @@ class UI:
         self.mark = 0
         self.toast_mark = 0
         self.accept_dialogs = True
+        self.answer = ""  # typed into the next questions of the browser (`window.prompt`)
         self.dialogs: list[str] = []
         page.expose_function("__qaHit", lambda kind, code: self.fired.add((kind, code)))
         page.add_init_script(RECORDER)
@@ -160,7 +161,7 @@ class UI:
     def _dialog(self, dialog: Any) -> None:
         self.dialogs.append(dialog.message)
         if self.accept_dialogs:
-            dialog.accept()
+            dialog.accept(self.answer) if dialog.type == "prompt" else dialog.accept()
         else:
             dialog.dismiss()
 

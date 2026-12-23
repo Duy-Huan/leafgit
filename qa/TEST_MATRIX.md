@@ -7,12 +7,12 @@ route, MCP tool or page handler has no case.
 
 | Surface | Inventory taken from the code | Cases | Passed | Failed | Without a case |
 | --- | --- | --- | --- | --- | --- |
-| CLI (`lgit`) | 149 commands | 372 | 372 | 0 | 0 |
-| HTTP, WebSocket and MCP | 299 route, 69 MCP tool | 836 | 836 | 0 | 0 |
-| Web IDE (Playwright) | 597 `on*` handlers and the listeners attached from JS | 553 | 553 | 0 | 0 |
+| CLI (`lgit`) | 152 commands | 394 | 394 | 0 | 0 |
+| HTTP, WebSocket and MCP | 302 route, 71 MCP tool | 864 | 864 | 0 | 0 |
+| Web IDE (Playwright) | 602 `on*` handlers and the listeners attached from JS | 561 | 561 | 0 | 0 |
 | Combinations (spec criteria x their inputs) | 17 spec criteria | 2598 | 2598 | 0 | 0 |
 | UI audit: overlap, errors, dead buttons at 4 screen sizes | screen sizes 1920x1080, 1366x768, 1024x768, 390x844 | 4 | 4 | 0 | 0 |
-| Minor errors: right menu, late answers, raw text, degraded states | 4 classes of minor error (qa/MINOR.md) | 241 | 241 | 0 | 0 |
+| Minor errors: right menu, late answers, raw text, degraded states | 4 classes of minor error (qa/MINOR.md) | 266 | 266 | 0 | 0 |
 
 ## Not in the matrix (does not count as passing)
 
@@ -209,8 +209,13 @@ not every possible input. Branch column: `ok` is the success path,
 | nlm status | `lgit nlm status` | ok | passed |
 | nlm status | `lgit nlm status -p ghost` | refused | passed |
 | nlm sync | `lgit nlm sync` | refused | passed |
+| orchestra prompt | `signed out: no gate` | ok | passed |
+| orchestra prompt | `the gate is open` | ok | passed |
+| orchestra prompt | `the gate is closed` | refused | passed |
+| orchestra prompt | `the gate after the author kept it` | ok | passed |
 | orchestra prompt | `lgit orchestra prompt outline` | ok | passed |
 | orchestra prompt | `lgit orchestra prompt nonsense` | refused | passed |
+| orchestra reset | `lgit orchestra reset (after the gate)` | ok | passed |
 | orchestra reset | `lgit orchestra reset` | ok | passed |
 | orchestra status | `lgit orchestra status` | ok | passed |
 | overleaf list | `lgit overleaf list` | ok | passed |
@@ -253,6 +258,11 @@ not every possible input. Branch column: `ok` is the success path,
 | push | `lgit push --no-github` | ok | passed |
 | push | `lgit push (Overleaf session expired)` | refused | passed |
 | push | `lgit push (paper without Overleaf)` | refused | passed |
+| ref accept | `lgit ref accept (no terminal)` | refused | passed |
+| ref accept | `lgit ref accept vaswani2017:x` | refused | passed |
+| ref accept | `lgit ref accept (declined)` | refused | passed |
+| ref accept | `lgit ref accept` | ok | passed |
+| ref accept | `ref accept --undo` | ok | passed |
 | ref add | `lgit ref add $QA/pdfs/attention.pdf` | refused | passed |
 | ref add | `lgit ref add $QA/pdfs/page.pdf --yes` | refused | passed |
 | ref add | `lgit ref add $QA/pdfs/attention.pdf --yes` | ok | passed |
@@ -264,6 +274,15 @@ not every possible input. Branch column: `ok` is the success path,
 | ref ask | `lgit ref ask (no question: a card)` | ok | passed |
 | ref ask | `lgit ref ask vaswani2017 -q 91.2 --verify --json` | ok | passed |
 | ref ask | `lgit ref ask ghost -q x` | refused | passed |
+| ref ask | `lgit ref ask vaswani2017 -q 91.2 percent --each` | ok | passed |
+| ref ask | `lgit ref ask vaswani2017 --each --verify` | refused | passed |
+| ref check | `lgit ref check (no notebook)` | ok | passed |
+| ref check | `lgit ref check ../main.tex` | refused | passed |
+| ref check | `lgit ref check (signed out)` | refused | passed |
+| ref check | `lgit ref check` | ok | passed |
+| ref check | `lgit ref check (a wrong sentence)` | refused | passed |
+| ref check | `lgit ref check --json` | refused | passed |
+| ref check | `lgit ref check (a sentence was kept)` | ok | passed |
 | ref list | `lgit ref list` | ok | passed |
 | ref list | `lgit ref list --status synced` | ok | passed |
 | ref list | `lgit ref list --status ghost` | refused | passed |
@@ -277,6 +296,9 @@ not every possible input. Branch column: `ok` is the success path,
 | ref remove | `lgit ref remove (no PDF any more)` | refused | passed |
 | ref scan | `lgit ref scan` | ok | passed |
 | ref scan | `lgit ref scan --yes (a PDF in the inbox)` | ok | passed |
+| ref search | `lgit ref search (the PDFs here)` | ok | passed |
+| ref search | `lgit ref search 91.2 percent -k vaswani2017 --json` | ok | passed |
+| ref search | `lgit ref search x1 -k ghost` | refused | passed |
 | ref sync | `lgit ref sync` | refused | passed |
 | ref sync | `lgit ref sync --ids-only` | refused | passed |
 | register | `lgit register $QA/papers/matrix --name matrix` | ok | passed |
@@ -374,7 +396,7 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 46113` | ok | passed |
+| up | `lgit up --port 51205` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
@@ -408,8 +430,8 @@ not every possible input. Branch column: `ok` is the success path,
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/9424d5a77905 -> 200` | ok | passed |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/9424d5a77905 -> 404` | refused | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/3c8723ea8839 -> 200` | ok | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/3c8723ea8839 -> 404` | refused | passed |
 | DELETE /api/auth/github | `DELETE /api/auth/github -> 200` | ok | passed |
 | DELETE /api/bib/{cite_key} | `DELETE /api/bib/doe2020 -> 200` | ok | passed |
 | DELETE /api/bib/{cite_key} | `DELETE /api/bib/doe2020 -> 404` | refused | passed |
@@ -417,14 +439,14 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/files | `DELETE /api/files -> 404` | refused | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/pc -> 200` | ok | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/ghost -> 400` | refused | passed |
-| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/854f23739399 -> 200` | ok | passed |
+| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/eafba3207932 -> 200` | ok | passed |
 | DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/missing -> 404` | refused | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/overleaf/lock -> 200` | ok | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/dropbox/lock -> 422` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_b1bc90e0 -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_13651dff -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
@@ -435,7 +457,7 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/gh-imp -> 200` | ok | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_c2cb071a418c42faaee002e7a27b7c43 -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_22838fcddea94f0da70312fa8e23a97c -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/pty/sessions/{session_id} | `clean launched terminal` | ok | passed |
@@ -453,7 +475,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/999cb8c5_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/249a996b_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/context/{session_id} | `GET /api/agent/context/999 -> 200` | ok | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
@@ -509,6 +531,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/bib/{cite_key}/read | `read an unknown key` | ok | passed |
 | GET /api/bib/{cite_key}/read | `read an unknown key: says why` | refused | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
+| GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `the fake claude's Remote Control link is stored on the chat` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 404` | refused | passed |
 | GET /api/compile/options | `GET /api/compile/options -> 200` | ok | passed |
@@ -529,7 +552,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/raw | `GET /api/files/raw -> 404` | refused | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 200` | ok | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 400` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/936d0540574986214baae1ff3a4dba86002596f4/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/037a8ecedf3b730ee12ca72ca19320212834d2f7/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -569,8 +592,8 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: follow-up` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: question only` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: agent failure` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/854f23739399 -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/854f23739399 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/eafba3207932 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/eafba3207932 -> 200` | ok | passed |
 | GET /api/import-jobs/{job_id} | `GET /api/import-jobs/missing -> 404` | refused | passed |
 | GET /api/issues | `GET /api/issues -> 200` | ok | passed |
 | GET /api/issues | `GET /api/issues -> 400` | refused | passed |
@@ -616,6 +639,12 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/refs | `GET /api/refs -> 200` | ok | passed |
 | GET /api/refs | `GET /api/refs -> 400` | refused | passed |
 | GET /api/refs | `GET /api/refs -> 400` | refused | passed |
+| GET /api/refs | `GET /api/refs -> 200` | ok | passed |
+| GET /api/refs | `GET /api/refs -> 200` | ok | passed |
+| GET /api/refs/claims | `GET /api/refs/claims -> 200` | ok | passed |
+| GET /api/refs/claims | `GET /api/refs/claims -> 400` | refused | passed |
+| GET /api/refs/claims | `after the check` | ok | passed |
+| GET /api/refs/claims | `finds the wrong sentence only` | ok | passed |
 | GET /api/refs/pdf | `GET /api/refs/pdf -> 200` | ok | passed |
 | GET /api/refs/pdf | `GET /api/refs/pdf -> 404` | refused | passed |
 | GET /api/remote-sync/pending | `GET /api/remote-sync/pending -> 200` | ok | passed |
@@ -680,8 +709,8 @@ not every possible input. Branch column: `ok` is the success path,
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/999999/model -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 400` | refused | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/9424d5a77905 -> 200` | ok | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/9424d5a77905 -> 400` | refused | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/3c8723ea8839 -> 200` | ok | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/3c8723ea8839 -> 400` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/ghost -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 400` | refused | passed |
@@ -730,10 +759,10 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/agent/sessions/{session_id}/queue | `POST /api/agent/sessions/6/queue -> 201` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/ghost/steer -> 404` | refused | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/999999/queue/x/steer -> 404` | refused | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/f73db7a29375/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/c352e3e7fee7/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `Claude takes the message into the running turn (mode live)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `the steered message is in the same turn's answer` | ok | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/8667dc8a78cc/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/032a263d3e0c/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `codex cannot take live input: the turn stops and the message goes next (restart)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `queue: steer on an idle chat starts it` | ok | passed |
 | POST /api/agent/sessions/{session_id}/stop | `POST /api/agent/sessions/6/stop -> 200` | ok | passed |
@@ -770,8 +799,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/05cb63c81e86/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/05cb63c81e86/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/ae47dec461b3/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/ae47dec461b3/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
@@ -842,14 +871,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_c4b67b9eda/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_6e8392d12e/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_145ae473be/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_1642bfc862/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_36333ea2df/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_2af512725b/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_6e8392d12e/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_4787b1f636/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_36333ea2df/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_1642bfc862/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_9eb192f929/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_2af512725b/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -883,6 +912,7 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/notebooklm/sync-sources | `POST /api/notebooklm/sync-sources -> 400` | refused | passed |
 | POST /api/orchestra/outline | `save outline` | ok | passed |
 | POST /api/orchestra/outline | `POST /api/orchestra/outline -> 422` | refused | passed |
+| POST /api/orchestra/reset | `after the gate` | ok | passed |
 | POST /api/orchestra/reset | `POST /api/orchestra/reset -> 200` | ok | passed |
 | POST /api/orchestra/review | `POST /api/orchestra/review -> 200` | ok | passed |
 | POST /api/orchestra/review | `POST /api/orchestra/review -> 400` | refused | passed |
@@ -928,6 +958,12 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/projects/{name}/remotes/{service} | `POST /api/projects/ghost/remotes/github -> 404` | refused | passed |
 | POST /api/projects/{name}/visibility/private | `POST /api/projects/from-api/visibility/private -> 400` | refused | passed |
 | POST /api/projects/{name}/visibility/private | `POST /api/projects/from-api/visibility/private -> 400` | refused | passed |
+| POST /api/refs/claims/accept | `POST /api/refs/claims/accept -> 400` | refused | passed |
+| POST /api/refs/claims/accept | `the author keeps the sentence` | ok | passed |
+| POST /api/refs/claims/accept | `and takes it back` | ok | passed |
+| POST /api/refs/claims/accept | `is undone` | ok | passed |
+| POST /api/refs/claims/check | `check without a notebook` | refused | passed |
+| POST /api/refs/claims/check | `check the paper` | ok | passed |
 | POST /api/refs/commit | `unknown key` | refused | passed |
 | POST /api/refs/commit | `a path as ID` | refused | passed |
 | POST /api/refs/commit | `POST /api/refs/commit -> 201` | ok | passed |
@@ -951,6 +987,7 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/refs/pull | `POST /api/refs/pull -> 400` | refused | passed |
 | POST /api/refs/stop/{kind} | `POST /api/refs/stop/pull -> 200` | ok | passed |
 | POST /api/refs/stop/{kind} | `POST /api/refs/stop/ghost -> 422` | refused | passed |
+| POST /api/refs/stop/{kind} | `POST /api/refs/stop/check -> 200` | ok | passed |
 | POST /api/refs/sync | `sync without a notebook` | refused | passed |
 | POST /api/remote-sync/dispatch | `POST /api/remote-sync/dispatch -> 200` | ok | passed |
 | POST /api/remote-sync/dispatch | `chat /leafgit-ask answers: sent` | ok | passed |
@@ -1099,7 +1136,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_e805cc3f7a', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_8bf29bdec3', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -1130,7 +1167,7 @@ not every possible input. Branch column: `ok` is the success path,
 | generate_paper_presentation | `generate_paper_presentation(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_e805cc3f7a')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_8bf29bdec3')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -1160,8 +1197,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='e106b5eba6c8bccc36b5', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='e106b5eba6c8bccc36b5', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='63c03b11346f62a09c02', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='63c03b11346f62a09c02', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='r1.md', item_id='R1-C1')` | ok | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='ghost.md', item_id='C1')` | refused | passed |
@@ -1183,6 +1220,7 @@ not every possible input. Branch column: `ok` is the success path,
 | normalize_references | `normalize_references(bib_file='../x.bib', sync_scholar='False')` | refused | passed |
 | normalize_references | `normalize_references(sync_scholar='False')` | refused | passed |
 | notebooklm_delete_source | `notebooklm_delete_source(source_key='ghost')` | refused | passed |
+| notebooklm_query | `notebooklm_query()` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='what is attention')` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='')` | refused | passed |
 | notebooklm_status | `notebooklm_status()` | ok | passed |
@@ -1191,6 +1229,8 @@ not every possible input. Branch column: `ok` is the success path,
 | notebooklm_sync_sources | `notebooklm_sync_sources(project='ghost')` | refused | passed |
 | orchestra_get_materials | `orchestra_get_materials()` | ok | passed |
 | orchestra_get_materials | `orchestra_get_materials(kind='nonsense')` | refused | passed |
+| orchestra_get_stage_prompt | `orchestra_get_stage_prompt(stage='writing')` | refused | passed |
+| orchestra_get_stage_prompt | `orchestra_get_stage_prompt(stage='writing')` | ok | passed |
 | orchestra_get_stage_prompt | `orchestra_get_stage_prompt(stage='outline')` | ok | passed |
 | orchestra_get_stage_prompt | `orchestra_get_stage_prompt(stage='nonsense')` | refused | passed |
 | orchestra_record_review | `orchestra_record_review(verdict='improvement', feedback='ok')` | ok | passed |
@@ -1205,12 +1245,18 @@ not every possible input. Branch column: `ok` is the success path,
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
 | pre_submit_check | `pre_submit_check(venue_preset='custom')` | ok | passed |
 | pre_submit_check | `pre_submit_check(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='31ac7bfa0fe743a9a30b', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='31ac7bfa0fe743a9a30b', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='f89653b9a3f1488bb200', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='f89653b9a3f1488bb200', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
 | read_latex_file | `read_latex_file(rel_path='../../etc/passwd')` | refused | passed |
+| ref_check | `ref_check()` | ok | passed |
+| ref_check | `ref_check()` | ok | passed |
+| ref_check | `ref_check(file='main.tex')` | ok | passed |
+| ref_check | `ref_check(text='Fine~\\cite{vaswani20')` | ok | passed |
+| ref_check | `ref_check(text='x', file='main.tex')` | refused | passed |
+| ref_check | `ref_check(file='../../x.tex')` | refused | passed |
 | ref_commit_pdf | `ref_commit_pdf(temp_id='ghost', citekey='vaswani2017')` | refused | passed |
 | ref_commit_pdf | `ref_commit_pdf(temp_id='bf300819c87f3696fb3d', citekey='vaswani2017')` | ok | passed |
 | ref_draft_pdf | `ref_draft_pdf(source='others/attention.pdf')` | ok | passed |
@@ -1219,10 +1265,13 @@ not every possible input. Branch column: `ok` is the success path,
 | ref_list | `ref_list()` | ok | passed |
 | ref_list | `ref_list(bib_file='../x.bib')` | refused | passed |
 | ref_list | `ref_list(status='pending-sync')` | ok | passed |
+| ref_query | `ref_query(cite_keys="['vaswani2017']", question='How good?', each='True')` | ok | passed |
 | ref_query | `ref_query(cite_keys="['vaswani2017']", question='91.2 percent accurac')` | ok | passed |
 | ref_query | `ref_query(cite_keys="['vaswani2017']")` | ok | passed |
 | ref_query | `ref_query(cite_keys="['ghost']", question='x')` | refused | passed |
 | ref_query | `ref_query(cite_keys="['vaswani2017']", question='x', mode='all')` | refused | passed |
+| ref_search | `ref_search(query='91.2 percent accurac')` | ok | passed |
+| ref_search | `ref_search(query=' ')` | refused | passed |
 | save_paper_skill | `save_paper_skill(skill_name='mcp-skill', content='# S')` | ok | passed |
 | save_paper_skill | `save_paper_skill(skill_name='../x', content='x')` | refused | passed |
 | server | `no traceback in the server log` | ok | passed |
@@ -1243,6 +1292,7 @@ not every possible input. Branch column: `ok` is the success path,
 | write_latex_file | `write_latex_file(rel_path='sections/m.tex', content='x\n')` | ok | passed |
 | write_latex_file | `write_latex_file(rel_path='.git/config', content='x')` | refused | passed |
 | write_latex_file | `write_latex_file(rel_path='.agents/issues/REV-0', content='x')` | refused | passed |
+| write_latex_file | `write_latex_file(rel_path='.paper_materials/cla', content='{}')` | refused | passed |
 | write_latex_file | `write_latex_file(rel_path='refs.bib', content='x')` | refused | passed |
 
 ## Web IDE (Playwright)
@@ -1355,6 +1405,14 @@ not every possible input. Branch column: `ok` is the success path,
 | Chat queue | `Stop still stops the turn and keeps the queue` | ok | passed |
 | Chat queue | `Escape stops a running turn; Steer on an idle chat sends the message` | ok | passed |
 | Chat queue | `an agent without live input stops its turn and sends the message next` | ok | passed |
+| Checked sentences | `signed out: the check says how to sign in` | refused | passed |
+| Checked sentences | `NotebookLM finds the sentence its paper does not support` | ok | passed |
+| Checked sentences | `the citation key shows the reference` | ok | passed |
+| Checked sentences | `its place opens the line in the editor` | ok | passed |
+| Checked sentences | `without a reason nothing is kept` | refused | passed |
+| Checked sentences | `the author keeps a sentence, and takes that back` | ok | passed |
+| Checked sentences | `a corrected sentence is asked about again` | ok | passed |
+| Checked sentences | `a number that nobody cited is pointed out, no more` | ok | passed |
 | Command palette | `Ctrl+K opens it` | ok | passed |
 | Command palette | `typing filters; nonsense shows no match` | ok | passed |
 | Command palette | `click outside closes it` | ok | passed |
@@ -1856,8 +1914,8 @@ not every possible input. Branch column: `ok` is the success path,
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
 | run | `1920x1080: 96 clicks` | ok | passed |
-| run | `1366x768: 88 clicks` | ok | passed |
-| run | `1024x768: 87 clicks` | ok | passed |
+| run | `1366x768: 89 clicks` | ok | passed |
+| run | `1024x768: 88 clicks` | ok | passed |
 | run | `390x844: 75 clicks` | ok | passed |
 
 ## Minor errors: right menu, late answers, raw text, degraded states
@@ -1956,6 +2014,17 @@ not every possible input. Branch column: `ok` is the success path,
 | M2 settings sync | `settings sync: 1 control(s) changed while it loaded` | ok | passed |
 | M2 settings templates | `settings templates: 1 control(s) changed while it loaded` | ok | passed |
 | M2 settings updates | `settings updates: 0 control(s) changed while it loaded` | ok | passed |
+| M3 lgit bib list | `a title in brackets is printed whole: lgit bib list` | ok | passed |
+| M3 lgit bib read [t]alk | `a name in brackets is printed whole: lgit bib read [t]alk` | ok | passed |
+| M3 lgit guide [t]alk | `a name in brackets is printed whole: lgit guide [t]alk` | ok | passed |
+| M3 lgit latex lint [t]alk | `a name in brackets is printed whole: lgit latex lint [t]alk` | ok | passed |
+| M3 lgit orchestra prompt [t]alk | `a name in brackets is printed whole: lgit orchestra prompt [t]alk` | ok | passed |
+| M3 lgit project use [t]alk | `a name in brackets is printed whole: lgit project use [t]alk` | ok | passed |
+| M3 lgit ref ask [t]alk | `a name in brackets is printed whole: lgit ref ask [t]alk` | ok | passed |
+| M3 lgit ref check [t]alk | `a name in brackets is printed whole: lgit ref check [t]alk` | ok | passed |
+| M3 lgit remote open [t]alk | `a name in brackets is printed whole: lgit remote open [t]alk` | ok | passed |
+| M3 lgit skills show [t]alk | `a name in brackets is printed whole: lgit skills show [t]alk` | ok | passed |
+| M3 lgit skills show odd | `LaTeX in brackets is printed whole: lgit skills show odd` | ok | passed |
 | M3 page text | `chat box, claude` | ok | passed |
 | M3 page text | `chat box, codex` | ok | passed |
 | M3 page text | `chat box, agy` | ok | passed |
@@ -2021,6 +2090,13 @@ not every possible input. Branch column: `ok` is the success path,
 | M4 GET /api/refs | `broken sync_state.json: GET /api/refs` | ok | passed |
 | M4 GET /api/refs | `broken .ref/index.json: GET /api/refs` | ok | passed |
 | M4 GET /api/refs | `broken projects.yaml: GET /api/refs` | ok | passed |
+| M4 GET /api/refs/claims | `active folder missing: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `folder is no Git repository: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `repository without commits: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `detached HEAD: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `broken sync_state.json: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `broken .ref/index.json: GET /api/refs/claims` | ok | passed |
+| M4 GET /api/refs/claims | `broken projects.yaml: GET /api/refs/claims` | ok | passed |
 | M4 GET /api/skills | `active folder missing: GET /api/skills` | ok | passed |
 | M4 GET /api/skills | `folder is no Git repository: GET /api/skills` | ok | passed |
 | M4 GET /api/skills | `repository without commits: GET /api/skills` | ok | passed |
@@ -2070,6 +2146,13 @@ not every possible input. Branch column: `ok` is the success path,
 | M4 lgit project list | `broken sync_state.json: lgit project list` | ok | passed |
 | M4 lgit project list | `broken .ref/index.json: lgit project list` | ok | passed |
 | M4 lgit project list | `broken projects.yaml: lgit project list` | ok | passed |
+| M4 lgit ref check | `active folder missing: lgit ref check` | ok | passed |
+| M4 lgit ref check | `folder is no Git repository: lgit ref check` | ok | passed |
+| M4 lgit ref check | `repository without commits: lgit ref check` | ok | passed |
+| M4 lgit ref check | `detached HEAD: lgit ref check` | ok | passed |
+| M4 lgit ref check | `broken sync_state.json: lgit ref check` | ok | passed |
+| M4 lgit ref check | `broken .ref/index.json: lgit ref check` | ok | passed |
+| M4 lgit ref check | `broken projects.yaml: lgit ref check` | ok | passed |
 | M4 lgit ref list | `active folder missing: lgit ref list` | ok | passed |
 | M4 lgit ref list | `folder is no Git repository: lgit ref list` | ok | passed |
 | M4 lgit ref list | `repository without commits: lgit ref list` | ok | passed |

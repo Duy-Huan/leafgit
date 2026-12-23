@@ -1,9 +1,10 @@
-"""Questions about references, answered in a few hundred characters (`ref_query`).
+"""Questions about references, answered in a few hundred characters (`ref_query`, `ref_search`).
 
 NotebookLM reads the papers so that an agent does not have to: one answer replaces the text of
-several PDFs. The PDFs on this computer are quoted, a few passages with their page, only when
-NotebookLM cannot answer or when a number or formula is checked (`mode="verify"`). The whole text
-of a paper is never returned.
+several PDFs. Its answers come with evidence, the paper's own words, because NotebookLM can miss
+what a paper says. Words are looked for in the PDF on this computer first: that finds a number more
+often than NotebookLM's own search, and gives the page. The whole text of a paper is never
+returned.
 
 Answers are kept in `.ref/`, on this computer. The card of a paper is one small file in
 `.paper_materials/ref_cards/`, which goes to GitHub: another computer does not ask again.
@@ -15,19 +16,22 @@ import contextlib
 import json
 import math
 import re
+import textwrap
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
 from leafgit.bib_manager import BibEntry, BibManager, PaperReader, load_renames
+from leafgit.claims import numbers
 from leafgit.fsutil import atomic_write_text
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError, _normalize_question
 from leafgit.ref_pdf import RefError, _poppler
-from leafgit.ref_sync import _workspace, link, publisher_link, sources_of
+from leafgit.ref_sync import JOBS, Step, _workspace, link, publisher_link, sources_of
 from leafgit.refs import RefStore
 
 MAX_PAPERS = 12
@@ -36,13 +40,20 @@ ANSWER_CHARS = 3000
 PASSAGE_CHARS = 1500  # for one paper
 TOTAL_CHARS = 3000  # for several
 CARD_SECONDS = 40  # an agent's client gives up on a tool after about a minute
+MAX_EVIDENCE = 5  # quotes under an answer of NotebookLM
+MAX_FOUND = 8  # passages of one search
+AT_ONCE = 4  # questions side by side: 27 s for four, against 21 s for one
+_EVIDENCE = 300
 _CHUNK = 450
 _STYLE = (
     "Answer in at most 120 words. Keep numbers, units and dataset names exactly as the sources "
-    'write them. Say "not stated" for what they do not say.'
+    'write them. Say "not stated" for what they do not say. '
+    "This question stands alone: do not rely on earlier questions or answers."
 )
 _LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"}
 _MARKERS_RE = re.compile(r"\s*\[(\d+(?:\s*[,–-]\s*\d+)*)\]")
+# NotebookLM's last line: "📊 Would you like a table of ...?"
+_OFFER_RE = re.compile(r"\n+[^\w\s*\[(\"'#>|-]+ [^\n]*\?\s*$")
 _STOP = frozenset(
     re.findall(
         r"\w+",
@@ -51,14 +62,22 @@ _STOP = frozenset(
     )
 )
 Mode = Literal["auto", "verify"]
+_Item = TypeVar("_Item")
+_Result = TypeVar("_Result")
 
 
 class Passage(BaseModel):
-    """A few lines of a PDF, word for word; page 0 is the abstract that a register gives."""
+    """A few lines of a paper, word for word. Page 0: the abstract that a register gives, or words
+    that NotebookLM found (`origin`), which come without a page."""
 
     citekey: str
     page: int
     text: str
+    origin: Literal["", "notebooklm"] = ""
+
+    @property
+    def where(self) -> str:
+        return f"p. {self.page}" if self.page else "NotebookLM" if self.origin else "abstract"
 
 
 class Card(BaseModel):
@@ -72,6 +91,9 @@ class RefAnswer(BaseModel):
     """What was found out about some references."""
 
     answer: str = ""  # `[citekey]` marks which paper a statement comes from
+    answers: dict[str, str] = Field(default_factory=dict)  # one for each paper, with `each`
+    evidence: list[Passage] = Field(default_factory=list)  # the papers' words behind the answer
+    pending: list[str] = Field(default_factory=list)  # still being asked: call again
     backend: str = ""  # notebooklm, cache or pdf
     cards: dict[str, Card] = Field(default_factory=dict)
     passages: list[Passage] = Field(default_factory=list)
@@ -87,6 +109,7 @@ class _Kept(BaseModel):
     question: str
     sources: list[str]
     answer: str
+    evidence: list[Passage] = Field(default_factory=list)
 
 
 class RefQuery:
@@ -107,6 +130,14 @@ class RefQuery:
                 self.sources[key] = source["remote_id"]
         self.answers_path = self.store.folder / "answers.json"
         self.cards_folder = self.store.root / MATERIALS_DIR_NAME / "ref_cards"
+        self._pages: dict[str, list[str]] = {}
+
+    def pages(self, key: str) -> list[str]:
+        """The pages of the PDF on this computer; none without one."""
+        if key not in self._pages:
+            path = self.store.pdf(self.entries[key])
+            self._pages[key] = _text(path).split("\f") if path else []
+        return self._pages[key]
 
     def _chosen(self, keys: Iterable[str]) -> list[str]:
         chosen = list(dict.fromkeys(key.strip() for key in keys if key.strip()))
@@ -126,18 +157,123 @@ class RefQuery:
         rest = chosen
         if mode == "auto" and (asked := [key for key in chosen if key in self.sources]):
             try:
-                result.answer, result.backend = self._notebook(clean, asked)
+                kept, result.backend = self._notebook(clean, asked)
+                result.answer, result.evidence = kept.answer, kept.evidence
                 rest = [key for key in chosen if key not in self.sources]
             except NotebookLMError as exc:
                 result.degraded = str(exc)[:200]
-        budget = min(PASSAGE_CHARS, TOTAL_CHARS // max(1, len(rest)))
-        for key in rest:
-            path = self.store.pdf(self.entries[key])
-            found = passages(path, clean, budget) if path else []
+        self._quote_all(result, rest, clean, mode)
+        return result
+
+    def _quote_all(
+        self, result: RefAnswer, keys: list[str], question: str, mode: Mode, total: int = 0
+    ) -> None:
+        budget = min(PASSAGE_CHARS, (total or TOTAL_CHARS) // max(1, len(keys)))
+        for key in keys:
+            found = passages(self.pages(key), question, budget)
             if not found and mode == "auto":
                 found = self._abstract(key, budget)
-            self._quote(result, key, found, path)
+            elif not found and key in self.sources and not result.degraded:
+                self._quote_notebook(result, key, question)
+                continue
+            self._quote(result, key, found)
+
+    def _quote_notebook(self, result: RefAnswer, key: str, question: str) -> None:
+        """Words of a paper whose PDF is not on this computer."""
+        try:
+            rows = self.bridge.search_passages(question, self.sources[key], 3)
+        except NotebookLMError as exc:
+            result.degraded, rows = str(exc)[:200], []
+        result.passages += [
+            Passage(citekey=key, page=0, text=row["text"].strip()[:_CHUNK], origin="notebooklm")
+            for row in rows
+        ]
+        if not rows:
+            result.missing[key] = self._why_nothing(key, bool(result.degraded))
+
+    # -- one paper at a time ---------------------------------------------------------------------
+
+    def ask_each(
+        self, keys: Iterable[str], question: str, seconds: float = CARD_SECONDS
+    ) -> RefAnswer:
+        """The same question to each paper alone: slower, but NotebookLM reads each one closer.
+
+        The questions go on in the background; `pending` names the papers still without an answer.
+        """
+        chosen, clean, result = self._chosen(keys), question.strip(), RefAnswer()
+        if not clean:
+            raise ValueError("Ask a question; without one, `ref_query` gives a card of each paper.")
+        asked = [key for key in chosen if key in self.sources]
+        if any(self._kept(clean, [key]) is None for key in asked):
+            JOBS.start(self.store.root, "ask", lambda stop: self.asking(asked, clean, stop))
+            result.degraded = JOBS.wait(self.store.root, "ask", seconds)
+        for key in asked:
+            if kept := self._kept(clean, [key]):
+                alone = kept.answer.replace(f" [{key}]", "")  # one paper: nothing to tell apart
+                result.answers[key] = alone.replace(f"[{key}]", "")
+                result.evidence += kept.evidence[:2]
+            elif not result.degraded:
+                result.pending.append(key)
+        result.backend = "notebooklm" if result.answers else ""
+        done = [*result.answers, *result.pending]
+        self._quote_all(result, [key for key in chosen if key not in done], clean, "auto")
         return result
+
+    def asking(
+        self, keys: list[str], question: str, stop: Callable[[], bool] = lambda: False
+    ) -> Iterator[Step]:
+        """Ask about each paper that has no answer yet."""
+        new = [key for key in keys if self._kept(question, [key]) is None]
+        try:
+            for key, _ in at_once(lambda key: (key, self._notebook(question, [key])), new, stop):
+                yield Step(citekey=key, status="asked")
+        except NotebookLMError as exc:
+            yield Step(status="failed", detail=str(exc)[:200])
+
+    # -- the papers' own words -------------------------------------------------------------------
+
+    def search(self, words: str, keys: Iterable[str] = (), limit: int = 5) -> RefAnswer:
+        """Where the papers say something, word for word; every paper of the .bib without `keys`."""
+        clean, result, limit = words.strip(), RefAnswer(), max(1, min(limit, MAX_FOUND))
+        if not clean:
+            raise ValueError("Say what to look for.")
+        named = [key for key in keys if key.strip()]
+        if named and len(chosen := self._chosen(named)) <= 3:
+            self._quote_all(result, chosen, clean, "verify", limit * _CHUNK)
+            return result
+        wanted = {self.sources[k]: k for k in named or self.entries if k in self.sources}
+        try:
+            rows = self.bridge.search_passages(clean, limit=limit * 6)
+        except NotebookLMError as exc:
+            result.degraded, rows = str(exc)[:200], []
+            result.passages = self._in_pdfs(clean, named or list(self.entries), limit)
+        found: list[Passage] = []
+        for row in rows:
+            if key := wanted.get(str(row.get("source_id"))):
+                best = self._closest(key, clean, row["text"], _CHUNK)
+                found += [best] if best and not _is_among(best, found) else []
+        # NotebookLM always finds something: leave out what shares few of the words.
+        shared = [sum(word in _plain(p.text) for word in _asked_words(clean)) for p in found]
+        enough = max(shared, default=0) / 2
+        result.passages += [p for p, n in zip(found, shared, strict=True) if n > enough][:limit]
+        return result
+
+    def _in_pdfs(self, words: str, keys: list[str], limit: int) -> list[Passage]:
+        """The best passages of all these PDFs together."""
+        places = [(key, i) for key in keys for i in range(len(self.pages(key)))]
+        pages = [self.pages(key)[i] for key, i in places]
+        return [
+            Passage(citekey=places[at - 1][0], page=places[at - 1][1] + 1, text=text)
+            for at, text in passages(pages, words, limit * _CHUNK)
+        ]
+
+    def _closest(self, key: str, words: str, given: str, size: int = _EVIDENCE) -> Passage | None:
+        """The words of a paper closest to a statement: from its PDF, else from `given`, a piece
+        that NotebookLM named."""
+        for page, text in passages(self.pages(key), words, size, size):
+            return Passage(citekey=key, page=page, text=text)
+        text = closest_words(given, words, size)
+        return Passage(citekey=key, page=0, text=text, origin="notebooklm") if text else None
 
     def cards(self, keys: Iterable[str]) -> RefAnswer:
         """What each paper is about: NotebookLM's summary, or else the abstract."""
@@ -155,28 +291,43 @@ class RefQuery:
             if card:
                 result.cards[key] = card
                 continue
-            path = self.store.pdf(self.entries[key])
-            found = self._abstract(key, _CHUNK * 2) or (_opening(path) if path else [])
-            self._quote(result, key, found, path)
+            self._quote(result, key, self._abstract(key, _CHUNK * 2) or _opening(self.pages(key)))
         return result
 
     # -- NotebookLM ------------------------------------------------------------------------------
 
-    def _notebook(self, question: str, keys: list[str]) -> tuple[str, str]:
-        ids = sorted(self.sources[key] for key in keys)
-        same = _normalize_question(question)
+    def _kept(self, question: str, keys: list[str]) -> _Kept | None:
+        """The answer that the same question about the same papers got before."""
+        ids, same = sorted(self.sources[key] for key in keys), _normalize_question(question)
         for old in reversed(self._answers()):
             if old.sources == ids and _normalize_question(old.question) == same:
-                return old.answer, "cache"
+                return old
+        return None
+
+    def _notebook(self, question: str, keys: list[str]) -> tuple[_Kept, str]:
+        if old := self._kept(question, keys):
+            return old, "cache"
+        ids = sorted(self.sources[key] for key in keys)
         raw, references = self.bridge.ask_sources(f"{question}\n\n{_STYLE}", ids)
-        by_id = {self.sources[key]: key for key in keys}
-        answer = _name_papers(raw.replace("**", ""), references, by_id)[:ANSWER_CHARS]
+        raw = _OFFER_RE.sub("", raw.replace("**", ""))
+        cited = _cited(references, {self.sources[k]: k for k in keys})
+        answer = _name_papers(raw, cited)[:ANSWER_CHARS]
+        new = _Kept(question=question, sources=ids, answer=answer)
+        new.evidence = self._evidence(raw, cited)
         with contextlib.suppress(RefError, OSError):  # the answer counts, not its copy
             self.store.ensure()
             with self.store._lock():
-                kept = [*self._answers(), _Kept(question=question, sources=ids, answer=answer)]
+                kept = [*self._answers(), new]
                 _write(self.answers_path, [item.model_dump() for item in kept[-MAX_ANSWERS:]])
-        return answer, "notebooklm"
+        return new, "notebooklm"
+
+    def _evidence(self, answer: str, cited: dict[int, tuple[str, str]]) -> list[Passage]:
+        found: list[Passage] = []
+        for statement, key, given in statements(answer, cited):
+            best = self._closest(key, statement, given)
+            if best and len(found) < MAX_EVIDENCE and not _is_among(best, found):
+                found.append(best)
+        return found
 
     def _answers(self) -> list[_Kept]:
         raw, kept = _load(self.answers_path), []
@@ -214,21 +365,30 @@ class RefQuery:
         text = known.get("abstract") or fields.get("abstract") or known.get("tldr") or ""
         return [(0, str(text).strip()[:budget])] if str(text).strip() else []
 
-    def _quote(
-        self, result: RefAnswer, key: str, found: list[tuple[int, str]], path: Path | None
-    ) -> None:
+    def _quote(self, result: RefAnswer, key: str, found: list[tuple[int, str]]) -> None:
         if not found:
-            result.missing[key] = self._why_nothing(key, path)
+            result.missing[key] = self._why_nothing(key, bool(result.degraded))
             return
         result.passages += [Passage(citekey=key, page=page, text=text) for page, text in found]
         result.backend = result.backend or "pdf"
 
-    def _why_nothing(self, key: str, path: Path | None) -> str:
-        if path:
-            return "The PDF has no passage with these words. Try the words the paper uses."
+    def _why_nothing(self, key: str, degraded: bool) -> str:
+        if self.pages(key) or (key in self.sources and not degraded):
+            return "The paper has no passage with these words. Try the words it uses."
         if key in self.sources:
             return "In NotebookLM, but its PDF is not on this computer."
         return _ask_for(self.entries[key])
+
+
+def at_once(
+    work: Callable[[_Item], _Result], items: list[_Item], stop: Callable[[], bool]
+) -> Iterator[_Result]:
+    """Ask several questions side by side; NotebookLM keeps their answers and sources apart."""
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        for i in range(0, len(items), AT_ONCE):
+            if stop():
+                return
+            yield from pool.map(work, items[i : i + AT_ONCE])
 
 
 def _ask_for(entry: BibEntry) -> str:
@@ -255,22 +415,23 @@ def _lines(page: str) -> list[str]:
     return [line for raw in page.splitlines() if (line := " ".join(raw.split())[:_CHUNK])]
 
 
-def _opening(path: Path) -> list[tuple[int, str]]:
+def _opening(pages: list[str]) -> list[tuple[int, str]]:
     """The first lines of the abstract, which may come after a cover sheet."""
-    pages = _text(path).split("\f")
     for number, page in enumerate(pages[:3], 1):
         if start := re.search("abstract", page, re.IGNORECASE):
             return [(number, "\n".join(_lines(page[start.start() :]))[: _CHUNK * 2])]
-    text = "\n".join(_lines(pages[0]))[: _CHUNK * 2]
+    text = "\n".join(_lines("".join(pages[:1])))[: _CHUNK * 2]
     return [(1, text)] if text else []
 
 
-def passages(path: Path, question: str, budget: int) -> list[tuple[int, str]]:
-    """The passages of a PDF that share the rarest words with the question, in reading order."""
+def passages(
+    pages: list[str], question: str, budget: int, size: int = _CHUNK
+) -> list[tuple[int, str]]:
+    """The passages that share the rarest words with the question, in reading order."""
     windows = [
         (page, first, last, text)
-        for page, content in enumerate(_text(path).split("\f"), 1)
-        for first, last, text in _windows(_lines(content))
+        for page, content in enumerate(pages, 1)
+        for first, last, text in _windows(_lines(content), size)
     ]
     plain = [_plain(text) for *_, text in windows]
     weight = {}
@@ -282,18 +443,40 @@ def passages(path: Path, question: str, budget: int) -> list[tuple[int, str]]:
     for i in sorted((i for i, score in enumerate(scores) if score), key=lambda i: -scores[i]):
         page, first, last, _ = windows[i]
         overlaps = any(p == page and f <= last and first <= la for p, f, la, _ in chosen)
-        if not overlaps and len(chosen) < max(1, budget // _CHUNK):
+        if not overlaps and len(chosen) < max(1, budget // size):
             chosen.append(windows[i])
     return [(page, text) for page, *_, text in sorted(chosen)]
 
 
-def _windows(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Pieces of at most _CHUNK characters with their first and last line. Each overlaps half of
+def _is_among(passage: Passage, others: list[Passage]) -> bool:
+    words = _plain(passage.text)
+    return any(p.citekey == passage.citekey and words in _plain(p.text) for p in others)
+
+
+def closest_words(text: str, words: str, size: int = _EVIDENCE) -> str:
+    """The lines of a longer quote that are closest to a statement."""
+    lines = "\n".join(textwrap.wrap(text, size // 2))
+    near = passages([lines], words, size, size)
+    return near[0][1] if near else lines[:size]
+
+
+def statements(answer: str, cited: dict[int, tuple[str, str]]) -> list[tuple[str, str, str]]:
+    """(statement, paper, quoted words) behind every `[1]` of an answer, numbers first."""
+    found, last = [], 0
+    for match in _MARKERS_RE.finditer(answer):
+        statement = answer[last : match.start()].rsplit("\n", 1)[-1]
+        last = match.end()
+        found += [(statement, *cited[n]) for n in _marked(match.group(1), cited)]
+    return sorted(found, key=lambda item: not numbers(item[0]))
+
+
+def _windows(lines: list[str], size: int) -> list[tuple[int, int, str]]:
+    """Pieces of about `size` characters with their first and last line. Each overlaps half of
     the one before: a sentence that one piece cuts is whole in the other."""
     found, first = [], 0
     while first < len(lines):
         last, text = first, lines[first]
-        while last + 1 < len(lines) and len(text) + len(lines[last + 1]) < _CHUNK:
+        while last + 1 < len(lines) and len(text) + len(lines[last + 1]) < size:
             last += 1
             text += f"\n{lines[last]}"
         found.append((first, last, text))
@@ -314,19 +497,28 @@ def _plain(text: str) -> str:
     return text.casefold().replace("-\n", "").replace("-", "").replace("\n", " ")
 
 
-def _name_papers(answer: str, references: list[Any], by_id: dict[str, str]) -> str:
-    """Turn NotebookLM's `[1, 2]` into the citation keys of those papers."""
-    keys: dict[int, str] = {}
+def _cited(references: list[Any], by_id: dict[str, str]) -> dict[int, tuple[str, str]]:
+    """What each number of an answer points to: the citation key and the source's words."""
+    found: dict[int, tuple[str, str]] = {}
     for item in references:
-        if isinstance(item, dict) and str(item.get("citation_number", "")).isdecimal():
-            keys[int(item["citation_number"])] = by_id.get(str(item.get("source_id")), "")
+        key = by_id.get(str(item.get("source_id"))) if isinstance(item, dict) else None
+        if key and str(item.get("citation_number", "")).isdecimal():
+            found[int(item["citation_number"])] = key, str(item.get("cited_text") or "")
+    return found
+
+
+def _marked(marker: str, cited: dict[int, Any]) -> list[int]:
+    """The numbers of `1, 2` or `2-4` that point to a paper."""
+    ends = [[int(end) for end in re.split(r"[–-]", part)] for part in marker.split(",")]
+    return [n for first, *rest in ends for n in cited if first <= n <= [first, *rest][-1]]
+
+
+def _name_papers(answer: str, cited: dict[int, tuple[str, str]]) -> str:
+    """Turn NotebookLM's `[1, 2]` into the citation keys of those papers."""
 
     def _keys(match: re.Match[str]) -> str:
-        cited: list[str] = []
-        for part in match.group(1).split(","):
-            ends = [int(end) for end in re.split(r"[–-]", part)]
-            cited += [key for n, key in keys.items() if key and ends[0] <= n <= ends[-1]]
-        return f" [{', '.join(dict.fromkeys(cited))}]" if cited else match.group(0)
+        keys = dict.fromkeys(cited[n][0] for n in _marked(match.group(1), cited))
+        return f" [{', '.join(keys)}]" if keys else match.group(0)
 
     return _MARKERS_RE.sub(_keys, answer)
 

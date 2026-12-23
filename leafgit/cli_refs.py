@@ -10,14 +10,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
 from leafgit import file_locks
+from leafgit.console import Console
 from leafgit.registry import ProjectConfig, ProjectNotFoundError, ProjectRegistry
 
 if TYPE_CHECKING:
+    from leafgit.ref_query import RefAnswer
     from leafgit.ref_sync import Step
 
 ref_app = typer.Typer(
@@ -25,6 +26,7 @@ ref_app = typer.Typer(
 )
 console = Console()
 _PROJECT = typer.Option(None, "--project", "-p", help="Target project name.")
+_JSON = typer.Option(False, "--json", help="Machine-readable output for agents.")
 _BIB = typer.Option("refs.bib", "--bib", "-b", help="Relative path to the .bib file.")
 
 
@@ -178,15 +180,43 @@ def ask_cmd(
     keys: list[str] = typer.Argument(..., help="Citation keys, up to 12."),
     question: str = typer.Option("", "--question", "-q", help="Empty: what each paper is about."),
     verify: bool = typer.Option(False, "--verify", help="Quote the PDFs here word for word."),
-    as_json: bool = typer.Option(False, "--json", help="Machine-readable output for agents."),
+    each: bool = typer.Option(False, "--each", help="Ask about every paper alone: closer."),
+    as_json: bool = _JSON,
     bib_file: str = _BIB,
     project: str | None = _PROJECT,
 ) -> None:
     """Ask NotebookLM about these papers; the PDFs here answer when it cannot."""
     from leafgit.ref_query import RefQuery
 
+    if verify and each:
+        raise typer.BadParameter("Use --verify or --each, not both.")
     with _paper(project, bib_file) as (proj, bib_path):
-        found = RefQuery(proj.path, bib_path).ask(keys, question, "verify" if verify else "auto")
+        query = RefQuery(proj.path, bib_path)
+        if each:
+            found = query.ask_each(keys, question, seconds=float("inf"))
+        else:
+            found = query.ask(keys, question, "verify" if verify else "auto")
+    _show_answer(found, as_json)
+
+
+@ref_app.command("search")
+def search_cmd(
+    words: str = typer.Argument(..., help="What to look for, in the words a paper would use."),
+    keys: list[str] = typer.Option([], "--key", "-k", help="Only this citation key; repeatable."),
+    limit: int = typer.Option(5, "--limit", "-n", min=1, max=8, help="Passages at most."),
+    as_json: bool = _JSON,
+    bib_file: str = _BIB,
+    project: str | None = _PROJECT,
+) -> None:
+    """Find where the papers say something, word for word: a value, a table row, a definition."""
+    from leafgit.ref_query import RefQuery
+
+    with _paper(project, bib_file) as (proj, bib_path):
+        found = RefQuery(proj.path, bib_path).search(words, keys, limit)
+    _show_answer(found, as_json)
+
+
+def _show_answer(found: RefAnswer, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(found.compact(), ensure_ascii=False))
         return
@@ -194,13 +224,86 @@ def ask_cmd(
         _say(f"NotebookLM did not answer: {found.degraded}", "yellow")
     if found.answer:
         _say(found.answer)
+    for key, answer in found.answers.items():
+        _say(f"[{key}] {answer}")
     for key, card in found.cards.items():
         _say(f"[{key}] {card.summary}")
-    for passage in found.passages:
-        where = f"p. {passage.page}" if passage.page else "abstract"
-        _say(f"[{passage.citekey}, {where}] {passage.text}")
+    if found.evidence:
+        _say("In the papers' own words:", "bold")
+    for passage in [*found.evidence, *found.passages]:
+        _say(f"[{passage.citekey}, {passage.where}] {passage.text}")
     for key, why in found.missing.items():
         _say(f"{key}: {why}", "yellow")
+
+
+@ref_app.command("check")
+def check_cmd(
+    files: list[str] = typer.Argument(None, help="Only these .tex files; else the whole paper."),
+    as_json: bool = _JSON,
+    bib_file: str = _BIB,
+    project: str | None = _PROJECT,
+) -> None:
+    """Check that the cited papers say what your sentences claim (exit code 1: some do not)."""
+    from leafgit.claim_check import ClaimCheck
+
+    with _paper(project, bib_file) as (proj, bib_path):
+        check = ClaimCheck(proj.path, bib_path, proj.main_tex)
+        claims = check.claims(files or [])
+        if not as_json and (new := check.report(claims).count("new")):
+            _say(f"Asking NotebookLM about {new} citation(s)...")
+        failed = [step.detail for step in check.checking(claims) if step.status == "failed"]
+        report = check.report(claims).model_copy(update={"degraded": "".join(failed)})
+    if as_json:
+        typer.echo(json.dumps(report.compact(), ensure_ascii=False))
+    else:
+        for finding in report.wrong:
+            _say(f"{finding.place} {finding.verdict}: {finding.note}", "red")
+            _say(f"  {finding.text}")
+            if finding.quote:
+                _say(f"  The paper: {finding.quote}")
+            if finding.closest:
+                _say(f"  Perhaps it is about: {finding.closest}")
+            _say(f"  ID: {finding.id}", "dim")
+        for finding in (own := [f for f in report.findings if f.verdict == "uncited"]):
+            _say(f"{finding.place} has no citation, and {finding.citekey} does not say this:")
+            _say(f"  {finding.text}")
+        for key, why in report.compact().get("unchecked", {}).items():
+            _say(f"{key}: not checked. {why}", "yellow")
+        if report.degraded:
+            _say(f"NotebookLM did not answer: {report.degraded}", "yellow")
+        words = [f"{report.ok} right", f"{len(report.wrong)} to correct"]
+        words += [f"{report.accepted} accepted by you"] if report.accepted else []
+        words += [f"{report.count('new')} not asked yet"] if report.count("new") else []
+        words += [f"{len(own)} to cite, unless the numbers are yours"] if own else []
+        _say(", ".join(words))
+    if report.wrong or report.degraded:
+        raise typer.Exit(code=1)
+
+
+@ref_app.command("accept")
+def accept_cmd(
+    ident: str = typer.Argument(..., help="The ID that `lgit ref check` shows."),
+    reason: str = typer.Option("", "--reason", "-r", help="Why the sentence is right."),
+    undo: bool = typer.Option(False, "--undo", help="Take back that you accepted it."),
+    bib_file: str = _BIB,
+    project: str | None = _PROJECT,
+) -> None:
+    """Keep a sentence although its paper does not seem to support it."""
+    from leafgit.claim_check import ClaimCheck
+
+    if not sys.stdin.isatty():
+        _say("Only the author accepts a sentence. Run this in a terminal.", "red")
+        raise typer.Exit(code=1)
+    with _paper(project, bib_file) as (proj, bib_path):
+        check = ClaimCheck(proj.path, bib_path, proj.main_tex)
+        known = check.known(ident)
+        _say(known.text)
+        _say(f"{known.verdict}: {known.note}", "yellow")
+        if not undo:
+            reason = reason.strip() or typer.prompt("Why is the sentence right?").strip()
+            typer.confirm("Keep this sentence as it is?", abort=True)
+        check.accept(ident, "" if undo else reason)
+    _say("It counts as a problem again." if undo else "Accepted.", "green")
 
 
 @ref_app.command("pull")

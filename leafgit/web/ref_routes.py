@@ -1,7 +1,7 @@
 """`/api/refs`: the PDFs of the references of the active paper, for the References tab.
 
-Deleting a PDF and tying a NotebookLM source to an entry by hand are the author's; MCP has no
-tool for either.
+Deleting a PDF, tying a NotebookLM source to an entry by hand, and accepting a sentence that its
+paper does not support are the author's; MCP has no tool for any of them.
 """
 
 from __future__ import annotations
@@ -23,8 +23,9 @@ from leafgit.bib_manager import (
     parse_bibtex,
     scholar_style_key,
 )
+from leafgit.claim_check import ClaimCheck
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
+from leafgit.notebooklm_bridge import NO_NOTEBOOK, NotebookLMBridge, NotebookLMError
 from leafgit.ref_pdf import MAX_PDF_BYTES, missing_fields
 from leafgit.refs import RefError, RefStore
 
@@ -61,6 +62,16 @@ class SyncRequest(BaseModel):
 class LinkRequest(BaseModel):
     source_id: str
     citekey: str
+    bib_file: str = "refs.bib"
+
+
+class CheckRequest(BaseModel):
+    bib_file: str = "refs.bib"
+
+
+class AcceptRequest(BaseModel):
+    id: str
+    reason: str = ""  # empty: no longer accepted
     bib_file: str = "refs.bib"
 
 
@@ -104,7 +115,7 @@ def refs_router(
     def list_refs(bib_file: str = Query("refs.bib")) -> dict[str, Any]:
         """Every entry of the .bib with its PDF and NotebookLM source."""
         proj = active_project()
-        jobs = {kind: ref_sync.JOBS.get(proj.path, kind) for kind in ("pull", "sync")}
+        jobs = {kind: ref_sync.JOBS.get(proj.path, kind) for kind in ("pull", "sync", "check")}
         return {
             "project": proj.name,
             **_guard(lambda: ref_sync.overview(proj.path, _bib(proj, bib_file))),
@@ -207,8 +218,55 @@ def refs_router(
         )
         return job.model_dump()
 
+    # -- what the text claims of the papers --------------------------------------------------------
+
+    def _claims(proj: Any, bib_file: str) -> tuple[ClaimCheck, dict[str, Any]]:
+        check = ClaimCheck(proj.path, _bib(proj, bib_file), proj.main_tex)
+        report = _guard(lambda: check.report(check.claims()))
+        return check, {
+            "ok": report.ok,
+            "accepted": report.accepted,
+            "pending": report.count("new"),
+            "findings": [
+                {**finding.model_dump(exclude={"checked_at"}), "blocks": finding.blocks}
+                for finding in report.findings
+                if finding.verdict != "new"
+            ],
+        }
+
+    @router.get("/claims")
+    def claims(bib_file: str = Query("refs.bib")) -> dict[str, Any]:
+        """The citing sentences that their papers do not support, as far as they were checked."""
+        return _claims(active_project(), bib_file)[1]
+
+    @router.post("/claims/check")
+    def check_claims(req: CheckRequest) -> dict[str, Any]:
+        """Ask NotebookLM about the sentences that are new or changed."""
+        proj = active_project()
+        check, state = _claims(proj, req.bib_file)
+        if not NotebookLMBridge(proj.path).status()["bound"]:
+            raise HTTPException(status_code=400, detail=NO_NOTEBOOK)
+        sentences = check.claims()
+        job = ref_sync.JOBS.start(
+            proj.path,
+            "check",
+            lambda stop: check.checking(sentences, stop),
+            total=state["pending"],
+            tell=lambda job: _tell(proj, "Citations checked", {"job": job.model_dump()}),
+        )
+        return job.model_dump()
+
+    @router.post("/claims/accept")
+    def accept_claim(req: AcceptRequest) -> dict[str, Any]:
+        """The author keeps a sentence, or takes that back. MCP has no tool for it."""
+        proj = active_project()
+        check, _ = _claims(proj, req.bib_file)
+        kept = _guard(lambda: check.accept(req.id, req.reason))
+        _tell(proj, "Citation accepted", {"id": req.id})
+        return {"id": req.id, **kept.model_dump()}
+
     @router.post("/stop/{kind}")
-    def stop(kind: Literal["pull", "sync"]) -> dict[str, str]:
+    def stop(kind: Literal["pull", "sync", "check"]) -> dict[str, str]:
         ref_sync.JOBS.stop(active_project().path, kind)
         return {"stopping": kind}
 

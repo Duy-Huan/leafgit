@@ -572,24 +572,47 @@ Removing an entry from the `.bib` does not delete its PDF. Only you delete a PDF
 | `lgit ref pull [KEY...]` | Fetch the open-access PDFs this computer lacks |
 | `lgit ref sync [--ids-only]` | Match NotebookLM sources; upload what is missing |
 | `lgit ref remove KEY` | Delete a PDF from this computer |
-| `lgit ref ask KEY... [-q "question"] [--verify]` | Ask about up to 12 papers; without `-q`, what each one is about |
+| `lgit ref ask KEY... [-q "question"] [--each] [--verify]` | Ask about up to 12 papers; without `-q`, what each one is about |
+| `lgit ref search "words" [-k KEY]` | Find a value or a definition word for word |
+| `lgit ref check [FILE...] [--json]` | Check that the cited papers say what your sentences claim |
+| `lgit ref accept ID [--reason "why"] [--undo]` | Keep a sentence that the check doubts |
 
 #### Asking about references
 
 `lgit ref ask` and the agents' tool `ref_query` ask NotebookLM about the papers you name and return a few lines, with the citation key behind each statement. An agent therefore does not read whole PDFs, which saves most of the tokens of a literature survey: one answer about three papers has about 1,000 characters, where `read_cited_paper` returned 29,000.
 
 - A paper that NotebookLM does not have, or all of them while it is unavailable, is quoted from the PDF on this computer: a few passages with their page.
-- `--verify` always quotes the PDF, word for word. Agents are told to do this before they write a number or a formula.
+- Under an answer stand the papers' own words behind it, with the page when the PDF is here.
+- `--each` asks about every paper alone. NotebookLM reads one paper closer than several, so use it when "not stated" surprises you.
+- `--verify` quotes the PDF, word for word. Agents are told to see a number in the paper's words before they write it.
+- `lgit ref search "words"` (agents: `ref_search`) finds passages of the papers in about 5 seconds, and tells which of your papers says something.
 - The same question about the same papers is answered from `.ref/answers.json`, without asking again. Delete that file to ask anew.
 - The summaries of papers are kept in `.paper_materials/ref_cards/` and go to GitHub with the paper, so another computer has them too.
 
 NotebookLM can be wrong. Check what matters in the PDF.
 
+Agents decide themselves how they use these tools. NotebookLM has one conversation per notebook, so their questions show in its chat; LeafGit never deletes that conversation.
+
+#### Do the papers say so?
+
+**🔎 Check N citations** in **References** (or `lgit ref check`; agents: `ref_check`) asks NotebookLM about each sentence that cites a paper: does the paper really say this? LeafGit then checks the answer itself. The quote has to be in the paper, and so does every number of your sentence.
+
+- What does not hold is listed with its line, the paper's own words and, when you seem to have cited the wrong paper, the one you may have meant. Click the place to open the line.
+- Correct the sentence, or keep it with **It is right…** and a reason (in a terminal: `lgit ref accept`). Only you can keep a sentence; agents have no tool for it. When you change the sentence later, it is checked again.
+- A sentence without a citation is checked too when it has a number and follows on one that cites a single paper. If that paper does not have the number, LeafGit only points it out: cite the source, or leave it when the number is yours.
+- Only new and changed sentences are asked about. About 150 citations take two minutes, a section less than one.
+
+The paper needs a linked notebook that has the papers as sources. **Your sentences are sent to that notebook** and show in its chat. The verdicts are kept in `.paper_materials/claim_checks/` and go to GitHub with the paper.
+
+Not checked: tables, formulas, numbers that stand before the citation in another sentence, numbers after a sentence that cites several papers, and papers that the notebook does not have (these are listed). The check finds most mistakes, not all of them.
+
+PaperOrchestra does not go on to **Writing** or **Refinement** while a sentence has to be corrected. Compiling, Git and syncing never wait for this check.
+
 #### Citation check
 
 **✓ Verify Citations** (or `lgit bib verify`) lists the keys that are cited but not in the `.bib`, with file and line, and the references that are never cited. Click a place to open that line, or an unused reference to show its card. Commented-out text does not count, and `\nocite{*}` uses every reference.
 
-Agents can list the references (`ref_list`), ask about them (`ref_query`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
+Agents can list the references (`ref_list`), ask about them (`ref_query`, `ref_search`), check their text (`ref_check`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
 
 ### NotebookLM
 
@@ -763,7 +786,10 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit ref pull [KEY...]` | Fetch missing open-access PDFs |
 | `lgit ref sync` | Match and upload to NotebookLM |
 | `lgit ref remove KEY` | Delete a PDF from this computer |
-| `lgit ref ask KEY... -q "question" [--verify]` | Ask NotebookLM about references |
+| `lgit ref ask KEY... -q "question" [--each] [--verify]` | Ask NotebookLM about references |
+| `lgit ref search "words"` | Find words in the references |
+| `lgit ref check [FILE...]` | Check that the cited papers say what you wrote |
+| `lgit ref accept ID` | Keep a sentence that the check doubts |
 | `lgit nlm list [--json]` | Notebooks |
 | `lgit nlm status` | The paper's notebook |
 | `lgit nlm bind ID` | Same as `lgit link notebooklm ID` |
