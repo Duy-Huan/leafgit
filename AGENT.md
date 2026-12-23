@@ -46,6 +46,7 @@ Follow the standard repository layout (details in `docs/PROJECT_LAYOUT.md`):
 | Research inputs & AI workflow artifacts read by PaperOrchestra / agents | `.paper_materials/` (`01_idea_summary.md`, `02_experimental_logs/`, `03_latex_template/`, `04_conference_guideline.md`, `reviews/`, `agent_sessions/`) | Yes (except Git-ignored files) | **Never** |
 | All other project data, scripts, notebooks, raw exports | `others/<purpose>/` (e.g. `others/data/`, `others/scripts/`) | Yes (except Git-ignored files) | **Never** (and never `\input`/`\includegraphics` from `others/`) |
 | Mandatory writing & TikZ skills | `skills/` | Yes | **Never** |
+| PDFs of the references | `.ref/` (written by LeafGit: `ref_draft_pdf`, `ref_commit_pdf`) | **Never** (this computer only) | **Never** |
 | Agent operating guides | `AGENT.md`, `AGENTS.md`, `CLAUDE.md` | Yes | **Never** |
 | Secrets, tokens, cookies, private keys | **Never inside the repository** | **Never** | **Never** |
 

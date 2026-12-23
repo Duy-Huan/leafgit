@@ -6,6 +6,7 @@ import json
 import os
 import pty
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import fake_code_server
 import sandbox
 import typer
 from sandbox import OL_ID, git, make_paper
+from tiny_pdf import paper as pdf_paper
 
 OK, NO = "ok", "refused"
 
@@ -253,6 +255,36 @@ def run_matrix(base: Path) -> list[Result]:
     c("bib unlock", [], says="Unlocked", answer="y")
     c("bib search", ["attention"], NO, name="lgit bib search (no network)")
     c("bib search", [""], NO)
+
+    # PDFs of the references. Nobody answers here (no terminal), and nothing is on the network.
+    attention = pdf_paper(base / "pdfs" / "attention.pdf", "Attention Is All You Need")
+    unknown = pdf_paper(base / "pdfs" / "unknown.pdf", "Unknown Work on Pruning")
+    page = base / "pdfs" / "page.pdf"
+    page.write_text("<html>Sign in</html>", encoding="utf-8")
+    c("ref list", [], says="no-pdf")
+    c("ref list", ["--status", "synced"])
+    c("ref list", ["--status", "ghost"], NO, "is one of")
+    c("ref list", ["--bib", "../x.bib"], NO)
+    c("ref add", [str(attention)], NO, "--yes")
+    c("ref add", [str(page), "--yes"], NO, "not a PDF")
+    c("ref add", [str(attention), "--yes"], says="vaswani2017")
+    c("ref add", [str(attention), "--yes"], NO, "already", name="lgit ref add (the same PDF)")
+    c("ref add", [str(unknown)], NO, "--yes", name="lgit ref add (a new paper, no terminal)")
+    c("ref add", [str(unknown)], NO, "File it as", answer="n", name="lgit ref add (declined)")
+    c("ref list", ["--json"], says='"pending-sync"')
+    c("ref scan", [], says="inbox")
+    shutil.copy(unknown, paper / ".ref" / "inbox" / "copied.pdf")
+    c("ref scan", ["--yes"], says="unknown", name="lgit ref scan --yes (a PDF in the inbox)")
+    c("ref pull", [], says="here already", name="lgit ref pull (nothing is missing)")
+    c("ref pull", ["ghost"], NO, "not in refs.bib")
+    c("ref sync", [], NO, "notebook")
+    c("ref sync", ["--ids-only"], NO, "notebook")
+    c("ref remove", ["vaswani2017"], NO, "terminal")
+    c("ref remove", ["vaswani2017"], says="Deleted", answer="y")
+    c("ref remove", ["vaswani2017"], NO, answer="y", name="lgit ref remove (no PDF any more)")
+    c("ref pull", ["vaswani2017"], name="lgit ref pull (no network: names what is left)")
+    cli.check("ref add", ".ref/ never shows up in Git", ".ref" not in git(paper, "status", "-s"))
+    git(paper, "checkout", "-q", "--", "refs.bib", ".gitignore")
     data = base / "log.txt"
     data.write_text("acc 0.9\n", encoding="utf-8")
     c("materials import", [str(data), "--kind", "experiment"])

@@ -46,6 +46,7 @@ my-paper/
 │   ├── data/                       #   Created by `lgit repo init`; raw data, spreadsheets, exported results
 │   ├── scripts/                    #   [RECOMMENDED CONVENTION] Code for plotting and data processing, notebooks (.py, .ipynb, .sh, .m)
 │   └── <purpose>/                  #   [RECOMMENDED CONVENTION] Organize freely by purpose (slides/, notes/, drafts/, ...)
+├── .ref/                           # [CREATED BY LEAFGIT] PDFs of the references (this computer only, neither GitHub nor Overleaf)
 ├── skills/                         # [CREATED BY LEAFGIT] 9 default core skills (`lgit repo init` / `lgit skills init`) + custom skills
 ├── main.tex                        # [REQUIRED] Main LaTeX file (\documentclass{article}); holds only the preamble & loads sections/
 ├── refs.bib                        # [CREATED BY LEAFGIT] BibTeX database in the root folder (default of `lgit bib` & `lgit nlm`)
@@ -183,6 +184,7 @@ The table below maps directly onto `_is_private()`, `is_ignored_path()`, `is_loc
 | **Any other Git-ignored (`.gitignore`) file** (e.g. `*.bcf`, `*.run.xml`, draft files listed in `.gitignore`) | **No** | **No** (blocked by `withheld_files()`, **except** PDF figures that are `\includegraphics`'d) | **No** — kept on `pull` and not deleted on Overleaf on `push`/`sync` |
 | **`others/`** (`DATA_DIR`, e.g. `others/data/`, `others/scripts/`) | **Yes** (except Git-ignored files) | **No** (`_is_private=True`, `is_local_only=True`) | **No** |
 | **`.paper_materials/`, `skills/`, `.claude/`** | **Yes** (except Git-ignored files such as `orca_pool.json`) | **No** (`IGNORED_DIRS`, `_is_private=True`) | **No** |
+| **`.ref/`** (PDFs of the references) | **No** (`.gitignore` and `.git/info/exclude`; `lgit repo check` reports an `error` if it was committed) | **No** (`IGNORED_DIRS`) | **No** |
 | **`AGENT.md`, `AGENTS.md`, `CLAUDE.md`** in the root (`AGENT_NOTES`) | **Yes** | **No** (`_is_private=True`, `is_local_only=True`) | **No** |
 | **`README.md`, `LICENSE`** | **Yes** | **Yes** (unless in `.gitignore`) | **Local: No** (`is_local_only=True`). **Overleaf: Yes**, if deleted locally |
 | **Local state & environment** (`.git/`, `.leafgit/`, `.venv/`, `__pycache__/`, `node_modules/`) | **No** | **No** (`IGNORED_DIRS`) | **No** |

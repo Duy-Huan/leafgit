@@ -668,7 +668,7 @@ def read_cited_paper(
 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
-    return PaperReader(proj.path).read_paper(cite_key, bib_path, max_chars=max_chars)
+    return PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars=max_chars)
 
 
 @mcp.tool()
@@ -679,6 +679,93 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
     proj = _resolve_project(project)
     bib_path = _safe_project_path(proj.path, bib_file)
     return {"project": proj.name, **_verify_citations(proj.path, bib_path)}
+
+
+@mcp.tool()
+def ref_list(
+    status: str = "", bib_file: str = "refs.bib", project: str | None = None
+) -> dict[str, Any]:
+    """List references compactly: key, short title, year, and whether the paper is in NotebookLM.
+
+    `status`: `synced` and `remote-only` papers can be asked about in NotebookLM; `pending-sync`
+    has only a PDF here; `no-pdf` has neither. Use this instead of `list_references`, which
+    returns the whole BibTeX.
+    """
+    from leafgit import ref_sync
+
+    proj = _resolve_project(project)
+    data = ref_sync.overview(proj.path, _safe_project_path(_workspace_root(proj), bib_file))
+    return {
+        "project": proj.name,
+        "bib_file": bib_file,
+        "notebook": data["notebook"],
+        "counts": data["counts"],
+        "refs": [
+            {
+                "citekey": row["citekey"],
+                "title": row["title"][:90],
+                "year": row["year"],
+                "status": row["status"],
+            }
+            for row in data["refs"]
+            if status in ("", row["status"])
+        ],
+    }
+
+
+@mcp.tool()
+def ref_draft_pdf(
+    source: str, bib_file: str = "refs.bib", project: str | None = None
+) -> dict[str, Any]:
+    """Recognise the PDF of a reference; nothing is written before `ref_commit_pdf`.
+
+    `source` is a DOI, an arXiv ID, or the path of a PDF inside the paper. For a DOI or arXiv ID
+    only an open-access copy is fetched; for a paper without one, ask the author to download it.
+    `kind` is `attach` or `suggest` (the PDF of `matched_citekey`), `new` or `duplicate`.
+    """
+    from leafgit import ref_sync
+    from leafgit.refs import RefStore
+
+    proj = _resolve_project(project)
+    bib_path = _safe_project_path(_workspace_root(proj), bib_file)
+    if source.strip().lower().endswith(".pdf") and "://" not in source:
+        draft = RefStore(proj.path).draft(_safe_project_path(proj.path, source), bib_path)
+    else:
+        draft = ref_sync.draft_online(proj.path, bib_path, source)
+    return {"project": proj.name, **draft.model_dump()}
+
+
+@mcp.tool()
+def ref_commit_pdf(
+    temp_id: str,
+    citekey: str,
+    bibtex: str = "",
+    sync_notebooklm: bool = True,
+    bib_file: str = "refs.bib",
+    project: str | None = None,
+) -> dict[str, Any]:
+    """File a drafted PDF in `.ref/`, and upload it to the paper's linked NotebookLM notebook.
+
+    Leave `bibtex` empty for an entry the .bib already has; for a `new` one pass the draft's
+    `raw_bibtex`, corrected only from the PDF itself.
+    """
+    from leafgit import ref_sync
+    from leafgit.refs import RefStore
+
+    proj = _resolve_project(project)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    if bibtex.strip():
+        _refuse_locked_target(proj, root, bib_path)
+    item = RefStore(proj.path).commit(temp_id, bib_path, citekey, bibtex, added_by="agent")
+    syncing = sync_notebooklm and ref_sync.start_sync(proj.path, bib_path) is not None
+    return {
+        "project": proj.name,
+        "citekey": item.citekey,
+        "pdf_path": item.pdf_path,
+        "verified": item.verified,
+        "notebooklm": "uploading" if syncing else "not uploaded",
+    }
 
 
 @mcp.tool()
@@ -1463,6 +1550,9 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "enrich_bib_metadata": enrich_bib_metadata,
     "read_cited_paper": read_cited_paper,
     "verify_citations": verify_citations,
+    "ref_list": ref_list,
+    "ref_draft_pdf": ref_draft_pdf,
+    "ref_commit_pdf": ref_commit_pdf,
     "list_paper_skills": list_paper_skills,
     "get_paper_skill": get_paper_skill,
     "save_paper_skill": save_paper_skill,

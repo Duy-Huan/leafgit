@@ -39,6 +39,7 @@ import httpx
 from playwright.sync_api import Page, sync_playwright
 from raw_text import answer_text, raw_findings
 from sandbox import AGENT_SKILLS, REPO, git, make, make_paper
+from tiny_pdf import paper as pdf_paper
 from ui_audit import MODALS, PANELS
 from ui_cases import CDNS, free_port, setup
 from ui_kit import Result
@@ -497,6 +498,7 @@ READ_COMMANDS = (
     ["info"],
     ["skills", "list"],
     ["bib", "list"],
+    ["ref", "list"],
     ["materials", "list"],
     ["issue", "list"],
     ["worktrees"],
@@ -509,6 +511,7 @@ DEGRADED_ROUTES = (
     "/api/agent/skills?agent=claude",
     "/api/files",
     "/api/worktrees",
+    "/api/refs",
 )
 
 
@@ -575,12 +578,19 @@ def degraded_states(
         (folder / ".leafgit" / "sync_state.json").write_text("{not json", encoding="utf-8")
         return use(env, "deg-badsync", folder)
 
+    def bad_ref_index(env: dict[str, str]) -> str:
+        folder = make_paper(base / "badrefs")
+        pdf_paper(folder / ".ref" / "pdfs" / "vaswani2017.pdf", "Attention Is All You Need")
+        (folder / ".ref" / "index.json").write_text("{not json", encoding="utf-8")
+        return use(env, "deg-badrefs", folder)
+
     states = [
         ("active folder missing", missing),
         ("folder is no Git repository", not_git),
         ("repository without commits", no_commits),
         ("detached HEAD", detached),
         ("broken sync_state.json", bad_sync_state),
+        ("broken .ref/index.json", bad_ref_index),
     ]
     return states
 

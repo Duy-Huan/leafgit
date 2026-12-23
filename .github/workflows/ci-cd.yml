@@ -290,6 +290,7 @@ jobs:
     name: Install RPM in Fedora Toolbx image
     needs: [rpm]
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # usually 10; a stuck Fedora mirror once held the run for hours
     container: registry.fedoraproject.org/fedora-toolbox:45
     steps:
       - uses: actions/download-artifact@v4

@@ -208,24 +208,16 @@ def test_bib_manager_crud_and_scholar_normalize(tmp_path: Path) -> None:
 
 
 def test_semantic_scholar_crossref_paper_reader_and_verify_citations(
-    sample_git_repo: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    sample_git_repo: Path, config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypdf import PdfWriter
-
+    from leafgit import ref_sync
     from leafgit.bib_manager import (
         CrossrefClient,
         PaperReader,
         SemanticScholarClient,
         verify_citations,
     )
-
-    # Create a tiny valid PDF in memory for pypdf extraction test
-    pdf_path = config_dir / "sample_paper.pdf"
-    writer = PdfWriter()
-    writer.add_blank_page(width=200, height=200)
-    with pdf_path.open("wb") as fp:
-        writer.write(fp)
-    pdf_bytes = pdf_path.read_bytes()
+    from tests.qa.tiny_pdf import fake_poppler, paper
 
     # Mock Semantic Scholar Graph API response
     s2_payload = {
@@ -251,8 +243,6 @@ def test_semantic_scholar_crossref_paper_reader_and_verify_citations(
             return httpx.Response(200, json=s2_payload)
         if "crossref.org" in url:
             return httpx.Response(200, text="@article{doi2025, title={DOI Paper}, year={2025}}")
-        if "arxiv.org/pdf" in url:
-            return httpx.Response(200, content=pdf_bytes)
         return httpx.Response(404, text="not found")
 
     monkeypatch.setattr(httpx.Client, "get", fake_get)
@@ -274,6 +264,10 @@ def test_semantic_scholar_crossref_paper_reader_and_verify_citations(
     assert enriched["enriched"] == ["smith2025"]
     assert (sample_git_repo / ".paper_materials" / "bib_knowledge.json").exists()
 
+    monkeypatch.setenv("PATH", str(fake_poppler(tmp_path / "poppler")), prepend=":")
+    monkeypatch.setattr(
+        ref_sync, "download", lambda _url, target: paper(target, "Local First LaTeX")
+    )
     read_out = reader.read_paper("smith2025", sample_git_repo / "refs.bib")
     assert read_out["cite_key"] == "smith2025"
     assert "local-first LaTeX" in read_out["abstract"]
@@ -438,6 +432,11 @@ def test_official_api_helpers_and_clients(monkeypatch: pytest.MonkeyPatch) -> No
     assert oa_doi_meta.venue == "Neural Information Processing Systems"
     assert oa_doi_meta.abstract == "Transformers work."
     assert "volume={30}" in oa_doi_meta.bibtex and "number={1}" in oa_doi_meta.bibtex
+
+    # The file itself is preferred to the page of the article, wherever OpenAlex knows one.
+    located = {**oa_work, "best_oa_location": {"pdf_url": None}, "locations": [None, {}]}
+    located["locations"].append({"pdf_url": "https://oa.example.org/a.pdf"})
+    assert oa._work_to_metadata(located).open_access_pdf == "https://oa.example.org/a.pdf"
 
     # OpenAlex search_paper with mixed results (invalid item, low sim, lower cited vs higher cited)
     oa_results = {

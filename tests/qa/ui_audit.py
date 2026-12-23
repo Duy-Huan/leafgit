@@ -27,6 +27,7 @@ from typing import Any
 
 from playwright.sync_api import Page, sync_playwright
 from sandbox import REPO, make
+from tiny_pdf import paper
 from ui_cases import CDNS, free_port, setup
 from ui_kit import Result
 
@@ -43,6 +44,14 @@ PANELS = [
     "issues",
     "memory",
 ]
+
+
+def _unknown_pdf() -> str:
+    """A PDF that matches no reference, as a JavaScript string: its form opens."""
+    with tempfile.TemporaryDirectory() as folder:
+        return json.dumps(paper(Path(folder) / "a.pdf", "Unknown Work").read_text("latin-1"))
+
+
 # Opened by a function of the page: (name, expression that opens it, selector that must show).
 MODALS = [
     ("settings", "document.getElementById('btnOpenSettings').click()", "#authModal"),
@@ -55,6 +64,7 @@ MODALS = [
         "@@ -1,2 +1,3 @@\\n keep\\n-old\\n+new\\n+newer\\n'}]})",
         "#diffModal",
     ),
+    ("add PDFs", f"addRefPdfs([new File([{_unknown_pdf()}], 'audit.pdf')])", "#refImportModal"),
 ]
 # A click on these would end the sandbox's own server or leave the page: not a bug to find.
 SKIP_TEXT = ("sign out", "log out", "shutdown", "restart server")

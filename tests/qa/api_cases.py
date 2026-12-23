@@ -20,6 +20,7 @@ import httpx
 import sandbox
 from cli_cases import NO, OK, Result, free_port
 from sandbox import OL_ID, git, make_paper
+from tiny_pdf import paper as pdf_paper
 from websockets.sync.client import connect as ws_connect
 
 REFUSALS = (400, 401, 403, 404, 405, 409, 413, 422, 502, 503, 504)
@@ -106,6 +107,67 @@ class Api:
 
     def check(self, item: str, name: str, good: bool, want: str = OK, detail: str = "") -> None:
         self.results.append(Result("route", item, name, want, good, "" if good else detail[:300]))
+
+
+def reference_pdfs(api: Api, paper: Path) -> None:
+    """`/api/refs`: from an uploaded PDF to a file in `.ref/`, without a network."""
+    g = api.call
+    pdfs = paper.parent.parent / "pdfs"
+    entry = (
+        "@misc{known2020, title={A Known Paper on Attention}, year={2020}, doi={10.1234/known.1}}\n"
+    )
+    (paper / "pdfs.bib").write_text(entry, encoding="utf-8")
+    bib = "bib_file=pdfs.bib"
+
+    def upload(path: Path, want: str = OK, name: str = "", query: str = bib) -> dict[str, Any]:
+        files = {"file": (path.name, path.read_bytes(), "application/pdf")}
+        return g("POST", f"/api/refs/draft?{query}", want, files=files, name=name)
+
+    g("GET", f"/api/refs?{bib}")
+    g("GET", "/api/refs?bib_file=../x.bib", NO)
+    g("GET", "/api/refs?bib_file=main.tex", NO)
+    known = pdf_paper(pdfs / "known.pdf", "A Known Paper on Attention", doi="10.1234/known.1")
+    other = pdf_paper(pdfs / "other.pdf", "Unknown Work on Pruning")
+    page = pdfs / "page.pdf"
+    page.write_text("<html>Sign in</html>", encoding="utf-8")
+    upload(page, NO, "a web page named .pdf")
+    upload(known, NO, "a .bib outside the paper", "bib_file=../x.bib")
+    draft = upload(known, name="the PDF of an entry")
+    sure = draft.get("kind") == "attach" and draft.get("matched_citekey") == "known2020"
+    api.check("POST /api/refs/draft", "finds the entry by its DOI", sure, detail=str(draft))
+    body = {"temp_id": draft.get("temp_id", ""), "citekey": "known2020", "bib_file": "pdfs.bib"}
+    g("POST", "/api/refs/commit", NO, json={**body, "citekey": "ghost"}, name="unknown key")
+    g("POST", "/api/refs/commit", NO, json={**body, "temp_id": "../../x"}, name="a path as ID")
+    g("POST", "/api/refs/commit", json=body)
+    g("POST", "/api/refs/commit", NO, json=body, name="filed already")
+    g("GET", "/api/refs/pdf?citekey=known2020")
+    g("GET", "/api/refs/pdf?citekey=../../refs", NO)
+    new = upload(other, name="a paper the .bib does not have")
+    raw = "@misc{kim2025, title={Unknown Work on Pruning}, author={Kim, A}, year={2025}}"
+    parsed = g("POST", "/api/refs/parse", json={"bibtex": raw, "bib_file": "pdfs.bib"})
+    api.check("POST /api/refs/parse", "a free key", parsed.get("key_taken") is False)
+    g("POST", "/api/refs/parse", NO, json={"bibtex": "@misc{broken"})
+    filed = {"temp_id": new.get("temp_id", ""), "citekey": "kim2025", "bibtex": raw}
+    g("POST", "/api/refs/commit", json={**filed, "bib_file": "pdfs.bib"}, name="a new entry")
+    text = (paper / "pdfs.bib").read_text(encoding="utf-8")
+    api.check("POST /api/refs/commit", "writes the entry", "kim2025" in text, detail=text)
+    pdf_paper(paper / ".ref" / "inbox" / "mine.pdf", "Another Unknown Work")
+    waiting = g("POST", "/api/refs/draft-waiting", json={"name": "mine.pdf"})
+    g("POST", "/api/refs/draft-waiting", NO, json={"name": "../index.json"})
+    g("DELETE", f"/api/refs/draft/{waiting.get('temp_id')}")
+    g("DELETE", "/api/refs/pdf?citekey=known2020")
+    g("DELETE", "/api/refs/pdf?citekey=known2020", NO)
+    g("POST", "/api/refs/pull", json={"bib_file": "pdfs.bib"}, name="pull without a network")
+    g("POST", "/api/refs/pull", NO, json={"bib_file": "../x.bib"})
+    g("POST", "/api/refs/stop/pull")
+    g("POST", "/api/refs/stop/ghost", NO)
+    g("POST", "/api/refs/sync", NO, json={}, name="sync without a notebook")
+    g("POST", "/api/refs/link", NO, json={"source_id": "x", "citekey": "ghost"})
+    source = {"source_id": "ghost", "citekey": "kim2025", "bib_file": "pdfs.bib"}
+    g("POST", "/api/refs/link", NO, json=source, name="link a source that is gone")
+    status = git(paper, "status", "--short")
+    api.check("POST /api/refs/commit", ".ref/ never shows up in Git", ".ref" not in status)
+    (paper / "pdfs.bib").unlink()
 
 
 def _settled(g: Any) -> dict[str, Any]:
@@ -551,6 +613,7 @@ def cases(api: Api, paper: Path) -> None:
         name="the author can still normalize",
     )
     g("POST", "/api/bib/lock", json={"bib_file": "refs.bib", "locked": False})
+    reference_pdfs(api, paper)
     g("POST", "/api/materials/text", json={"kind": "idea", "name": "i.md", "content": "idea"})
     g("POST", "/api/materials/text", NO, json={"kind": "nonsense", "name": "i.md", "content": ""})
     g(
@@ -1367,6 +1430,19 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("read_cited_paper", NO, cite_key="ghost", says="is not in")
     tool("verify_citations")
     tool("verify_citations", NO, bib_file="ghost.bib", says="bib_missing")
+    pdf_paper(paper / "others" / "attention.pdf", "Attention Is All You Need")
+    tool("ref_list", says="no-pdf")
+    tool("ref_list", NO, bib_file="../x.bib")
+    drafted = tool("ref_draft_pdf", source="others/attention.pdf", says="suggest")
+    tool("ref_draft_pdf", NO, source="../../outside.pdf")
+    tool("ref_draft_pdf", NO, source="10.1234/nothing.here")  # no network
+    key = drafted.get("matched_citekey", "")
+    tool("ref_commit_pdf", NO, temp_id="ghost", citekey=key)
+    tool("ref_commit_pdf", temp_id=drafted.get("temp_id", ""), citekey=key, says=f"{key}.pdf")
+    index = (paper / ".ref" / "index.json").read_text(encoding="utf-8")
+    marked = '"added_by": "agent"' in index
+    api.check("POST /api/mcp/call", "a PDF an agent filed is marked so", marked, detail=index)
+    tool("ref_list", status="pending-sync", says=key)
     tool("list_paper_skills")
     tool("list_paper_skills", NO, project="ghost")
     tool("save_paper_skill", skill_name="mcp-skill", content="# S")

@@ -238,12 +238,32 @@ elif args[0] == "create":
     book = {"id": "nb-%d" % len(books), "title": args[1]}
     store.write_text(json.dumps([*books, book]))
     print(json.dumps({"notebook": book}))
-elif args[:2] == ["source", "list"]:
-    print(json.dumps({"sources": []}))
-elif args[:2] == ["source", "add"]:
-    if (root / "no-sources").exists():
-        sys.exit("source add failed")
-    print(json.dumps({"source": {"id": "src-1"}}))
+elif args[0] == "source" and args[1] in ("list", "add", "rename", "delete"):
+    def opt(name):
+        return args[args.index(name) + 1] if name in args else ""
+    kept = root / ("sources-%s.json" % opt("--notebook"))
+    sources = json.loads(kept.read_text()) if kept.is_file() else []
+    answer = {"sources": sources}
+    if args[1] == "add":
+        if (root / "no-sources").exists():
+            sys.exit("source add failed")
+        new = {"id": "src-%d" % (len(sources) + 1), "title": opt("--title") or args[2]}
+        answer = {"source": dict(new)}
+        if args[2].startswith("http"):
+            new["url"] = args[2]
+        elif Path(args[2]).is_file():
+            # Like the real one: it confirms the title, and lists the name of the file.
+            new["title"] = Path(args[2]).name
+        else:
+            sys.exit("source add: no such file: " + args[2])
+        sources.append(new)
+    elif args[1] == "rename":
+        answer = next(s for s in sources if s["id"] == args[2])
+        answer["title"] = args[3]
+    elif args[1] == "delete":
+        sources = [s for s in sources if s["id"] != args[2]]
+    kept.write_text(json.dumps(sources))
+    print(json.dumps(answer))
 else:
     sys.exit("notebooklm: not available in the matrix")
 """

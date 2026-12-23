@@ -177,7 +177,7 @@ def test_mcp_parity_manifest_and_invoke_tool(
     fake_reader = MagicMock()
     fake_reader.enrich_bib.return_value = {"total": 1, "enriched": ["smith2025"]}
     fake_reader.read_paper.return_value = {"cite_key": "smith2025", "abstract": "Abs"}
-    monkeypatch.setattr(bib_manager, "PaperReader", lambda _p: fake_reader)
+    monkeypatch.setattr(bib_manager, "PaperReader", lambda _p, **_k: fake_reader)
 
     assert mcp_server.enrich_bib_metadata()["enriched"] == ["smith2025"]
     assert mcp_server.read_cited_paper("smith2025")["abstract"] == "Abs"

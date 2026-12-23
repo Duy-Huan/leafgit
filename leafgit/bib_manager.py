@@ -20,7 +20,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from leafgit import __version__
-from leafgit.fsutil import atomic_write_bytes, atomic_write_text
+from leafgit.fsutil import atomic_write_text
 
 _POLITE_UA = f"LeafGit/{__version__} (https://github.com/Duy-Huan/leafgit)"
 
@@ -1011,6 +1011,10 @@ class OpenAlexClient:
         doi = re.sub(r"^https?://doi\.org/", "", raw_doi, flags=re.IGNORECASE)
         oa_info = work.get("open_access") or {}
         oa_url = str(oa_info.get("oa_url") or "").strip() if isinstance(oa_info, dict) else ""
+        # `oa_url` is often the page of the article; `pdf_url` is the file itself.
+        places = [work.get("best_oa_location"), *(work.get("locations") or [])]
+        pdf_urls = [str(p.get("pdf_url") or "").strip() for p in places if isinstance(p, dict)]
+        pdf_url = next(filter(None, pdf_urls), "")
         abstract = _reconstruct_openalex_abstract(work.get("abstract_inverted_index"))
         biblio = work.get("biblio") or {}
         volume = str(biblio.get("volume") or "").strip() if isinstance(biblio, dict) else ""
@@ -1050,7 +1054,7 @@ class OpenAlexClient:
             venue=venue,
             citation_count=int(work.get("cited_by_count") or 0),
             abstract=abstract,
-            open_access_pdf=oa_url,
+            open_access_pdf=pdf_url or oa_url,
             doi=doi,
             arxiv_id=_extract_arxiv_id(doi or oa_url),
             bibtex=bibtex,
@@ -1218,6 +1222,8 @@ class PaperReader:
         repo_path: Path,
         cache_dir: Path | None = None,
         s2_client: SemanticScholarClient | None = None,
+        *,
+        by_agent: bool = False,
     ) -> None:
         from leafgit.materials import MATERIALS_DIR_NAME
         from leafgit.registry import get_default_config_dir
@@ -1228,6 +1234,7 @@ class PaperReader:
             cache_dir if cache_dir is not None else get_default_config_dir() / "paper_cache"
         )
         self.s2 = s2_client if s2_client is not None else SemanticScholarClient()
+        self.by_agent = by_agent
 
     def load_knowledge(self) -> dict[str, dict[str, Any]]:
         """Load cached paper metadata sidecar from .paper_materials/bib_knowledge.json."""
@@ -1244,6 +1251,7 @@ class PaperReader:
         atomic_write_text(self.knowledge_path, json.dumps(knowledge, indent=2))
 
     def _safe_pdf_cache_path(self, cite_key: str) -> Path:
+        """Where versions before 1.33 kept a downloaded PDF; it is only read now."""
         cache_root = self.cache_dir.resolve()
         if (
             cite_key
@@ -1308,34 +1316,19 @@ class PaperReader:
         if not pdf_url and meta.get("arxiv_id"):
             pdf_url = f"https://arxiv.org/pdf/{meta['arxiv_id']}.pdf"
 
+        pdf_file, why = self._pdf(cite_key, bib_path, pdf_url)
+        error = error or why
         pdf_text = ""
         pdf_cached = False
-        if pdf_url.startswith(("http://", "https://")):
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            pdf_file = self._safe_pdf_cache_path(cite_key)
-            if not pdf_file.exists():
-                try:
-                    with httpx.Client(timeout=25.0) as client:
-                        resp = client.get(
-                            pdf_url,
-                            headers={"User-Agent": _POLITE_UA},
-                            follow_redirects=True,
-                        )
-                    if resp.status_code == 200 and resp.content.startswith(b"%PDF"):
-                        atomic_write_bytes(pdf_file, resp.content)
-                except httpx.HTTPError:
-                    pass
-            if pdf_file.exists():
-                from pypdf import PdfReader
+        if pdf_file is not None:
+            from pypdf import PdfReader
 
-                try:
-                    reader = PdfReader(str(pdf_file))
-                    pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)[
-                        :max_chars
-                    ]
-                    pdf_cached = True
-                except Exception:
-                    pdf_cached = False
+            try:
+                reader = PdfReader(str(pdf_file))
+                pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)[:max_chars]
+                pdf_cached = True
+            except Exception:
+                pdf_cached = False
 
         return {
             "cite_key": cite_key,
@@ -1350,6 +1343,23 @@ class PaperReader:
             "pdf_text_excerpt": pdf_text,
             "error": error,
         }
+
+    def _pdf(self, cite_key: str, bib_path: Path, pdf_url: str) -> tuple[Path | None, str]:
+        """The PDF in the paper's `.ref/`, or why there is none. An open copy is fetched into it
+        the first time."""
+        from leafgit import ref_sync, refs
+
+        entries = BibManager().list_entries(bib_path)
+        entry = next((e for e in entries if e.cite_key == cite_key), None)
+        if entry is None:
+            return None, ""
+        store = refs.RefStore(self.repo_path)
+        copies = [(str(self._safe_pdf_cache_path(cite_key)), "cache")]
+        copies += [(pdf_url.replace("http://", "https://", 1), "open access")] if pdf_url else []
+        if path := store.pdf(entry):
+            return path, ""
+        step = ref_sync.fetch(store, entry, copies, added_by="agent" if self.by_agent else "author")
+        return store.pdf(entry), step.detail if pdf_url and step.status == "manual" else ""
 
 
 _CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
