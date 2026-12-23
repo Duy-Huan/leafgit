@@ -558,3 +558,30 @@ Bugs: NC05-NC08 (`qa/BUGS.md`). Each race has a UI matrix case that holds the re
 - the project list reload for NC07.
 
 NC05 has a test that makes Git fail on purpose.
+
+## v1.31.2: installed package (`ai-agents` toolbox, 2026-12-23)
+
+PR #47 was merged; its run (51153516985) was green on the first attempt. The release was published with the rpm, 2 deb, exe and SHA256SUMS, plus `@winxkin/leafgit@1.31.2`. The toolbox is on `leafgit-1.31.2-1.noarch`. The tag's tree is the same as dev fbe4ad0.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py --expected-version 1.31.2` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED (R01-R06), `HOST_READY`/`CLIENT_READY: LeafGit 1.31.2`. Teardown left no container or network; the 1.31.2 base image was removed afterwards |
+| Matrix against the installed library (`LEAFGIT_LIB=/usr/lib/leafgit`, run from `git archive v1.31.2`, fake accounts) | cli 346, api 783, ui 523, combo 2598, audit 4 | api, combo and audit 0 failed; 0 gaps. The 28 failures (cli 27, ui 1) are the same environment differences as for 1.31.1. The new UI cases for NC06 and NC07 pass on the installed code |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY` and no `coder_eval` on this machine. The CI evals passed |
+
+On the author's real configuration (read only), `lgit status` printed Git's own "fatal: cannot change to …": the active project's folder had been deleted outside LeafGit. This is NC09, fixed on dev for the next release. The project entry itself was left as it is.
+
+## v1.32.0: the `/` menu, plain error words and the `minor` surface (from source, 2026-12-23)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4422 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 346, api 791, ui 525, combo 2598, audit 4, minor 210 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+Bugs: MN01-MN07 (`qa/BUGS.md`).
+
+The first full matrix had one `minor` failure: M2 changed the PDF page box without focus and saw it follow the page in view. No author can do that, and the box keeps what is typed while it has focus. M2 now leaves the box out and types in it instead, while the PDF loads again.

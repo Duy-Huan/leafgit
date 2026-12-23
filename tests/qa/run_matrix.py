@@ -1,4 +1,4 @@
-"""Run the whole test matrix, the three surfaces at once, and write one report.
+"""Run the whole test matrix, every surface at once, and write one report.
 
     python tests/qa/run_matrix.py --out matrix-report            # what CI runs
     python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md
@@ -25,6 +25,10 @@ SURFACES = {
     "ui": ("ui_cases.py", "Web IDE (Playwright)"),
     "combo": ("combo_cases.py", "Combinations (spec criteria x their inputs)"),
     "audit": ("ui_audit.py", "UI audit: overlap, errors, dead buttons at 4 screen sizes"),
+    "minor": (
+        "minor_cases.py",
+        "Minor errors: right menu, late answers, raw text, degraded states",
+    ),
 }
 
 # Said out loud, so that a green matrix is never read as covering these.
@@ -59,6 +63,8 @@ def inventory(name: str, data: dict[str, Any]) -> str:
         return f"{len(data['inventory'])} spec criteria"
     if name == "audit":
         return "screen sizes " + ", ".join(data["inventory"])
+    if name == "minor":
+        return f"{len(data['inventory'])} classes of minor error (qa/MINOR.md)"
     return f"{len(data['inventory'])} `on*` handlers and the listeners attached from JS"
 
 

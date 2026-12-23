@@ -665,7 +665,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.31.2", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.32.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -761,6 +761,12 @@ def create_app(
     async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @fastapi_app.exception_handler(RegistryError)
+    async def _registry_error(_request: Request, exc: RegistryError) -> JSONResponse:
+        # A broken projects.yaml is the author's to fix: say so, never a 500 (MN05).
+        status = 404 if isinstance(exc, ProjectNotFoundError) else 409
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
+
     @fastapi_app.exception_handler(OverleafError)
     async def _overleaf_error(_request: Request, exc: OverleafError) -> JSONResponse:
         status = 401 if isinstance(exc, OverleafAuthError) else 502
@@ -850,7 +856,9 @@ def create_app(
 
     @fastapi_app.exception_handler(FileNotFoundError)
     def missing_file(_request: Request, exc: FileNotFoundError) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=404)
+        from leafgit.fsutil import os_error_text
+
+        return JSONResponse({"detail": os_error_text(exc)}, status_code=404)
 
     @fastapi_app.exception_handler(ValueError)
     def bad_value(_request: Request, exc: ValueError) -> JSONResponse:
@@ -1921,6 +1929,20 @@ def create_app(
 
         proj = _active_project()
         return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
+
+    @fastapi_app.get("/api/agent/skills")
+    def agent_skills_api(agent: str = Query("claude")) -> dict[str, Any]:
+        """The agent's own skills, for the chat's `/` menu (LeafGit's skills are under `@`)."""
+        from leafgit.agent_skills import list_agent_skills
+
+        try:
+            repo = _registry().get_project().path
+        except ProjectNotFoundError:
+            repo = None
+        try:
+            return {"agent": agent, "skills": list_agent_skills(agent, repo)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @fastapi_app.get("/api/skills/suggest")
     def suggest_skills_api(worktree: str = Query("")) -> dict[str, Any]:

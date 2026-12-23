@@ -99,7 +99,10 @@ class ProjectRegistry:
             return RegistryData.model_validate(raw)
         except (yaml.YAMLError, ValueError) as exc:
             # Never fall back to an empty registry: the next save would erase every project.
-            raise RegistryError(f"Corrupted registry file {self.registry_file}: {exc}") from exc
+            raise RegistryError(
+                f"The project list {self.registry_file} cannot be read ({exc}). Fix it by hand, "
+                "or move it away to start with an empty list."
+            ) from exc
 
     def save(self) -> None:
         """Persist current registry state to projects.yaml."""

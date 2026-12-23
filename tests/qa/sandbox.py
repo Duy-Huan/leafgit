@@ -193,6 +193,13 @@ else:
     print(reply)
 """
 
+# (folder under HOME, name, description): skills of the agents themselves, not LeafGit's.
+AGENT_SKILLS = (
+    (".claude/skills", "academic-prose-guard", "Removes AI boilerplate from LaTeX prose"),
+    (".claude/skills", "paper-workflow-orchestrator", "Gated order for writing a paper"),
+    (".codex/skills", "codex-review-helper", "Reviews a diff the Codex way"),
+    (".gemini/config/skills", "agy-figure-helper", "Figures for Antigravity"),
+)
 # Everything that would leave the sandbox answers with a refusal.
 REFUSING = {
     "ssh": "Permission denied (publickey).",
@@ -373,6 +380,11 @@ def make(base: Path) -> dict[str, str]:
         _script(fake / name, FAKE_AGENT.replace("__FAKE_TUI__", tui))
     for name, message in REFUSING.items():
         _script(fake / name, f"import sys\nsys.exit({message!r})\n")
+    # The agents' own skills, which the chat's `/` lists (LeafGit's skills are under `@`).
+    for folder, name, text in AGENT_SKILLS:
+        skill = home / folder / name / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(f"---\nname: {name}\ndescription: {text}\n---\n# {name}\n", "utf-8")
     (home / ".gitconfig").write_text(
         "[user]\n\tname = Matrix\n\temail = matrix@example.invalid\n"
         "[init]\n\tdefaultBranch = main\n"

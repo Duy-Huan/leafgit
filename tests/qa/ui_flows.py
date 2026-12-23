@@ -2648,45 +2648,87 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.fill(composer, "mail me @zzzzqq")
         ui.gone("#skillMenu")
         ui.fill(composer, "")
-    with ui.case("Chat", "@ and / after typed text list skills anywhere in the message"):
-        for typed in (
-            "xin chào@ieee-acad",
-            "polish this,@ieee-acad",
-            "polish this /ieee-acad",
-            "xin chào/ieee-acad",
-            "fix this,/ieee-acad",
-            "line one\n/ieee-acad",
-            "/ieee-acad",
-        ):
+    with ui.case("Chat", "@ after typed text lists LeafGit skills anywhere in the message"):
+        for typed in ("xin chào@ieee-acad", "polish this,@ieee-acad", "line one\n@ieee-acad"):
             ui.fill(composer, typed)
             ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
             ui.gone("#slashCommandMenu")
         ui.page.locator(composer).press("Enter")
         ui.shown('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
-        ui.true("document.getElementById('chatComposerInput').value === ''")
+        ui.true("document.getElementById('chatComposerInput').value === 'line one\\n'")
         ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
-        ui.fill(composer, "polish this /ieee-acad and more")
+        ui.fill(composer, "polish this @ieee-acad and more")
         ui.page.locator(composer).evaluate("el => el.setSelectionRange(22, 22)")
         ui.page.locator(composer).dispatch_event("input")
         ui.shown('#skillMenu [data-skill-pick="ieee-academic-style"]')
         ui.page.locator(composer).press("Enter")
         ui.true("document.getElementById('chatComposerInput').value === 'polish this and more'")
         ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
-        for typed in ("viết lại đoạn này/", "abc/"):
+        ui.fill(composer, "")
+    with ui.case("Chat", "/ anywhere lists the agent's own skills, never LeafGit's (MN01)"):
+        # The author's report: "hadhsh /" listed LeafGit's CORE skills instead of the agent's.
+        for typed in ("hadhsh /", "xin chào/", "abc/", "line one\n/", "/"):
             ui.fill(composer, typed)
-            ui.shown("#skillMenu [data-skill-pick]")
-        ui.page.locator(composer).press("Escape")
-        ui.fill(composer, "/le")
+            ui.shown('#slashCommandMenu [data-agent-skill="academic-prose-guard"]')
+            ui.has("#slashCommandMenu", "AGENT")
+            ui.gone("#skillMenu")
+            assert not ui.page.locator("#slashCommandMenu [data-skill-pick]").count(), typed
+            menu = ui.page.locator("#slashCommandMenu").inner_text()
+            assert "ieee-academic-style" not in menu, (typed, menu)
+        # commands only at the very start, where the CLI reads them
+        ui.fill(composer, "hadhsh /")
+        ui.shown('#slashCommandMenu [data-agent-skill="academic-prose-guard"]')
+        assert not ui.page.locator("#slashCommandMenu [data-slash-cmd]").count(), "commands"
+        ui.fill(composer, "/")
         ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
+        ui.fill(composer, "/leaf")
+        ui.shown('#slashCommandMenu [data-slash-cmd="/leafgit-ask"]')
+        assert not ui.page.locator("#slashCommandMenu [data-agent-skill]").count(), "skills"
+        # a LeafGit skill name after / finds nothing: it is under @
+        ui.fill(composer, "polish /ieee-acad")
+        ui.gone("#slashCommandMenu")
         ui.gone("#skillMenu")
+        # pick with Enter: `/name ` goes where the / was, the rest of the text stays
+        ui.fill(composer, "polish /acad and more")
+        ui.page.locator(composer).evaluate("el => el.setSelectionRange(12, 12)")
+        ui.page.locator(composer).dispatch_event("input")
+        ui.shown('#slashCommandMenu [data-agent-skill="academic-prose-guard"]')
+        ui.page.locator(composer).press("Enter")
+        ui.true(
+            "document.getElementById('chatComposerInput').value"
+            " === 'polish /academic-prose-guard and more'"
+        )
+        ui.gone("#slashCommandMenu")
+        # pick with a click, right after a word
+        ui.fill(composer, "hadhsh/pap")
+        ui.click('#slashCommandMenu [data-agent-skill="paper-workflow-orchestrator"]')
+        ui.true(
+            "document.getElementById('chatComposerInput').value"
+            " === 'hadhsh /paper-workflow-orchestrator '"
+        )
+        ui.page.locator(composer).press("Escape")
+        ui.fill(composer, "")
+    with ui.case("Chat", "the / menu follows the agent picked for the chat"):
+        before = ui.js("document.getElementById('activeChatAgentSelect').value")
+        for agent, own, other in (
+            ("codex", "codex-review-helper", "academic-prose-guard"),
+            ("agy", "agy-figure-helper", "codex-review-helper"),
+            ("claude", "academic-prose-guard", "agy-figure-helper"),
+        ):
+            ui.js(f"syncModelPickerDisplay('{agent}', '')")
+            ui.fill(composer, "hadhsh /")
+            ui.shown(f'#slashCommandMenu [data-agent-skill="{own}"]')
+            assert not ui.page.locator(f'#slashCommandMenu [data-agent-skill="{other}"]').count()
+            ui.page.locator(composer).press("Escape")
+        ui.js(f"syncModelPickerDisplay({json.dumps(before)}, '')")
         ui.fill(composer, "")
     with ui.case("Chat", "a skill menu opened right after leaving the box stays open"):
         # The box closes its menu 150 ms after it loses focus; an author back in it by then
-        # (a click on a chip's ×, then `abc/`) keeps the menu they opened.
+        # (a click on a chip's ×, then `abc@`) keeps the menu they opened.
         ui.js(
             "() => { const c = document.getElementById('chatComposerInput'); c.focus(); c.blur(); }"
         )
-        ui.fill(composer, "abc/")
+        ui.fill(composer, "abc@")
         ui.page.wait_for_timeout(400)
         ui.shown("#skillMenu [data-skill-pick]", 1)
         ui.page.locator(composer).press("Escape")

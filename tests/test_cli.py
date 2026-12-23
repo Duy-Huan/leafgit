@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -86,6 +88,19 @@ def test_login_and_status_cli(
     res_st = runner.invoke(cli.app, ["status"])
     assert res_st.exit_code == 0
     assert "paper1" in res_st.output
+
+    # The active project's folder deleted outside LeafGit: a clear message, not Git's error
+    gone = sample_git_repo.parent / "gone-paper"
+    subprocess.run(["git", "init", "-q", str(gone)], check=True)
+    assert runner.invoke(cli.app, ["project", "add", "gone", str(gone)]).exit_code == 0
+    assert runner.invoke(cli.app, ["project", "use", "gone"]).exit_code == 0
+    shutil.rmtree(gone)
+    res_gone = runner.invoke(cli.app, ["status"], terminal_width=200)
+    assert res_gone.exit_code == 1
+    assert "Its folder is missing" in res_gone.output
+    assert "lgit project remove gone" in res_gone.output
+    assert "cannot change to" not in res_gone.output
+    runner.invoke(cli.app, ["project", "use", "paper1"])
 
     # Login failure
     fake_ol.login_cookie.side_effect = OverleafAuthError("expired")

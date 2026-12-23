@@ -6783,6 +6783,7 @@
     }
 
     async function loadMcpTools() {
+      const since = loadStart();
       const res = await fetch('/api/mcp/tools');
       if (!res.ok) return;
       const data = await res.json();
@@ -6809,11 +6810,11 @@
         ul.appendChild(li);
       }
       if (!selectedMcpTool && mcpToolsCache.length) {
-        selectMcpTool(mcpToolsCache[0]);
+        selectMcpTool(mcpToolsCache[0], since);
       }
     }
 
-    function selectMcpTool(tool) {
+    function selectMcpTool(tool, since = Infinity) {
       selectedMcpTool = tool;
       document.getElementById('mcpSelectedToolName').textContent = tool.name;
       document.getElementById('mcpSelectedToolDesc').textContent = tool.description;
@@ -6821,7 +6822,7 @@
       for (const p of tool.parameters || []) {
         if (p.required) template[p.name] = '';
       }
-      document.getElementById('mcpArgsInput').value = JSON.stringify(template, null, 2);
+      loadField('mcpArgsInput', JSON.stringify(template, null, 2), since);
       // Update highlight
       document.querySelectorAll('#mcpToolList button').forEach(btn => {
         const isAct = btn.getAttribute('data-mcp-tool') === tool.name;
@@ -7185,6 +7186,7 @@
     let selectedBibEntry = null;
 
     async function loadBibEntries() {
+      const since = loadStart();
       const sel = document.getElementById('bibFileSelect');
       const bibFile = sel.value || 'refs.bib';
       const res = await fetch(`/api/bib?bib_file=${encodeURIComponent(bibFile)}`);
@@ -7205,7 +7207,7 @@
       renderBibCards();
       if (bibEntriesCache.length) {
         const keep = selectedBibEntry && bibEntriesCache.find(e => e.cite_key === selectedBibEntry.cite_key);
-        selectBibEntry(keep || bibEntriesCache[0]);
+        selectBibEntry(keep || bibEntriesCache[0], since);
       } else {
         // An empty file has nothing to act on; do not keep the last file's entry selected.
         selectedBibEntry = null;
@@ -7294,7 +7296,7 @@
 
     let bibEditorFromSearch = false;
 
-    function selectBibEntry(entry) {
+    function selectBibEntry(entry, since = Infinity) {
       const prevKey = selectedBibEntry ? selectedBibEntry.cite_key : null;
       selectedBibEntry = entry;
       bibEditorFromSearch = false;
@@ -7317,7 +7319,7 @@
         links.push(`<a href="https://doi.org/${escHtml(entry.doi)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-emerald-300">DOI ↗</a>`);
       }
       document.getElementById('bibDetailLinks').innerHTML = links.join('');
-      document.getElementById('bibRawEditor').value = entry.raw_bibtex || '';
+      loadField('bibRawEditor', entry.raw_bibtex || '', since);
       renderBibCards();
     }
 
@@ -7693,6 +7695,21 @@
     // For values inside inline handlers: HTML escaping alone is undone before the JS runs.
     function jsArg(value) {
       return escHtml(JSON.stringify(String(value || '')));
+    }
+
+    // Late answers never undo the author's change (MN07, the class of NC06/NC07): a load notes
+    // when it starts, and a field the author changed after that keeps the author's value.
+    const fieldTouchedAt = new WeakMap();
+    let loadClock = 0;
+    for (const type of ['input', 'change']) {
+      document.addEventListener(type, e => fieldTouchedAt.set(e.target, ++loadClock), true);
+    }
+    function loadStart() { return ++loadClock; }
+    function loadField(id, value, since = Infinity, prop = 'value') {
+      const el = document.getElementById(id);
+      if (!el || (fieldTouchedAt.get(el) || 0) > since) return false;
+      el[prop] = value;
+      return true;
     }
 
     function escHtml(str) {
@@ -8938,6 +8955,8 @@
     function hideSlashMenu() {
       const menu = document.getElementById('slashCommandMenu');
       if (menu) menu.classList.add('hidden');
+      slashItems = [];
+      slashRange = null;
     }
 
     function openSlashPalette() {
@@ -8954,39 +8973,137 @@
       const provider = document.getElementById('activeChatAgentSelect')?.value || 'claude';
       const list = [
         { cmd: '/leafgit-ask', desc: 'Only answer: the agent reads the paper and changes nothing (anything else, the agent may edit)' },
-        ...(NATIVE_SLASH_COMMANDS[provider] || NATIVE_SLASH_COMMANDS.claude),
+        ...(NATIVE_SLASH_COMMANDS[provider] || []),  // Ollama and Gemini: none here (MN06)
       ];
       const q = String(query || '').trim().toLowerCase();
       return list.filter(c => c.cmd.toLowerCase().startsWith(q));
     }
 
-    function updateSlashMenu() {
+    // `/` anywhere in the message opens the agent's own menu: its CLI commands (only at the very
+    // start, the one place its CLI reads them) and its own skills (~/.claude/skills, global
+    // skills). LeafGit's skills are under `@` (MN01).
+    let slashItems = [];  // [{ kind: 'cmd' | 'skill', name, desc }]
+    let slashIndex = 0;
+    let slashRange = null;
+    let slashMenuSeq = 0;
+    const agentSkillCache = {};  // provider -> { at, skills }
+
+    function slashTrigger(input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const head = input.value.slice(0, caret);
+      const m = /\/([\w.\-:]*)$/.exec(head);
+      if (!m) return null;
+      const at = head.length - m[0].length;
+      const prev = at > 0 ? head[at - 1] : '';
+      return {
+        start: at, end: caret, q: m[1].toLowerCase(),
+        inWord: Boolean(prev) && !/\s/.test(prev),
+        atStart: !head.slice(0, at).trim(),
+      };
+    }
+
+    async function agentSkills(provider) {
+      const hit = agentSkillCache[provider];
+      if (hit && Date.now() - hit.at < 30000) return hit.skills;
+      const res = await fetch(`/api/agent/skills?agent=${encodeURIComponent(provider)}`).catch(() => null);
+      if (!res || !res.ok) return hit ? hit.skills : [];
+      const skills = (await res.json()).skills || [];
+      agentSkillCache[provider] = { at: Date.now(), skills };
+      return skills;
+    }
+
+    async function updateSlashMenu() {
       const input = document.getElementById('chatComposerInput');
       const menu = document.getElementById('slashCommandMenu');
       if (!input || !menu) return;
-      const val = input.value;
-      if (!val.startsWith('/') || val.includes('\n')) {
-        menu.classList.add('hidden');
-        return;
-      }
-      const provider = document.getElementById('activeChatAgentSelect').value || 'claude';
-      const matches = slashCommandMatches(val);
-      if (!matches.length) {
-        menu.classList.add('hidden');
-        return;
-      }
+      const seq = ++slashMenuSeq;
+      if (!slashTrigger(input)) return hideSlashMenu();
+      const provider = document.getElementById('activeChatAgentSelect')?.value || 'claude';
+      const skills = await agentSkills(provider);
+      if (seq !== slashMenuSeq) return;  // a newer keystroke owns the menu
+      const now = slashTrigger(input);  // the text may have changed while the list loaded
+      if (!now) return hideSlashMenu();
+      const q = now.q;
+      const cmds = now.atStart ? slashCommandMatches('/' + q) : [];
+      // `abc/` lists every skill; `abc/acad` only names starting so (`and/or` stays quiet)
+      const picks = skills
+        .map(s => ({ s, score: skillScore(s, q) }))
+        .filter(x => x.score > 0)
+        .filter(x => !now.inWord || !q || (q.length >= 3 && x.s.name.toLowerCase().startsWith(q)))
+        .sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name))
+        .slice(0, 12).map(x => x.s);
+      slashItems = [
+        ...cmds.map(c => ({ kind: 'cmd', name: c.cmd, desc: c.desc })),
+        ...picks.map(sk => ({ kind: 'skill', name: sk.name, desc: sk.description || '' })),
+      ];
+      if (!slashItems.length) return hideSlashMenu();
+      slashRange = { start: now.start, end: now.end };
+      slashIndex = Math.min(slashIndex, slashItems.length - 1);
       menu.innerHTML =
         `<div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center justify-between">` +
-          `<span>LeafGit and native ${escHtml(provider)} CLI commands</span>` +
-          `<span class="font-mono text-zinc-600">Esc to close</span>` +
+          `<span>${escHtml(provider)} commands and skills</span>` +
+          `<span class="font-mono text-zinc-600">↑↓ Enter · Esc</span>` +
         `</div>` +
-        matches.map(c => `
-          <button type="button" data-slash-cmd="${escHtml(c.cmd)}" onclick="pickSlashCommand(${jsArg(c.cmd)})" class="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-zinc-800/90 flex items-center justify-between gap-3 transition">
-            <span class="font-mono text-xs font-semibold text-amber-300 shrink-0">${escHtml(c.cmd)}</span>
-            <span class="text-[11px] text-zinc-400 truncate">${escHtml(c.desc)}</span>
-            ${TERMINAL_ONLY_COMMANDS.has(c.cmd) ? '<span class="text-[10px] text-zinc-500 shrink-0">terminal</span>' : ''}
-          </button>`).join('');
+        slashItems.map((it, i) => {
+          const tone = i === slashIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/90';
+          if (it.kind === 'cmd') {
+            return `<button type="button" role="option" data-slash-cmd="${escHtml(it.name)}" onmousedown="event.preventDefault()" onclick="pickSlashCommand(${jsArg(it.name)})" class="w-full text-left px-2.5 py-1.5 rounded-xl ${tone} flex items-center justify-between gap-3 transition">` +
+              `<span class="font-mono text-xs font-semibold text-amber-300 shrink-0">${escHtml(it.name)}</span>` +
+              `<span class="text-[11px] text-zinc-400 truncate">${escHtml(it.desc)}</span>` +
+              (TERMINAL_ONLY_COMMANDS.has(it.name) ? '<span class="text-[10px] text-zinc-500 shrink-0">terminal</span>' : '') +
+            `</button>`;
+          }
+          return `<button type="button" role="option" data-agent-skill="${escHtml(it.name)}" onmousedown="event.preventDefault()" onclick="pickAgentSkill(${i})" class="w-full text-left px-2.5 py-1.5 rounded-xl ${tone} flex items-center gap-2 transition">` +
+            `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-900 text-sky-100">AGENT</span>` +
+            `<span class="font-mono text-xs font-semibold text-amber-300 shrink-0">/${escHtml(it.name)}</span>` +
+            `<span class="text-[11px] text-zinc-400 truncate">${escHtml(it.desc)}</span></button>`;
+        }).join('');
       menu.classList.remove('hidden');
+    }
+
+    function slashMenuKey(event) {
+      const menu = document.getElementById('slashCommandMenu');
+      if (!menu || menu.classList.contains('hidden') || !slashItems.length) return false;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        slashIndex = (slashIndex + step + slashItems.length) % slashItems.length;
+        updateSlashMenu();
+        return true;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        const it = slashItems[slashIndex];
+        const input = document.getElementById('chatComposerInput');
+        const typed = slashRange ? input.value.slice(slashRange.start, slashRange.end) : '';
+        // A whole command typed out and Enter: send it, as before.
+        if (event.key === 'Enter' && it.kind === 'cmd' && it.name === typed) return false;
+        event.preventDefault();
+        if (it.kind === 'cmd') pickSlashCommand(it.name); else pickAgentSkill(slashIndex);
+        return true;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        hideSlashMenu();
+        return true;
+      }
+      return false;
+    }
+
+    // An agent skill goes in as `/name` where the `/` was typed; the rest of the text stays.
+    function pickAgentSkill(index) {
+      const it = slashItems[index];
+      const range = slashRange;
+      const input = document.getElementById('chatComposerInput');
+      hideSlashMenu();
+      if (!it || !range || !input) return;
+      let before = input.value.slice(0, range.start);
+      if (before && !/\s$/.test(before)) before += ' ';
+      const after = input.value.slice(range.end).replace(/^[ \t]+/, '');
+      const token = `/${it.name} `;
+      input.value = before + token + after;
+      const pos = before.length + token.length;
+      input.setSelectionRange(pos, pos);
+      input.focus();
     }
 
     // Interactive CLI commands: the chat runs the agent without a terminal, where they do nothing,
@@ -9001,13 +9118,15 @@
         runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', cmd);
         return;
       }
-      input.value = `${cmd} `;
+      const after = slashRange ? input.value.slice(slashRange.end).replace(/^[ \t]+/, '') : '';
+      input.value = `${cmd} ${after}`;
+      input.setSelectionRange(cmd.length + 1, cmd.length + 1);
       input.focus();
       hideSlashMenu();
     }
 
     function handleComposerKeydown(event) {
-      if (skillMenuKey(event) || refMenuKey(event)) return;
+      if (slashMenuKey(event) || skillMenuKey(event) || refMenuKey(event)) return;
       if (event.key === 'Escape') {
         hideSlashMenu();
         if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
@@ -9099,22 +9218,14 @@
       return at === q.length ? 20 : 0;
     }
 
-    // Where the skill menu opens: `@` after any character (an e-mail address simply matches no
-    // skill), `/` anywhere in the message, also right after typed text. At the very start of
-    // the message `/` lists commands first and skills only when no command matches.
+    // The skill menu (LeafGit's skills) opens on `@` after any character; an e-mail address
+    // simply matches no skill. `/` is the agent's own menu (updateSlashMenu, MN01).
     function skillTrigger(input) {
       const caret = input.selectionStart ?? input.value.length;
       const head = input.value.slice(0, caret);
-      const m = /([@/])([\w.\-]*)$/.exec(head);
+      const m = /@([\w.\-]*)$/.exec(head);
       if (!m) return null;
-      const at = head.length - m[0].length;
-      const prev = at > 0 ? head[at - 1] : '';
-      // `/` right after a letter (`abc/`) lists the skills too, but only names that start with
-      // at least three letters that follow, so `and/or` or `sections/intro.tex` opens no menu
-      // that would take Enter.
-      const inWord = m[1] === '/' && Boolean(prev) && !/\s/.test(prev);
-      if (m[1] === '/' && !inWord && !head.slice(0, at).trim() && slashCommandMatches(head.slice(at)).length) return null;
-      return { start: at, end: caret, q: m[2].toLowerCase(), sign: m[1], inWord };
+      return { start: head.length - m[0].length, end: caret, q: m[1].toLowerCase(), sign: '@' };
     }
 
     function closeSkillMenu() {
@@ -9136,8 +9247,6 @@
       skillMenuItems = skillCatalog
         .map(s => ({ s, score: skillScore(s, q) }))
         .filter(x => x.score > 0 && !taken.has(x.s.name))
-        // `abc/` lists every skill; `abc/iee` only names starting so (`and/or` stays quiet)
-        .filter(x => !now.inWord || !q || (q.length >= 3 && x.s.name.toLowerCase().startsWith(q)))
         .sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name))
         .slice(0, 8).map(x => x.s);
       if (!skillMenuItems.length) return closeSkillMenu();
@@ -10347,6 +10456,7 @@
     let activeMaterial = null;
 
     async function loadOrchestraAndMaterials() {
+      const since = loadStart();
       const [mRes, oRes] = await Promise.all([fetch('/api/materials'), fetch('/api/orchestra/status')]);
       if (mRes.ok) {
         const md = await mRes.json();
@@ -10379,7 +10489,7 @@
             active ? 'bg-emerald-950 border-emerald-500 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-400'
           }">${s.label}</div>`;
         }).join('');
-        document.getElementById('orchestraOutlineEditor').value = JSON.stringify(st.outline_json || {}, null, 2);
+        loadField('orchestraOutlineEditor', JSON.stringify(st.outline_json || {}, null, 2), since);
         const revBox = document.getElementById('orchestraReviewList');
         const reviews = st.review_history || [];
         revBox.innerHTML = reviews.length ? reviews.map(r => {
@@ -11113,17 +11223,14 @@
     }
 
     async function loadAiSettings() {
+      const since = loadStart();
       const res = await fetch('/api/settings/ai').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
-      const idleEl = document.getElementById('aiIdleTimeoutInput');
-      const wallEl = document.getElementById('aiMaxWallInput');
-      const urlEl = document.getElementById('aiOllamaUrlInput');
-      if (idleEl) idleEl.value = String(d.idle_timeout_seconds ?? 600);
-      if (wallEl) wallEl.value = String(d.max_wall_seconds ?? 14400);
-      if (urlEl) urlEl.value = d.ollama_url || '';
-      const ctxEl = document.getElementById('aiOllamaCtxInput');
-      if (ctxEl) ctxEl.value = String(d.ollama_num_ctx ?? 0);
+      loadField('aiIdleTimeoutInput', String(d.idle_timeout_seconds ?? 600), since);
+      loadField('aiMaxWallInput', String(d.max_wall_seconds ?? 14400), since);
+      loadField('aiOllamaUrlInput', d.ollama_url || '', since);
+      loadField('aiOllamaCtxInput', String(d.ollama_num_ctx ?? 0), since);
       if (!window.v17ScannerData) await scanAgentModels(false);
       renderOllamaCtxModels();
       checkOllamaContext();
@@ -11544,11 +11651,12 @@
     }
 
     async function loadNodeConfig() {
+      const since = loadStart();
       const res = await fetch('/api/system/node');
       if (!res.ok) return;
       const data = await res.json();
-      document.getElementById('nodeName').value = data.device_name || '';
-      document.getElementById('nodeRole').value = data.node_role || 'primary';
+      loadField('nodeName', data.device_name || '', since);
+      loadField('nodeRole', data.node_role || 'primary', since);
     }
 
     async function saveNodeConfig() {

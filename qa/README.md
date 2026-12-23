@@ -8,6 +8,7 @@ This folder is the single source for how LeafGit is tested. A new agent (cleared
 |---|---|---|
 | [STANDARD.md](STANDARD.md) | The standard: test layers, the command for each layer, the release gate, safety rules, pitfalls met | Always read first |
 | [FLOWS.md](FLOWS.md) | The list of user flows (F01…) and branch groups (I02…X01) to check, including error paths | When planning manual checks or adding cases |
+| [MINOR.md](MINOR.md) | Minor errors (the feature works, a detail is wrong): the classes M1-M5, their oracles, how to run them on the installed package and read-only on the author's machine, how to add a row | Before a release, and whenever a small bug is found by hand: it becomes a row in its class |
 | [TEST_MATRIX.md](TEST_MATRIX.md) | Every CLI, HTTP/MCP and Playwright case. **Generated**, never edit by hand | When you need to know which cases exist |
 | [RUNS.md](RUNS.md) | History of the runs by date and release, including results on the installed package | When you need to know what was checked last time and what is missing |
 | [BUGS.md](BUGS.md) | Bugs found (Q01…), severity, status, open bugs | When you hit a bug: check whether it is known; when recording a new one |
@@ -21,7 +22,9 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,e2e]" && playwright install chromium
 ruff check . && ruff format --check . && mypy leafgit
 pytest                                              # must reach 100% of lines and branches
-python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md
+python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md   # includes the `minor` surface
+# Minor errors, read-only on the author's machine with the installed package (qa/MINOR.md, M5b):
+python3 tests/qa/minor_real.py --lgit-bin /usr/bin/lgit
 # Real-product 7-Pillar UX Certification QA (100% PASS gate, runs against installed /usr/bin/lgit):
 python qa/run_installed_qa.py --expected-version <ver> --screenshots-dir /tmp/qa-shots --report-html /tmp/qa-shots/report.html
 # Real-network Remote Server QA (v1.20+, 2 isolated Podman containers):
