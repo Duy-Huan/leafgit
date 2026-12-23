@@ -34,6 +34,7 @@ IGNORED_DIRS = {
     ".config",  # LeafGit's project file (manifest.py): not part of the paper
     "build",  # LaTeX build outputs (see compiler.BUILD_DIR)
     ".paper_materials",
+    ".ref",  # PDFs of the references (refs.py): on this computer only
     "skills",
     "__pycache__",
     ".venv",

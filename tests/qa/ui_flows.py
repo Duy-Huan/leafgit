@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 
 import fake_code_server
 from sandbox import OL_ID, OTHER_ID, git, make_paper
+from tiny_pdf import paper as pdf_paper
 from ui_kit import NO, STUB, UI
 
 Paths = dict[str, Path]
@@ -1922,8 +1924,8 @@ def versions_and_account(ui: UI, paths: Paths) -> None:
 
 @flow
 def templates(ui: UI, paths: Paths) -> None:
-    settings(ui, "templates")
     with ui.case("Templates", "list, and open the Overleaf Gallery"):
+        settings(ui, "templates")  # in the case: the list may answer before the next line
         ui.api("GET", "/api/templates")
         ui.has("#templateList", "article (built-in)")
         ui.api("GET", "/api/remotes/options", 200, 60)
@@ -2412,6 +2414,15 @@ def references(ui: UI, paths: Paths) -> None:
         ui.toast("Copied")
         ui.click('#bibDetailLinks [onclick^="copyCiteKey"]')
         ui.toast("Copied")
+    with ui.case("References", "a copy the browser refuses is not reported as copied", NO):
+        ui.js(
+            """() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+            document.execCommand = () => false; }"""
+        )
+        ui.click('#bibCardList [onclick^="copyCiteKey"]')
+        ui.toast("Could not copy")
+        assert not any("Copied" in t for t in ui.toasts()), ui.toasts()
+        ui.js("delete navigator.clipboard.writeText; delete document.execCommand")
     with ui.case("References", "links inside a card do not select it"):
         ui.page.locator('#bibCardList [onclick^="event.stopPropagation()"]').first.click()
     with ui.case("References", "save an edited entry"):
@@ -2582,6 +2593,301 @@ def references(ui: UI, paths: Paths) -> None:
     git(paper, "checkout", "-q", "--", "refs.bib")
     (paper / "main.tex").write_text(main_before, "utf-8")
     (paper / ".leafgit" / "bib_renames.json").unlink(missing_ok=True)
+
+
+REF_BIB = """@inproceedings{smith2024known,
+  title={A Known Paper on Attention},
+  author={Smith, Jane},
+  booktitle={ICML},
+  year={2024},
+  doi={10.1234/known.1}
+}
+
+@misc{doe2023sparse,
+  title={Sparse Routing in Transformers},
+  author={Doe, John},
+  year={2023}
+}
+
+@article{lee2022closed,
+  title={A Paper behind a Paywall},
+  author={Lee, Min},
+  journal={IEEE Transactions on Tests},
+  year={2022},
+  doi={10.1109/closed.7}
+}
+"""
+
+
+@flow
+def reference_pdfs(ui: UI, paths: Paths) -> None:
+    """PDFs of the references: `.ref/`, the import window, NotebookLM IDs."""
+    paper, downloads = paths["paper"], paths["base"] / "downloads"
+    notebooks = paths["base"] / "notebooks"
+    bib, card = paper / "pdfs.bib", "#bibCardList"
+    bib.write_text(REF_BIB, "utf-8")
+
+    def pdf(name: str, title: str, **more: str) -> str:
+        return str(pdf_paper(downloads / name, title, **more))
+
+    def add(*files: str) -> None:
+        with ui.page.expect_file_chooser() as chosen:
+            ui.click("#btnRefAdd")
+        chosen.value.set_files(list(files))
+
+    def badge(key: str, wanted: str) -> None:
+        ui.shown(f"{card} [data-bib-key='{key}'] [data-ref-status='{wanted}']", 20)
+
+    ui.home()
+    tab(ui, "Bib")
+    ui.page.locator("#bibFileSelect").select_option("pdfs.bib")
+    ui.has(card, "lee2022closed")
+    with ui.case("Reference PDFs", "the bar counts the papers without a PDF"):
+        ui.has("#btnRefPull", "Get 3 missing PDFs")
+        ui.has("#refCounts", "3 no PDF")
+        ui.has("#refCounts", "No NotebookLM notebook linked")
+        badge("smith2024known", "no-pdf")
+        ui.shown(f"{card} a:has-text('Get PDF')")
+    with ui.case("Reference PDFs", "a PDF with the DOI of an entry is filed at once"):
+        before = bib.read_text("utf-8")
+        add(pdf("known.pdf", "A Known Paper on Attention", doi="10.1234/known.1"))
+        badge("smith2024known", "pending-sync")
+        ui.has(card, "PDF here")
+        ui.gone("#refImportModal")
+        assert (paper / ".ref" / "pdfs" / "smith2024known.pdf").is_file()
+        assert bib.read_text("utf-8") == before
+        assert ".ref" not in git(paper, "status", "--porcelain")
+    with ui.case("Reference PDFs", "open the PDF"):
+        kind = ui.js(
+            "fetch('/api/refs/pdf?citekey=smith2024known').then(r => r.headers.get('content-type'))"
+        )
+        assert kind == "application/pdf", kind
+        ui.click(f"{card} a[href^='/api/refs/pdf']")
+    with ui.case("Reference PDFs", "a PDF that matches by title is proposed, then accepted"):
+        add(pdf("sparse.pdf", "Sparse Routing in Transformers"))
+        ui.has("#refDraftNote", "Looks like the PDF of doe2023sparse")
+        ui.gone("#refDraftForm")
+        ui.click("#btnRefAccept")
+        ui.gone("#refImportModal")
+        badge("doe2023sparse", "pending-sync")
+    new = pdf("new.pdf", "Unknown Work on Pruning")
+    with ui.case("Reference PDFs", "an unknown PDF asks for its fields; form and BibTeX agree"):
+        add(new)
+        ui.has("#refDraftNote", "No official metadata")
+        ui.true("document.getElementById('refField_title').value.includes('Pruning')")
+        ui.page.locator("#refField_type").select_option("article")
+        ui.fill("#refField_author", "Kim, Ana")
+        ui.fill("#refField_venue", "Journal of Tests")
+        ui.fill("#refField_year", "2025")
+        ui.true("document.getElementById('refField_citekey').value === 'kim2025unknown'")
+        ui.fill("#refField_citekey", "kim2025pruning")
+        raw = ui.page.locator("#refRawBib").input_value()
+        assert raw.startswith("@article{kim2025pruning,"), raw
+        assert "journal={Journal of Tests}" in raw, raw
+        ui.fill("#refRawBib", raw.replace("Kim, Ana", "Kim, Anna"))
+        ui.true("document.getElementById('refField_author').value === 'Kim, Anna'")
+    with ui.case("Reference PDFs", "broken BibTeX and a taken key are said while typing", NO):
+        raw = ui.page.locator("#refRawBib").input_value()
+        ui.fill("#refRawBib", "@article{broken")
+        ui.has("#refRawError", "exactly one BibTeX entry")
+        ui.true("document.getElementById('btnRefSaveChanges').disabled")
+        ui.fill("#refRawBib", raw.replace("kim2025pruning", "smith2024known"))
+        ui.has("#refRawError", "already in pdfs.bib")
+        ui.fill("#refRawBib", raw)
+        ui.gone("#refRawError")
+    with ui.case("Reference PDFs", "Save Changes writes the entry and files the PDF"):
+        ui.click("#btnRefSaveChanges")
+        ui.gone("#refImportModal")
+        badge("kim2025pruning", "pending-sync")
+        assert "author={Kim, Anna}" in bib.read_text("utf-8")
+    with ui.case("Reference PDFs", "the same paper again is a duplicate; its PDF can be replaced"):
+        again = pdf("known-2.pdf", "A Known Paper on Attention", doi="10.1234/known.1", note="v2")
+        add(again)
+        ui.has("#refDraftList", "Duplicate")
+        ui.has("#btnRefAccept", "Replace the PDF")
+        ui.click("#btnRefAccept")
+        ui.gone("#refImportModal")
+        kept = (paper / ".ref" / "pdfs" / "smith2024known.pdf").read_bytes()
+        assert kept == Path(again).read_bytes()
+    with ui.case("Reference PDFs", "a file that is no PDF is refused with a reason", NO):
+        fake = downloads / "page.pdf"
+        fake.write_text("<html>Sign in to download</html>", "utf-8")
+        add(str(fake))
+        ui.has("#refDraftList", "Failed")
+        ui.has("#refDraftNote", "not a PDF")
+        ui.click('#refImportModal button[aria-label="Close"]')
+        ui.gone("#refImportModal")
+    with ui.case("Reference PDFs", "skip a PDF"):
+        add(pdf("skip.pdf", "Another Unknown Work"))
+        ui.shown("#refDraftForm")
+        ui.click("#btnRefSkip")
+        ui.api("DELETE", "/api/refs/draft/.*")
+        ui.gone("#refImportModal")
+    with ui.case(
+        "Reference PDFs", "several found papers: Accept All Valid, the rest stays open", STUB
+    ):
+        # What Crossref would have answered; the matrix has no network.
+        ui.js(
+            """() => { const real = window.__realFetch = window.fetch;
+            window.fetch = async (url, options) => {
+              const answer = await real(url, options);
+              if (!String(url).startsWith('/api/refs/draft?')) return answer;
+              const draft = await answer.json(), title = draft.parsed_fields.title;
+              if (title.includes('Verified')) {
+                const key = 'found' + title.split(' ').pop();
+                Object.assign(draft, {verified: true, source: 'crossref', warnings: [],
+                  missing_fields: [], suggested_citekey: key,
+                  raw_bibtex: `@misc{${key},\n  title={${title}},\n  year={2025}\n}`});
+              }
+              return new Response(JSON.stringify(draft), {status: 200});
+            }; }"""
+        )
+        names = ("Verified Paper One", "Verified Paper Two", "A Strange Paper")
+        add(*(pdf(f"many-{i}.pdf", title) for i, title in enumerate(names)))
+        ui.has("#btnRefAcceptAll", "Accept All Valid (2)", 20)
+        ui.click('#refDraftList [data-ref-draft="ready"] >> nth=1')
+        ui.has("#refDraftNote", "Found on crossref")
+        ui.click("#btnRefAcceptAll")
+        ui.toast("2 saved")
+        ui.has(card, "foundTwo")
+        ui.has("#refDraftNote", "many-2.pdf")
+        ui.page.keyboard.press("Escape")
+        ui.gone("#refImportModal")
+        ui.js("window.fetch = window.__realFetch")
+    with ui.case("Reference PDFs", "without Save PDF only the entry is added"):
+        add(pdf("entry-only.pdf", "Only the Entry Please"))
+        ui.shown("#refDraftForm")
+        ui.fill("#refField_citekey", "entryonly2025")
+        ui.page.locator("#chkRefSavePdf").uncheck()
+        ui.click("#btnRefSaveChanges")
+        ui.gone("#refImportModal")
+        badge("entryonly2025", "no-pdf")
+        ui.js("document.getElementById('chkRefSavePdf').checked = true")
+    with ui.case(
+        "Reference PDFs",
+        "drop PDFs on the tab",
+        listener="references: dropping PDFs on the tab",
+    ):
+        data = list(Path(pdf("dropped.pdf", "Only the Entry Please", note="d")).read_bytes())
+        ui.js(
+            """bytes => { const dt = new DataTransfer(), tab = document.getElementById('tabBib');
+            dt.items.add(new File([new Uint8Array(bytes)], 'dropped.pdf', {type: 'application/pdf'}));
+            const fire = kind => tab.dispatchEvent(
+              new DragEvent(kind, {dataTransfer: dt, bubbles: true, cancelable: true}));
+            fire('dragover');
+            window.__overlay = !document.getElementById('refDropOverlay').classList.contains('hidden');
+            fire('drop'); }""",
+            data,
+        )
+        ui.true("window.__overlay")
+        ui.has("#refDraftNote", "Looks like the PDF of entryonly2025")
+        ui.click("#btnRefAccept")
+        badge("entryonly2025", "pending-sync")
+    with ui.case("Reference PDFs", "a PDF copied into .ref/inbox/ waits for a click"):
+        pdf_paper(paper / ".ref" / "inbox" / "mine.pdf", "A Paper behind a Paywall", note="own")
+        ui.click(ui.on("loadBibEntries()"))
+        ui.has("#btnRefInbox", "File 1 new PDF from .ref/")
+        ui.click("#btnRefInbox")
+        ui.has("#refDraftNote", "Looks like the PDF of lee2022closed")
+        ui.click("#btnRefAccept")
+        badge("lee2022closed", "pending-sync")
+        assert not list((paper / ".ref" / "inbox").iterdir())
+    with ui.case("Reference PDFs", "delete the PDF from this computer; the entry stays"):
+        ui.click(f"{card} [data-bib-key='lee2022closed']")
+        ui.click(ui.on("deleteRefPdf("))
+        badge("lee2022closed", "no-pdf")
+        assert "lee2022closed" in bib.read_text("utf-8")
+    with ui.case("Reference PDFs", "get missing PDFs: one without a free copy names its publisher"):
+        ui.click("#btnRefPull")
+        ui.has("#refJobBox", "lee2022closed", 60)
+        ui.shown('#refJobBox a[href="https://doi.org/10.1109/closed.7"]')
+        ui.click(ui.on("hideRefJobs()"))
+        ui.gone("#refJobBox")
+    with ui.case("Reference PDFs", "unsaved BibTeX survives the refresh of the badges"):
+        typed = ui.page.locator("#bibRawEditor").input_value() + "\n% mine"
+        ui.fill("#bibRawEditor", typed)
+        ui.js("loadRefs()")
+        ui.page.wait_for_timeout(800)
+        assert ui.page.locator("#bibRawEditor").input_value() == typed
+    with ui.case("Reference PDFs", "stop a running download", STUB):
+        real = ui.js("fetch('/api/refs?bib_file=pdfs.bib').then(r => r.json())")
+        real["jobs"]["pull"] = {
+            "kind": "pull",
+            "started_at": "now",
+            "running": True,
+            "total": 9,
+            "steps": [],
+            "error": "",
+        }
+        stub(ui, "**/api/refs?**", real)
+        ui.js("loadRefs()")
+        ui.has("#refJobBox", "Fetching PDFs 0/9")
+        ui.click("#btnRefStop")
+        ui.api("POST", "/api/refs/stop/pull")
+        ui.page.unroute("**/api/refs?**")
+
+    # The notebook of the paper, with a web page of a paper and a source nobody can match.
+    (notebooks / "signed-in").touch()
+    sources = notebooks / "sources-nb-old.json"
+    known_page = "https://doi.org/10.1234/known.1"
+    sources.write_text(
+        json.dumps(
+            [
+                {"id": "web-1", "title": "A Known Paper on Attention", "url": known_page},
+                {"id": "odd-1", "title": "scan_0231.pdf"},
+            ]
+        ),
+        "utf-8",
+    )
+    bound = ui.js(
+        """fetch('/api/notebooklm/bind', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({notebook_id: 'nb-old', notebook_title: 'Reading'})})
+        .then(r => r.status)"""
+    )
+    assert bound == 200, bound
+    with ui.case("Reference PDFs", "opening the tab matches the notebook's sources by itself"):
+        ui.click(ui.on("loadBibEntries()"))
+        ui.has("#refCounts", "NotebookLM: Reading")
+        ui.has("#refUnlinkedBox", "scan_0231.pdf", 20)
+        assert len(json.loads(sources.read_text("utf-8"))) == 2  # nothing was uploaded
+    with ui.case("Reference PDFs", "sync uploads the PDFs with their citekeys"):
+        ui.click("#btnRefSync")
+        for key in ("smith2024known", "doe2023sparse", "kim2025pruning", "foundOne"):
+            badge(key, "synced")
+        titles = [s["title"] for s in json.loads(sources.read_text("utf-8"))]
+        assert "[smith2024known] A Known Paper on Attention" in titles, titles
+        assert len(titles) == len(set(titles)), titles
+        tracked = (paper / ".paper_materials" / "notebooklm_config.json").read_text("utf-8")
+        assert '"cite_key": "smith2024known"' in tracked, tracked
+    with ui.case("Reference PDFs", "the author says which paper a source is"):
+        ui.click("#refUnlinkedBox summary")
+        ui.page.locator('#refUnlinkedBox select[onchange^="linkRefSource"]').select_option(
+            "lee2022closed"
+        )
+        ui.toast("Linked to lee2022closed")
+        badge("lee2022closed", "remote-only")
+        ui.gone("#refUnlinkedBox")
+    with ui.case("Reference PDFs", "remove the web page of a paper whose PDF is uploaded"):
+        ui.click(f"{card} [data-bib-key='smith2024known']")
+        ui.click(ui.on("removeRefWebSource("))
+        ui.toast("Web link removed")
+        ids = [s["id"] for s in json.loads(sources.read_text("utf-8"))]
+        assert "web-1" not in ids, ids
+        badge("smith2024known", "synced")
+    with ui.case("Reference PDFs", "an upload that fails says why on the badge", NO):
+        (notebooks / "no-sources").touch()
+        add(pdf("late.pdf", "Another Unknown Work", note="late"))
+        ui.fill("#refField_citekey", "late2025")
+        ui.click("#btnRefSaveChanges")
+        badge("late2025", "pending-sync")
+        ui.shown(f"{card} [data-ref-status='pending-sync'][title*='source add failed']", 20)
+        (notebooks / "no-sources").unlink()
+    (notebooks / "signed-in").unlink()
+    git(paper, "clean", "-qfd", ".paper_materials")
+    git(paper, "checkout", "-q", "--", ".")
+    shutil.rmtree(paper / ".ref")
+    bib.unlink()
 
 
 @flow

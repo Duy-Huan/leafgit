@@ -25,6 +25,7 @@ from leafgit.cli_account import account_app
 from leafgit.cli_conflicts import conflicts_app, resolve_cmd
 from leafgit.cli_issues import issue_app
 from leafgit.cli_new import new_cmd, remotes_app
+from leafgit.cli_refs import ref_app
 from leafgit.cli_submissions import present_app, submit_app
 from leafgit.cli_templates import templates_app
 from leafgit.cli_versions import versions_app
@@ -129,6 +130,7 @@ app.add_typer(overleaf_app, name="overleaf")
 serve_app = typer.Typer(help="On the PC: let a laptop work here over SSH.", no_args_is_help=True)
 app.add_typer(serve_app, name="serve")
 app.add_typer(issue_app, name="issue")
+app.add_typer(ref_app, name="ref")
 app.add_typer(submit_app, name="submit")
 app.add_typer(present_app, name="present")
 app.add_typer(vscode_app, name="vscode")

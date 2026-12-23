@@ -1536,6 +1536,38 @@
     </div>
   </div>
 
+  <div id="refImportModal" role="dialog" aria-modal="true" aria-labelledby="refImportTitle" tabindex="-1" class="hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeRefImport()" onkeydown="if(event.key==='Escape') closeRefImport()">
+    <div class="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+      <header class="flex items-center gap-2 px-4 py-2.5 border-b border-slate-800">
+        <h2 id="refImportTitle" class="text-sm font-semibold text-rose-200 flex-1 min-w-0 truncate">📄 Add PDFs of references</h2>
+        <button type="button" onclick="closeRefImport()" aria-label="Close" class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400">✕</button>
+      </header>
+      <div class="flex-1 min-h-0 flex flex-col md:flex-row">
+        <nav id="refDraftList" aria-label="PDFs to add" class="md:w-64 shrink-0 max-h-32 md:max-h-none overflow-y-auto border-b md:border-b-0 md:border-r border-slate-800 p-2 space-y-1"></nav>
+        <div class="flex-1 min-w-0 overflow-y-auto p-4 space-y-3 text-xs">
+          <div id="refDraftNote" class="text-slate-300"></div>
+          <div id="refDraftForm" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div id="refFields" class="grid grid-cols-2 gap-2 content-start"></div>
+            <div class="flex flex-col gap-1">
+              <label for="refRawBib" class="text-slate-400">BibTeX</label>
+              <textarea id="refRawBib" rows="13" spellcheck="false" oninput="refRawChanged()" class="w-full flex-1 bg-slate-950 border border-slate-700 rounded p-2 font-mono text-emerald-200 focus:outline-none focus:border-rose-500"></textarea>
+              <div id="refRawError" role="status" class="hidden text-rose-300"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <footer class="flex items-center gap-x-4 gap-y-2 flex-wrap px-4 py-2.5 border-t border-slate-800 text-xs">
+        <label class="inline-flex items-center gap-1.5 text-slate-300" title="The PDF stays on this computer: it goes neither to GitHub nor to Overleaf"><input id="chkRefSavePdf" type="checkbox" class="accent-rose-500" checked /> <span>Save PDF in .ref/ (this computer only)</span></label>
+        <label id="refSyncLabel" class="inline-flex items-center gap-1.5 text-slate-300"><input id="chkRefSyncNlm" type="checkbox" class="accent-rose-500" checked /> <span>Upload to NotebookLM</span></label>
+        <span class="flex-1"></span>
+        <button id="btnRefAcceptAll" type="button" onclick="acceptAllRefDrafts()" class="hidden px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Accept All Valid</button>
+        <button id="btnRefSkip" type="button" onclick="skipRefDraft()" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">Skip</button>
+        <button id="btnRefSaveChanges" type="button" onclick="saveRefDraft(true)" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-semibold text-white disabled:opacity-40">Save Changes</button>
+        <button id="btnRefAccept" type="button" onclick="saveRefDraft(false)" class="px-3 py-1.5 rounded bg-rose-700 hover:bg-rose-600 font-semibold text-white disabled:opacity-40">Accept Default &amp; Save</button>
+      </footer>
+    </div>
+  </div>
+
   <div id="diffModal" role="dialog" aria-modal="true" aria-labelledby="diffModalTitle" tabindex="-1" class="hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onclick="if(event.target===this) closeDiffModal()">
     <div class="w-full h-full max-w-[1400px] max-h-[92vh] flex flex-col rounded-xl border border-zinc-700 bg-[#111113] text-zinc-100 shadow-2xl overflow-hidden">
       <header class="flex items-center gap-2 flex-wrap px-3 py-2 border-b border-zinc-800 bg-[#18181c]">
@@ -2327,7 +2359,8 @@
   </main>
 
   <!-- TAB 4: Visual Reference Manager (BibTeX + Google Scholar Sync) -->
-  <main id="tabBib" class="hidden flex-1 overflow-y-auto p-6 space-y-5 bg-slate-950">
+  <main id="tabBib" class="hidden relative flex-1 overflow-y-auto p-6 space-y-5 bg-slate-950">
+    <div id="refDropOverlay" class="hidden absolute inset-0 z-40 bg-slate-950/85 border-2 border-dashed border-rose-500 rounded-xl flex items-center justify-center text-sm font-semibold text-rose-200 pointer-events-none">Drop PDFs to add them to the references</div>
     <!-- Top Controls: Scholar Fetch & Normalize -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-3">
@@ -2364,6 +2397,10 @@
           <button id="btnBibPasteScholar" onclick="openBibPaste()" title="Google Scholar blocks automatic requests: copy Cite → BibTeX in your browser and paste it here" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">
             📋 Paste from Scholar
           </button>
+          <button id="btnRefAdd" onclick="document.getElementById('refPdfInput').click()" title="Add PDFs you downloaded, for example with your IEEE account. You can also drop them anywhere on this page." class="px-3 py-1.5 rounded bg-rose-800 hover:bg-rose-700 text-xs font-semibold text-white">
+            📄 Add PDFs
+          </button>
+          <input id="refPdfInput" type="file" accept=".pdf,application/pdf" multiple class="hidden" onchange="addRefPdfs(this.files); this.value=''" />
         </div>
       </div>
 
@@ -2374,6 +2411,17 @@
         <button id="btnScholarFetch" onclick="fetchScholarBibtex()" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-xs font-semibold text-white">
           🎓 Fetch Official BibTeX
         </button>
+      </div>
+      <!-- PDFs of the references (.ref/, on this computer only) and their NotebookLM sources -->
+      <div id="refBar" class="hidden flex items-center gap-2 flex-wrap bg-slate-950 border border-slate-800 rounded p-2.5 text-xs text-slate-300">
+        <span id="refCounts" class="flex items-center gap-1.5 flex-wrap"></span>
+        <span class="flex-1"></span>
+        <button id="btnRefInbox" onclick="importRefInbox()" title="PDFs in .ref/ that belong to no reference yet: those you copied into .ref/inbox/" class="hidden px-2.5 py-1 rounded bg-rose-900/70 hover:bg-rose-800 border border-rose-700/60 text-rose-100"></button>
+        <button id="btnRefPull" onclick="startRefPull()" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 font-semibold text-white"></button>
+        <button id="btnRefSync" onclick="startRefSync()" class="hidden px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 font-semibold text-white">⇅ Sync to NotebookLM</button>
+        <button id="btnRefStop" onclick="stopRefJobs()" class="hidden px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">■ Stop</button>
+        <div id="refJobBox" class="hidden w-full space-y-0.5 max-h-40 overflow-y-auto"></div>
+        <div id="refUnlinkedBox" class="hidden w-full space-y-1"></div>
       </div>
       <div id="bibVerifyBox" class="hidden bg-slate-950 border border-slate-800 rounded p-2.5 text-xs font-mono"></div>
       <div id="bibCiteSyncBox" class="hidden bg-slate-950 border border-amber-800/60 rounded p-3 text-xs space-y-2"></div>
@@ -6857,8 +6905,7 @@
 
     function copyMcpConfig() {
       const text = document.getElementById('mcpConfigLocal').textContent;
-      if (navigator.clipboard) navigator.clipboard.writeText(text);
-      showToast('Copied MCP JSON config');
+      return copyTextToClipboard(text, 'Copied MCP JSON config');
     }
 
     async function loadNotebookLMStatus() {
@@ -7204,6 +7251,7 @@
         .join('');
       document.getElementById('bibCountBadge').textContent = `${bibEntriesCache.length} entries`;
       showBibLock(!!data.locked);
+      loadRefs(true);
       renderBibCards();
       if (bibEntriesCache.length) {
         const keep = selectedBibEntry && bibEntriesCache.find(e => e.cite_key === selectedBibEntry.cite_key);
@@ -7257,11 +7305,7 @@
       const filtered = bibEntriesCache.map((e, i) => ({ e, no: i + 1 })).filter(({ e }) =>
         `${e.cite_key} ${e.title} ${e.author} ${e.venue} ${e.year}`.toLowerCase().includes(q)
       );
-      if (!filtered.length) {
-        box.innerHTML = '<div class="text-xs text-slate-500 p-4 text-center">No references found.</div>';
-        return;
-      }
-      box.innerHTML = filtered.map(({ e, no }) => {
+      const html = !filtered.length ? '<div class="text-xs text-slate-500 p-4 text-center">No references found.</div>' : filtered.map(({ e, no }) => {
         const active = selectedBibEntry && selectedBibEntry.cite_key === e.cite_key;
         const cleanTitle = (e.title || e.cite_key).replace(/[{}]/g, '');
         return `<div data-bib-key="${escHtml(e.cite_key)}" onclick="selectBibByKey(${jsArg(e.cite_key)})" class="p-3 rounded-lg border cursor-pointer transition ${
@@ -7275,9 +7319,11 @@
               <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700/60 text-emerald-300 font-mono text-[11px] font-semibold">\\cite{${escHtml(e.cite_key)}}</span>
               <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">@${escHtml(e.entry_type)}</span>
               ${e.year ? `<span class="px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-300 text-[10px]">${escHtml(e.year)}</span>` : ''}
+              ${refBadge(e.cite_key)}
               ${e.verified ? `<span class="px-1.5 py-0.5 rounded bg-indigo-950/80 border border-indigo-700/60 text-indigo-300 text-[10px]" title="Metadata verified via official academic API">✓ verified${e.citation_count ? ` · ${Number(e.citation_count).toLocaleString()} cites` : ''}</span>` : ''}
             </div>
             <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+              ${refPdfLink(e.cite_key)}
               <button onclick="copyCiteKey(${jsArg(e.cite_key)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">📋 Copy</button>
               <a href="${safeUrl(e.scholar_url)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded bg-sky-900/60 hover:bg-sky-800 border border-sky-700/50 text-[11px] text-sky-200">🎓 Scholar ↗</a>
               ${e.url ? `<a href="${safeUrl(e.url)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded bg-indigo-900/60 hover:bg-indigo-800 border border-indigo-700/50 text-[11px] text-indigo-200">🔗 Paper ↗</a>` : ''}
@@ -7287,6 +7333,8 @@
           <div class="text-xs text-slate-400 mt-0.5">${escHtml(e.author || 'Unknown author')}${e.venue ? ` • <span class="text-slate-300 italic">${escHtml(e.venue)}</span>` : ''}</div>
         </div>`;
       }).join('');
+      // Badges refresh while papers download: leave cards that did not change under the pointer.
+      if (box.cardsHtml !== html) box.innerHTML = box.cardsHtml = html;
     }
 
     function selectBibByKey(key) {
@@ -7307,6 +7355,12 @@
       const cleanTitle = (entry.title || entry.cite_key).replace(/[{}]/g, '');
       document.getElementById('bibDetailTitle').textContent = cleanTitle;
       document.getElementById('bibDetailMeta').textContent = `${entry.author || 'Unknown author'} (${entry.year || 'n.d.'}) • ${entry.venue || entry.entry_type}`;
+      renderBibLinks(entry);
+      loadField('bibRawEditor', entry.raw_bibtex || '', since);
+      renderBibCards();
+    }
+
+    function renderBibLinks(entry) {
       const links = [
         `<a href="${safeUrl(entry.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>`,
         `<button onclick="openBibPaste(selectedBibEntry, true)" title="Opens Scholar for this paper: click Cite → BibTeX, copy, paste" class="px-2.5 py-1 rounded bg-sky-900 hover:bg-sky-800 border border-sky-700/60 text-xs font-semibold text-sky-100">📋 Paste Scholar BibTeX</button>`,
@@ -7318,15 +7372,13 @@
       if (entry.doi) {
         links.push(`<a href="https://doi.org/${escHtml(entry.doi)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-emerald-300">DOI ↗</a>`);
       }
+      links.push(...refDetailLinks(entry.cite_key));
       document.getElementById('bibDetailLinks').innerHTML = links.join('');
-      loadField('bibRawEditor', entry.raw_bibtex || '', since);
-      renderBibCards();
     }
 
     function copyCiteKey(key) {
       const txt = `\\cite{${key}}`;
-      if (navigator.clipboard) navigator.clipboard.writeText(txt);
-      showToast(`Copied ${txt}`);
+      return copyTextToClipboard(txt, `Copied ${txt}`);
     }
 
     async function fetchScholarBibtex() {
@@ -7666,6 +7718,462 @@
         ${d.pdf_text_excerpt ? `<pre class="text-[10px] text-slate-400 whitespace-pre-wrap mt-1">${escHtml(d.pdf_text_excerpt.slice(0, 800))}</pre>` : ''}
       `;
     }
+
+    // --- PDFs of the references: `.ref/` on this computer, and their NotebookLM sources ---
+    const REF_BADGES = {
+      'synced': ['bg-emerald-950 border-emerald-700/60 text-emerald-300', '● synced', 'PDF on this computer and in NotebookLM'],
+      'pending-sync': ['bg-amber-950/70 border-amber-700/60 text-amber-300', '◐ pending-sync', 'PDF on this computer, not in NotebookLM yet'],
+      'remote-only': ['bg-sky-950/70 border-sky-700/60 text-sky-300', '☁ remote-only', 'In NotebookLM; no PDF on this computer'],
+      'no-pdf': ['bg-slate-900 border-slate-700 text-slate-400', '○ no PDF', 'No PDF on this computer and not in NotebookLM'],
+    };
+    const REF_FIELDS = [['title', 'Title', 2], ['author', 'Author', 2], ['venue', 'Venue', 2], ['year', 'Year', 1], ['volume', 'Volume', 1], ['number', 'Number', 1], ['pages', 'Pages', 1], ['doi', 'DOI', 1], ['url', 'URL', 1]];
+    let refState = null;
+    const refJobsHidden = new Set();  // finished runs whose results the author has read
+    let refIdsCheckedAt = {};  // project + .bib -> when its NotebookLM IDs were last compared
+    let refLoadSeq = 0;
+    let refsTimer = null;
+    let refDrafts = [];
+    let refCurrent = -1;
+    let refParseTimer = null;
+
+    const refRow = key => (refState?.refs || []).find(r => r.citekey === key);
+    const refBibFile = () => document.getElementById('bibFileSelect').value || 'refs.bib';
+
+    async function refCall(url, body, method = 'POST') {
+      const res = await fetch(url, {
+        method,
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request failed');
+      return data;
+    }
+
+    // Without a notebook "pending-sync" would promise a sync that cannot come.
+    const refBadgeOf = status => status === 'pending-sync' && !refState.notebook.linked
+      ? ['bg-emerald-950 border-emerald-700/60 text-emerald-300', '● PDF here', 'PDF on this computer; no NotebookLM notebook is linked to this paper']
+      : REF_BADGES[status];
+
+    function refBadge(key) {
+      const row = refRow(key);
+      if (!row) return '';
+      const [colors, label, help] = refBadgeOf(row.status);
+      return `<span data-ref-status="${row.status}" title="${escHtml(row.error || help)}" class="px-1.5 py-0.5 rounded border text-[10px] ${colors}">${label}${row.error ? ' ⚠' : ''}</span>`;
+    }
+
+    const refPdfUrl = key => `/api/refs/pdf?citekey=${encodeURIComponent(key)}`;
+
+    function refPdfLink(key) {
+      const row = refRow(key);
+      if (row?.has_pdf) return `<a href="${escHtml(refPdfUrl(key))}" target="_blank" rel="noopener" title="Open the PDF kept on this computer" class="px-2 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-700/50 text-[11px] text-rose-200">📄 PDF</a>`;
+      if (row?.link) return `<a href="${safeUrl(row.link)}" target="_blank" rel="noopener" title="Download the PDF from the publisher with your own account, then drop it on this page" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300">⬇ Get PDF ↗</a>`;
+      return '';
+    }
+
+    function refDetailLinks(key) {
+      const row = refRow(key);
+      if (!row) return [];
+      const links = [];
+      if (row.has_pdf) links.push(`<button onclick="deleteRefPdf(${jsArg(key)})" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-rose-200">🗑 Delete PDF here</button>`);
+      if (row.web_source_id && row.status === 'synced') links.push(`<button onclick="removeRefWebSource(${jsArg(row.web_source_id)})" title="NotebookLM has both the PDF and a web page of this paper" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">✂ Remove its web link from NotebookLM</button>`);
+      return links;
+    }
+
+    async function loadRefs(opened = false) {
+      const seq = ++refLoadSeq;
+      if (refState && refState.bib_file !== refBibFile()) refState = null;  // another .bib was chosen
+      let data;
+      try {
+        data = await refCall(`/api/refs?bib_file=${encodeURIComponent(refBibFile())}`, null, 'GET');
+      } catch (_) {
+        data = null;  // the cards still work without PDFs
+      }
+      if (seq !== refLoadSeq) return;
+      refState = data;
+      renderRefBar();
+      renderBibCards();
+      if (selectedBibEntry && data && !bibEditorFromSearch) renderBibLinks(selectedBibEntry);
+      // Opening the tab compares the notebook's sources with the .bib; it uploads nothing.
+      const paper = data && `${data.project}/${data.bib_file}`;
+      if (opened && data?.notebook.linked && Date.now() - (refIdsCheckedAt[paper] || 0) > 600000) {
+        refIdsCheckedAt[paper] = Date.now();
+        refCall('/api/refs/sync', { bib_file: refBibFile(), upload: false }).catch(() => {});
+      }
+    }
+
+    function refsChanged() {
+      clearTimeout(refsTimer);
+      refsTimer = setTimeout(() => loadRefs(), 300);
+    }
+
+    function renderRefBar() {
+      const bar = document.getElementById('refBar');
+      bar.classList.toggle('hidden', !refState || !(refState.refs.length || refState.waiting_files.length));
+      if (!refState) return;
+      const { counts, notebook, jobs } = refState;
+      document.getElementById('refCounts').innerHTML = Object.keys(REF_BADGES)
+        .filter(status => counts[status])
+        .map(status => [status, ...refBadgeOf(status)])
+        .map(([status, colors, label, help]) => `<span title="${escHtml(help)}" class="px-1.5 py-0.5 rounded border ${colors}">${counts[status]} ${label.slice(2)}</span>`).join('')
+        + `<span class="text-slate-500">${notebook.linked ? `NotebookLM: ${escHtml(notebook.title)}` : 'No NotebookLM notebook linked'}</span>`;
+      const show = (id, on, text) => {
+        const btn = document.getElementById(id);
+        btn.classList.toggle('hidden', !on);
+        if (text) btn.textContent = text;
+      };
+      const busy = Object.values(jobs).filter(j => j?.running);
+      const lacking = refState.refs.filter(r => !r.has_pdf).length;
+      show('btnRefPull', lacking && !jobs.pull?.running, `⬇ Get ${lacking} missing PDF${lacking === 1 ? '' : 's'}`);
+      show('btnRefSync', notebook.linked && counts['pending-sync'] && !jobs.sync?.running);
+      show('btnRefStop', busy.length);
+      show('btnRefInbox', refState.waiting_files.length, `📥 File ${refState.waiting_files.length} new PDF${refState.waiting_files.length === 1 ? '' : 's'} from .ref/`);
+      const box = document.getElementById('refJobBox');
+      const rows = [];
+      for (const job of [jobs.pull, jobs.sync]) {
+        if (!job || refJobsHidden.has(job.started_at)) continue;
+        const colors = { failed: 'text-rose-300', manual: 'text-amber-300' };
+        const words = { failed: '✗', manual: '○', uploaded: '✓ uploaded', fetched: '✓ PDF of', renamed: '✓ renamed' };
+        const word = { pull: 'Fetching PDFs', sync: 'NotebookLM' }[job.kind];
+        const count = job.total ? ` ${job.steps.length}/${job.total}` : '';
+        if (job.running) rows.push(`<div class="text-sky-300">⏳ ${word}${count}…</div>`);
+        if (job.error) rows.push(`<div class="text-rose-300">✗ ${word}: ${escHtml(job.error)}</div>`);
+        for (const st of job.steps) {
+          rows.push(`<div class="${colors[st.status] || 'text-emerald-300'}">${words[st.status]} <span class="font-mono">${escHtml(st.citekey)}</span> <span class="text-slate-400">${escHtml(st.detail)}</span>${st.link ? ` <a href="${safeUrl(st.link)}" target="_blank" rel="noopener" class="text-sky-300 underline">publisher ↗</a>` : ''}</div>`);
+        }
+      }
+      if (rows.length && !busy.length) rows.push('<button onclick="hideRefJobs()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Hide</button>');
+      box.classList.toggle('hidden', !rows.length);
+      box.innerHTML = rows.join('');
+      renderRefUnlinked();
+    }
+
+    function hideRefJobs() {
+      for (const job of Object.values(refState.jobs)) if (job) refJobsHidden.add(job.started_at);
+      renderRefBar();
+    }
+
+    // Sources LeafGit could not match by itself: the author says which paper each one is.
+    function renderRefUnlinked() {
+      const box = document.getElementById('refUnlinkedBox');
+      if (box.querySelector('select:focus')) return;  // the author is choosing right now
+      const found = refState.unlinked_sources;
+      box.classList.toggle('hidden', !found.length);
+      if (!found.length) { box.innerHTML = ''; return; }
+      const open = box.querySelector('details')?.open ? 'open' : '';
+      const options = refState.refs.map(r => `<option value="${escHtml(r.citekey)}">${escHtml(r.citekey)} · ${escHtml(r.title.slice(0, 60))}</option>`).join('');
+      box.innerHTML = `<details ${open}><summary class="cursor-pointer text-slate-400">${found.length} NotebookLM source${found.length === 1 ? '' : 's'} without an entry in ${escHtml(refState.bib_file)}</summary>
+        <div class="mt-1 space-y-1">${found.map(src => `<div class="flex items-center gap-2 flex-wrap"><span class="flex-1 min-w-[10rem] truncate" title="${escHtml(src.title)}">${escHtml(src.title)}</span>
+          <select aria-label="Reference of ${escHtml(src.title)}" onchange="linkRefSource(${jsArg(src.source_id)}, this)" class="max-w-full bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-slate-200"><option value="">This is the paper…</option>${options}</select></div>`).join('')}</div></details>`;
+    }
+
+    async function refAction(action, done) {
+      try {
+        const data = await action();
+        if (done) showToast(typeof done === 'function' ? done(data) : done);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      await loadRefs();
+    }
+
+    const linkRefSource = (source_id, select) => {
+      const citekey = select.value;
+      select.blur();
+      return citekey && refAction(() => refCall('/api/refs/link', { source_id, citekey, bib_file: refBibFile() }), `Linked to ${citekey}`);
+    };
+    const startRefPull = () => refAction(() => refCall('/api/refs/pull', { bib_file: refBibFile() }), 'Looking for open-access copies…');
+    const startRefSync = () => refAction(() => refCall('/api/refs/sync', { bib_file: refBibFile() }), 'Uploading to NotebookLM…');
+    const stopRefJobs = () => refAction(() => Promise.all(['pull', 'sync'].map(kind => refCall(`/api/refs/stop/${kind}`))), 'Stopping after the current paper');
+
+    function deleteRefPdf(key) {
+      if (!window.confirm(`Delete the PDF of ${key} from this computer?\n\nThe reference and its NotebookLM source stay.`)) return;
+      return refAction(() => refCall(refPdfUrl(key), null, 'DELETE'), 'PDF deleted');
+    }
+
+    function removeRefWebSource(sourceId) {
+      if (!window.confirm('Remove the web page of this paper from the notebook? Its PDF stays there.')) return;
+      return refAction(() => refCall(`/api/notebooklm/sources?source_key=${encodeURIComponent(sourceId)}`, null, 'DELETE'), 'Web link removed from NotebookLM');
+    }
+
+    // Adding PDFs: every file becomes a draft; nothing is written before the author accepts it,
+    // except that a PDF with the DOI or arXiv ID of an entry is filed under that entry at once.
+    async function draftRefs(items) {
+      if (!items.length) return;
+      if (document.getElementById('refImportModal').classList.contains('hidden')) refDrafts = [];
+      const added = items.map(item => ({ ...item, state: 'reading', note: 'Reading…' }));
+      refDrafts.push(...added);
+      document.getElementById('refImportModal').classList.remove('hidden');
+      document.getElementById('refImportModal').focus();
+      const linked = !!refState?.notebook.linked;
+      document.getElementById('refSyncLabel').classList.toggle('hidden', !linked);
+      if (refCurrent < 0 || refCurrent >= refDrafts.length || refDrafts.length === added.length) selectRefDraft(0);
+      renderRefDrafts();
+      for (const item of added) {
+        try {
+          const draft = await item.read();
+          if (!refDrafts.includes(item)) {  // the author closed the window meanwhile
+            await refCall(`/api/refs/draft/${draft.temp_id}`, null, 'DELETE');
+            return;
+          }
+          Object.assign(item, { draft }, refDraftState(draft));
+          if (draft.kind === 'attach') {
+            await commitRefDraft(item, draft.matched_citekey, '');
+            showToast(item.note);
+          }
+        } catch (err) {
+          Object.assign(item, { state: 'failed', note: err.message });
+        }
+        if (!refDrafts.includes(item)) return;
+        const current = refDrafts[refCurrent];
+        if (!REF_OPEN.includes(current?.state)) nextRefDraft();
+        else if (current === item) selectRefDraft(refCurrent);
+        else renderRefDrafts();
+      }
+      await loadBibEntries();
+    }
+
+    function refDraftState(draft) {
+      const edit = { citekey: draft.suggested_citekey, bibtex: draft.raw_bibtex, type: draft.entry_type, fields: { ...draft.parsed_fields }, taken: false, autoKey: !draft.verified };
+      if (draft.kind === 'duplicate') return { state: 'duplicate', note: draft.warnings[0], edit };
+      if (draft.kind !== 'new') return { state: 'ready', note: `Looks like the PDF of ${draft.matched_citekey}`, edit };
+      const note = [draft.verified ? `Found on ${draft.source}` : '', ...draft.warnings].filter(Boolean).join(' · ');
+      return { state: draft.verified && !draft.missing_fields.length ? 'ready' : 'fields', note, edit };
+    }
+
+    function addRefPdfs(files) {
+      const pdfs = Array.from(files || []).filter(f => /\.pdf$/i.test(f.name));
+      if (!pdfs.length) return showToast('Choose PDF files', true);
+      const bib = encodeURIComponent(refBibFile());
+      return draftRefs(pdfs.map(file => ({
+        name: file.name,
+        read: async () => {
+          const body = new FormData();
+          body.append('file', file);
+          const res = await fetch(`/api/refs/draft?bib_file=${bib}`, { method: 'POST', body });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The upload failed');
+          return data;
+        },
+      })));
+    }
+
+    const importRefInbox = () => draftRefs(refState.waiting_files.map(name => ({
+      name, read: () => refCall('/api/refs/draft-waiting', { name, bib_file: refBibFile() }),
+    })));
+
+    const REF_OPEN = ['reading', 'ready', 'fields', 'duplicate'];  // still needs an answer
+    const REF_STATES = {
+      reading: ['text-slate-400', 'Reading…'], ready: ['text-emerald-300', 'Ready'], fields: ['text-amber-300', 'Missing fields'],
+      duplicate: ['text-amber-300', 'Duplicate'], failed: ['text-rose-300', 'Failed'], saved: ['text-emerald-400', '✓ Saved'], skipped: ['text-slate-500', 'Skipped'],
+    };
+
+    function renderRefDrafts() {
+      document.getElementById('refDraftList').innerHTML = refDrafts.map((item, i) => {
+        const [color, label] = REF_STATES[item.state];
+        return `<button type="button" onclick="selectRefDraft(${i})" data-ref-draft="${item.state}" aria-current="${i === refCurrent}" class="w-full text-left px-2 py-1.5 rounded text-xs ${i === refCurrent ? 'bg-slate-800' : 'hover:bg-slate-800/60'}"><span class="block truncate" title="${escHtml(item.name)}">${escHtml(item.name)}</span><span class="${color}">${label}</span></button>`;
+      }).join('');
+      const valid = refDrafts.filter(d => d.state === 'ready').length;
+      const all = document.getElementById('btnRefAcceptAll');
+      all.classList.toggle('hidden', refDrafts.length < 2);
+      all.disabled = !valid;
+      all.textContent = `Accept All Valid (${valid})`;
+    }
+
+    function selectRefDraft(i) {
+      refCurrent = i;
+      const item = refDrafts[i];
+      const editable = ['ready', 'fields'].includes(item?.state) && item.draft.kind === 'new';
+      const open = ['ready', 'fields', 'duplicate'].includes(item?.state);
+      const note = document.getElementById('refDraftNote');
+      note.innerHTML = item ? `<div class="font-semibold text-slate-100 break-words">${escHtml(item.name)}</div><div class="mt-0.5 ${REF_STATES[item.state][0]}">${escHtml(item.note || '')}</div>${open && !editable ? `<div class="mt-1 text-slate-300">${escHtml((item.draft.parsed_fields.title || '').replace(/[{}]/g, ''))}</div>` : ''}` : '';
+      document.getElementById('refDraftForm').classList.toggle('hidden', !editable);
+      const accept = document.getElementById('btnRefAccept');
+      accept.disabled = !open || (item.state === 'duplicate' && !item.draft.suggested_citekey);
+      accept.textContent = item?.state === 'duplicate' ? 'Replace the PDF' : 'Accept Default & Save';
+      document.getElementById('btnRefSkip').disabled = !open;
+      document.getElementById('btnRefSaveChanges').classList.toggle('hidden', !editable);
+      if (editable) { renderRefFields(item); showRefRaw(item); }
+      renderRefDrafts();
+    }
+
+    const refVenueName = type => type === 'inproceedings' ? 'booktitle' : 'journal';
+
+    function renderRefFields(item) {
+      const { edit } = item;
+      const input = (id, label, value, span) => `<label class="${span === 2 ? 'col-span-2' : ''} block"><span class="text-slate-400">${label}</span><input id="refField_${id}" value="${escHtml(value || '')}" oninput="refFieldChanged(${jsArg(id)}, this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100 focus:outline-none focus:border-rose-500" /></label>`;
+      const types = [...new Set(['article', 'inproceedings', 'book', 'phdthesis', 'techreport', 'misc', edit.type])];
+      document.getElementById('refFields').innerHTML = input('citekey', 'Citekey', edit.citekey, 1)
+        + `<label class="block"><span class="text-slate-400">Entry type</span><select id="refField_type" onchange="refFieldChanged('type', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">${types.map(t => `<option ${t === edit.type ? 'selected' : ''}>${escHtml(t)}</option>`).join('')}</select></label>`
+        + REF_FIELDS.map(([id, label, span]) => input(id, label, edit.fields[id === 'venue' ? refVenueName(edit.type) : id], span)).join('');
+    }
+
+    function refFieldChanged(id, value) {
+      const item = refDrafts[refCurrent];
+      const { edit } = item;
+      if (id === 'citekey') Object.assign(edit, { citekey: value.trim(), autoKey: false });
+      else if (id === 'type') {
+        const [from, to] = [refVenueName(edit.type), refVenueName(value)];
+        if (from !== to && edit.fields[from]) { edit.fields[to] = edit.fields[from]; delete edit.fields[from]; }
+        edit.type = value;
+      } else {
+        const name = id === 'venue' ? refVenueName(edit.type) : id;
+        if (value.trim()) edit.fields[name] = value.trim(); else delete edit.fields[name];
+      }
+      writeRefRaw(item);
+      showRefRaw(item);
+      checkRefRaw(item);
+    }
+
+    function writeRefRaw({ edit }) {
+      edit.bibtex = `@${edit.type}{${edit.citekey},\n${Object.entries(edit.fields).map(([k, v]) => `  ${k}={${v}}`).join(',\n')}\n}`;
+    }
+
+    function showRefRaw(item) {
+      document.getElementById('refRawBib').value = item.edit.bibtex;
+      showRefRawError(item);
+    }
+
+    function showRefRawError(item) {
+      const box = document.getElementById('refRawError');
+      box.textContent = item.edit.error || (item.edit.taken ? `The key "${item.edit.citekey}" is already in ${refBibFile()}: another paper gets a letter added to its key.` : '');
+      box.classList.toggle('hidden', !box.textContent);
+      document.getElementById('btnRefSaveChanges').disabled = !!item.edit.error;
+    }
+
+    function refRawChanged() {
+      const item = refDrafts[refCurrent];
+      Object.assign(item.edit, { bibtex: document.getElementById('refRawBib').value, autoKey: false });
+      checkRefRaw(item, true);
+    }
+
+    function checkRefRaw(item, fill = false) {
+      clearTimeout(refParseTimer);
+      const asked = item.edit.bibtex;
+      refParseTimer = setTimeout(async () => {
+        const changes = { error: '', taken: false };
+        let suggested = '';
+        try {
+          const found = await refCall('/api/refs/parse', { bibtex: asked, bib_file: refBibFile() });
+          suggested = found.suggested_citekey;
+          Object.assign(changes, { taken: found.key_taken });
+          if (fill) Object.assign(changes, { citekey: found.citekey, type: found.entry_type, fields: found.fields });
+        } catch (err) {
+          changes.error = err.message;
+        }
+        if (item.edit.bibtex !== asked) return;  // typed on meanwhile
+        Object.assign(item.edit, changes);
+        if (item.edit.autoKey && suggested) {  // author and year are known now: a usual key
+          item.edit.citekey = suggested;
+          writeRefRaw(item);
+        }
+        if (refDrafts[refCurrent] !== item) return;
+        if (item.edit.autoKey && suggested) {
+          document.getElementById('refField_citekey').value = suggested;
+          document.getElementById('refRawBib').value = item.edit.bibtex;
+        }
+        if (fill && !changes.error) renderRefFields(item);
+        showRefRawError(item);
+      }, 300);
+    }
+
+    async function commitRefDraft(item, citekey, bibtex, replace = false) {
+      const { temp_id } = item.draft;
+      if (!document.getElementById('chkRefSavePdf').checked) {
+        if (bibtex) await refCall('/api/bib/add', { bib_file: refBibFile(), raw_bibtex: bibtex });
+        await refCall(`/api/refs/draft/${temp_id}`, null, 'DELETE');
+        Object.assign(item, { state: 'saved', note: bibtex ? `Added ${citekey} without its PDF` : 'The PDF was not kept' });
+        return;
+      }
+      const sync_notebooklm = document.getElementById('chkRefSyncNlm').checked;
+      const saved = await refCall('/api/refs/commit', { temp_id, citekey, bibtex, replace, sync_notebooklm, bib_file: refBibFile() });
+      Object.assign(item, { state: 'saved', note: `Filed as the PDF of ${saved.citekey}` });
+    }
+
+    // changed: with the author's edits; otherwise exactly what LeafGit proposed.
+    async function saveOneRef(item, changed) {
+      const { draft, edit } = item;
+      const isNew = draft.kind === 'new';
+      const key = changed ? edit.citekey : draft.suggested_citekey;
+      const bibtex = !isNew ? '' : changed ? edit.bibtex : draft.raw_bibtex;
+      await commitRefDraft(item, key, bibtex, draft.kind === 'duplicate');
+    }
+
+    async function saveRefDraft(changed) {
+      const item = refDrafts[refCurrent];
+      if (!item?.draft) return;
+      const buttons = ['btnRefAccept', 'btnRefSaveChanges', 'btnRefSkip', 'btnRefAcceptAll'].map(id => document.getElementById(id));
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        await saveOneRef(item, changed);
+        showToast(item.note);
+      } catch (err) {
+        showToast(err.message, true);
+        selectRefDraft(refDrafts.indexOf(item));
+        return;
+      }
+      nextRefDraft();
+      await loadBibEntries();
+    }
+
+    async function acceptAllRefDrafts() {
+      document.getElementById('btnRefAcceptAll').disabled = true;
+      let saved = 0;
+      for (const item of refDrafts.filter(d => d.state === 'ready')) {
+        try {
+          await saveOneRef(item, false);
+          saved += 1;
+        } catch (err) {
+          Object.assign(item, { state: 'failed', note: err.message });
+        }
+        renderRefDrafts();
+      }
+      showToast(`${saved} saved`);
+      nextRefDraft();
+      await loadBibEntries();
+    }
+
+    async function skipRefDraft() {
+      const item = refDrafts[refCurrent];
+      if (!item?.draft) return;
+      Object.assign(item, { state: 'skipped', note: 'Not added' });
+      refCall(`/api/refs/draft/${item.draft.temp_id}`, null, 'DELETE').catch(() => {});
+      nextRefDraft();
+    }
+
+    // The next file that still needs an answer; the window closes when none does and none failed.
+    function nextRefDraft() {
+      const open = refDrafts.findIndex(d => REF_OPEN.includes(d.state));
+      if (open < 0 && !refDrafts.some(d => d.state === 'failed')) return closeRefImport();
+      selectRefDraft(open < 0 ? refDrafts.findIndex(d => d.state === 'failed') : open);
+      document.getElementById('refImportModal').focus();  // the button just used may be gone
+    }
+
+    function closeRefImport() {
+      document.getElementById('refImportModal').classList.add('hidden');
+      for (const item of refDrafts) {
+        if (item.draft && REF_OPEN.includes(item.state)) refCall(`/api/refs/draft/${item.draft.temp_id}`, null, 'DELETE').catch(() => {});
+      }
+      refDrafts = [];
+      refCurrent = -1;
+    }
+
+    (function initRefDrop() {
+      const zone = document.getElementById('tabBib');
+      const overlay = document.getElementById('refDropOverlay');
+      const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
+      zone.addEventListener('dragover', e => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        overlay.classList.remove('hidden');
+      });
+      zone.addEventListener('dragleave', e => { if (!zone.contains(e.relatedTarget)) overlay.classList.add('hidden'); });
+      zone.addEventListener('drop', e => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        overlay.classList.add('hidden');
+        addRefPdfs(e.dataTransfer.files);
+      });
+    })();
 
     // --- TAB 5: Claude Web & Gemini Web–Style AI Agent Sessions + Model Pool + Multimodal + PTY ---
     let selectedAgentSessionId = null;
@@ -10733,12 +11241,8 @@
 
     async function copySkillRef() {
       if (!selectedSkillName) return showToast('Select a skill first', true);
-      try {
-        await navigator.clipboard.writeText(`@${selectedSkillName}`);
-        showToast(`Copied @${selectedSkillName}`);
-      } catch (e) {
-        showToast(`Copy failed — type @${selectedSkillName} in the chat`, true);
-      }
+      const ref = `@${selectedSkillName}`;
+      return copyTextToClipboard(ref, `Copied ${ref}`, `Copy failed — type ${ref} in the chat`);
     }
 
     function insertSkillRef() {
@@ -11810,7 +12314,7 @@
       return available;
     }
 
-    async function copyTextToClipboard(text, toastMsg) {
+    async function copyTextToClipboard(text, toastMsg, failMsg = 'Could not copy to clipboard') {
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
@@ -11828,10 +12332,10 @@
       document.body.appendChild(ta);
       ta.select();
       try {
-        document.execCommand('copy');
+        if (!document.execCommand('copy')) throw new Error('refused');  // it says so, it does not throw
         showToast(toastMsg);
       } catch (_) {
-        showToast('Could not copy to clipboard', true);
+        showToast(failMsg, true);
       } finally {
         document.body.removeChild(ta);
       }
@@ -14802,6 +15306,7 @@
           if (currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
           if (typeof loadGitStatus === 'function') loadGitStatus();
         }
+        if (ev.event_type === 'refs_updated' && document.getElementById('tabBib').offsetParent) refsChanged();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
         if (ev.event_type === 'agent_stream' && ev.payload) {
           handleAgentStreamEvent(ev.payload);

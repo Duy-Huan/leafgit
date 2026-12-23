@@ -585,3 +585,20 @@ On the author's real configuration (read only), `lgit status` printed Git's own 
 Bugs: MN01-MN07 (`qa/BUGS.md`).
 
 The first full matrix had one `minor` failure: M2 changed the PDF page box without focus and saw it follow the page in view. No author can do that, and the box keeps what is typed while it has focus. M2 now leaves the box out and types in it instead, while the PDF loads again.
+
+## v1.33.0: PDFs of the references (from source, 2026-12-23)
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv | 4497 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 368, api 833, ui 549, combo 2598, audit 4, minor 241 | 0 failed, 0 gaps |
+| E2E | venv | `tests/e2e_playwright.py` | 24/24 PASS |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| Real downloads | venv, public papers only | `lgit ref pull` for four papers, `lgit ref add` for real arXiv and PLOS PDFs | ResNet, LeCun 1998, BERT and Attention fetched and recognised, with official BibTeX; a second copy reported as a duplicate |
+| Real NotebookLM | venv, the test notebook `leafgit-test` | upload of three public papers, repeated syncs, a changed key | no duplicate source; names and IDs stay in step. Found RP03-RP05, fixed before the release |
+
+Not run: a PDF downloaded from IEEE Xplore with a paid account; the author has to try one.
+
+Bugs: MN08, RP01-RP05 (`qa/BUGS.md`).
+
+The pull request of 1.32.0 (run 51241644649) had one failed UI case, `[Templates] list, and open the Overleaf Gallery`. LeafGit was right: the case opened Settings before it began to record, and missed a fast answer. It now opens Settings inside the case. The Toolbx job of the same run hung in `dnf install`; it has a limit of 30 minutes now.

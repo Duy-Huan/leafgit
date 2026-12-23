@@ -232,6 +232,7 @@ my-paper/
 ├── refs.bib
 ├── build/                # compile output, ignored by Git
 ├── others/               # data, scripts, notes: GitHub only
+├── .ref/                 # PDFs of the references: this computer only
 ├── .paper_materials/     # materials and reviews for agents: GitHub only
 ├── skills/               # writing rules for agents: GitHub only
 └── AGENT.md              # agent instructions: GitHub only
@@ -330,7 +331,7 @@ If two sides changed the same place, the merge is aborted and your files stay as
 
 ### What goes to Overleaf
 
-- Never: Git-ignored files, `others/`, `.paper_materials/`, `skills/`, `.claude/`, `.agents/`, `AGENT.md`, `AGENTS.md`, `CLAUDE.md`.
+- Never: Git-ignored files, `others/`, `.ref/`, `.paper_materials/`, `skills/`, `.claude/`, `.agents/`, `AGENT.md`, `AGENTS.md`, `CLAUDE.md`.
 - Exception: PDF figures used by `\includegraphics` are sent even when ignored.
 - A file already on Overleaf by mistake is only named in the report; delete it there, and change any secret it held.
 - Text documents over 2 MB are skipped and named.
@@ -524,6 +525,54 @@ You can still do everything yourself: the editor, Save, Paste, Sync and Delete i
 
 While a file is locked, `lgit bib normalize`, `enrich` and `search --add` on it also need a terminal. The lock is a guard against agents, not access control: anything that can write your files or call the Web API as you can still change them.
 
+#### PDFs of the references
+
+LeafGit keeps one PDF per reference in `.ref/pdfs/` and knows which NotebookLM source is the same paper. `.ref/` **stays on this computer**: it goes neither to GitHub nor to Overleaf, so back it up yourself if you need to. All worktrees of a paper share it.
+
+**Add a PDF you downloaded** (for example from IEEE Xplore with your own account):
+
+- press **📄 Add PDFs** in **Research → References**, or drop one or more PDFs on the page;
+- or run `lgit ref add FILE...`;
+- or copy the files into `.ref/inbox/`, then press **File N new PDFs** or run `lgit ref scan`.
+
+LeafGit reads the first pages, on this computer, and looks for the paper:
+
+| It finds | What happens |
+|---|---|
+| The DOI or arXiv ID of an entry of the `.bib`, and its title | The PDF is filed under that key at once |
+| Only the title of an entry | It proposes the key; you accept |
+| A paper the `.bib` does not have | A window with the official BibTeX (Crossref, OpenAlex, arXiv). **Accept Default & Save** takes it as it is, **Save Changes** takes your edits in the form or in the BibTeX. **Accept All Valid** saves every complete one. When no register knows the paper, fill in the fields by hand |
+| A paper that has a PDF already | *Duplicate*: skip it or replace the PDF |
+
+A web page saved as `.pdf`, a PDF with a password and a file over 200 MB are refused. A scan without text has to be filled in by hand.
+
+**On another computer.** Import the paper from GitHub and open **References**: **Get N missing PDFs** (or `lgit ref pull`) fetches the papers that have an open-access copy, from arXiv, OpenAlex and Semantic Scholar only, and checks the title on the first page before keeping one. For the others it shows the publisher's link: download the PDF there with your account and drop it on the page. LeafGit does not sign in to publishers.
+
+**NotebookLM.** When a notebook is linked, a new PDF is uploaded as a source named `[citekey] Title`, unless you untick **Upload to NotebookLM**. **⇅ Sync to NotebookLM** (or `lgit ref sync`) uploads those still missing. Which source is which paper is saved with the paper, so another computer knows it without the PDFs. When a key changes in the `.bib`, the PDF and the source are renamed too. Sources that LeafGit cannot match are listed below the bar: choose the paper there. Whether you may upload a publisher's PDF to NotebookLM depends on that publisher's terms; that is your decision.
+
+The badge of each reference:
+
+| Badge | Meaning |
+|---|---|
+| ● synced | PDF here and in NotebookLM |
+| ◐ pending-sync | PDF here, not in NotebookLM yet; ⚠ with the reason when an upload failed |
+| ● PDF here | PDF here; the paper has no linked notebook |
+| ☁ remote-only | In NotebookLM, no PDF on this computer |
+| ○ no PDF | Neither |
+
+Removing an entry from the `.bib` does not delete its PDF. Only you delete a PDF: **🗑 Delete PDF here**, or `lgit ref remove KEY` in a terminal.
+
+| Command | What it does |
+|---|---|
+| `lgit ref list [--status S] [--json]` | References with their badge |
+| `lgit ref add FILE... [--yes] [--no-sync]` | File PDFs you downloaded |
+| `lgit ref scan [--yes]` | File the PDFs in `.ref/inbox/` |
+| `lgit ref pull [KEY...]` | Fetch the open-access PDFs this computer lacks |
+| `lgit ref sync [--ids-only]` | Match NotebookLM sources; upload what is missing |
+| `lgit ref remove KEY` | Delete a PDF from this computer |
+
+Agents can list the references (`ref_list`) and add one by DOI, arXiv ID or a PDF inside the paper (`ref_draft_pdf`, `ref_commit_pdf`). Such PDFs are marked as added by an agent, a locked `.bib` is refused, and no tool lets an agent delete a PDF or create a notebook.
+
 ### NotebookLM
 
 **Research → NotebookLM** has the paper's notebook in three columns: sources, chat with citations, and studio notes. Link a notebook first. From a terminal: `lgit nlm status`, `lgit nlm sync`, `lgit nlm ask "question"`. When NotebookLM is unavailable, answers come from your `.bib` files and `REFERENCES.md`, and say so.
@@ -690,6 +739,12 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit bib enrich` | Add metadata |
 | `lgit bib read KEY` | Read a cited paper |
 | `lgit bib verify` | Check citations |
+| `lgit ref list` | References with their PDFs |
+| `lgit ref add FILE...` | File PDFs you downloaded |
+| `lgit ref scan` | File the PDFs in `.ref/inbox/` |
+| `lgit ref pull [KEY...]` | Fetch missing open-access PDFs |
+| `lgit ref sync` | Match and upload to NotebookLM |
+| `lgit ref remove KEY` | Delete a PDF from this computer |
 | `lgit nlm list [--json]` | Notebooks |
 | `lgit nlm status` | The paper's notebook |
 | `lgit nlm bind ID` | Same as `lgit link notebooklm ID` |

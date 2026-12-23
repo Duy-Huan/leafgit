@@ -64,15 +64,15 @@ def git_common_dir(repo_path: Path) -> Path:
     return path
 
 
-def ensure_git_exclude(repo_path: Path) -> Path:
-    """Idempotently add `.leafgit/` to `<git-common-dir>/info/exclude` (keeps .gitignore clean)."""
+def ensure_git_exclude(repo_path: Path, entry: str = _EXCLUDE_ENTRY) -> Path:
+    """Idempotently add `entry` to `<git-common-dir>/info/exclude` (keeps .gitignore clean)."""
     exclude = git_common_dir(repo_path) / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
     lines = [line.strip() for line in existing.splitlines()]
-    if _EXCLUDE_ENTRY not in lines:
+    if entry not in lines:
         sep = "" if (not existing or existing.endswith("\n")) else "\n"
-        exclude.write_text(f"{existing}{sep}{_EXCLUDE_ENTRY}\n", encoding="utf-8")
+        exclude.write_text(f"{existing}{sep}{entry}\n", encoding="utf-8")
     return exclude
 
 

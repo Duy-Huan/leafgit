@@ -87,6 +87,7 @@ LISTENERS = [
     "layout: Ctrl+\\ hides the rail and Ctrl+B hides the file tree",
     "layout: Escape and a click outside close the rail group menu",
     "conflicts: keys move, pick, edit and close",
+    "references: dropping PDFs on the tab",
 ]
 
 

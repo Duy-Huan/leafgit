@@ -583,6 +583,7 @@ def create_app(
     from leafgit.web.presentation_routes import presentation_router
     from leafgit.web.project_routes import project_router
     from leafgit.web.pty_manager import PtyManager
+    from leafgit.web.ref_routes import refs_router
     from leafgit.web.scm_routes import scm_router
     from leafgit.web.submission_routes import submission_router
     from leafgit.web.version_routes import version_router
@@ -665,7 +666,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.32.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.33.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -868,6 +869,7 @@ def create_app(
     fastapi_app.include_router(hosts_router(config_dir))
     fastapi_app.include_router(new_router(config_dir))
     fastapi_app.include_router(issues_router(_active_project))
+    fastapi_app.include_router(refs_router(_active_project, _workspace_root, bus))
     fastapi_app.include_router(submission_router(_active_project, bus, _workspace_root))
     fastapi_app.include_router(presentation_router(_active_project, bus))
     fastapi_app.include_router(version_router(_active_project, bus))
@@ -4241,7 +4243,7 @@ def create_app(
         return {"project": proj.name, **NotebookLMBridge(proj.path).status()}
 
     @fastapi_app.post("/api/notebooklm/sync-sources")
-    async def notebooklm_sync_api(req: NotebookLMSyncRequest) -> dict[str, Any]:
+    def notebooklm_sync_api(req: NotebookLMSyncRequest) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge
 
         proj = _active_project()
@@ -4255,7 +4257,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4269,7 +4271,7 @@ def create_app(
         return {"project": proj.name, **res}
 
     @fastapi_app.delete("/api/notebooklm/sources")
-    async def notebooklm_delete_source_api(
+    def notebooklm_delete_source_api(
         source_key: str = Query(..., min_length=1),
         delete_remote: bool = Query(True),
     ) -> dict[str, Any]:
@@ -4282,7 +4284,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4293,7 +4295,7 @@ def create_app(
         return {"project": proj.name, **res}
 
     @fastapi_app.post("/api/notebooklm/query")
-    async def notebooklm_query_api(req: NotebookLMQueryRequest) -> dict[str, Any]:
+    def notebooklm_query_api(req: NotebookLMQueryRequest) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
 
         proj = _active_project()
@@ -4301,7 +4303,7 @@ def create_app(
             res = NotebookLMBridge(proj.path).query(question=req.question, use_cache=req.use_cache)
         except (ValueError, NotebookLMError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_queried",
                 project=proj.name,

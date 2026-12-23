@@ -20,6 +20,7 @@ from leafgit.skills_manager import SkillsManager
 # Root-level PDFs only: the figures in images/ are PDFs too and must be committed.
 _BUILD_LINES = (
     ".leafgit/",
+    ".ref/",  # PDFs of the references: publishers' files stay on this computer
     "/build/",
     "/*.pdf",
     "*.aux",
@@ -361,6 +362,8 @@ def check_layout(root: Path, main_tex: str = "main.tex") -> list[Finding]:
             warning(rel, "ignored by Git, so it never reaches GitHub")
 
     tracked = set(_git_files(repo))
+    if any(rel.startswith(".ref/") for rel in tracked):
+        error(".ref/", "PDFs of references are committed; run: git rm -r --cached .ref")
     sources: dict[str, str] = {}
     loose_folders: dict[str, list[str]] = {}
     for rel in sorted(tracked | set(_git_files(repo, "--others", "--exclude-standard"))):

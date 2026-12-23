@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from leafgit.event_bus import FileLock
 from leafgit.export import local_references
 from leafgit.fsutil import atomic_write_text
 from leafgit.materials import MATERIALS_DIR_NAME
+from leafgit.registry import get_default_config_dir
 
 _URL_RE = re.compile(r"https?://[^\s{}\"<>]+")
 _ARXIV_ID_RE = re.compile(r"eprint\s*=\s*[\{\"]([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)[\}\"]", re.I)
@@ -22,6 +27,14 @@ _DOI_RE = re.compile(r"doi\s*=\s*[\{\"](10\.[^\s\}\"]+)[\}\"]", re.I)
 _CITATION_MARKER_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _SOURCE_ADD_TIMEOUT = 180
 _ASK_TIMEOUT = 240
+
+
+def _said(proc: subprocess.CompletedProcess[str]) -> str:
+    """The error of a failed command; with --json it is the `message` of an object on stdout."""
+    try:
+        return str(json.loads(proc.stdout)["message"]).strip()
+    except (ValueError, KeyError, TypeError):
+        return (proc.stderr or proc.stdout or "").strip()
 
 
 def _is_empty_source_list(raw_out: str) -> bool:
@@ -110,12 +123,20 @@ def _normalize_question(q: str) -> str:
     return re.sub(r"\s+", " ", q.strip().lower())
 
 
-def _extract_bib_urls(repo_path: Path) -> list[str]:
-    """Extract unique arXiv, DOI, and HTTP reference URLs from all .bib files in repo."""
+def _extract_bib_urls(repo_path: Path, without: set[str] | None = None) -> list[str]:
+    """Extract unique arXiv, DOI, and HTTP reference URLs from all .bib files in repo.
+
+    Entries whose key is in `without` are left out: the notebook has their PDF.
+    """
+    from leafgit.bib_manager import parse_bibtex
+
     urls: list[str] = []
     seen: set[str] = set()
     for bib_file in sorted(repo_path.glob("*.bib")):
         text = bib_file.read_text(encoding="utf-8", errors="replace")
+        if without:
+            kept = [e.raw_bibtex for e in parse_bibtex(text) if e.cite_key not in without]
+            text = "\n".join(kept)
         for m in _URL_RE.findall(text):
             clean = m.rstrip(".,;)")
             if clean not in seen:
@@ -219,6 +240,86 @@ class NotebookLMBridge:
             json.dumps([e.model_dump() for e in entries[-100:]], indent=2) + "\n",
         )
 
+    def _lock(self) -> FileLock:
+        """One writer of the source list at a time: uploads run in the background for minutes."""
+        name = hashlib.sha256(str(self.repo_path).encode()).hexdigest()[:16]
+        return FileLock(get_default_config_dir() / "status" / f"notebooklm-{name}.lock")
+
+    def _save_sources(self, cfg: NotebookLMConfig) -> None:
+        self._save_config(cfg)
+        self._write_sources_index(cfg.synced_sources)
+
+    def refresh_sources(self) -> list[dict[str, str]]:
+        """Read the notebook's sources again; raise when NotebookLM cannot be asked."""
+        with self._lock():
+            cfg = self._load_config()
+            if not cfg.notebook_id:
+                raise NotebookLMError(NO_NOTEBOOK)
+            before = [dict(item) for item in cfg.synced_sources]
+            *_, errors = self._pull_remote_sources(cfg, False)
+            if errors:
+                raise NotebookLMError(errors[0]["error"])
+            if cfg.synced_sources != before:
+                self._save_sources(cfg)
+            return cfg.synced_sources
+
+    def change_sources(
+        self, change: Callable[[list[dict[str, str]]], bool]
+    ) -> list[dict[str, str]]:
+        """Let `change` edit the recorded sources; they are saved when it returns True."""
+        with self._lock():
+            cfg = self._load_config()
+            if change(cfg.synced_sources):
+                self._save_sources(cfg)
+            return cfg.synced_sources
+
+    def add_reference(self, path: Path, title: str, *, cite_key: str, doi: str) -> dict[str, str]:
+        """Upload the PDF of a .bib entry and record which entry it is."""
+        with self._lock():
+            cfg = self._load_config()
+            if not cfg.notebook_id:
+                raise NotebookLMError(NO_NOTEBOOK)
+            raw = self._run_cli(
+                ["source", "add", str(path), "--title", title]
+                + ["--notebook", cfg.notebook_id, "--json"],
+                timeout=_SOURCE_ADD_TIMEOUT,
+            )
+            source = {
+                "source": f".ref/pdfs/{path.name}",
+                "title": title,
+                "url": "",
+                "remote_id": _extract_added_source_id(raw),
+                "origin": "local",
+                "type": "file",
+                "cite_key": cite_key,
+                "doi": doi,
+                "synced_at": datetime.now(UTC).isoformat(),
+            }
+            if not source["remote_id"]:
+                raise NotebookLMError("NotebookLM did not confirm the upload; sync again.")
+            cfg.synced_sources.append(source)
+            self._save_sources(cfg)
+        # NotebookLM names an uploaded file after the file, whatever `--title` says. When this
+        # fails too, the next sync sees the file name and renames the source.
+        with contextlib.suppress(NotebookLMError):
+            self.rename_source(source["remote_id"], title)
+        return source
+
+    def rename_source(self, remote_id: str, title: str) -> None:
+        """Give a source of the notebook another title."""
+
+        def _title(sources: list[dict[str, str]]) -> bool:
+            for item in sources:
+                if item.get("remote_id") == remote_id:
+                    item["title"] = title
+            return True
+
+        cfg = self._load_config()
+        self._run_cli(
+            ["source", "rename", remote_id, title, "--notebook", cfg.notebook_id, "--json"]
+        )
+        self.change_sources(_title)
+
     def _cli_path(self) -> str | None:
         return shutil.which(self.cli_binary)
 
@@ -245,7 +346,7 @@ class NotebookLMBridge:
         except OSError as exc:
             raise NotebookLMError(f"Failed to execute '{self.cli_binary}': {exc}") from exc
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or f"{self.cli_binary} failed").strip()
+            err = _said(proc) or f"{self.cli_binary} failed"
             said = f"{proc.stdout}\n{proc.stderr}"
             if "AUTH_REQUIRED" in said or "notebooklm login" in said:
                 err = NOTEBOOKLM_SIGN_IN
@@ -431,6 +532,10 @@ class NotebookLMBridge:
                         continue
                     kept.append(existing)
                 cfg.synced_sources = kept
+                titles = {r["remote_id"]: r["title"] for r in remote_items}
+                for item in kept:
+                    if item.get("cite_key"):  # a reference: its title shows an old key
+                        item["title"] = titles.get(item.get("remote_id", ""), item["title"])
 
             known_sources = {item["source"] for item in cfg.synced_sources}
             known_rids = {item["remote_id"] for item in cfg.synced_sources if item.get("remote_id")}
@@ -488,7 +593,12 @@ class NotebookLMBridge:
         if sources:
             candidates.extend([s.strip() for s in sources if s.strip()])
         if sync_bib_urls:
-            candidates.extend(_extract_bib_urls(self.repo_path))
+            uploaded = {
+                item["cite_key"]
+                for item in cfg.synced_sources
+                if item.get("cite_key") and item.get("remote_id") and not item.get("url")
+            }
+            candidates.extend(_extract_bib_urls(self.repo_path, uploaded))
         if sync_materials and self.materials_dir.is_dir():
             for p in sorted(self.materials_dir.rglob("*")):
                 if p.is_file() and p.suffix.lower() in {".pdf", ".md", ".txt", ".csv"}:
@@ -573,6 +683,19 @@ class NotebookLMBridge:
         """
         if direction not in {"both", "pull", "push"}:
             raise ValueError("direction must be one of: both, pull, push.")
+        with self._lock():
+            return self._sync_sources(
+                sources, sync_bib_urls, sync_materials, direction, pull_to_bib
+            )
+
+    def _sync_sources(
+        self,
+        sources: list[str] | None,
+        sync_bib_urls: bool,
+        sync_materials: bool,
+        direction: str,
+        pull_to_bib: bool,
+    ) -> dict[str, Any]:
         cfg = self._load_config()
         if not cfg.notebook_id:
             raise ValueError(NO_NOTEBOOK)
@@ -597,8 +720,7 @@ class NotebookLMBridge:
             )
             errors.extend(push_errs)
 
-        self._save_config(cfg)
-        self._write_sources_index(cfg.synced_sources)
+        self._save_sources(cfg)
         return {
             "notebook_id": cfg.notebook_id,
             "direction": direction,
@@ -614,6 +736,10 @@ class NotebookLMBridge:
 
     def delete_source(self, source_key: str, delete_remote: bool = True) -> dict[str, Any]:
         """Remove a synced source locally and optionally delete it on NotebookLM Web."""
+        with self._lock():
+            return self._delete_source(source_key, delete_remote)
+
+    def _delete_source(self, source_key: str, delete_remote: bool) -> dict[str, Any]:
         cfg = self._load_config()
         target: dict[str, str] | None = None
         kept: list[dict[str, str]] = []
@@ -638,8 +764,7 @@ class NotebookLMBridge:
                 remote_error = str(exc)
 
         cfg.synced_sources = kept
-        self._save_config(cfg)
-        self._write_sources_index(cfg.synced_sources)
+        self._save_sources(cfg)
         return {
             "deleted": target.get("source", source_key),
             "remote_id": rid,

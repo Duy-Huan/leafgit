@@ -89,6 +89,10 @@ Which Overleaf project and NotebookLM notebook a paper uses is the author's choi
 
 `leafgit/account.py` (`tests/test_account.py`) keeps the paper list and user templates in the private repository `<login>/leafgit-config`: created only on the author's confirmation, used only while GitHub says private, never holding cookies, tokens or paths, never deleting. What it holds is untrusted. No MCP tool.
 
+### PDFs of the references (`refs.py`, `ref_pdf.py`, `ref_sync.py`, `cli_refs.py`, `web/ref_routes.py`; `tests/test_refs.py`, `test_ref_pdf.py`, `test_ref_sync.py`, `test_ref_front_ends.py`)
+
+`.ref/` in the main checkout holds one PDF per reference and **stays on this computer**: never commit it, never send it to Overleaf. A reference is its DOI, arXiv ID or title; the key is only a label. Nothing read from a PDF is believed until the looked-up title is at the top of its first page. Fetch PDFs only from URLs that arXiv, OpenAlex or Semantic Scholar give (never the `.bib`'s `url`), through `ref_pdf.download`, and sign in to no publisher. The NotebookLM ID of each paper travels in `.paper_materials/notebooklm_config.json` (`cite_key`, `doi`). Agents may draft and commit a reference over MCP (marked `added_by: agent`, refused for a locked `.bib`); no MCP tool deletes a PDF, links a source or creates a notebook. Tests use `tests/qa/tiny_pdf.py`, whose `fake_poppler` stands in where poppler is missing.
+
 ### Install in a Toolbx
 
 LeafGit runs directly in a Fedora Toolbx next to the agent CLIs: no host install, no own container. A toolbox is not a sandbox; do not describe it as one.
@@ -149,7 +153,7 @@ MCP tools construct `ProjectRegistry()` with no arguments, so they find config t
 
 `overleaf_wrapper.py` shells out to the external `overleaf` binary (npm package `dylantmoore/overleaf-cli`). The RPM build pins it and patches it (`packaging/patch_overleaf_cli.py`): non-ASCII reading, the `tree` and `delete-file` commands, `edit` sending only the changed words, `edit --expect-file`, and `login --cookie -` (read from stdin). An unpatched install cannot sign in with a cookie, edit documents containing accents, create files in new folders or delete remote files. It also owns `IGNORED_DIRS`, `IGNORED_SUFFIXES`, `TEXT_SUFFIXES`, `DATA_DIR = "others"`, `AGENT_NOTES = {"AGENT.md", "AGENTS.md", "CLAUDE.md"}`, `is_ignored_path`, `is_local_only`, `referenced_pdfs`, and `withheld_files`, which other modules reuse:
 
-- `_is_private` excludes `DATA_DIR` (`others/`), `AGENT_NOTES` at repo root, and `IGNORED_DIRS` (`.git`, `.agents`, `.claude`, `.leafgit`, `.paper_materials`, `skills`, `__pycache__`, `.venv`, `node_modules`) from Overleaf push, extraction, and remote deletion.
+- `_is_private` excludes `DATA_DIR` (`others/`), `AGENT_NOTES` at repo root, and `IGNORED_DIRS` (`.git`, `.agents`, `.claude`, `.leafgit`, `.paper_materials`, `.ref`, `skills`, `__pycache__`, `.venv`, `node_modules`) from Overleaf push, extraction, and remote deletion.
 - `withheld_files()` (via `git ls-files --others --ignored`) lists untracked Git-ignored files, which never go to Overleaf, except PDF figures included by `\includegraphics` (`referenced_pdfs`). It raises rather than return nothing when Git cannot read a repository. `compute_file_hashes` still includes them; `SyncEngine._local_hashes` drops them.
 - `is_local_only` protects dotfiles, `others/`, `README.md`, `LICENSE`, and `AGENT_NOTES` from local deletion during mirror pulls.
 
