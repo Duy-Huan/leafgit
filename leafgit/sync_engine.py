@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -35,6 +35,8 @@ from leafgit.overleaf_wrapper import (
 from leafgit.registry import ProjectRegistry
 
 OVERLEAF_BRANCH = "leafgit/overleaf-remote"
+_LINKS = {"120000", "160000"}  # Git's modes of a symbolic link and a submodule
+_UNLINKED = ("", "none", "local_only")
 STALE_RETRIES = 2  # extra rounds when Overleaf is edited while a sync writes to it
 # The last synced Overleaf state travels with the paper on GitHub, one hidden ref per project, so
 # a second computer merges from the same base instead of guessing.
@@ -47,6 +49,7 @@ class SyncState(BaseModel):
 
     last_synced_at: str | None = None
     file_hashes: dict[str, str] = Field(default_factory=dict)
+    overleaf_id: str = ""  # the project these hashes and the tracking branch describe
 
 
 class SyncPlan(BaseModel):
@@ -85,6 +88,11 @@ def _changed_since(
     return sorted(
         rel for rel, digest in curr.items() if prev.get(rel) != digest or rel not in remote
     )
+
+
+def _is_within(rel: str, places: set[str]) -> bool:
+    """Whether a path is one of these places or lies in one."""
+    return rel in places or any(p.as_posix() in places for p in Path(rel).parents)
 
 
 def _lf(data: bytes) -> bytes:
@@ -163,6 +171,7 @@ class SyncEngine:
         state = SyncState(
             last_synced_at=datetime.now(UTC).isoformat(),
             file_hashes=file_hashes,
+            overleaf_id=self.overleaf_id,
         )
         atomic_write_text(self.state_path, state.model_dump_json(indent=2))
         return state
@@ -294,12 +303,23 @@ class SyncEngine:
             self._seen = _read_files(folder, here)
             # Never commit locally ignored paths on the tracking branch, or the merge refuses them.
             hidden = ignored | self._git_ignored([rel for rel in here if rel not in held])
-            links = {rel for rel, mode in held.items() if mode == "120000"}
-            taken = [rel for rel in here if rel not in hidden | links]
+            links = {rel for rel, mode in held.items() if mode in _LINKS}
+            linked = {rel for rel in here if _is_within(rel, links)}
+            # Git merges the link, not what it leads to: like an ignored figure, a copy that
+            # someone else changed there is reported and never replaced.
+            self._ignored_on_remote |= {
+                rel: _file_hash(Path(rel), self._seen[rel]) for rel in linked
+            }
+            taken = [rel for rel in here if rel not in hidden | linked]
+            sent = self.load_sync_state().file_hashes
             gone = [
                 rel
                 for rel in held
-                if rel not in pulled and not is_ignored_path(rel) and not is_local_only(rel)
+                if rel not in pulled
+                and not is_ignored_path(rel)
+                and not is_local_only(rel)
+                # A link to a folder and a submodule are never on Overleaf.
+                and (rel not in links or rel in sent)
             ]
             names = "\0"
             self._git_with_index(
@@ -311,7 +331,7 @@ class SyncEngine:
                 self._git_with_index(index, add, names.join(taken), folder)
             tree = self._git_with_index(index, ["write-tree"])
             for rel in hidden.difference(ignored):  # Git cannot bring these along
-                if not os.path.lexists(self.repo_path / rel):
+                if not os.path.lexists(self.repo_path / rel) and not self._elsewhere(rel):
                     atomic_write_bytes(self.repo_path / rel, self._seen[rel])
         if not exists or tree != self.git._run(["rev-parse", f"{OVERLEAF_BRANCH}^{{tree}}"]):
             parent = ["-p", OVERLEAF_BRANCH] if exists else []
@@ -319,6 +339,18 @@ class SyncEngine:
             sha = self.git._run(["commit-tree", tree, *parent, "-m", message])
             self.git._run(["update-ref", f"refs/heads/{OVERLEAF_BRANCH}", sha])
         return pulled
+
+    def _edge(self, rel: str) -> str:
+        """The link or the repository of its own that a path leads through, else the path."""
+        for parent in reversed(Path(rel).parents[:-1]):
+            folder = self.repo_path / parent
+            if folder.is_symlink() or os.path.lexists(folder / ".git"):
+                return parent.as_posix()
+        return rel
+
+    def _elsewhere(self, rel: str) -> bool:
+        """Whether writing this path would change something that no commit here can restore."""
+        return self._edge(rel) != rel or (self.repo_path / rel).is_symlink()
 
     def _as_it_was_here(self, path: Path, rel: str, mode: str, base: str) -> None:
         """Give a downloaded file the line ends and the mode that `base` has it with.
@@ -501,16 +533,19 @@ class SyncEngine:
         """Which of these paths Git ignores, whether or not they exist locally."""
         if not paths:
             return set()
+        # Git stops at the first path behind a link and says nothing about the others.
+        asked = {rel: self._edge(rel) for rel in paths}
         proc = subprocess.run(
             ["git", "-C", str(self.repo_path), "check-ignore", "--no-index", "-z", "--stdin"],
-            input="\0".join(paths),
+            input="\0".join(asked.values()),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="surrogateescape",
             check=False,
         )
-        return {rel for rel in proc.stdout.split("\0") if rel}
+        found = set(proc.stdout.split("\0"))
+        return {rel for rel, edge in asked.items() if edge in found}
 
     def _push_to_overleaf(
         self, pulled: list[str]
@@ -562,7 +597,10 @@ class SyncEngine:
         # Only what this sync has seen and merged can count as deleted here: a file added on
         # Overleaf since the download, or one Git ignores, is absent for another reason.
         # Ignored files are never hashed locally, so their absence is not a deletion either.
+        # A submodule or a link's target may just not be on this computer.
         seen = set(pulled)
+        listing = self.git._run(["ls-tree", "-r", "-z", "HEAD"]).split("\0")
+        links = {e.split("\t", 1)[1] for e in listing if e[:6] in _LINKS}
         gone = [
             path
             for path in remote
@@ -571,6 +609,9 @@ class SyncEngine:
             and path not in unsynced
             and path not in stale
             and not is_ignored_path(path)
+            and not _is_within(path, links)
+            # A link removed here to take the version that someone else put there.
+            and self._ignored_on_remote.get(path) in (None, prev_hashes.get(path))
         ]
         absent = [p for p in remote if p not in curr_hashes and not is_ignored_path(p)]
         ignored = self._git_ignored(absent)
@@ -590,10 +631,20 @@ class SyncEngine:
             deleted.append(remote_path)
         return pushed, sorted(deleted), curr_hashes, sorted({*unsynced, *stale})
 
-    def _lock(self) -> FileLock:
+    @contextlib.contextmanager
+    def _lock(self) -> Iterator[None]:
         # Web requests, the daemon and the CLI all switch branches: allow one sync per repo.
         repo_key = hashlib.sha256(str(self.repo_path).encode()).hexdigest()[:16]
-        return FileLock(self.bus.config_dir / f"sync-{repo_key}.lock")
+        with FileLock(self.bus.config_dir / f"sync-{repo_key}.lock"):
+            known = self.load_sync_state().overleaf_id
+            if known not in ("", self.overleaf_id) and self.overleaf_id not in _UNLINKED:
+                self.forget_history()  # a sync still ran while the author linked another project
+            yield
+
+    def forget_history(self) -> None:
+        """The merge base describes another Overleaf project: kept, it could delete files."""
+        self.state_path.unlink(missing_ok=True)
+        self.git.run_raw(["branch", "-D", OVERLEAF_BRANCH])  # absent before the first sync
 
     @staticmethod
     def _remember_sent(hashes: dict[str, str], prev: dict[str, str], keep: set[str]) -> None:
@@ -632,9 +683,12 @@ class SyncEngine:
         """Make the worktree match Overleaf; return (backup commit, pulled files).
 
         Files no commit could restore are left alone: Git-ignored ones, and without a backup
-        the untracked ones Overleaf does not have. So are documents too large for Overleaf.
+        the untracked ones Overleaf does not have. So are documents too large for Overleaf, and
+        what a link or a submodule holds.
         """
         with self._lock():
+            if backup:
+                self.git.refuse_half_merge()
             backup_sha = None
             if backup:
                 self._ensure_gitignore_leafgit()
@@ -648,7 +702,10 @@ class SyncEngine:
                     ignored = self._ignored_files() if repo else set()
                     untracked = self._untracked_files() if repo and not backup else set()
                     oversized = {rel for rel in self._oversized_documents() if rel not in files}
-                    self._mirror(Path(tmp), files, ignored, ignored | untracked | oversized)
+                    linked = {rel for rel in files if self._elsewhere(rel)}
+                    self._mirror(
+                        Path(tmp), files, ignored | linked, ignored | untracked | oversized
+                    )
                     if backup:
                         # The pulled .gitignore may differ: never commit what was ignored here.
                         bare = sorted(ignored - self._git_ignored(sorted(ignored)))
@@ -659,12 +716,37 @@ class SyncEngine:
                             "chore(leafgit): auto-backup (overleaf-pull)", add_all=False
                         )
             if backup:
-                self._record_synced(sorted(oversized), ignored)
+                self._record_synced(sorted(oversized), ignored | linked)
             return backup_sha, files
 
     def _mirror(self, source: Path, files: list[str], mine: set[str], kept: set[str]) -> None:
         """Make the paper's folder hold `files` from `source`; `mine` are not replaced, `kept`
         not deleted."""
+        here = {
+            path.relative_to(self.repo_path).as_posix()
+            for path in self.repo_path.rglob("*")
+            if path.is_file()
+        }
+        away = {
+            rel
+            for rel in here - set(files) - kept
+            if not is_ignored_path(rel) and not is_local_only(rel) and self._edge(rel) == rel
+        }
+        for rel in set(files) - mine:  # a file where Overleaf has a folder, or the reverse
+            places = {parent.as_posix() for parent in Path(rel).parents}
+            for held in sorted(here - away):
+                if held in places or held.startswith(f"{rel}/"):
+                    raise GitError(
+                        f"{held} is only here and in the way of {rel} from Overleaf. "
+                        "Nothing was changed: move or rename it, then pull again."
+                    )
+        for rel in away:
+            (self.repo_path / rel).unlink()
+        # Without its folder, a submodule that is not on this computer would count as deleted.
+        listing = self.git.run_raw(["ls-files", "-s", "-z"]).stdout.split("\0")
+        prune_empty_dirs(
+            self.repo_path, {e.split("\t", 1)[1] for e in listing if e.startswith("160000")}
+        )
         for rel in files:
             target = self.repo_path / rel
             if rel in mine or not (source / rel).is_file():
@@ -673,13 +755,7 @@ class SyncEngine:
             is_text = target.suffix.lower() in TEXT_SUFFIXES and target.is_file()
             if is_text and b"\r\n" in target.read_bytes():
                 data = _lf(data).replace(b"\n", b"\r\n")
-            atomic_write_bytes(target.resolve(), data)
-        for path in sorted(self.repo_path.rglob("*")):
-            rel = path.relative_to(self.repo_path).as_posix()
-            away = rel not in files and rel not in kept
-            if away and path.is_file() and not is_ignored_path(rel) and not is_local_only(rel):
-                path.unlink()
-        prune_empty_dirs(self.repo_path)
+            atomic_write_bytes(target, data)
 
     def _merged_base(self) -> str | None:
         """The last Overleaf state merged here, or None before the first sync.
@@ -772,6 +848,7 @@ class SyncEngine:
         `changed_on_overleaf`, `kept_remote`, `not_synced`, `too_large` and `verified`.
         """
         with self._lock():
+            self.git.refuse_half_merge()
             self._ensure_gitignore_leafgit()
             # Overleaf first: if it cannot be read, nothing may be sent.
             seen: dict[str, bytes] = {}

@@ -149,11 +149,21 @@ class GitManager:
             staged=staged,
         )
 
+    def refuse_half_merge(self) -> None:
+        """Stop where files still wait for the author's answer to a conflict: `git add` would
+        take the conflict marks for it."""
+        if unmerged := self._run(["diff", "--name-only", "--diff-filter=U"]):
+            raise GitError(
+                f"A Git merge is half done here ({', '.join(unmerged.splitlines())}): finish it or "
+                "undo it (`git merge --abort`) first. Nothing was changed."
+            )
+
     def auto_backup(self, label: str = "pre-pull") -> str | None:
         """Create a safety commit if the working tree has uncommitted changes."""
         st = self.status()
         if st.clean:
             return None
+        self.refuse_half_merge()
         return self.commit(f"chore(leafgit): auto-backup ({label})", add_all=True)
 
     def commit(
