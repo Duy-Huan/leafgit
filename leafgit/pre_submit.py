@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from leafgit.compiler import log_path_for, pdf_path_for
+from leafgit.fsutil import lines_of
 from leafgit.latex_tools import source_files, word_count
 
 VENUE_PRESETS: dict[str, dict[str, Any]] = {
@@ -219,7 +220,7 @@ def run_pre_submit_check(
         if ("Citation `" in line or "Reference `" in line) and "undefined" in line:
             unresolved.append(line.strip())
     for rel, content in tex_texts.items():
-        for lineno, line in enumerate(content.splitlines(), start=1):
+        for lineno, line in enumerate(lines_of(content), start=1):
             clean_l = re.sub(r"(?<!\\)%.*$", "", line)
             if _UNRESOLVED_TEX_RE.search(clean_l):
                 unresolved.append(f"{rel}:{lineno}")
@@ -240,7 +241,7 @@ def run_pre_submit_check(
     # 3. Draft / TODO Markers
     todos: list[str] = []
     for rel, content in tex_texts.items():
-        for lineno, line in enumerate(content.splitlines(), start=1):
+        for lineno, line in enumerate(lines_of(content), start=1):
             if _TODO_RE.search(line):
                 todos.append(f"{rel}:{lineno}")
     items.append(

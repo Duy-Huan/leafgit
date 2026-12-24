@@ -36,6 +36,35 @@ def atomic_write_text(path: Path, content: str, *, mode: int | None = None) -> N
     atomic_write_bytes(path, content.encode("utf-8"), mode=mode)
 
 
+def lines_of(text: str) -> list[str]:
+    """The lines as TeX, Git and the editor count them. `str.splitlines` also breaks at a form
+    feed or U+2028, which come along with text copied from a PDF: every number after it is off."""
+    lines = re.split(r"\r\n|\r|\n", text)
+    return lines if lines[-1] else lines[:-1]
+
+
+def save_source(path: Path, text: str) -> None:
+    """Write a source file that was read as UTF-8, edited and comes back.
+
+    Its Windows line ends stay, or every line would count as changed. A file that is not UTF-8
+    was shown with a \ufffd for each letter that could not be read: writing those loses the letters.
+    A write that fails (a full disk) leaves the file as it was.
+    """
+    path = path.resolve()  # a link (one refs.bib for several papers) stays a link
+    old = path.read_bytes() if path.is_file() else b""
+    if "\ufffd" in text:
+        try:
+            old.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(
+                f"{path.name} is not UTF-8, and its letters shown as \ufffd would be lost. "
+                "Nothing was saved. Convert the file to UTF-8 first (iconv), or type them again."
+            ) from None
+    if b"\r\n" in old and b"\n" not in old.replace(b"\r\n", b""):
+        text = re.sub(r"\r?\n", "\r\n", text)
+    atomic_write_text(path, text)
+
+
 def os_error_text(exc: Exception) -> str:
     """ "No such file or directory: /x", not "[Errno 2] No such file or directory: '/x'".
 

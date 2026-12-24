@@ -3966,13 +3966,14 @@
     }
 
     async function switchProject(name) {
+      if (!await saveOpenFile()) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(name)}/activate`, { method: 'POST' });
+      if (!res.ok) return showToast(`Could not open ${name}`, true);
       currentFile = null;
       selectedFolder = '';
       openFolders.clear();
       hideNewEntry();
       resetIssues();
-      const res = await fetch(`/api/projects/${encodeURIComponent(name)}/activate`, { method: 'POST' });
-      if (!res.ok) return showToast(`Could not open ${name}`, true);
       document.getElementById('projectPickerName').textContent = name;
       await loadFiles();
       await loadGitStatus();
@@ -5046,7 +5047,38 @@
       }
     }
 
+    // What was typed goes to disk; text that was only read is never written back, for an agent, Git
+    // or another editor may have changed the file since. False when the text is not saved.
+    async function saveOpenFile() {
+      const path = currentFile;
+      const text = path ? window.getEditorValue() : '';
+      if (!path || text === window.ideBaseline) return true;
+      const put = base => fetch('/api/files/content', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, content: text, base }),
+      }).catch(() => null);
+      let res = await put(window.ideBaseline);
+      if (res && res.status === 409 && confirm(`${path} changed on disk while you were writing (an agent, Git or another editor).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.`)) res = await put(null);
+      if (!res || !res.ok) {
+        const why = res ? (await res.json().catch(() => ({}))).detail : '';
+        showToast(`Could not save ${path}${typeof why === 'string' && why ? `: ${why}` : ''}`, true);
+        return false;
+      }
+      if (currentFile === path) window.ideBaseline = text;
+      return true;
+    }
+
+    // Closing or reloading the tab would drop it; the browser asks in its own words.
+    window.addEventListener('beforeunload', event => {
+      if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty()) event.preventDefault();
+    });
+
+    let openAsked = 0;
     async function openFile(path) {
+      const asked = ++openAsked;
+      if (currentFile && currentFile !== path && !await saveOpenFile()) return;
+      const typed = window.getEditorValue();
       revealFolder(parentOf(path));
       // Overleaf-style inline preview for images & PDFs (never load binary into CodeMirror).
       if (PREVIEW_IMAGE_RE.test(path) || PREVIEW_PDF_RE.test(path)) {
@@ -5063,6 +5095,9 @@
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (asked !== openAsked) return;  // another file was opened meanwhile
+      if (path === currentFile && window.getEditorValue() !== typed) return;  // typed on meanwhile
+      if (currentFile && currentFile !== path && !await saveOpenFile()) return;
       currentFile = path;
       document.getElementById('currentFileLabel').textContent = path;
       window.ideBaseline = data.content;
@@ -5092,19 +5127,9 @@
 
     async function saveAndCompileNow(fromScratch, explicitMode) {
       if (currentFile) {
-        const curVal = window.getEditorValue();
-        const isDirty = curVal !== window.ideBaseline;
-        const saveRes = await fetch('/api/files/content', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: currentFile, content: curVal }),
-        });
-        if (!saveRes.ok) {
-          if (isDirty) return showToast('Failed to save file', true);
-        } else {
-          window.ideBaseline = curVal;
-          loadIdeLiveDiff();
-        }
+        if (await changedOnDisk(currentFile)) await openFile(currentFile);
+        if (!await saveOpenFile()) return;
+        loadIdeLiveDiff();
       }
       const mode = explicitMode || (submissionState?.revise?.enabled ? (pdfPreviewMode === 'clean' ? 'clean' : 'revise') : 'auto');
       document.getElementById('compileStatusLabel').textContent = fromScratch
@@ -5616,14 +5641,7 @@
 
     // The agent works on the file on disk, so what was typed has to be there first.
     async function saveBeforeScopedEdit(filePath) {
-      if (currentFile !== filePath) return true;
-      const res = await fetch('/api/files/content', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: currentFile, content: getEditorValue() }),
-      }).catch(() => null);
-      if (!res || !res.ok) showToast('Could not save the file, so nothing was sent to the AI', true);
-      return Boolean(res && res.ok);
+      return currentFile !== filePath || saveOpenFile();
     }
 
     async function submitInlineAiEdit() {
@@ -5635,6 +5653,11 @@
       const previous = activeScopedEditId || '';
       setInlineAiBusy(true);
       if (!await saveBeforeScopedEdit(activeInlineSelection.file_path)) return setInlineAiBusy(false);
+      if (currentFile === activeInlineSelection.file_path && await changedOnDisk(currentFile)) {
+        await openFile(currentFile);
+        setInlineAiBusy(false);
+        return showToast('The file changed on disk and was read again. Select the lines once more.', true);
+      }
 
       const res = await fetch('/api/ide/scoped-edit/request', {
         method: 'POST',
@@ -10029,7 +10052,7 @@
     function skillTrigger(input) {
       const caret = input.selectionStart ?? input.value.length;
       const head = input.value.slice(0, caret);
-      const m = /@([\w.\-]*)$/.exec(head);
+      const m = /@([\p{L}\p{M}\p{N}_.\-]*)$/u.exec(head);
       if (!m) return null;
       return { start: head.length - m[0].length, end: caret, q: m[1].toLowerCase(), sign: '@' };
     }
@@ -11639,16 +11662,23 @@
       const info = skillByName(name);
       if (info && info.source === 'repo') return openSkillFile(info.path);
       if (!leaveSkillDoc()) return;
+      const asked = ++skillAsked;
+      const [doc, dirty] = [skillDoc, skillIsDirty()];
       const res = await fetch(`/api/skills/${encodeURIComponent(name)}`).catch(() => null);
+      if (asked !== skillAsked || doc !== skillDoc || skillIsDirty() !== dirty) return;
       if (!res || !res.ok) return showToast(`Could not open the skill ${name}`, true);
       const d = await res.json();
       showSkillDoc({ ...d, core: true, category: info?.category || '' });
     }
 
+    let skillAsked = 0;
     async function openSkillFile(path) {
       if (skillDoc?.path === path && skillIsDirty()) return;
       if (!leaveSkillDoc()) return;
+      const asked = ++skillAsked;
+      const [doc, dirty] = [skillDoc, skillIsDirty()];
       const res = await fetch(skillFileUrl(path)).catch(() => null);
+      if (asked !== skillAsked || doc !== skillDoc || skillIsDirty() !== dirty) return;  // the author went on meanwhile
       if (!res || !res.ok) return showToast((res && (await res.json().catch(() => ({}))).detail) || `Could not open ${path}`, true);
       showSkillDoc(await res.json());
     }
@@ -11708,7 +11738,7 @@
     function showSkillBody() {
       const editor = document.getElementById('skillEditorText');
       const preview = document.getElementById('skillPreview');
-      const body = editor.value.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+      const body = editor.value.replace(/^\ufeff?---[ \t]*\n(?:[\s\S]*?\n)??---[ \t]*(?:\n|$)/, '');
       preview.innerHTML = renderChatMarkdown(body);
       preview.classList.toggle('hidden', !skillPreviewMode);
       editor.classList.toggle('hidden', skillPreviewMode);
@@ -11857,8 +11887,12 @@
       if (doc !== skillDoc) return;
       if (saved.status === 409) await checkSkillOnDisk();
       if (!saved.ok) return showToast(saved.why, true);
-      if (editor.value === sent) showSkillDoc(saved.data, { again: true });
-      else { Object.assign(doc, saved.data); skillEdited(); }  // typed on meanwhile: keep it
+      const shown = document.getElementById('skillDescriptionInput').value;
+      if (editor.value === sent && shown === description) showSkillDoc(saved.data, { again: true });
+      else {  // typed on meanwhile: keep it, and send a new description again, for it is not in that text
+        Object.assign(doc, saved.data, { description: doc.description });
+        skillEdited();
+      }
       showToast(`Saved ${doc.path}`);
       await ensureSkillCatalog(true);
       renderSkillTree();
@@ -14356,6 +14390,7 @@
     async function switchHeaderBranch(name, stash = false) {
       if (!name) return;
       try {
+        if (!await saveOpenFile()) return;
         const res = await fetch('/api/scm/branches/switch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -14852,6 +14887,7 @@
     }
 
     async function switchActiveWorktree(wid) {
+      if (!await saveOpenFile()) return;
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/activate`, { method: 'POST' });
       if (!res.ok) return showToast('Could not switch worktree', true);
       window.v17ChatAutoWorktree = null;
@@ -16279,13 +16315,7 @@
     async function runSearch(currentFileOnly) {
       const query = document.getElementById('findQueryInput').value;
       if (!query) return showToast('Enter a search pattern', true);
-      if (currentFile) {
-        await fetch('/api/files/content', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: currentFile, content: window.getEditorValue() }),
-        });
-      }
+      if (!await saveOpenFile()) return;
       const res = await fetch('/api/search/grep', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16318,13 +16348,7 @@
       const query = document.getElementById('findQueryInput').value;
       const replacement = document.getElementById('replaceValueInput').value;
       if (!query) return showToast('Enter a search pattern', true);
-      if (currentFile) {
-        await fetch('/api/files/content', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: currentFile, content: window.getEditorValue() }),
-        });
-      }
+      if (!await saveOpenFile()) return;
       const res = await fetch('/api/search/replace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

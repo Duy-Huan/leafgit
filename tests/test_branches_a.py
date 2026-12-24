@@ -84,7 +84,7 @@ def test_handoff_with_a_goal_but_no_progress_summary(config_dir: Path) -> None:
 
 
 def test_a_quoted_value_that_never_closes_is_taken_to_the_end() -> None:
-    assert _parse_fields('title = "abc') == {"title": "abc"}
+    assert _parse_fields('title = "abc')[0] == {"title": "abc"}
 
 
 class _Scholar:

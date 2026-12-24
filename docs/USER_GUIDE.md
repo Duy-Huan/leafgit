@@ -248,7 +248,7 @@ For the **Overleaf Gallery**: **Browse Overleaf Gallery** opens it in a new tab;
 
 ## Writing
 
-Edit `.tex` and `.bib` files in the IDE. `Ctrl+S` saves and compiles.
+Edit `.tex` and `.bib` files in the IDE. `Ctrl+S` saves and compiles. Opening another file, or switching paper, worktree or branch, saves what you typed first; closing the browser tab with unsaved text asks you. When the file also changed on disk (an agent, Git or another editor), LeafGit asks before it writes over it.
 
 ### Completion
 

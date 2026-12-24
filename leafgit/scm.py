@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from leafgit.git_ops import GitError, GitManager, _parse_porcelain_z
+from leafgit.git_ops import GitError, GitManager, parse_porcelain_z
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 WORKTREE = "WORKTREE"  # the pseudo ref for the files as they are on disk now
@@ -67,7 +67,7 @@ def read_file(gm: GitManager, ref: str, path: str) -> str:
 def changes(gm: GitManager) -> list[dict[str, object]]:
     """Files that differ from HEAD: path, status word, and whether the change is staged."""
     out: list[dict[str, object]] = []
-    for xy, path in _parse_porcelain_z(gm._checked(["status", "--porcelain", "-z"])):
+    for xy, path in parse_porcelain_z(gm._checked(["status", "--porcelain", "-z"])):
         if xy == "??":
             out.append({"path": path, "status": "untracked", "staged": False})
             continue

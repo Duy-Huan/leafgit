@@ -507,6 +507,17 @@ def test_nothing_is_left_once_main_holds_it(world: tuple[Path, Path, str]) -> No
     assert _left(repo, wid) == ("left", dict.fromkeys(files, False))
 
 
+def test_an_edit_of_a_new_file_that_waits_in_main_shows_alone(
+    world: tuple[Path, Path, str],
+) -> None:
+    repo, wt, wid = world
+    merge_to_main(repo, wid)
+    (wt / "new.tex").write_bytes((wt / "new.tex").read_bytes() + b"% next\n")
+    assert _left(repo, wid)[0] == "left"
+    found = next(f for f in worktree_diff(repo, wid)["files"] if f["path"] == "new.tex")
+    assert (found["added"], found["deleted"]) == (1, 0) and "+% next" in found["patch"]
+
+
 def test_after_the_commit_and_without_a_change_nothing_differs(
     world: tuple[Path, Path, str],
 ) -> None:

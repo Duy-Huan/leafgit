@@ -97,6 +97,7 @@ _WORKTREE_WORDS = {
 MAX_TURN_SKILLS = 12
 # Folders of tools that may land in skills/ and hold nothing an agent should follow.
 NOT_SKILLS = {".git", ".venv", "__pycache__", "node_modules"}
+NOT_UTF8 = re.compile(r"[\ud800-\udfff]")  # what Python makes of such bytes in a file name
 
 
 class SkillChanged(Exception):
@@ -133,13 +134,17 @@ class Skill:
         return self.id
 
 
+# The lines between --- at the top. A byte order mark may come first (Notepad writes one).
+FRONTMATTER = re.compile(r"\A(\ufeff?---[ \t]*\r?\n)(.*?\r?\n)??(---[ \t]*(?:\r?\n|\Z))", re.DOTALL)
+
+
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """(YAML frontmatter, body). Broken or absent frontmatter gives an empty mapping."""
-    match = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n?", text, re.DOTALL)
+    match = FRONTMATTER.match(text)
     if not match:
-        return {}, text
+        return {}, text.removeprefix("\ufeff")
     try:
-        meta = yaml.safe_load(match.group(1))
+        meta = yaml.safe_load(match.group(2) or "")
     except yaml.YAMLError:
         meta = None
     return (meta if isinstance(meta, dict) else {}), text[match.end() :]
@@ -163,7 +168,7 @@ def _read_skill(path: str, _stamp: tuple[int, ...]) -> tuple[str, str, str, str]
     problem = ""
     if not text.strip():
         problem = "The file is empty."
-    elif not meta and re.match(r"---\r?\n\s*[\w-]+\s*:", text):
+    elif not meta and re.match(r"\ufeff?---[ \t]*\r?\n\s*[\w-]+\s*:", text):
         problem = "The lines between --- at the top cannot be read, so its description is lost."
     elif not body.strip():
         problem = "There are no instructions below the description."
@@ -305,7 +310,9 @@ class SkillsManager:
                 path = self.workspace / rel
                 if path.resolve().is_relative_to(root) and not NOT_SKILLS & set(Path(rel).parts):
                     found[rel] = (path, record.name)
-        return dict(sorted(found.items(), key=lambda item: PurePosixPath(item[0])))
+        # A name that is not UTF-8 (an old ZIP from Windows) cannot be shown or sent anywhere.
+        names = sorted((rel for rel in found if not NOT_UTF8.search(rel)), key=PurePosixPath)
+        return {rel: found[rel] for rel in names}
 
     def scan(
         self, listed: dict[str, tuple[Path, str]] | None = None
@@ -321,20 +328,29 @@ class SkillsManager:
         for path in files:
             if _is_skill_file(path) and (path.name == SKILL_FILE or path.parent not in heads):
                 heads[path.parent] = path
-        skills: dict[str, Skill] = {}
-        shadowed: list[Skill] = []
-        for path, (file, worktree) in files.items():
+        nodes: dict[PurePosixPath, PurePosixPath] = {}
+        for path in files:
             owner = next((d for d in path.parents if d in heads), None)
             if owner is not None and path != heads[owner]:
                 continue  # A reference file of a folder skill, not a skill of its own.
-            node = (owner if owner is not None else path.with_suffix("")).relative_to("skills")
+            node = owner if owner is not None else path.with_suffix("")
+            nodes[path] = node.relative_to("skills")
+        # The plain name goes to a skill at the top of skills/, else to the first one that has it.
+        top = {node.name for node in nodes.values() if len(node.parts) == 1}
+        skills: dict[str, Skill] = {}
+        shadowed: list[Skill] = []
+        for path, node in nodes.items():
+            file, worktree = files[path]
             try:
                 stat = file.stat()
                 stamp = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
                 text, sha, description, problem = _read_skill(str(file), stamp)
             except OSError:
                 continue  # Deleted or closed to us since it was listed.
-            skill_id = node.name if node.name not in skills else node.as_posix()
+            names = [node.as_posix(), path.as_posix()]
+            if len(node.parts) == 1 or node.name not in top:
+                names.insert(0, node.name)
+            skill_id = next(name for name in names if name not in skills)
             category = node.parent.as_posix()
             skill = Skill(
                 id=skill_id,
@@ -347,7 +363,7 @@ class SkillsManager:
                 sha=sha,
                 problem=problem,
             )
-            if is_locked_name(skill_id):
+            if is_locked_name(node.name):
                 shadowed.append(skill)
             else:
                 skills[skill_id] = skill
@@ -406,7 +422,7 @@ class SkillsManager:
         skills = self.repo_skills()
         nodes = (f"skills/{clean}", f"skills/{clean}.md")
         by_path = (s for s in skills.values() if s.node in nodes)
-        return skills.get(clean) or next(by_path, None)
+        return skills.get(skill_name) or skills.get(clean) or next(by_path, None)
 
     def get_skill(self, skill_name: str) -> str:
         """Read full markdown instructions of a locked Core MCP skill or repo custom skill."""

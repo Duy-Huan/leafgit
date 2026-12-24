@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, lines_of, save_source
 
 
 class ScopedEditTask(BaseModel):
@@ -107,7 +107,7 @@ class ScopedEditStore:
     ) -> ScopedEditTask:
         """Create and lock a scoped edit task for exact 1-indexed lines [start_line..end_line]."""
         target = self._resolve_target(file_path, workspace)
-        lines = target.read_text(encoding="utf-8").splitlines()
+        lines = lines_of(target.read_text(encoding="utf-8"))
         if start_line < 1 or end_line < start_line or end_line > len(lines):
             raise ValueError(
                 f"Invalid line range {start_line}..{end_line} for {file_path} ({len(lines)} lines)."
@@ -155,7 +155,7 @@ class ScopedEditStore:
         if task is None:
             raise KeyError(f"Scoped edit task '{edit_id}' not found.")
         target = self._resolve_target(task.file_path, task.workspace)
-        lines = target.read_text(encoding="utf-8").splitlines()
+        lines = lines_of(target.read_text(encoding="utf-8"))
         before = lines[max(0, task.start_line - 1 - context_lines) : task.start_line - 1]
         after = lines[task.end_line : min(len(lines), task.end_line + context_lines)]
         return {
@@ -213,17 +213,17 @@ class ScopedEditStore:
         target = self._resolve_target(task.file_path, task.workspace)
         raw_text = target.read_text(encoding="utf-8")
         had_trailing_nl = raw_text.endswith("\n")
-        lines = raw_text.splitlines()
+        lines = lines_of(raw_text)
         current_slice = "\n".join(lines[task.start_line - 1 : task.end_line])
         if current_slice != task.original_latex:
             raise ValueError(
                 f"File '{task.file_path}' changed outside locked span "
                 f"L{task.start_line}-L{task.end_line}."
             )
-        replacement_lines = task.proposed_latex.splitlines()
+        replacement_lines = lines_of(task.proposed_latex)
         new_lines = lines[: task.start_line - 1] + replacement_lines + lines[task.end_line :]
         new_text = "\n".join(new_lines) + ("\n" if had_trailing_nl else "")
-        target.write_text(new_text, encoding="utf-8")
+        save_source(target, new_text)
         task.status = "accepted"
         self._save_all(tasks)
         return task

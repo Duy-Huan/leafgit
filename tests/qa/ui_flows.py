@@ -668,6 +668,10 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.click("#btnCompile")
         ui.has("#compileStatusLabel", "Compiled in", 90)
     with ui.case("Compile", "Ctrl+S saves and compiles", listener="key: Ctrl+S saves and compiles"):
+        ui.js(
+            "window.cmView.dispatch({changes: "
+            "{from: window.cmView.state.doc.length, insert: '% typed\\n'}})"
+        )
         ui.page.keyboard.press("Control+s")
         ui.api("PUT", "/api/files/content")
         ui.api("POST", "/api/compile", 200, 90)
@@ -1623,6 +1627,10 @@ def ai_popup(ui: UI, paths: Paths) -> None:
     ui.home()
     with ui.case("AI edit", "if the file cannot be saved, nothing is sent", NO):
         stub(ui, "**/api/files/content", {"detail": "disk full"}, 500)
+        ui.js(
+            "window.cmView.dispatch({changes: "
+            "{from: window.cmView.state.doc.length, insert: '% typed\\n'}})"
+        )
         select_text(ui, "We study it here.")
         ui.click("#btnOpenInlineAi")
         before = len(ui.responses)
@@ -6161,3 +6169,115 @@ def regression_audit(ui: UI, paths: Paths) -> None:
             "frame shown",
         )
         ui.gone("#issuePdfEmpty")
+
+
+@flow
+def unsaved_text(ui: UI, paths: Paths) -> None:
+    """BH series: what was typed is never dropped, and what was only read is never written back."""
+    paper = paths["paper"]
+    main, intro = paper / "main.tex", paper / "sections" / "intro.tex"
+
+    def type_text(text: str) -> None:
+        ui.js(
+            "t => window.cmView.dispatch({changes: {from: window.cmView.state.doc.length, insert: t}})",
+            text,
+        )
+
+    def shown() -> str:
+        return str(ui.js("window.getEditorValue()"))
+
+    ui.js("revealFolder('sections'); loadFiles()")
+    with ui.case("Unsaved text", "opening another file saves what was typed"):
+        ui.js("openFile('main.tex')")
+        ui.until(lambda: "\\documentclass" in shown(), "main.tex")
+        type_text("% typed one\n")
+        open_file(ui, "sections/intro.tex")
+        assert "% typed one" in main.read_text("utf-8")
+    with ui.case("Unsaved text", "compiling does not undo a change made on disk"):
+        intro.write_text("Written by an agent.\n", "utf-8")
+        ui.click("#btnCompile")
+        ui.api("POST", "/api/compile", timeout=60)
+        assert intro.read_text("utf-8") == "Written by an agent.\n"
+        ui.until(lambda: "Written by an agent." in shown(), "the new text in the editor")
+    with ui.case("Unsaved text", "searching does not undo it either"):
+        intro.write_text("Written by git pull.\n", "utf-8")
+        ui.js("document.getElementById('findQueryInput').value = 'git pull'")
+        ui.js("runSearch(false)")
+        ui.api("POST", "/api/search/grep")
+        assert intro.read_text("utf-8") == "Written by git pull.\n"
+        ui.until(lambda: "git pull" in shown(), "the new text in the editor")
+        ui.js("toggleFindBar(false)")
+    with ui.case("Unsaved text", "both sides changed: Cancel keeps both", NO):
+        type_text("% mine\n")
+        intro.write_text("Theirs.\n", "utf-8")
+        ui.accept_dialogs = False
+        ui.js("saveAndCompile()")
+        ui.toast("changed on disk")
+        ui.accept_dialogs = True
+        assert "changed on disk while you were writing" in ui.dialogs[-1]
+        assert intro.read_text("utf-8") == "Theirs.\n" and "% mine" in shown()
+    with ui.case("Unsaved text", "closing or reloading the tab asks while text is unsaved", NO):
+        ui.page.mouse.click(700, 400)  # browsers ask only where the author did something
+        seen: list[str] = []
+
+        def stay(dialog: Any) -> None:
+            seen.append(dialog.type)
+
+        ui.page.on("dialog", stay)
+        ui.accept_dialogs = False
+        ui.js("setTimeout(() => location.reload(), 0)")
+        ui.until(lambda: "beforeunload" in seen, "the browser's question")
+        ui.accept_dialogs = True
+        ui.page.remove_listener("dialog", stay)
+        assert "% mine" in shown()
+    with ui.case("Unsaved text", "both sides changed: OK saves the author's text"):
+        ui.js("saveAndCompile()")
+        ui.until(lambda: "% mine" in intro.read_text("utf-8"), "the author's text on disk")
+    with ui.case("Unsaved text", "nothing is asked once the text is saved"):
+        assert ui.js(
+            "() => { const e = new Event('beforeunload', {cancelable: true});"
+            " window.dispatchEvent(e); return !e.defaultPrevented; }"
+        )
+    with ui.case("Unsaved text", "a late answer opens no file that the author left"):
+        ui.js(
+            """() => { const real = window.fetch;
+            window.fetch = async (url, how) => {
+              if (String(url).endsWith('content?path=main.tex')) await new Promise(r => setTimeout(r, 1000));
+              return real(url, how); };
+            openFile('main.tex'); openFile('refs.bib');
+            setTimeout(() => { window.fetch = real; }, 500); }"""
+        )
+        ui.until(lambda: "@article" in shown(), "refs.bib")
+        ui.page.wait_for_timeout(1500)
+        assert "@article" in shown() and ui.js("currentFile") == "refs.bib"
+    with ui.case("Unsaved text", "switching the paper saves what was typed"):
+        type_text("% typed two\n")
+        ui.js("switchProject('other')")
+        ui.until(lambda: "% typed two" in (paper / "refs.bib").read_text("utf-8"), "saved")
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "the other paper")
+        ui.js("switchProject('matrix')")
+        ui.has("#projectPickerName", "matrix")
+        ui.page.wait_for_timeout(500)
+    with ui.case("Unsaved text", "a file that is not UTF-8 keeps its letters", NO, allow="400"):
+        old = b"caf\xe9\n"
+        (paper / "old.tex").write_bytes(old)
+        ui.js("openFile('old.tex')")
+        ui.until(lambda: "caf" in shown(), "old.tex")
+        ui.js("saveAndCompile()")
+        ui.page.wait_for_timeout(500)
+        type_text("more\n")
+        ui.js("saveAndCompile()")
+        ui.toast("not UTF-8")
+        assert (paper / "old.tex").read_bytes() == old
+        ui.js("window.setEditorValue(window.ideBaseline)")
+    with ui.case("Skills", "a skill with accents is found in the @ menu while its name is typed"):
+        (paper / "skills").mkdir(exist_ok=True)
+        (paper / "skills" / "viết-luận.md").write_text("# Viết\n", "utf-8")
+        tab(ui, "Agents")
+        ui.page.wait_for_timeout(2100)
+        ui.fill("#chatComposerInput", "@viết-l")
+        ui.shown('#skillMenu [data-skill-pick="viết-luận"]')
+        ui.fill("#chatComposerInput", "")
+    (paper / "skills" / "viết-luận.md").unlink()
+    (paper / "old.tex").unlink()
+    git(paper, "checkout", "-q", "--", "main.tex", "refs.bib", "sections/intro.tex")

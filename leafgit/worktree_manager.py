@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from leafgit.git_ops import PLAIN_NAMES, parse_porcelain_z
 from leafgit.worktree_registry import (
     BRANCH_PREFIX,
     WORKTREES_REL,
@@ -34,7 +35,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     proc = subprocess.run(
         # --no-optional-locks: the status and diff the page polls must not hold index.lock
         # while Update from main or a merge runs in the same worktree.
-        ["git", "--no-optional-locks", *args],
+        ["git", "--no-optional-locks", *PLAIN_NAMES, *args],
         cwd=str(cwd),
         text=True,
         errors="replace",
@@ -186,18 +187,6 @@ def resolve_workspace_path(
     return wt_path, False, record
 
 
-def _parse_porcelain_paths(output: str) -> list[str]:
-    files: list[str] = []
-    for raw in output.splitlines():
-        if len(raw) < 4:
-            continue
-        path_part = raw[3:].strip()
-        if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1].strip()
-        files.append(path_part.strip('"'))
-    return files
-
-
 def _untracked_line_count(path: Path) -> int:
     try:
         if not path.is_file() or path.stat().st_size > 512_000:
@@ -215,23 +204,24 @@ def worktree_diff_stats(workspace_path: Path, *, base_ref: str = "main") -> dict
     added = deleted = files = 0
     mb = _git(workspace_path, "merge-base", base_ref, "HEAD", check=False)
     diff_base = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_ref
-    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", diff_base, check=False)
+    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", "-z", diff_base, check=False)
     seen: set[str] = set()
     if diff.returncode == 0:
-        for line in diff.stdout.splitlines():
-            parts = line.split("\t")
+        for line in filter(None, diff.stdout.split("\0")):
+            parts = line.split("\t", 2)
             seen.add(parts[2])
             files += 1
             if parts[0].isdigit():
                 added += int(parts[0])
             if parts[1].isdigit():
                 deleted += int(parts[1])
-    untracked = _git(workspace_path, "ls-files", "--others", "--exclude-standard", check=False)
-    for rel in sorted({r.strip() for r in untracked.stdout.splitlines() if r.strip()} - seen):
+    others = ("ls-files", "--others", "--exclude-standard", "-z")
+    untracked = _git(workspace_path, *others, check=False).stdout
+    for rel in sorted(set(filter(None, untracked.split("\0"))) - seen):
         files += 1
         added += _untracked_line_count(workspace_path / rel)
-    status = _git(workspace_path, "status", "--porcelain", check=False)
-    dirty_files = _parse_porcelain_paths(status.stdout)
+    status = _git(workspace_path, "status", "--porcelain", "-z", check=False)
+    dirty_files = [path for _, path in parse_porcelain_z(status.stdout)]
     return {
         "added": added,
         "deleted": deleted,

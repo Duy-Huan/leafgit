@@ -23,7 +23,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from leafgit import __version__, file_locks
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import lines_of, save_source
 from leafgit.git_ops import GitManager
 from leafgit.language import writing_rule
 from leafgit.overleaf_wrapper import OverleafClient, source_files
@@ -310,7 +310,7 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
             "Review tables change through update_review_item. Only the author agrees to them."
         )
     _refuse_locked_target(proj, ws_root, target)
-    atomic_write_text(target, content)
+    save_source(target, content)
     EventBus().publish_sync(
         SyncEvent(
             event_type="file_saved",
@@ -488,7 +488,7 @@ def grep_project(
         if any(part in IGNORED_DIRS for part in rel.parts):
             continue
         for lineno, line in enumerate(
-            path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            lines_of(path.read_text(encoding="utf-8", errors="replace")), start=1
         ):
             m = pattern.search(line)
             if m:
