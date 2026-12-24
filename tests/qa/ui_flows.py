@@ -6310,7 +6310,10 @@ def hostile_names(ui: UI, paths: Paths) -> None:
         (folder / tex, f"\\section{{{bad}}}\nWords {bad} \\cite{{none}}.\n"),
         (paper / f"new {bad}.tex", "New.\n"),
         (paper / "more.bib", f"@misc{{bad1, title={{{bad}}}, author={{{bad}}}, note={{{bad}}}}}\n"),
-        (paper / "skills" / f"skill {bad}.md", f"---\ndescription: {bad}\n---\n# {bad}\n[a](javascript:hit())\n"),
+        (
+            paper / "skills" / f"skill {bad}.md",
+            f"---\ndescription: {bad}\n---\n# {bad}\n[a](javascript:hit())\n",
+        ),
         (paper / ".paper_materials" / "reviews" / f"R {bad}.md", f"# Reviewer 1\n1. Why {bad}?\n"),
         (paper / ".agents" / "memory" / f"NOTE {bad}.md", f"## {bad}\n{bad}\n"),
     ]
@@ -6358,11 +6361,19 @@ def hostile_names(ui: UI, paths: Paths) -> None:
         quiet()
     with ui.case("Escaping", "the comments of a review"):
         ui.js("switchTab('reviews')")
-        ui.js("f => fetch(`/api/reviews/${encodeURIComponent(f)}/parse`, {method: 'POST'})", f"R {bad}.md")
+        ui.js(
+            "f => fetch(`/api/reviews/${encodeURIComponent(f)}/parse`, {method: 'POST'})",
+            f"R {bad}.md",
+        )
         ui.js("loadReviews()")
         quiet()
     with ui.case("Escaping", "a revision ticket"):
-        body = {"source": f"Reviewer {bad}", "type": "figure", "target": f"main.tex {bad}", "request": bad}
+        body = {
+            "source": f"Reviewer {bad}",
+            "type": "figure",
+            "target": f"main.tex {bad}",
+            "request": bad,
+        }
         ui.js(
             "b => fetch('/api/issues', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)})",
             body,
@@ -6377,7 +6388,9 @@ def hostile_names(ui: UI, paths: Paths) -> None:
         ui.click("#btnSendChatMessage")
         ui.has("#agentChatTimeline", "onerror=hit()")
         ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
-        assert not ui.js("document.querySelectorAll('#agentChatTimeline a[href^=javascript]').length")
+        assert not ui.js(
+            "document.querySelectorAll('#agentChatTimeline a[href^=javascript]').length"
+        )
         quiet()
     with ui.case("Escaping", "errors and the list of branches", allow="4"):
         ui.js("b => { showToast(b, true); return openFile(b); }", bad)
