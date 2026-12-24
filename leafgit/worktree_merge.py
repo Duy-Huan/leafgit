@@ -10,14 +10,13 @@ import os
 import re
 import subprocess
 import tempfile
-import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
-from leafgit.fsutil import atomic_write_text, save_source
+from leafgit.fsutil import atomic_write_text, save_source, writing
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.worktree_manager import (
     WorktreeError,
@@ -26,19 +25,7 @@ from leafgit.worktree_manager import (
 )
 from leafgit.worktree_registry import WorktreeRegistry
 
-_LOCK_GUARD = threading.Lock()
-_MERGE_LOCKS: dict[str, threading.Lock] = {}
 _MARKER_RE = re.compile(r"^(<{7}|={7}|>{7})", re.MULTILINE)
-
-
-def _merge_lock(repo_path: Path) -> threading.Lock:
-    key = str(repo_path.resolve())
-    with _LOCK_GUARD:
-        lock = _MERGE_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _MERGE_LOCKS[key] = lock
-        return lock
 
 
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -1243,7 +1230,7 @@ def merge_to_main(
     if rec is None:
         raise WorktreeError(f"Worktree '{worktree_id}' not found.")
     auto_committed = False
-    with _merge_lock(root):
+    with writing(root):
         if auto_commit:
             snap = commit_worktree(
                 root, worktree_id, f"Worktree {rec.name}: commit changes before merge"
@@ -1792,7 +1779,7 @@ def merge_selected(
     `expect_main`), or when the chosen changes are all in `main` already.
     """
     root = repo_path.resolve()
-    with _merge_lock(root):
+    with writing(root):
         preview = merge_preview(root, worktree_id)
         if (expect_head and expect_head != preview["head"]) or (
             expect_main and expect_main != preview["main_head"]

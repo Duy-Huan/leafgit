@@ -22,7 +22,14 @@ import httpx
 from pydantic import BaseModel, Field
 
 from leafgit import __version__
-from leafgit.fsutil import atomic_write_bytes, atomic_write_text, os_error_text, save_source
+from leafgit.fsutil import (
+    atomic_write_bytes,
+    atomic_write_text,
+    one_writer,
+    os_error_text,
+    save_source,
+    writing,
+)
 
 _POLITE_UA = f"LeafGit/{__version__} (https://github.com/Duy-Huan/leafgit)"
 
@@ -590,6 +597,7 @@ class BibManager:
         entry, _, _ = self.add_or_rename_entry(bib_path, raw_bibtex)
         return entry
 
+    @one_writer(lambda self, bib_path, *_a, **_k: bib_path)
     def add_or_rename_entry(
         self,
         bib_path: Path,
@@ -661,6 +669,7 @@ class BibManager:
             migrate_knowledge_keys(repo_path, renamed_keys)
         return new_entry, renamed_keys, tex_updates
 
+    @one_writer(lambda self, bib_path, *_a, **_k: bib_path)
     def delete_entry(self, bib_path: Path, cite_key: str) -> bool:
         """Delete a BibTeX entry by cite_key; return True if removed."""
         existing = self.list_entries(bib_path)
@@ -755,12 +764,31 @@ class BibManager:
         if last_rate_exc is not None and attempted > 0 and len(rate_limited) == attempted:
             raise last_rate_exc
 
-        write_bib(bib_path, new_list)
         tex_updates: dict[str, int] = {}
-        if renamed_keys and repo_path is not None:
-            record_renames(repo_path, renamed_keys, bib_path.name)
-            tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
-            migrate_knowledge_keys(repo_path, renamed_keys)
+        with writing(bib_path):
+            # The lookups take minutes: what was added, edited or deleted meanwhile stays so.
+            found = list(zip(entries, new_list, strict=True))
+            now = self.list_entries(bib_path)
+            others = {e.cite_key for e in now if e not in entries}
+            new_list, done = [], set[str]()
+            for entry in now:
+                pair = next((pair for pair in found if pair[0] == entry), (entry, entry))
+                new = pair[1]
+                if pair in found:
+                    found.remove(pair)
+                    done.add(new.cite_key)
+                if new.cite_key != entry.cite_key and new.cite_key in others:
+                    done.discard(new.cite_key)  # given to another paper in between
+                    new = entry
+                new_list.append(new)
+            updated = [key for key in updated if key in done]
+            sources = {key: name for key, name in sources.items() if key in done}
+            renamed_keys = {old: new for old, new in renamed_keys.items() if new in done}
+            write_bib(bib_path, new_list)
+            if renamed_keys and repo_path is not None:
+                record_renames(repo_path, renamed_keys, bib_path.name)
+                tex_updates = rewrite_cite_keys_in_tex(repo_path, renamed_keys)
+                migrate_knowledge_keys(repo_path, renamed_keys)
         return {
             "total": len(new_list),
             "updated": updated,
@@ -773,6 +801,7 @@ class BibManager:
             "scholar_blocked": bool(getattr(self.scholar, "scholar_blocked", False)),
         }
 
+    @one_writer(lambda self, bib_path, *_a, **_k: bib_path)
     def apply_pasted(
         self,
         bib_path: Path,
@@ -1332,7 +1361,9 @@ class PaperReader:
                 failed[entry.cite_key] = getattr(self.s2, "last_error", "") or "No metadata found."
 
         if enriched:
-            self.save_knowledge(knowledge)
+            with writing(self.repo_path):  # others may have written during the lookups
+                found = {key: knowledge[key] for key in enriched}
+                self.save_knowledge(self.load_knowledge() | found)
         return {"total": len(entries), "enriched": enriched, "failed": failed, "sources": sources}
 
     def read_paper(self, cite_key: str, bib_path: Path, max_chars: int = 8000) -> dict[str, Any]:
@@ -1423,6 +1454,7 @@ def _unique_cite_key(desired: str, taken: set[str]) -> str:
     return f"{base}_{idx}"
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[str, int]:
     """Rewrite `\\cite{old}` (and natbib/biblatex variants) across all `.tex` files in workspace."""
     from leafgit.overleaf_wrapper import IGNORED_DIRS
@@ -1516,6 +1548,7 @@ def load_renames(repo_path: Path) -> dict[str, str]:
     return resolved
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def record_renames(repo_path: Path, renames: dict[str, str], bib_file: str = "") -> None:
     """Remember key changes, so `\\cite{}` can still be brought in line later."""
     clean = {o: n for o, n in renames.items() if o and n and o != n}
@@ -1582,6 +1615,7 @@ def _close_keys(key: str, keys: list[str]) -> list[str]:
     return [c for _, c in scored[:3]]
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def sync_cites(
     repo_path: Path, bib_path: Path, mapping: dict[str, str] | None = None
 ) -> dict[str, Any]:
@@ -1601,6 +1635,7 @@ def sync_cites(
     return {"applied": chosen, "tex_updates": tex_updates}
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def migrate_knowledge_keys(repo_path: Path, key_map: dict[str, str]) -> None:
     """Migrate `.paper_materials/bib_knowledge.json` entries when cite keys are renamed."""
     reader = PaperReader(repo_path)

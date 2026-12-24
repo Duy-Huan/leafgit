@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import lines_of, save_source
+from leafgit.fsutil import lines_of, one_writer, save_source
 
 _WORD_RE = re.compile(r"\S+|\s+")
 
@@ -188,6 +188,7 @@ def compute_minor_hunks(
     }
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def revert_single_hunk(repo_path: Path, rel_path: str, hunk_id: str) -> dict[str, Any]:
     """Surgically revert ONLY the matching minor hunk back to HEAD without touching other edits."""
     root = repo_path.resolve()

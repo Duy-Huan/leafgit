@@ -491,10 +491,10 @@ class GitManager:
         also changes. A conflict with it is returned (`merged` False, `local_conflicts`) until
         `local_resolutions` settles it, and nothing is written meanwhile.
         """
+        from leafgit.fsutil import writing
         from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import (
             CommittedConflict,
-            _merge_lock,
             merge_branch_into_main,
         )
         from leafgit.worktree_registry import WorktreeRegistry
@@ -517,7 +517,7 @@ class GitManager:
         )
         what = f"worktree {rec.name}" if rec else f"branch {clean_branch}"
         try:
-            with _merge_lock(self.repo_path):  # one merge into this checkout at a time
+            with writing(self.repo_path):  # one merge into this checkout at a time
                 res = merge_branch_into_main(
                     self.repo_path, clean_branch, local_resolutions, what=what
                 )

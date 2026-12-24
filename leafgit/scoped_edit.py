@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import atomic_write_text, lines_of, save_source
+from leafgit.fsutil import atomic_write_text, lines_of, one_writer, save_source
 
 
 class ScopedEditTask(BaseModel):
@@ -91,6 +91,7 @@ class ScopedEditStore:
             raise FileNotFoundError(f"Target file not found: {file_path}")
         return target
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def create_task(
         self,
         project: str,
@@ -169,6 +170,7 @@ class ScopedEditStore:
         if task.status == "accepted":
             raise ValueError(f"Scoped edit task '{task.edit_id}' is already accepted.")
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def submit_proposal(
         self, edit_id: str, replacement_latex: str, explanation: str = ""
     ) -> ScopedEditTask:
@@ -194,6 +196,7 @@ class ScopedEditStore:
             return self.accept_task(edit_id)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def record_reply(self, edit_id: str, explanation: str = "", error: str = "") -> ScopedEditTask:
         """Record an answer that proposes no change, or why there is no answer."""
         tasks, task = self._find(edit_id)
@@ -202,6 +205,7 @@ class ScopedEditStore:
         self._save_all(tasks)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def accept_task(self, edit_id: str) -> ScopedEditTask:
         """Surgically apply ONLY lines [start_line..end_line], leaving all other lines untouched."""
         tasks, task = self._find(edit_id)
@@ -228,6 +232,7 @@ class ScopedEditStore:
         self._save_all(tasks)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def reject_task(self, edit_id: str) -> ScopedEditTask:
         """Reject a proposed scoped edit without modifying the LaTeX file."""
         tasks, task = self._find(edit_id)

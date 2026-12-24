@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from leafgit import versions
 from leafgit.compiler import ReviseDiffOptions
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer, writing
 from leafgit.git_ops import GitError, GitManager
 from leafgit.github_repo import GitHubError
 from leafgit.registry import ProjectConfig
@@ -256,23 +256,25 @@ def submit_paper(
         except (versions.VersionError, GitHubError) as exc:
             release_error = str(exc)
 
-    record = SubmissionRecord(
-        id=f"sub-{len(state.history) + 1:03d}",
-        venue=clean_venue,
-        round=resolved_round,
-        version_label=clean_ver,
-        tag=tag,
-        commit_sha=commit_sha,
-        submitted_at=_now_iso(),
-        note=note.strip(),
-        release_url=release_url,
-    )
-    state.history.append(record)
-    state.active_submission_id = record.id
-    state.status = "submitted"
-    state.revise.enabled = False
-    state.revise.baseline_id = record.id
-    save_state(repo, state)
+    with writing(repo):  # the release above took its time
+        state = load_state(repo)
+        record = SubmissionRecord(
+            id=f"sub-{len(state.history) + 1:03d}",
+            venue=clean_venue,
+            round=resolved_round,
+            version_label=clean_ver,
+            tag=tag,
+            commit_sha=commit_sha,
+            submitted_at=_now_iso(),
+            note=note.strip(),
+            release_url=release_url,
+        )
+        state.history.append(record)
+        state.active_submission_id = record.id
+        state.status = "submitted"
+        state.revise.enabled = False
+        state.revise.baseline_id = record.id
+        save_state(repo, state)
 
     return {
         "record": record.model_dump(mode="json"),
@@ -285,6 +287,7 @@ def submit_paper(
     }
 
 
+@one_writer(lambda repo, *_a, **_k: repo)
 def log_decision(
     repo: Path,
     *,
@@ -334,6 +337,7 @@ def log_decision(
     return record, state
 
 
+@one_writer(lambda repo, *_a, **_k: repo)
 def configure_revise_mode(
     repo: Path,
     *,

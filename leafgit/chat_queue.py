@@ -8,13 +8,12 @@ It holds the text of a message and its settings; never a token or a cookie.
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
-import threading
 import uuid
 from pathlib import Path
 from typing import Any
+
+from leafgit.fsutil import atomic_write_text, writing
 
 QUEUE_FILE = "chat_queue.json"
 MAX_ITEMS = 50  # per chat
@@ -40,11 +39,10 @@ class QueueError(ValueError):
 
 
 class ChatQueue:
-    """Thread-safe queues keyed by chat session id, stored in ``<config_dir>/chat_queue.json``."""
+    """Queues keyed by chat session id, stored in ``<config_dir>/chat_queue.json``."""
 
     def __init__(self, config_dir: Path) -> None:
         self.path = Path(config_dir) / QUEUE_FILE
-        self._lock = threading.Lock()
 
     def _load(self) -> dict[str, list[dict[str, Any]]]:
         try:
@@ -55,17 +53,10 @@ class ChatQueue:
 
     def _save(self, data: dict[str, list[dict[str, Any]]]) -> None:
         data = {k: v for k, v in data.items() if v}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
-            tmp.replace(self.path)
-        finally:
-            with contextlib.suppress(OSError):
-                tmp.unlink()
+        atomic_write_text(self.path, json.dumps(data, ensure_ascii=False))
 
     def list(self, session_id: int | str) -> list[dict[str, Any]]:
-        with self._lock:
+        with writing(self.path.parent):
             return list(self._load().get(str(session_id), []))
 
     def add(self, session_id: int | str, fields: dict[str, Any], *, front: bool = False) -> dict:
@@ -82,7 +73,7 @@ class ChatQueue:
         item["skills"] = list(fields.get("skills") or [])
         item["refs"] = list(fields.get("refs") or [])
         item["id"] = str(fields.get("id") or uuid.uuid4().hex[:12])
-        with self._lock:
+        with writing(self.path.parent):
             data = self._load()
             items = data.setdefault(str(session_id), [])
             if len(items) >= MAX_ITEMS:
@@ -96,7 +87,7 @@ class ChatQueue:
 
     def remove(self, session_id: int | str, item_id: str) -> dict[str, Any] | None:
         """Take one item out of the queue and return it (``None`` when it is not there)."""
-        with self._lock:
+        with writing(self.path.parent):
             data = self._load()
             items = data.get(str(session_id), [])
             found = next((i for i in items if i["id"] == item_id), None)
@@ -107,7 +98,7 @@ class ChatQueue:
             return found
 
     def pop_first(self, session_id: int | str) -> dict[str, Any] | None:
-        with self._lock:
+        with writing(self.path.parent):
             data = self._load()
             items = data.get(str(session_id), [])
             if not items:
@@ -125,7 +116,7 @@ class ChatQueue:
         position: int | None = None,
     ) -> dict[str, Any] | None:
         """Edit the text and/or move the item to ``position`` (0 = next to run)."""
-        with self._lock:
+        with writing(self.path.parent):
             data = self._load()
             items = data.get(str(session_id), [])
             found = next((i for i in items if i["id"] == item_id), None)

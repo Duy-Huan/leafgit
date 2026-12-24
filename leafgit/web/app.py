@@ -31,7 +31,7 @@ from leafgit import file_locks
 from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.fsutil import atomic_write_text, lines_of, os_error_text, save_source
+from leafgit.fsutil import atomic_write_text, lines_of, one_writer, os_error_text, save_source
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import IGNORED_DIRS, OverleafAuthError, OverleafClient, OverleafError
 from leafgit.registry import (
@@ -1128,6 +1128,7 @@ def create_app(
         return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
 
     @fastapi_app.put("/api/files/content")
+    @one_writer(lambda req: _active_project().path)
     def save_file(req: SaveFileRequest) -> dict[str, Any]:
         proj = _active_project()
         target = _writable_path(_workspace_root(proj), req.path)
@@ -1174,6 +1175,7 @@ def create_app(
         return {"query": req.query, "total_matches": len(matches), "matches": matches}
 
     @fastapi_app.post("/api/search/replace")
+    @one_writer(lambda req: _active_project().path)
     def search_replace(req: ReplaceRequest) -> dict[str, Any]:
         proj = _active_project()
         root = _workspace_root(proj)
@@ -2694,11 +2696,9 @@ def create_app(
     def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
         reg = _registry()
         try:
-            proj = reg.get_project(name)
+            proj = reg.update_project(name, protect_main_branch=req.protect_main_branch)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        proj.protect_main_branch = req.protect_main_branch
-        reg.save()
         return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
 
     @fastapi_app.post("/api/worktrees/undo-checkpoint")

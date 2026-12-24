@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import functools
 import os
 import re
 import stat
 import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import ParamSpec, TypeVar
 from urllib.error import HTTPError, URLError
+
+P = ParamSpec("P")
+T = TypeVar("T")
 
 
 def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
@@ -34,6 +44,74 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
 def atomic_write_text(path: Path, content: str, *, mode: int | None = None) -> None:
     """Atomically write UTF-8 text to path using a same-directory temp file and os.replace."""
     atomic_write_bytes(path, content.encode("utf-8"), mode=mode)
+
+
+LOCK_SECONDS = 30.0
+_held = threading.local()
+
+
+def _writers_folder(path: Path) -> Path:
+    """The folder that stands for all files written together with `path`: the paper's main
+    folder, also for its worktrees, or the nearest folder outside a repository."""
+    path = path.resolve()
+    near = next(folder for folder in (path, *path.parents) if folder.is_dir())
+    for folder in (near, *near.parents):
+        mark = folder / ".git"
+        if mark.is_file():
+            found = re.match(r"gitdir: (.+)/\.git/worktrees/[^/]+\s*$", mark.read_text("utf-8"))
+            main = (folder / found[1]).resolve() if found else folder
+            return main if main.is_dir() else folder
+        if mark.exists():
+            return folder
+    return near
+
+
+@contextlib.contextmanager
+def writing(path: Path) -> Iterator[None]:
+    """Only one thread of one process (page, agent, terminal) changes this paper's files, or the
+    state in this folder, from reading them to writing them back. Never wait for a network or an
+    agent inside. Nested use is fine; the lock ends with the process, and leaves no file.
+    """
+    folder = _writers_folder(path)
+    held: set[Path] = _held.__dict__.setdefault("folders", set())
+    if folder in held:
+        yield
+        return
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        until = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    raise TimeoutError(
+                        f"Another LeafGit process is still writing in {folder}. Nothing was "
+                        "changed; try again."
+                    ) from None
+                time.sleep(0.01)
+        held.add(folder)
+        try:
+            yield
+        finally:
+            held.discard(folder)
+    finally:
+        os.close(fd)
+
+
+def one_writer(place: Callable[P, Path]) -> Callable[[Callable[P, T]], Callable[P, T]]:
+    """Run a function inside `writing(place(...))`; `place` gets the function's arguments."""
+
+    def wrap(fn: Callable[P, T]) -> Callable[P, T]:
+        @functools.wraps(fn)
+        def inner(*args: P.args, **kwargs: P.kwargs) -> T:
+            with writing(place(*args, **kwargs)):
+                return fn(*args, **kwargs)
+
+        return inner
+
+    return wrap
 
 
 def lines_of(text: str) -> list[str]:
