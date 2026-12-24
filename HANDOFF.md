@@ -2,18 +2,18 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.36.0
+**Version in this tree:** 1.36.1
 **Updated:** 2026-12-24
 
 ## Where things stand
 
 - **1.36.0** and everything before it is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`. What 1.36.0 brought: `docs/releases/v1.36.0.md`.
-- After 1.36.0, on `dev` only: MN13 (`qa/BUGS.md`), for the next version.
+- **1.36.1** (MN13, a correction to `lgit review check`) is complete in this tree. Whether it is out: `gh release view v1.36.1`. Whether the installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next
 
-1. Nothing is agreed for the next version. MN13 waits on `dev`; the version is raised when work on it begins.
+1. After 1.36.1 is published: update the installed package, run the installed QA (below), add the result to `qa/RUNS.md`, and update this file. Nothing is agreed for the version after it.
 2. Open points, none of them blocks a release:
    - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
    - `ref_check` finds about two thirds of the copied sentences in which every third word was changed, and none with every second.
