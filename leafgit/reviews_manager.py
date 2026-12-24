@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer, save_json
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.review_check import (
@@ -206,6 +206,7 @@ class ReviewsManager:
             )
         return items
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def get_matrix(self, review_file: str) -> list[dict[str, str]]:
         """Return saved Point-by-Point Revision Matrix rows for review_file."""
         mpath = self._matrix_path(review_file)
@@ -258,6 +259,7 @@ class ReviewsManager:
             )
         return "\n".join(lines)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def apply_revision(
         self,
         review_file: str,
@@ -339,7 +341,7 @@ class ReviewsManager:
         payload["updated_at"] = datetime.now(UTC).isoformat()
         payload["markdown_table"] = self._format_markdown_table(payload["rows"])
         text = json.dumps(payload, indent=2, ensure_ascii=False)
-        atomic_write_text(self._matrix_path(review_file), text)
+        save_json(self._matrix_path(review_file), text)
 
     def _head(self) -> str:
         """The commit that the paper is at: what the reviews are about, unless it was submitted."""
@@ -358,6 +360,7 @@ class ReviewsManager:
         ids = {str(row.get("item_id", "")) for name in others for row in self.get_matrix(name)}
         return any(re.fullmatch(rf"{re.escape(who)}-[CN]\d+[a-z]*", i) for who in mine for i in ids)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def parse_review_markdown(self, review_file: str) -> dict[str, Any]:
         """Cut a review into its comments, word for word. What they ask for is not guessed: an
         agent reads them and says so with `update_item`. What is known about a comment stays."""
@@ -421,6 +424,7 @@ class ReviewsManager:
             "remarks": payload["remarks"],
         }
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def update_item(
         self,
         review_file: str,
@@ -487,6 +491,7 @@ class ReviewsManager:
             payload["remarks"].remove(remark)
             payload["rows"].append(new_item(item_id, remark["reviewer_id"], remark["text"]))
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def split_item(self, review_file: str, item_id: str, parts: list[str]) -> list[dict[str, Any]]:
         """Cut a comment that asks for several things. The parts are the reviewer's own words, and
         together they are the whole comment."""
@@ -509,6 +514,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return found
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def approve(
         self,
         review_file: str,
@@ -546,6 +552,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return chosen
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def close(
         self,
         review_file: str,
@@ -576,6 +583,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return chosen
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def verify(self, review_file: str, item_id: str, asks: list[dict[str, str]]) -> dict[str, Any]:
         """An agent has read the revised paper against this comment and closes it. LeafGit does
         not take its word: it lists why not, or keeps the check for exactly this answer."""
@@ -596,6 +604,7 @@ class ReviewsManager:
             "not_covered": row["verified"]["not_covered"]
         }
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def delete_items(
         self, review_file: str, item_ids: list[str], undo: bool = False
     ) -> list[dict[str, Any]]:
@@ -623,6 +632,7 @@ class ReviewsManager:
             return []
         return [str(row["item_id"]) for row in deleted]
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def delete_review(self, review_file: str) -> str:
         """Move a review and its table into the trash folder; return where they are now."""
         path, table = self._safe_review_path(review_file), self._matrix_path(review_file)
@@ -668,6 +678,7 @@ class ReviewsManager:
     def paper_text(self) -> str:
         return "\n\n".join(tex_files(self.paper_root).values())
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def auto_link_revise_diff(
         self,
         review_file: str,

@@ -301,11 +301,15 @@ class ActiveRun:
 
 
 class RunRegistry:
-    """Thread-safe registry of running chat turns keyed by session id."""
+    """Thread-safe registry of running chat turns keyed by session id.
+
+    Two tabs can start two turns of one chat. They run one after the other: the first is the one
+    that runs, the others wait for it.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._runs: dict[str, ActiveRun] = {}
+        self._runs: dict[str, list[ActiveRun]] = {}
 
     def register(
         self,
@@ -323,7 +327,7 @@ class RunRegistry:
             live=live,
         )
         with self._lock:
-            self._runs[key] = run
+            self._runs.setdefault(key, []).append(run)
         return run
 
     def attach_proc(
@@ -332,7 +336,7 @@ class RunRegistry:
         key = str(session_key)
         kill_now = False
         with self._lock:
-            run = self._runs.get(key)
+            run = next(iter(self._runs.get(key, [])), None)
             if run is not None:
                 run.proc = proc
                 kill_now = run.stopped
@@ -342,13 +346,13 @@ class RunRegistry:
     def unregister(self, session_key: int | str, run_id: str | None = None) -> None:
         key = str(session_key)
         with self._lock:
-            cur = self._runs.get(key)
-            if cur is not None and (run_id is None or cur.run_id == run_id):
-                self._runs.pop(key, None)
+            left = [r for r in self._runs.pop(key, []) if run_id is not None and r.run_id != run_id]
+            if left:
+                self._runs[key] = left
 
     def get(self, session_key: int | str) -> ActiveRun | None:
         with self._lock:
-            return self._runs.get(str(session_key))
+            return next(iter(self._runs.get(str(session_key), [])), None)
 
     def is_running(self, session_key: int | str) -> bool:
         return self.get(session_key) is not None
@@ -357,7 +361,7 @@ class RunRegistry:
         """Hand ``text`` to the running turn: ``live`` (taken), ``closed`` (this turn can take
         messages but is past that point), ``restart`` (this agent cannot) or ``none`` (idle)."""
         with self._lock:
-            run = self._runs.get(str(session_key))
+            run = next(iter(self._runs.get(str(session_key), [])), None)
             if run is None:
                 return "none"
             live, stopped = run.live, run.stopped
@@ -370,18 +374,16 @@ class RunRegistry:
         return "live"
 
     def stop(self, session_key: int | str, *, grace: float = STOP_GRACE_SECONDS) -> bool:
-        """Stop the active turn for ``session_key`` (SIGTERM -> grace -> SIGKILL)."""
-        key = str(session_key)
+        """Stop the turn of ``session_key`` and those that wait (SIGTERM -> grace -> SIGKILL)."""
         with self._lock:
-            run = self._runs.get(key)
-            if run is None:
-                return False
-            run.stopped = True
-            run.cancel_event.set()
-            proc = run.proc
-        if proc is not None:
+            runs = list(self._runs.get(str(session_key), []))
+            for run in runs:
+                run.stopped = True
+                run.cancel_event.set()
+            procs = [run.proc for run in runs if run.proc is not None]
+        for proc in procs:
             _terminate_process_group(proc, grace=grace)
-        return True
+        return bool(runs)
 
 
 def extract_tokens(usage: Any) -> dict[str, int] | None:

@@ -18,6 +18,7 @@ from typing import Any
 
 from leafgit import platforms
 from leafgit.desktop import DesktopError, list_folders
+from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitManager
 from leafgit.registry import PROJECT_NAME, ProjectConfig, ProjectNotFoundError, ProjectRegistry
 
@@ -149,7 +150,7 @@ def _exclude_leafgit(root: Path) -> None:
     lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
     if ".leafgit/" not in lines:
         lines.append(".leafgit/")
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        atomic_write_text(exclude, "\n".join(lines) + "\n")
 
 
 def _init_git(root: Path) -> None:

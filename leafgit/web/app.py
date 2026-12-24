@@ -31,7 +31,15 @@ from leafgit import file_locks
 from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.fsutil import atomic_write_text, lines_of, os_error_text, save_source
+from leafgit.fsutil import (
+    atomic_write_bytes,
+    atomic_write_text,
+    lines_of,
+    one_writer,
+    os_error_text,
+    save_source,
+    writing,
+)
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import IGNORED_DIRS, OverleafAuthError, OverleafClient, OverleafError
 from leafgit.registry import (
@@ -43,6 +51,7 @@ from leafgit.registry import (
     ProjectRegistry,
     RegistryError,
 )
+from leafgit.worktree_registry import WorktreeRegistryError
 
 STATIC_DIR = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
@@ -465,7 +474,7 @@ def _safe_path(root: Path, rel_path: str) -> Path:
 def _writable_path(root: Path, rel_path: str) -> Path:
     """Like _safe_path, but refuse writes into .git (hooks and config can execute code)."""
     target = _safe_path(root, rel_path)
-    if ".git" in target.relative_to(root.resolve()).parts:
+    if ".git" in target.relative_to(root.resolve()).as_posix().lower().split("/"):
         raise HTTPException(status_code=400, detail="Writing inside .git is not allowed.")
     if target.name.lower() in LATEXMK_RC_NAMES:
         raise HTTPException(status_code=400, detail="latexmkrc files cannot be changed here.")
@@ -648,7 +657,8 @@ def create_app(
         return f"{provider} turn could not finish ({what}). Send the message again."
 
     turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
-    restart_items: dict[int, dict[str, Any]] = {}  # a Steer waiting for the stopped turn to end
+    # Steers at the front of the queue that wait for the turn they stopped to end
+    restarting: dict[int, int] = {}
     mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
 
     def _turn_active(sid: int) -> bool:
@@ -795,6 +805,10 @@ def create_app(
         # A broken projects.yaml is the author's to fix: say so, never a 500 (MN05).
         status = 404 if isinstance(exc, ProjectNotFoundError) else 409
         return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+    @fastapi_app.exception_handler(WorktreeRegistryError)
+    async def _worktree_list_error(_request: Request, exc: WorktreeRegistryError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @fastapi_app.exception_handler(OverleafError)
     async def _overleaf_error(_request: Request, exc: OverleafError) -> JSONResponse:
@@ -1069,12 +1083,11 @@ def create_app(
         target = _tree_path(root, f"{folder}/{name}" if folder else name)
         rel = target.relative_to(root.resolve()).as_posix()
         data = await file.read()
-        if target.exists() and not (overwrite and target.is_file()):
-            raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("wb" if overwrite else "xb") as fp:
-                fp.write(data)
+            with writing(root):
+                if target.exists() and not (overwrite and target.is_file()):
+                    raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
+                atomic_write_bytes(target, data)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"Cannot upload: {exc.strerror}") from exc
         _tree_changed(proj.name, f"Uploaded {rel}", rel)
@@ -1128,6 +1141,7 @@ def create_app(
         return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
 
     @fastapi_app.put("/api/files/content")
+    @one_writer(lambda req: _active_project().path)
     def save_file(req: SaveFileRequest) -> dict[str, Any]:
         proj = _active_project()
         target = _writable_path(_workspace_root(proj), req.path)
@@ -1174,6 +1188,7 @@ def create_app(
         return {"query": req.query, "total_matches": len(matches), "matches": matches}
 
     @fastapi_app.post("/api/search/replace")
+    @one_writer(lambda req: _active_project().path)
     def search_replace(req: ReplaceRequest) -> dict[str, Any]:
         proj = _active_project()
         root = _workspace_root(proj)
@@ -2694,11 +2709,9 @@ def create_app(
     def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
         reg = _registry()
         try:
-            proj = reg.get_project(name)
+            proj = reg.update_project(name, protect_main_branch=req.protect_main_branch)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        proj.protect_main_branch = req.protect_main_branch
-        reg.save()
         return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
 
     @fastapi_app.post("/api/worktrees/undo-checkpoint")
@@ -3138,6 +3151,7 @@ def create_app(
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
+        put_back = f".leafgit/put-back/{sid}-{int(time.time())}"
         main_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
@@ -3367,10 +3381,13 @@ def create_app(
                             if main_watch is not None:
                                 agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
-                                    proj.path, main_watch.before, main_watch.head
+                                    proj.path,
+                                    main_watch.before,
+                                    main_watch.head,
+                                    proj.path / put_back,
                                 )
                     if leaked_main:
-                        reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
+                        reply += agent_context.format_main_leak_warning(leaked_main, put_back)
                 except (AgentError, ValueError, OSError) as exc:
                     turn_failed = True
                     reply = f"⚠️ {exc}"
@@ -3604,10 +3621,12 @@ def create_app(
         )
 
     async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
-        """Start a queued message as the chat's next turn; back to the front if it cannot."""
+        """Start a queued message as the chat's next turn. It leaves the queue only then: what
+        fails on the way, or a server that is killed, takes no message with it."""
         detail = session_store.get_session_detail(sid)
         if detail is None:
-            return False  # the chat was deleted
+            chat_queue.remove(sid, item["id"])  # the chat was deleted
+            return False
         provider = str(item["provider"] or "claude")
         req = RemoteDispatchRequest(
             provider=provider,
@@ -3629,8 +3648,10 @@ def create_app(
             skill_ctx = _skill_context(proj, req)
         except HTTPException as exc:
             held = held or f"A skill of this message is not available: {exc.detail}"
+        if _turn_active(sid) or chat_queue.get(sid, item["id"]) is None:
+            await _publish_queue(proj, sid)
+            return False  # another tab was faster
         if held:
-            chat_queue.add(sid, item, front=True)
             await _publish_queue(proj, sid, error=held)
             return False
         session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
@@ -3644,6 +3665,7 @@ def create_app(
         _launch_turn(
             proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
         )
+        chat_queue.remove(sid, item["id"])
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
         await _announce_refs(proj, _queued_refs(proj, item))
@@ -3651,16 +3673,11 @@ def create_app(
 
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
         """After a turn: a Steer that stopped it goes first, else the next queued message."""
-        restart = restart_items.pop(sid, None)
-        item = (
-            restart if restart is not None else (chat_queue.pop_first(sid) if ended_well else None)
-        )
-        if item is None:
+        if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
             return
-        if _turn_active(sid):  # another turn began meanwhile: keep the order
-            chat_queue.add(sid, item, front=True)
-            return
-        await _start_queued(proj, sid, item)
+        item = chat_queue.first(sid) if restarting.pop(sid, 0) or ended_well else None
+        if item is not None:
+            await _start_queued(proj, sid, item)
 
     def _queue_session(session_id: int) -> ProjectConfig:
         if session_store.get_session_detail(session_id) is None:
@@ -3694,7 +3711,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         started = False
         if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
-            first = chat_queue.pop_first(session_id) or item
+            first = chat_queue.first(session_id) or item
             started = await _start_queued(proj, session_id, first)
         else:
             await _publish_queue(proj, session_id)
@@ -3738,7 +3755,6 @@ def create_app(
             "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
         )
         if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
-            chat_queue.remove(session_id, item_id)
             started = await _start_queued(proj, session_id, item)
             return {"status": "started" if started else "queued", "mode": mode}
         if is_compact(str(item["provider"] or "claude"), item["prompt"]):
@@ -3748,8 +3764,9 @@ def create_app(
             "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
         )
         if outcome == "restart":
-            chat_queue.remove(session_id, item_id)
-            restart_items[session_id] = item
+            # Behind the Steers before it: each becomes a turn, in their order.
+            chat_queue.update(session_id, item_id, position=restarting.get(session_id, 0))
+            restarting[session_id] = restarting.get(session_id, 0) + 1
             run_registry.stop(session_id)
             await _publish_queue(proj, session_id, steered=item_id)
             return {"status": "steered", "mode": "restart"}

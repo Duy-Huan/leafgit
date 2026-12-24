@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, writing
 
 # `lgit attach` sets it in the shell it opens: that terminal works on this project.
 PROJECT_ENV = "LEAFGIT_PROJECT"
@@ -111,6 +113,14 @@ class ProjectRegistry:
             self.registry_file, yaml.safe_dump(payload, sort_keys=True, allow_unicode=True)
         )
 
+    @contextlib.contextmanager
+    def changing(self) -> Iterator[None]:
+        """Read the list again, change it and save it, with no other process in between."""
+        with writing(self.config_dir):
+            self._data = self.load()
+            yield
+            self.save()
+
     def add_project(
         self,
         name: str,
@@ -121,8 +131,6 @@ class ProjectRegistry:
         branch: str = "main",
     ) -> ProjectConfig:
         """Register a new LaTeX project repository."""
-        if name in self._data.projects:
-            raise ProjectAlreadyExistsError(f"Project '{name}' already exists.")
         project = ProjectConfig(
             name=name,
             local_path=str(Path(local_path).expanduser().resolve()),
@@ -131,29 +139,31 @@ class ProjectRegistry:
             engine=engine,
             branch=branch,
         )
-        self._data.projects[name] = project
-        if self._data.active_project is None:
-            self._data.active_project = name
-        self.save()
+        with self.changing():
+            if name in self._data.projects:
+                raise ProjectAlreadyExistsError(f"Project '{name}' already exists.")
+            self._data.projects[name] = project
+            if self._data.active_project is None:
+                self._data.active_project = name
         return project
 
     def update_project(self, name: str, **changes: object) -> ProjectConfig:
         """Change fields of a registered project."""
-        project = self.get_project(name)
-        updated = ProjectConfig.model_validate({**project.model_dump(), **changes})
-        self._data.projects[project.name] = updated
-        self.save()
+        with self.changing():
+            project = self.get_project(name)
+            updated = ProjectConfig.model_validate({**project.model_dump(), **changes})
+            self._data.projects[project.name] = updated
         return updated
 
     def remove_project(self, name: str) -> None:
         """Unregister a project by name."""
-        if name not in self._data.projects:
-            raise ProjectNotFoundError(f"Project '{name}' not found.")
-        del self._data.projects[name]
-        if self._data.active_project == name:
-            remaining = sorted(self._data.projects.keys())
-            self._data.active_project = remaining[0] if remaining else None
-        self.save()
+        with self.changing():
+            if name not in self._data.projects:
+                raise ProjectNotFoundError(f"Project '{name}' not found.")
+            del self._data.projects[name]
+            if self._data.active_project == name:
+                remaining = sorted(self._data.projects.keys())
+                self._data.active_project = remaining[0] if remaining else None
 
     def list_projects(self) -> list[ProjectConfig]:
         """Return all registered projects sorted by name."""
@@ -161,10 +171,10 @@ class ProjectRegistry:
 
     def set_active(self, name: str) -> ProjectConfig:
         """Switch the active project."""
-        if name not in self._data.projects:
-            raise ProjectNotFoundError(f"Project '{name}' not found.")
-        self._data.active_project = name
-        self.save()
+        with self.changing():
+            if name not in self._data.projects:
+                raise ProjectNotFoundError(f"Project '{name}' not found.")
+            self._data.active_project = name
         return self._data.projects[name]
 
     def get_active(self) -> ProjectConfig | None:
@@ -198,11 +208,11 @@ class ProjectRegistry:
         node_role: NodeRole | None = None,
     ) -> dict[str, str | None]:
         """Persist device_name and/or node_role for this machine."""
-        if device_name is not None:
-            self._data.device_name = device_name.strip() or None
-        if node_role is not None:
-            self._data.node_role = node_role
-        self.save()
+        with self.changing():
+            if device_name is not None:
+                self._data.device_name = device_name.strip() or None
+            if node_role is not None:
+                self._data.node_role = node_role
         return self.get_node_config()
 
 

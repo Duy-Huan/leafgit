@@ -43,16 +43,24 @@ def _client(repo: Path, config_dir: Path) -> TestClient:
 def test_crlf_file_that_the_pull_deleted_is_not_written_back(
     sample_git_repo: Path, config_dir: Path
 ) -> None:
-    crlf = sample_git_repo / "gone.tex"
-    crlf.write_bytes(b"a\r\nb\r\n")
-    kept = sample_git_repo / "kept.tex"
-    kept.write_bytes(b"a\r\nb\r\n")
+    repo = sample_git_repo
+    (repo / "gone.tex").write_bytes(b"a\r\nb\r\n")
+    (repo / "kept.tex").write_bytes(b"a\r\nb\r\n")
     ol = MagicMock(spec=OverleafClient)
-    ol.pull.side_effect = lambda *_a, **_k: [crlf.unlink(), kept.write_bytes(b"a\nb\n")] and ["x"]
-    engine = _engine(sample_git_repo, config_dir, ol)
-    engine._pull_keeping_crlf()
-    assert not crlf.exists()
-    assert kept.read_bytes() == b"a\r\nb\r\n"
+
+    def pull(_project: str, dest: Path, mirror: bool = True) -> list[str]:
+        (dest / "kept.tex").write_bytes(b"a\nb\nc\n")
+        return ["kept.tex"]
+
+    ol.pull.side_effect = pull
+    engine = _engine(repo, config_dir, ol)
+    engine.mirror_pull()
+    assert not (repo / "gone.tex").exists()
+    assert (repo / "kept.tex").read_bytes() == b"a\r\nb\r\nc\r\n"
+    assert engine._pull_snapshot() == ["kept.tex"]
+    held = engine.git._run(["ls-tree", "-r", "--name-only", OVERLEAF_BRANCH]).splitlines()
+    assert "kept.tex" in held and "gone.tex" not in held
+    assert engine.git.status().clean
 
 
 def test_snapshot_blob_of_a_folder_is_not_a_file(sample_git_repo: Path, config_dir: Path) -> None:

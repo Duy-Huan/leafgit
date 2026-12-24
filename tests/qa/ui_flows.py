@@ -4172,6 +4172,20 @@ def skills(ui: UI, paths: Paths) -> None:
         ui.toast("Moved to skills/style/deep/house_rules")
         ui.shown(f'{own} [data-skill="house_rules"]')
         assert (top / "style/deep/house_rules/references/symbols.md").is_file()
+    with ui.case("Skills", "a late answer opens no skill that the author left"):
+        house = "skills/style/deep/house_rules"
+        ui.js(
+            """house => { const real = window.fetch;
+            window.fetch = async (url, how) => {
+              if (decodeURIComponent(url).endsWith('SKILL.md')) await new Promise(r => setTimeout(r, 1000));
+              return real(url, how); };
+            openSkillFile(`${house}/SKILL.md`); openSkillFile(`${house}/references/symbols.md`);
+            setTimeout(() => { window.fetch = real; }, 500); }""",
+            house,
+        )
+        ui.until(lambda: "x is a vector" in text(), "the file that was opened last")
+        ui.page.wait_for_timeout(1500)
+        assert "x is a vector" in text() and ui.js("skillDoc.path").endswith("symbols.md")
     with ui.case("Skills", "+ Folder, and a folder that holds something is not deleted", NO):
         ui.click("#btnNewSkillFolder")
         ui.click('#skillFolderBox button:has-text("Cancel")')
@@ -6281,3 +6295,96 @@ def unsaved_text(ui: UI, paths: Paths) -> None:
     (paper / "skills" / "viết-luận.md").unlink()
     (paper / "old.tex").unlink()
     git(paper, "checkout", "-q", "--", "main.tex", "refs.bib", "sections/intro.tex")
+
+
+@flow
+def hostile_names(ui: UI, paths: Paths) -> None:
+    """A collaborator's names and texts are shown as they are: none of them runs as HTML or code."""
+    paper = paths["paper"]
+    bad = "<img src=x onerror=hit()>\"');hit();('"
+    ui.js("() => { window.ran = 0; window.hit = () => { window.ran += 1; }; }")
+    folder, tex = paper / f"dir {bad}", f"text {bad}.tex"
+    folder.mkdir()
+    branch = "x<img/src=x/onerror=hit()>\"');hit();('"
+    held = [
+        (folder / tex, f"\\section{{{bad}}}\nWords {bad} \\cite{{none}}.\n"),
+        (paper / f"new {bad}.tex", "New.\n"),
+        (paper / "more.bib", f"@misc{{bad1, title={{{bad}}}, author={{{bad}}}, note={{{bad}}}}}\n"),
+        (paper / "skills" / f"skill {bad}.md", f"---\ndescription: {bad}\n---\n# {bad}\n[a](javascript:hit())\n"),
+        (paper / ".paper_materials" / "reviews" / f"R {bad}.md", f"# Reviewer 1\n1. Why {bad}?\n"),
+        (paper / ".agents" / "memory" / f"NOTE {bad}.md", f"## {bad}\n{bad}\n"),
+    ]
+    for path, text in held:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+    git(paper, "branch", branch)
+    main = (paper / "main.tex").read_text("utf-8")
+    (paper / "main.tex").write_text(f"{main}% \\section{{{bad}}}\n", "utf-8")
+
+    def quiet() -> None:
+        ui.page.wait_for_timeout(600)
+        assert not ui.js("window.ran"), "a name or a text ran as code"
+        assert not ui.js("document.querySelectorAll('img[onerror^=hit]').length")
+
+    with ui.case("Escaping", "files and folders", allow="4"):
+        ui.js("d => { revealFolder(d); return loadFiles(); }", folder.name)
+        ui.has("#fileList", "onerror=hit()")
+        ui.js("p => openFile(p)", f"{folder.name}/{tex}")
+        ui.has("#currentFileLabel", "onerror=hit()")
+        quiet()
+    for name, shown in (
+        ("Sync", "onerror=hit()"),
+        ("Worktrees", ""),
+        ("Bib", ""),
+        ("Agents", ""),
+        ("Orchestra", ""),
+        ("Skills", "onerror=hit()"),
+        ("Reviews", "onerror=hit()"),
+        ("NotebookLM", ""),
+        ("Issues", ""),
+        ("Memory", ""),
+    ):
+        with ui.case("Escaping", f"tab {name}"):
+            ui.js("t => switchTab(t)", name.lower())
+            ui.has(f"#tab{name}", shown)
+            quiet()
+    with ui.case("Escaping", "a skill and its preview"):
+        ui.js("switchTab('skills')")
+        ui.js("p => openSkillFile(p)", f"skills/skill {bad}.md")
+        ui.until(lambda: "onerror" in ui.page.locator("#skillEditorText").input_value(), "skill")
+        ui.click("#btnSkillPreviewToggle")
+        ui.has("#skillPreview", "onerror=hit()")
+        assert not ui.js("document.querySelectorAll('#skillPreview a[href^=javascript]').length")
+        quiet()
+    with ui.case("Escaping", "the comments of a review"):
+        ui.js("switchTab('reviews')")
+        ui.js("f => fetch(`/api/reviews/${encodeURIComponent(f)}/parse`, {method: 'POST'})", f"R {bad}.md")
+        ui.js("loadReviews()")
+        quiet()
+    with ui.case("Escaping", "a revision ticket"):
+        body = {"source": f"Reviewer {bad}", "type": "figure", "target": f"main.tex {bad}", "request": bad}
+        ui.js(
+            "b => fetch('/api/issues', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)})",
+            body,
+        )
+        ui.js("switchTab('issues')")
+        ui.has("#tabIssues", "onerror=hit()")
+        quiet()
+    with ui.case("Escaping", "a message, the agent's answer and its links"):
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", f"{bad} `{bad}` **{bad}** [a](javascript:hit()) ${bad}$")
+        ui.click("#btnSendChatMessage")
+        ui.has("#agentChatTimeline", "onerror=hit()")
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        assert not ui.js("document.querySelectorAll('#agentChatTimeline a[href^=javascript]').length")
+        quiet()
+    with ui.case("Escaping", "errors and the list of branches", allow="4"):
+        ui.js("b => { showToast(b, true); return openFile(b); }", bad)
+        ui.js("loadHeaderBranches()")
+        quiet()
+    for path, _text in held:
+        path.unlink(missing_ok=True)
+    folder.rmdir()
+    git(paper, "branch", "-D", branch)
+    git(paper, "checkout", "-q", "--", "main.tex")

@@ -6933,13 +6933,13 @@
       for (const t of mcpToolsCache) {
         const li = document.createElement('li');
         const active = selectedMcpTool && selectedMcpTool.name === t.name;
-        li.innerHTML = `<button data-mcp-tool="${t.name}" class="w-full text-left p-2.5 rounded-lg border transition ${
+        li.innerHTML = `<button data-mcp-tool="${escHtml(t.name)}" class="w-full text-left p-2.5 rounded-lg border transition ${
           active
             ? 'bg-slate-800 border-emerald-500/70 text-emerald-300'
             : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-200'
         }">
-          <div class="font-mono font-semibold">${t.name}</div>
-          <div class="text-slate-400 text-[11px] mt-0.5 truncate">${t.description}</div>
+          <div class="font-mono font-semibold">${escHtml(t.name)}</div>
+          <div class="text-slate-400 text-[11px] mt-0.5 truncate">${escHtml(t.description)}</div>
         </button>`;
         li.onclick = () => selectMcpTool(t);
         ul.appendChild(li);

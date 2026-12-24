@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from leafgit.claim_check import GATE_SECONDS, literature_gate
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import one_writer, save_json, writing
 from leafgit.git_ops import GitManager
 from leafgit.materials import MATERIALS_DIR_NAME, MaterialsManager
 from leafgit.overleaf_wrapper import DATA_DIR
@@ -86,7 +86,7 @@ class PaperOrchestra:
     def _save(self, state: OrchestraState) -> OrchestraState:
         self.materials.ensure_structure()
         state.updated_at = datetime.now(UTC).isoformat()
-        atomic_write_text(self.state_path, state.model_dump_json(indent=2))
+        save_json(self.state_path, state.model_dump_json(indent=2))
         return state
 
     @staticmethod
@@ -101,10 +101,12 @@ class PaperOrchestra:
         """Return current PaperOrchestra workflow state."""
         return self._load()
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def reset(self) -> OrchestraState:
         """Reset PaperOrchestra workflow state back to materials stage."""
         return self._save(OrchestraState())
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def save_outline(self, outline_json: dict[str, Any]) -> OrchestraState:
         """Step 1 (Outline Agent): persist structured JSON outline and advance stage."""
         if not isinstance(outline_json, dict):
@@ -114,6 +116,7 @@ class PaperOrchestra:
         self._advance(state, "plotting_and_lit")
         return self._save(state)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def register_figure(
         self, path: str, caption: str, source_script: str | None = None
     ) -> OrchestraState:
@@ -189,7 +192,10 @@ class PaperOrchestra:
             ),
         }
         if started:
-            self._save(state)
+            with writing(self.repo_path):  # a figure may have come in between
+                state = self._load()
+                self._advance(state, _STAGE_OF_PROMPT[stage])
+                self._save(state)
         return prompts[stage] + unchecked
 
     def _literature_done(self) -> str:
@@ -222,9 +228,16 @@ class PaperOrchestra:
                 f"Invalid verdict: {verdict}. Expected one of: improvement, neutral, degradation."
             )
 
-        state = self._load()
-        if verdict == "improvement" and state.current_stage not in ("refinement", "ready"):
+        stage = self._load().current_stage
+        if verdict == "improvement" and stage not in ("refinement", "ready"):
             self._literature_done()  # an improvement moves the paper to Refinement
+        with writing(self.repo_path):
+            return self._judge(verdict, feedback, score, auto_rollback)
+
+    def _judge(
+        self, verdict: str, feedback: str, score: float | None, auto_rollback: bool
+    ) -> dict[str, Any]:
+        state = self._load()
         rolled_back = False
         backup_sha: str | None = None
         checkpoint_sha: str | None = None

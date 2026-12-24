@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 
 WORKTREES_REL = ".leafgit/worktrees"
 REGISTRY_REL = ".leafgit/registry/worktrees.json"
@@ -77,6 +77,7 @@ class WorktreeRegistry:
             return None
         return data.worktrees.get(data.active_worktree_id)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def set_active(self, worktree_id: str | None) -> WorktreeRecord | None:
         data = self.load()
         if worktree_id is None or worktree_id == "main":
@@ -90,6 +91,7 @@ class WorktreeRegistry:
         self.save(data)
         return record
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def register(self, record: WorktreeRecord, *, activate: bool = True) -> WorktreeRecord:
         data = self.load()
         if record.worktree_id in data.worktrees:
@@ -100,6 +102,7 @@ class WorktreeRegistry:
         self.save(data)
         return record
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def remove(self, worktree_id: str) -> WorktreeRecord:
         data = self.load()
         record = data.worktrees.pop(worktree_id, None)
@@ -110,6 +113,7 @@ class WorktreeRegistry:
         self.save(data)
         return record
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def set_sessions(
         self,
         worktree_id: str,

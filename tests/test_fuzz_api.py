@@ -24,6 +24,8 @@ from leafgit.web.app import create_app
 from leafgit.worktree_manager import create_worktree
 
 TOOLS = ("git", "sh", "cat", "env", "true", "false", "sleep", "uname")
+ROUNDS = int(os.environ.get("FUZZ_ROUNDS", "1"))
+STATE = (".leafgit", ".paper_materials", ".agents")
 # Streams that do not end, and pages that are not JSON.
 SKIPPED = {"/api/events", "/vendor/{asset_path}"}
 ODD = [
@@ -157,43 +159,126 @@ def api(
     return TestClient(create_app(config_dir=config_dir), raise_server_exceptions=True)
 
 
-@pytest.mark.parametrize("seed", range(2))
-def test_no_input_crashes_a_route(api: TestClient, config_dir: Path, seed: int) -> None:
-    rng = random.Random(seed)
+def crashes(
+    api: TestClient, config_dir: Path, rng: random.Random, methods: str = "", before: Any = None
+) -> dict[str, str]:
+    """Call every route (only `methods`, if given) with odd input; what crashed, and how."""
     app: Any = api.app
     spec = app.openapi()
     fuzz = Fuzzer(spec, rng)
     calls = [
         (path, method, operation)
-        for path, methods in spec["paths"].items()
-        for method, operation in methods.items()
-        if path not in SKIPPED
+        for path, found in spec["paths"].items()
+        for method, operation in found.items()
+        if path not in SKIPPED and method in (methods or method)
     ]
     crashed: dict[str, str] = {}
     registry = (config_dir / "projects.yaml").read_bytes()
-    for _ in range(int(os.environ.get("FUZZ_ROUNDS", "1"))):
-        rng.shuffle(calls)
-        for path, method, operation in calls:
-            url, query = path, {}
-            for param in operation.get("parameters", []):
-                if param["in"] == "path":
-                    text = str(fuzz.text()).replace("/", "%2F") or "x"
-                    url = url.replace(f"{{{param['name']}}}", re.sub(r"[?#\s\x00]", "_", text))
-                elif param["in"] == "query" and (param.get("required") or rng.random() < 0.5):
-                    query[param["name"]] = fuzz.value(param["schema"])
-            args: dict[str, Any] = {"params": query}
-            content = operation.get("requestBody", {}).get("content", {})
-            if "application/json" in content:
-                args["json"] = fuzz.value(content["application/json"]["schema"])
-            elif content:
-                name = rng.choice([*ODD[4:9], "a.md", "a.zip", "a.tex"])
-                args["files"] = {"file": (name, rng.choice([b"", b"x", b"PK\x03\x04", b"\xff"]))}
-            try:
-                status = api.request(method, url, **args).status_code
-            except Exception:
-                status = 500
-                crashed[f"{method} {path}"] = f"{args}\n{traceback.format_exc()[-1500:]}"
-            if status == 500:
-                crashed.setdefault(f"{method} {path}", f"{url} {args}")
+    rng.shuffle(calls)
+    for path, method, operation in calls:
+        note = before() if before else ""
+        url, query = path, {}
+        for param in operation.get("parameters", []):
+            if param["in"] == "path":
+                text = str(fuzz.text()).replace("/", "%2F") or "x"
+                url = url.replace(f"{{{param['name']}}}", re.sub(r"[?#\s\x00]", "_", text))
+            elif param["in"] == "query" and (param.get("required") or rng.random() < 0.5):
+                query[param["name"]] = fuzz.value(param["schema"])
+        args: dict[str, Any] = {"params": query}
+        content = operation.get("requestBody", {}).get("content", {})
+        if "application/json" in content:
+            args["json"] = fuzz.value(content["application/json"]["schema"])
+        elif content:
+            name = rng.choice([*ODD[4:9], "a.md", "a.zip", "a.tex"])
+            args["files"] = {"file": (name, rng.choice([b"", b"x", b"PK\x03\x04", b"\xff"]))}
+        try:
+            status = api.request(method, url, **args).status_code
+        except Exception:
+            status = 500
+            crashed[f"{method} {path}"] = f"{note} {args}\n{traceback.format_exc()[-1500:]}"
+        if status == 500:
+            crashed.setdefault(f"{method} {path}", f"{note} {url} {args}")
+        if not before:
             (config_dir / "projects.yaml").write_bytes(registry)  # the paper stays registered
-    assert not crashed, "\n\n".join(f"{k}: {v}" for k, v in sorted(crashed.items()))
+    return crashed
+
+
+def report(crashed: dict[str, str]) -> str:
+    return "\n\n".join(f"{k}: {v}" for k, v in sorted(crashed.items()))
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_no_input_crashes_a_route(api: TestClient, config_dir: Path, seed: int) -> None:
+    rng = random.Random(seed)
+    for _ in range(ROUNDS):
+        crashed = crashes(api, config_dir, rng)
+        assert not crashed, report(crashed)
+
+
+BROKEN = [b"", b"{", b"[]", b"null", b'{"a": 1}', b"\xff\xfe\x00", b"[1, null]", b"- a\n: b"]
+
+
+@pytest.mark.parametrize("seed", range(ROUNDS))
+def test_no_broken_state_file_crashes_a_page(
+    api: TestClient, config_dir: Path, sample_git_repo: Path, seed: int
+) -> None:
+    """A state file that is empty, cut off or of another version: a refusal, or an empty list."""
+    rng = random.Random(seed)
+    crashes(api, config_dir, rng)  # leaves state of all kinds behind
+    left: list[tuple[Path, bytes]] = []
+
+    def break_one() -> str:
+        while left:
+            path, data = left.pop()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        files = [
+            path
+            for root in (config_dir, *(sample_git_repo / name for name in STATE))
+            for path in sorted(root.rglob("*"))
+            if path.suffix in (".json", ".yaml", ".jsonl", ".md") and path.is_file()
+            if "worktrees" not in path.parts
+        ]
+        path = rng.choice(files)
+        data = path.read_bytes()
+        left.append((path, data))
+        path.write_bytes(rng.choice([*BROKEN, data[: len(data) // 2]]))
+        return f"{path.name}: {path.read_bytes()[:40]!r}"
+
+    for _ in range(3):
+        crashed = crashes(api, config_dir, rng, "get", break_one)
+        assert not crashed, report(crashed)
+
+
+@pytest.mark.parametrize("trouble", ["no git", "read-only", "disk full"])
+def test_no_trouble_of_the_computer_crashes_a_route(
+    api: TestClient,
+    config_dir: Path,
+    sample_git_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trouble: str,
+) -> None:
+    rng = random.Random(trouble)
+    crashes(api, config_dir, rng)
+    text = (sample_git_repo / "main.tex").read_bytes()
+    folders = [p for p in (sample_git_repo, *sample_git_repo.rglob("*")) if p.is_dir()]
+    if trouble == "no git":
+        (tmp_path / "bin" / "git").unlink()
+    elif trouble == "read-only":
+        for folder in folders:
+            folder.chmod(0o555)
+    else:
+
+        def full(*_args: object, **_more: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("leafgit.fsutil.os.replace", full)
+    try:
+        crashed = crashes(api, config_dir, rng, before=lambda: trouble)
+    finally:
+        for folder in folders:
+            if folder.is_dir():
+                folder.chmod(0o755)
+    assert not crashed, report(crashed)
+    assert trouble == "no git" or (sample_git_repo / "main.tex").read_bytes() == text

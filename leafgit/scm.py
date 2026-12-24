@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
+from leafgit.fsutil import atomic_write_bytes
 from leafgit.git_ops import GitError, GitManager, parse_porcelain_z
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -100,8 +101,7 @@ def switch_branch(gm: GitManager, name: str, *, stash: bool = False) -> str:
         gm._run(["stash", "push", "-u", "-m", f"leafgit: auto-stash before switching to {name}"])
         gm._run(["checkout", name, "--"])
         if sub_backup is not None:
-            sub_file.parent.mkdir(parents=True, exist_ok=True)
-            sub_file.write_bytes(sub_backup)
+            atomic_write_bytes(sub_file, sub_backup)
         return name
     gm._run(["checkout", name, "--"])
     return name

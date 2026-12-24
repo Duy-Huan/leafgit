@@ -160,6 +160,19 @@ def referenced_pdfs(root: Path) -> set[str]:
     return found
 
 
+def prune_empty_dirs(root: Path) -> None:
+    for directory in sorted(
+        (p for p in root.rglob("*") if p.is_dir()),
+        key=lambda p: len(p.parts),
+        reverse=True,
+    ):
+        rel_parts = directory.relative_to(root).parts
+        if _is_private(rel_parts):
+            continue
+        if not any(directory.iterdir()):
+            directory.rmdir()
+
+
 def withheld_files(root: Path) -> set[str]:
     """Files Git ignores and does not track: they never go to Overleaf.
 
@@ -213,9 +226,9 @@ def is_local_only(rel_posix: str) -> bool:
 
 def _validate_project_id(project_id: str) -> str:
     clean = project_id.strip()
-    if clean == "local_only":
+    if clean in ("", "local_only"):
         raise OverleafCommandError("This project is not linked to an Overleaf project.")
-    if not clean or clean.startswith("-") or any(ch.isspace() for ch in clean):
+    if clean.startswith("-") or any(ch.isspace() for ch in clean):
         raise ValueError(f"Invalid Overleaf project ID: {project_id!r}")
     return clean
 
@@ -390,18 +403,6 @@ class OverleafClient:
         command = "delete-file" if item.get("type") == "file" else "delete-doc"
         return [command, project_id, entity_id]
 
-    def _prune_empty_dirs(self, root: Path) -> None:
-        for directory in sorted(
-            (p for p in root.rglob("*") if p.is_dir()),
-            key=lambda p: len(p.parts),
-            reverse=True,
-        ):
-            rel_parts = directory.relative_to(root).parts
-            if _is_private(rel_parts):
-                continue
-            if not any(directory.iterdir()):
-                directory.rmdir()
-
     def pull(self, project_id: str, dest_dir: Path, mirror: bool = True) -> list[str]:
         """Download Overleaf project archive and mirror it into dest_dir for worktree parity."""
         clean_id = _validate_project_id(project_id)
@@ -440,7 +441,7 @@ class OverleafClient:
                 rel_posix = existing.relative_to(dest_root).as_posix()
                 if rel_posix not in extracted and not is_local_only(rel_posix):
                     existing.unlink()
-            self._prune_empty_dirs(dest_root)
+            prune_empty_dirs(dest_root)
 
         return sorted(extracted)
 

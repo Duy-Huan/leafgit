@@ -132,8 +132,8 @@ def test_sync_keeps_remote_pdfs(sample_git_repo: Path, config_dir: Path) -> None
 
 
 def test_failed_pull_returns_to_user_branch(sample_git_repo: Path, config_dir: Path) -> None:
-    def _broken_pull(*_args: object, **_kwargs: object) -> list[str]:
-        (sample_git_repo / "main.tex").write_text("half written", encoding="utf-8")
+    def _broken_pull(_project: str, dest: Path, mirror: bool = True) -> list[str]:
+        (dest / "main.tex").write_text("half written", encoding="utf-8")
         raise RuntimeError("network down")
 
     ol = MagicMock(spec=OverleafClient)
@@ -145,12 +145,15 @@ def test_failed_pull_returns_to_user_branch(sample_git_repo: Path, config_dir: P
     assert "Hello LeafGit" in (sample_git_repo / "main.tex").read_text(encoding="utf-8")
     assert not engine._branch_exists(OVERLEAF_BRANCH)
 
-    # A later failure, once the tracking branch exists, keeps the leftovers in a stash.
+    # A later failure, once the tracking branch exists: it stays as it was, with no leftovers.
     _git(sample_git_repo, "branch", OVERLEAF_BRANCH)
+    before = engine.git._run(["rev-parse", OVERLEAF_BRANCH])
     with pytest.raises(RuntimeError):
         engine.sync_bidirectional(push_github=False)
     assert engine.git.current_branch() == "main"
-    assert "failed Overleaf pull" in engine.git._run(["stash", "list"])
+    assert engine.git._run(["rev-parse", OVERLEAF_BRANCH]) == before
+    assert "Hello LeafGit" in (sample_git_repo / "main.tex").read_text(encoding="utf-8")
+    assert engine.git.status().clean and engine.git._run(["stash", "list"]) == ""
 
 
 @pytest.mark.parametrize("checkout", [["--detach"], ["-b", OVERLEAF_BRANCH]])
