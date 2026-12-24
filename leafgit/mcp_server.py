@@ -902,7 +902,10 @@ def ref_draft_pdf(
     proj = _resolve_project(project)
     bib_path = _safe_project_path(_workspace_root(proj), bib_file)
     if source.strip().lower().endswith(".pdf") and "://" not in source:
-        draft = RefStore(proj.path).draft(_safe_project_path(proj.path, source), bib_path)
+        pdf = _safe_project_path(_workspace_root(proj), source)
+        if not pdf.is_file():  # a worktree has no files that Git does not track
+            pdf = _safe_project_path(proj.path, source)
+        draft = RefStore(proj.path).draft(pdf, bib_path)
     else:
         draft = ref_sync.draft_online(proj.path, bib_path, source)
     return {"project": proj.name, **draft.model_dump()}
@@ -1280,10 +1283,8 @@ def link_review_to_revise_diff(
     project: str | None = None,
 ) -> dict[str, Any]:
     """Optionally attach the current Revise Mode git diff excerpt to a review matrix item."""
-    from leafgit.reviews_manager import ReviewsManager
-
     proj = _resolve_project(project)
-    row = ReviewsManager(proj.path).auto_link_revise_diff(review_file, item_id, file_path=file_path)
+    row = _reviews(proj).auto_link_revise_diff(review_file, item_id, file_path=file_path)
     return {"project": proj.name, "item": row}
 
 

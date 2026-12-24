@@ -33,6 +33,7 @@ from leafgit.bib_manager import (
     BibEntry,
     BibManager,
     _unique_cite_key,
+    far_apart,
     format_bibtex_entry,
     parse_bibtex,
     same_paper,
@@ -103,6 +104,15 @@ class RefItem(BaseModel):
             return True
         mine = BibEntry(cite_key=self.citekey, title=self.title)
         return same_paper(mine, entry.model_copy(update={"doi": "", "year": ""}))
+
+    def is_of_another(self, entry: BibEntry) -> bool:
+        """Whether the key was given to another paper since. A title that was corrected is no other
+        paper, so the titles have to be far apart."""
+        if self.is_for(entry):
+            return False
+        if self.doi and entry.doi:
+            return True
+        return bool(self.title and entry.title) and far_apart(self.title, entry.title)
 
 
 class Draft(BaseModel):
@@ -212,7 +222,7 @@ class RefStore:
         """The PDF of an entry: under its key, or under another key but for the same paper."""
         known = self.items() if items is None else items
         named = known.get(entry.cite_key)
-        if named and not (named.doi and entry.doi and not named.is_for(entry)):
+        if named and not named.is_of_another(entry):
             return named if self.path_of(named) else None
         return next((i for i in known.values() if i.is_for(entry) and self.path_of(i)), None)
 
@@ -250,6 +260,13 @@ class RefStore:
             if old and old.sha256 != sha and not replace:
                 raise RefError(f"'{entry.cite_key}' already has a PDF ({old.original_filename}).")
             target = self.pdfs / pdf_name(entry.cite_key)
+            other = items.get(entry.cite_key)
+            if other and other is not old and (theirs := self.path_of(other)):
+                # The PDF of the paper that had this key before stays, under a key of its own.
+                other.citekey = _unique_cite_key(entry.cite_key, set(items))
+                theirs = theirs.replace(self.pdfs / pdf_name(other.citekey))
+                other.pdf_path = theirs.relative_to(self.root).as_posix()
+                items[other.citekey] = other
             if old and (previous := self.path_of(old)) and previous not in (file, target):
                 previous.unlink()
             if file != target:

@@ -102,6 +102,11 @@ def _title_similarity(query: str, candidate: str) -> float:
     return max(seq, 0.5 * jaccard + 0.5 * contain)
 
 
+def far_apart(title: str, other: str) -> bool:
+    """Whether two titles are certainly of two papers, and not one of them corrected."""
+    return _title_similarity(_ascii_fold(title), _ascii_fold(other)) < 0.5
+
+
 _TEX_ACCENT_RE = re.compile(r"\\[a-zA-Z]+\s*|\\.")
 
 
@@ -616,6 +621,8 @@ class BibManager:
         parsed = parse_bibtex(raw_bibtex)
         if not parsed:
             raise ValueError("No valid BibTeX entry found.")
+        if len(parsed) > 1:  # the others would be lost without a word
+            raise ValueError(f"The text holds {len(parsed)} BibTeX entries: add them one by one.")
         new_entry = parsed[0]
         existing = self.list_entries(bib_path)
         renamed_keys: dict[str, str] = {}
@@ -642,7 +649,7 @@ class BibManager:
             # The key of another entry is never taken over: that would delete the other paper
             # and point its \cite{} at this one.
             new_entry.cite_key = _unique_cite_key(new_entry.cite_key, others)
-            updated_list = [new_entry if e.cite_key == old_key else e for e in existing]
+            updated_list = [new_entry if e is old_entry else e for e in existing]
             if new_entry.cite_key != old_key:
                 renamed_keys[old_key] = new_entry.cite_key
         else:
@@ -673,9 +680,11 @@ class BibManager:
     def delete_entry(self, bib_path: Path, cite_key: str) -> bool:
         """Delete a BibTeX entry by cite_key; return True if removed."""
         existing = self.list_entries(bib_path)
-        if all(e.cite_key != cite_key for e in existing):
+        at = [i for i, e in enumerate(existing) if e.cite_key == cite_key]
+        if not at:
             return False
-        write_bib(bib_path, [e if e.cite_key != cite_key else None for e in existing])
+        # Two papers under one key: BibTeX prints the first, so the last one goes.
+        write_bib(bib_path, [None if i == at[-1] else e for i, e in enumerate(existing)])
         return True
 
     def normalize_file(
@@ -742,7 +751,7 @@ class BibManager:
                             new_key = _unique_cite_key(enriched.cite_key, taken_keys)
                             taken_keys.add(new_key)
                             enriched.cite_key = new_key
-                            if new_key != entry.cite_key:
+                            if new_key != entry.cite_key and _is_cited(entry, entries):
                                 renamed_keys[entry.cite_key] = new_key
                         else:
                             # Preserve original cite_key when sync_cite_keys is disabled
@@ -842,7 +851,7 @@ class BibManager:
             if sync_cite_keys and new.cite_key != old.cite_key:
                 taken.discard(old.cite_key)
                 new.cite_key = _unique_cite_key(new.cite_key, taken)
-                if new.cite_key != old.cite_key:
+                if new.cite_key != old.cite_key and _is_cited(old, existing):
                     renamed_keys[old.cite_key] = new.cite_key
             else:
                 new.cite_key = old.cite_key
@@ -869,6 +878,12 @@ class BibManager:
             "renamed_keys": renamed_keys,
             "tex_updates": tex_updates,
         }
+
+
+def _is_cited(entry: BibEntry, entries: list[BibEntry]) -> bool:
+    """Whether `\\cite{}` with its key means this entry: of two with one key, BibTeX takes the
+    first."""
+    return next(e for e in entries if e.cite_key == entry.cite_key) is entry
 
 
 def _match_existing(new: BibEntry, existing: list[BibEntry], used: set[int]) -> int | None:
@@ -1428,11 +1443,12 @@ class PaperReader:
         return store.pdf(entry), step.detail if pdf_url and step.status == "manual" else ""
 
 
-_CITE_REWRITE_RE = re.compile(r"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*(?:\[[^\]]*\])*\{)([^}]+)(\})")
+# An option may hold a `]` inside braces, and spaces or a line end may stand before the braces.
+_CITE_OPT = r"(?:\[(?:\{[^{}]*\}|[^\]{]|\{(?![^{}]*\}))*\]\s*)*"
+_CITE_REWRITE_RE = re.compile(rf"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*\s*{_CITE_OPT}\{{)([^}}]+)(\}})")
 # biblatex multicite: `\parencites[see][]{a}[p.~2]{b}` - the groups after the first one.
-_MULTICITE_RE = re.compile(
-    r"\\[a-zA-Z]*[cC]ites\*?(?:\([^)]*\))*(?:\s*(?:\[[^\]]*\])*\s*\{[^}]*\})+"
-)
+_MULTICITE_RE = re.compile(rf"\\[a-zA-Z]*[cC]ites\*?(?:\([^)]*\))*(?:\s*{_CITE_OPT}\{{[^}}]*\}})+")
+_KEY_RE = re.compile(r"%[^\n]*|[^\s,%](?:[^,%\n]*[^\s,%])?")  # a key, or a comment in the list
 _KEY_GROUP_RE = re.compile(r"(\{)([^}]*)(\})")
 _MULTICITE_HEAD_RE = re.compile(r"\\[a-zA-Z]*[cC]ites\*?(?![a-zA-Z])")
 # Commands with "cite" in their name whose argument is no key.
@@ -1479,22 +1495,14 @@ def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[s
 
         def _replace_match(m: re.Match[str]) -> str:
             nonlocal file_hits
-            prefix, keys_raw, suffix = m.group(1), m.group(2), m.group(3)
-            parts = keys_raw.split(",")
-            changed = False
-            new_parts: list[str] = []
-            for part in parts:
-                stripped = part.strip()
-                mapped = clean_map.get(stripped)
-                if mapped is not None:
-                    lead = part[: len(part) - len(part.lstrip())]
-                    trail = part[len(part.rstrip()) :]
-                    new_parts.append(f"{lead}{mapped}{trail}")
-                    file_hits += 1
-                    changed = True
-                else:
-                    new_parts.append(part)
-            return f"{prefix}{','.join(new_parts)}{suffix}" if changed else m.group(0)
+
+            def _key(key: re.Match[str]) -> str:
+                nonlocal file_hits
+                mapped = clean_map.get(key.group(0))  # a comment is never a key
+                file_hits += mapped is not None
+                return key.group(0) if mapped is None else mapped
+
+            return m.group(1) + _KEY_RE.sub(_key, m.group(2)) + m.group(3)
 
         def _single(m: re.Match[str]) -> str:
             # multicite commands are rewritten group by group below

@@ -64,9 +64,18 @@ class Step(BaseModel):
 # -- which source is which entry -----------------------------------------------------------------
 
 
+def _was_another(source: Source, entry: BibEntry) -> bool:
+    """Whether the key that LeafGit wrote on a source was given to another paper since."""
+    mine, now = source.get("doi", "").lower(), entry.doi.strip().lower()
+    if not mine or not now or mine == now:
+        return False
+    named = BibEntry(cite_key="x", title=_TAG_RE.sub("", source.get("title", "")))
+    return not same_paper(named, entry)  # else its DOI was only corrected
+
+
 def _key_of(source: Source, entries: list[BibEntry], renames: dict[str, str]) -> str:
     """The entry a source belongs to, "" when unknown or unclear."""
-    keys = {e.cite_key for e in entries}
+    keys = {e.cite_key for e in entries if not _was_another(source, e)}
     title = source.get("title", "")
     tag = _TAG_RE.match(title)
     for name in (source.get("cite_key", ""), tag.group(1) if tag else ""):
@@ -98,6 +107,9 @@ def link(sources: list[Source], entries: list[BibEntry], renames: dict[str, str]
         key = _key_of(source, entries, renames)
         if key and (source.get("cite_key") != key or source.get("doi", "") != dois[key]):
             source.update(cite_key=key, doi=dois[key])
+            changed = True
+        elif not key and source.get("cite_key") in dois:  # the key is another paper's now
+            source["cite_key"] = ""
             changed = True
     return changed
 
