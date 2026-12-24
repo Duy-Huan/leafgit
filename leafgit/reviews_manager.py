@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.fsutil import atomic_write_text
+from leafgit.git_ops import PLAIN_NAMES
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.review_check import (
     _log_numbers,
@@ -697,7 +698,8 @@ class ReviewsManager:
             if rec is not None:
                 sha = rec.commit_sha
 
-        diff_cmd = ["git", "--no-optional-locks", "-C", str(self.repo_path), "diff", "-U0"]
+        diff_cmd = ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(self.repo_path)]
+        diff_cmd += ["diff", "-U0"]
         if sha:
             diff_cmd.append(sha)
         if file_path:

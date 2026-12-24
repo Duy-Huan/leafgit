@@ -241,7 +241,7 @@ def test_ide_workspace_routes_follow_active_worktree_and_per_file_diff(
 def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
     config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from leafgit.worktree_manager import _parse_porcelain_paths, _untracked_line_count
+    from leafgit.worktree_manager import _untracked_line_count
     from leafgit.worktree_merge import (
         _format_dirty_preview,
         _identity_args,
@@ -255,8 +255,7 @@ def test_worktree_untracked_diff_commit_abort_auto_commit_and_git_routes(
     reg.add_project(name="paper_wt2", local_path=repo, overleaf_id="local_only")
     reg.set_active("paper_wt2")
 
-    # Helper edge cases: porcelain rename & short line, untracked binary/missing/OSError, preview >5
-    assert _parse_porcelain_paths("x\nR  old.tex -> new.tex\n?? a.tex") == ["new.tex", "a.tex"]
+    # Helper edge cases: untracked binary/missing/OSError, preview >5
     assert _format_dirty_preview(["a", "b", "c", "d", "e", "f"]) == "a, b, c, d, e (+1 more)"
     bin_f = repo / "bin.dat"
     bin_f.write_bytes(b"\x00\x01\x02")

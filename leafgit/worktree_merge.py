@@ -18,7 +18,12 @@ from typing import Any
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
 from leafgit.fsutil import atomic_write_text
-from leafgit.worktree_manager import WorktreeError, resolve_workspace_path, worktree_diff_stats
+from leafgit.git_ops import PLAIN_NAMES
+from leafgit.worktree_manager import (
+    WorktreeError,
+    resolve_workspace_path,
+    worktree_diff_stats,
+)
 from leafgit.worktree_registry import WorktreeRegistry
 
 _LOCK_GUARD = threading.Lock()
@@ -40,7 +45,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     proc = subprocess.run(
         # --no-optional-locks: the status and diff the page polls must not hold index.lock
         # while Update from main or a merge runs in the same worktree.
-        ["git", "--no-optional-locks", *args],
+        ["git", "--no-optional-locks", *PLAIN_NAMES, *args],
         cwd=str(cwd),
         text=True,
         errors="replace",
@@ -115,12 +120,17 @@ def _left_of_file(
         return ours is not None and len({os.access(d / rel, os.X_OK) for d in (root, wt_path)}) > 1
     head = _blob_at(root, "HEAD", rel)
     landed = rel in pending and ours != (head[1] if head else None)
+    found = _blob_at(root, base_ref, rel)
+    base = found[1] if found else None
     if landed:
         # A merge wrote this file and nobody committed it: main may have gone on from there.
+        # What the merge brought holds main's own commits too, so the worktree's side needs them.
+        if head and theirs is not None and _is_text(head[1], base, theirs):
+            segs = conflict_segments(head[1], base or b"", theirs)
+            if _has_conflict(segs):
+                return True
+            theirs = b"".join(seg["text"] for seg in segs)
         base = _pending_blob(root, pending[rel], None)
-    else:
-        found = _blob_at(root, base_ref, rel)
-        base = found[1] if found else None
     if theirs == base:
         return False
     if ours is None or theirs is None or not _is_text(ours, base, theirs):
@@ -266,9 +276,9 @@ def _unmerged_conflicts(wt_path: Path) -> list[dict[str, Any]]:
     `regions` lists each conflict inside a text file so it can be settled on its own; it is
     empty when one side deleted the file or it is binary (then only a whole side can win).
     """
-    names = _git(wt_path, "diff", "--name-only", "--diff-filter=U", check=False).stdout.splitlines()
+    listed = _git(wt_path, "diff", "--name-only", "--diff-filter=U", "-z", check=False).stdout
     items: list[dict[str, Any]] = []
-    for rel in [n.strip() for n in names if n.strip()]:
+    for rel in filter(None, listed.split("\0")):
         base, ours, theirs = (_stage(wt_path, n, rel) for n in (1, 2, 3))
         regions: list[dict[str, Any]] = []
         if ours is not None and theirs is not None and _is_text(base, ours, theirs):
@@ -339,13 +349,13 @@ def resolve_conflict_regions(
         else:
             contents[rel] = data
     for rel in removed:
-        _git(wt_path, "rm", "-q", "--", rel)
+        _git(wt_path, "--literal-pathspecs", "rm", "-q", "--", rel)
     for rel, data in contents.items():
         # `rel` is one of the paths git itself reported as conflicted.
         target = wt_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        _git(wt_path, "add", "--", rel)
+        _git(wt_path, "--literal-pathspecs", "add", "--", rel)
     left = sorted(pending - set(choices))
     committed = False
     if commit and not left:

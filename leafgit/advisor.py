@@ -13,6 +13,7 @@ from pypdf import PdfReader
 
 from leafgit import submissions
 from leafgit.compiler import pdf_path_for, revise_pdf_path_for
+from leafgit.git_ops import PLAIN_NAMES
 from leafgit.reviews_manager import ReviewsManager
 
 MAX_ADVISOR_PDF_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -115,7 +116,7 @@ def build_advisor_review_pack(
     rec = next((r for r in state.history if r.id == active_id), None)
     if rec is not None:
         baseline_sha = rec.commit_sha
-    diff_args = ["git", "--no-optional-locks", "-C", str(root), "diff", "--name-only"]
+    diff_args = ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(root), "diff", "--name-only"]
     if baseline_sha:
         diff_args.append(baseline_sha)
     diff_proc = subprocess.run(

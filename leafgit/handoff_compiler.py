@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from leafgit.git_ops import PLAIN_NAMES
 from leafgit.worktree_lifecycle import transcripts_dir
 
 
@@ -64,7 +65,7 @@ def read_transcript(
 
 def _git_output(cwd: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", "--no-optional-locks", *args],  # read-only: never hold index.lock
+        ["git", "--no-optional-locks", *PLAIN_NAMES, *args],  # never hold index.lock
         cwd=str(cwd),
         text=True,
         errors="replace",

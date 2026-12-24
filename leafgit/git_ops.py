@@ -15,6 +15,9 @@ class GitError(Exception):
     """Raised when a git command fails."""
 
 
+# Git writes "k\\341\\272\\277t.tex" for a name with accents otherwise, and no file has that name.
+PLAIN_NAMES = ("-c", "core.quotePath=false")
+
 _URL_CREDS = re.compile(r"(https?://)[^/\s@]+@")
 
 
@@ -60,7 +63,7 @@ def _split_nul(raw: str) -> list[str]:
     return [part for part in raw.split("\0") if part]
 
 
-def _parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
+def parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
     """Parse `git status --porcelain -z` into (XY, path) pairs; paths are never quoted."""
     fields = iter(raw.split("\0"))
     entries: list[tuple[str, str]] = []
@@ -92,7 +95,7 @@ class GitManager:
         return subprocess.run(
             # --no-optional-locks: the status the Web UI polls must not take index.lock
             # from a commit that is running at the same moment.
-            ["git", "--no-optional-locks", "-C", str(cwd or self.repo_path), *args],
+            ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(cwd or self.repo_path), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -129,7 +132,7 @@ class GitManager:
         untracked: list[str] = []
         staged: list[str] = []
 
-        for xy, filename in _parse_porcelain_z(self._checked(["status", "--porcelain", "-z"])):
+        for xy, filename in parse_porcelain_z(self._checked(["status", "--porcelain", "-z"])):
             if xy == "??":
                 untracked.append(filename)
                 continue
@@ -346,7 +349,7 @@ class GitManager:
 
     def _dirty_files(self, worktree: Path) -> list[str]:
         proc = self.run_raw(["status", "--porcelain", "-z"], cwd=worktree)
-        return [path for _, path in _parse_porcelain_z(proc.stdout)]
+        return [path for _, path in parse_porcelain_z(proc.stdout)]
 
     def _compare_with_head(self, branch: str) -> tuple[int, int, list[str]]:
         """Return (ahead, behind, changed_files) of branch relative to the current HEAD."""
