@@ -143,7 +143,7 @@ def split_review(raw: str, name: str) -> list[Comment]:
                 comment = False
             if sum(char.isalnum() for char in text) < _LEAST:
                 comment = False
-            if kind == "text" and label and text.rstrip().endswith(":"):  # a heading of its own
+            if kind == "text" and label and label.group() == text:  # a heading of its own
                 severity, remarks = _severity(text), False
                 continue
             found.append(
