@@ -4,7 +4,7 @@
 
 ![The Web IDE: files, LaTeX source and the compiled PDF side by side](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-ide.png)
 
-LeafGit runs on your machine and works on ordinary Git repositories. You edit, compile and review in the browser; Claude Code, Codex or Antigravity work on the same paper; and nothing an agent writes reaches your main version until you merge it.
+LeafGit runs on your machine and works on ordinary Git repositories. You edit, compile and review in the browser; Claude Code, Codex or Antigravity work on the same paper. Give an agent its own Git worktree, and nothing it writes reaches your main version until you merge it.
 
 ### Agents write in their own copy
 
@@ -47,7 +47,7 @@ Find papers, keep their PDFs on your computer, and check whether each citing sen
 
 > **Documentation:**
 > - System architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-> - Full User Guide (with screenshots & CLI reference): [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)
+> - Full User Guide (with CLI reference): [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)
 > - Standard Paper & Thesis Repository Layout: [`docs/PROJECT_LAYOUT.md`](docs/PROJECT_LAYOUT.md)
 > - Instructions for AI agents writing papers: [`AGENT.md`](AGENT.md)
 
