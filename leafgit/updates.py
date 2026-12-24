@@ -16,6 +16,7 @@ import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable
+from http.client import HTTPException
 from pathlib import Path
 
 from leafgit import __version__, platforms, plugins, server
@@ -50,7 +51,7 @@ def latest_release() -> tuple[str, str, str]:
         version_tuple(version)
         digests = {a["name"]: str(a.get("digest") or "") for a in data.get("assets", [])}
         notes = str(data.get("html_url", ""))
-    except OSError as exc:
+    except (OSError, HTTPException) as exc:
         raise UpdateError(f"Could not ask GitHub: {os_error_text(exc)}") from exc
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise UpdateError("Could not ask GitHub: it gave an unexpected answer.") from exc
@@ -165,7 +166,7 @@ def download(version: str, digest: str, folder: Path) -> Path:
     try:
         with urllib.request.urlopen(address, timeout=300) as response:
             content = response.read(MAX_PACKAGE + 1)
-    except OSError as exc:
+    except (OSError, HTTPException) as exc:
         raise UpdateError(f"Download failed: {os_error_text(exc)}") from exc
     if len(content) > MAX_PACKAGE or hashlib.sha256(content).hexdigest() != digest:
         raise UpdateError("The downloaded file does not match the release; nothing installed.")
@@ -259,11 +260,15 @@ def _update_leafgit(say: Callable[[str], None]) -> None:
             package.chmod(0o644)
         state = server.running()
         server.down()
-        installed = subprocess.run(install_command(package), check=False)
-    if state:
-        # The new files, not the modules this process already holds.
-        command = [platforms.launcher(), "up", "--port", str(state["port"])]
-        subprocess.run(command, check=False)
+        try:
+            installed = subprocess.run(install_command(package), check=False)
+        except OSError as exc:
+            raise UpdateError(f"Could not run {installer()}: {os_error_text(exc)}") from exc
+        finally:  # also after Ctrl+C at the password
+            if state:
+                # The new files, not the modules this process already holds.
+                command = [platforms.launcher(), "up", "--port", str(state["port"])]
+                subprocess.run(command, check=False)
     if installed.returncode != 0:
         raise UpdateError(
             f"{installer()} did not install {version}; {__version__} is still in use."

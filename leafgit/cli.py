@@ -482,7 +482,7 @@ def bib_search(
     client = ScholarBibClient(proxy=proxy)
     try:
         res = client.search_and_fetch_bibtex(query)
-    except ScholarError as exc:
+    except (ScholarError, ValueError) as exc:  # ValueError: --proxy is no address
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     if res is None:
@@ -529,7 +529,7 @@ def bib_normalize(
             sync_cite_keys=not keep_keys,
             repo_path=proj.path,
         )
-    except ScholarError as exc:
+    except (ScholarError, ValueError) as exc:
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     src_list = sorted(set((report.get("sources") or {}).values()))
