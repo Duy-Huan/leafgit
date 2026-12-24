@@ -276,6 +276,19 @@ def test_a_paper_without_a_commit(tmp_path: Path) -> None:
     assert manager.update_item("r.md", "R-C1", changes=["New words."])["changes"]
 
 
+def test_a_submitted_version_that_is_gone(repo: Path) -> None:
+    """The history was written anew, or the table comes from another copy of the paper."""
+    manager = answered(repo)
+    payload = manager.load(FILE)
+    manager._save(FILE, payload | {"baseline": "0" * 40})
+    edit(repo, "It reads 91.4", "It has 77 layers. It reads 91.4")
+    manager.update_item(FILE, "R1-C2", changes=["It has 77 layers."], removed=["Long gone."])
+    found = review_check.check_reviews(manager)
+    assert found["problems"] == [] and found["look_at"] == []
+    with pytest.raises(ValueError, match="still in the paper"):
+        manager.update_item(FILE, "R1-C2", removed=["It has 77 layers."])
+
+
 def test_the_text_of_the_paper_is_not_its_data(repo: Path) -> None:
     for name in ("others/old.tex", ".agents/x.tex", "sections/.hidden/y.tex"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)

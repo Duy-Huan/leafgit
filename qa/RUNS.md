@@ -860,3 +860,19 @@ The first pass with a limit of 12 words flagged a right sentence ("The big model
 | CLI cases against an installed-like copy (`LEAFGIT_LIB`) | venv | 405 | 1 failed: that copy lacked the guide, which the package has. The 37 failures of 1.35.0 came from the bundled tools, which the sandbox leaves out now |
 
 CI of dev 93fced9 (51363857234) failed in one UI case: MN12 (`qa/BUGS.md`).
+
+## v1.36.0: installed package (`ai-agents` toolbox, 2026-12-24)
+
+PR #52 was merged; its release run (51488515242) was green at the first try. The release has the rpm, 2 deb, exe and SHA256SUMS, and npm has `@winxkin/leafgit@1.36.0`. `python3 qa/update_installed.py` brought the toolbox to `leafgit-1.36.0-1.noarch`; the rest is `bash qa/run_installed_all.sh 1.36.0`.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.36.0`. The base image was removed |
+| Matrix against the installed library, with M5a | cli 405, api 879, ui 567, combo 2601, audit 4, minor 266 | 0 failed, 0 gaps (api, ui and audit in a second pass, see below) |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+| `/usr/bin/lgit review plan/approve/check/letter --pdf` | a scratch paper, the test notebook | they work; found MN13 |
+| Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY`. The CI evals passed |
+
+This is the first installed matrix without a failure. The sandbox now runs a copy of the installed library without its bundled `overleaf` and `notebooklm`, so that the fakes are used. In the first pass that copy also lacked the VS Code extension, which the package has: 2 api, 1 ui and 62 audit findings, all about `/api/vscode/*`. The copy has it now, and those three surfaces were run again.
