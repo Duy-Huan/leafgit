@@ -673,7 +673,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.36.1", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.36.2", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -1691,7 +1691,7 @@ def create_app(
         kind: Literal["review", "ticket"], q: str = Query("", max_length=200)
     ) -> Any:
         """Review items (`?`) or tickets (`!`) of the active workspace, for the chat composer."""
-        from leafgit.chat_refs import list_refs
+        from leafgit.chat_refs import list_refs, unread_reviews
 
         proj = _active_project()
         ws, wid, branch, _is_main = _workspace_info(proj)
@@ -1700,7 +1700,8 @@ def create_app(
             "worktree_id": wid,
             "branch": branch,
             "kind": kind,
-            "refs": list_refs(ws, kind, q),
+            "refs": list_refs(ws, kind, q, main=proj.path),
+            "unread": unread_reviews(ws, proj.path) if kind == "review" else 0,
         }
 
     @fastapi_app.post("/api/bib/lock")

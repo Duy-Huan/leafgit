@@ -10135,7 +10135,7 @@
     let refMenuSeq = 0;
     const REF_KINDS = { '?': 'review', '!': 'ticket' };
     const REF_ICONS = { review: '💬', ticket: '🎫' };
-    const REF_ID_SHAPE = { review: /^[A-Za-z0-9_.\-]+-C\d+$/i, ticket: /^REV-\d{3,6}$/i };
+    const REF_ID_SHAPE = { review: /^[A-Za-z0-9_.\-]+-[CN]\d+[a-z]*$/i, ticket: /^REV-\d{3,6}$/i };
     const MAX_CHAT_REFS = 12;
 
     // The `?` or `!` the caret is in, or null: it must follow a space, a new line or the start.
@@ -10160,7 +10160,7 @@
       const res = await fetch(`/api/agent/refs?kind=${kind}&q=${encodeURIComponent(q)}`).catch(() => null);
       if (!res || !res.ok) return null;
       const data = await res.json().catch(() => null);
-      return data && Array.isArray(data.refs) ? data.refs : null;
+      return data && Array.isArray(data.refs) ? data : null;
     }
 
     async function updateRefMenu() {
@@ -10173,12 +10173,12 @@
       const found = await fetchRefs(REF_KINDS[trig.sign], trig.q);
       const now = refTrigger(input);  // the text may have changed while the list loaded
       if (seq !== refMenuSeq) return;
-      if (!found || !now || now.sign !== trig.sign) return closeRefMenu();
+      if (!now || now.sign !== trig.sign) return closeRefMenu();
       const taken = new Set(composerRefs.map(r => `${r.kind}:${r.id}`));
       const kind = REF_KINDS[now.sign];
       refMenuKind = kind;
-      refMenuItems = found.filter(r => !taken.has(`${kind}:${r.id}`)).slice(0, 8);
-      if (!refMenuItems.length) return closeRefMenu();
+      refMenuItems = (found?.refs || []).filter(r => !taken.has(`${kind}:${r.id}`));
+      if (!refMenuItems.length) return now.q || found?.refs.length ? closeRefMenu() : showRefHint(kind, found);
       if (!refMenuRange || refMenuRange.start !== now.start) refMenuIndex = 0;
       refMenuRange = { start: now.start, end: now.end };
       refMenuTouched = refMenuTouched || Boolean(now.q) || now.atStart;
@@ -10195,11 +10195,36 @@
             `<span class="text-[11px] text-zinc-400 truncate">${escHtml(kind === 'review' ? r.text : r.title)}</span></button>`;
         }).join('');
       menu.classList.remove('hidden');
+      menu.querySelectorAll('[data-ref-pick]')[refMenuIndex].scrollIntoView({ block: 'nearest' });
+    }
+
+    // A bare sign without anything to list says why, instead of looking broken.
+    function showRefHint(kind, found) {
+      const menu = document.getElementById('refMenu');
+      const unread = found?.unread || 0;
+      const why = !found ? 'The list could not be read.'
+        : kind === 'ticket' ? 'This paper has no revision tickets yet.'
+        : unread ? `${unread} review${unread === 1 ? ' is' : 's are'} not read into comments yet: press “Read comments”.`
+        : 'This paper has no reviews yet.';
+      menu.innerHTML = `<div data-ref-hint="${kind}" class="px-2.5 py-1.5 text-xs text-zinc-300 flex items-center justify-between gap-2"><span>${why}</span>
+        <button type="button" onmousedown="event.preventDefault(); openRefSource('${kind}')" class="shrink-0 px-2 py-0.5 rounded bg-zinc-700 hover:bg-zinc-600 text-[11px] text-zinc-100">${kind === 'ticket' ? 'Open Issues' : 'Open Reviews'}</button></div>`;
+      menu.classList.remove('hidden');
+    }
+
+    function openRefSource(kind) {
+      closeRefMenu();
+      switchTab(kind === 'ticket' ? 'issues' : 'orchestra');
+      if (kind === 'review') document.getElementById('reviewRoundList').scrollIntoView({ block: 'center' });
     }
 
     function refMenuKey(event) {
-      const open = !document.getElementById('refMenu')?.classList.contains('hidden') && refMenuItems.length;
-      if (!open) return false;
+      if (document.getElementById('refMenu')?.classList.contains('hidden')) return false;
+      if (!refMenuItems.length) {  // only the hint: Enter still sends the message
+        if (['Escape', 'Enter'].includes(event.key)) closeRefMenu();
+        if (event.key !== 'Escape') return false;
+        event.preventDefault();
+        return true;
+      }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         refMenuTouched = true;
@@ -10258,6 +10283,7 @@
     }
 
     function clearRefChips() {
+      closeRefMenu();
       composerRefs = [];
       renderRefChips();
     }
@@ -10284,7 +10310,7 @@
       if (!REF_ID_SHAPE[kind].test(m[3])) return;
       const typed = m[2] + m[3] + ' ';
       const found = await fetchRefs(kind, m[3]);
-      const hit = (found || []).find(r => r.id.toLowerCase() === m[3].toLowerCase());
+      const hit = (found?.refs || []).find(r => r.id.toLowerCase() === m[3].toLowerCase());
       const at = input.value.lastIndexOf(typed);
       if (!hit || at < 0) return;
       takeOutTypedRef(input, at, at + typed.length);
