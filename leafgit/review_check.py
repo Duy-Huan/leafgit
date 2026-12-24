@@ -64,9 +64,16 @@ def tex_files(root: Path) -> dict[str, str]:
     return found
 
 
+def committed_text(repo: Path, sha: str) -> str | None:
+    """The .tex files of a commit; None when this repository does not have it (any more)."""
+    try:
+        return _committed(repo, sha)
+    except LookupError:
+        return None
+
+
 @lru_cache(maxsize=8)
-def committed_text(repo: Path, sha: str) -> str:
-    """The .tex files of a commit."""
+def _committed(repo: Path, sha: str) -> str:
 
     def git(*args: str) -> str:
         done = subprocess.run(
@@ -76,7 +83,9 @@ def committed_text(repo: Path, sha: str) -> str:
             errors="replace",
             check=False,
         )
-        return done.stdout if done.returncode == 0 else ""
+        if done.returncode != 0:
+            raise LookupError(sha)
+        return done.stdout
 
     names = git("ls-tree", "-r", "-z", "--name-only", sha).split("\0")
     return "\n\n".join(git("show", f"{sha}:{name}") for name in names if name.endswith(".tex"))
@@ -86,9 +95,10 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def require_changes(changes: list[str], removed: list[str], old: str, new: str) -> None:
-    """Raise unless these passages really are new in the paper, or gone from it."""
-    old, new = _flat(old), _flat(new)
+def require_changes(changes: list[str], removed: list[str], old: str | None, new: str) -> None:
+    """Raise unless these passages really are new in the paper, or gone from it. Without the
+    version that the reviewers read (None) only the paper as it is now can be looked at."""
+    known, old, new = old is not None, _flat(old or ""), _flat(new)
     for text in map(_flat, changes):
         if not text or text not in new:
             raise ValueError(
@@ -97,7 +107,7 @@ def require_changes(changes: list[str], removed: list[str], old: str, new: str) 
         if text in old:
             raise ValueError(f'The reviewers already read this passage: "{text[:120]}".')
     for text in map(_flat, removed):
-        if not text or text not in old:
+        if not text or (known and text not in old):
             raise ValueError(f'The reviewers never read this passage: "{text[:120]}".')
         if text in new:
             raise ValueError(f'This passage is still in the paper: "{text[:120]}".')
@@ -157,7 +167,9 @@ def _log_numbers(repo: Path) -> set[str]:
     return found
 
 
-def item_problems(row: dict[str, Any], old: str, new: str, logs: set[str]) -> list[dict[str, str]]:
+def item_problems(
+    row: dict[str, Any], old: str | None, new: str, logs: set[str]
+) -> list[dict[str, str]]:
     """What a reader of the letter could hold against this answer."""
     answer = _flat(str(row.get("rebuttal_response", "")))
     found: list[tuple[str, str]] = []
@@ -204,8 +216,10 @@ def _problem(row: dict[str, Any], kind: str, detail: str) -> dict[str, str]:
     return {"item_id": str(row.get("item_id", "")), "problem": kind, "detail": detail}
 
 
-def new_numbers(row: dict[str, Any], old: str, logs: set[str]) -> list[str]:
+def new_numbers(row: dict[str, Any], old: str | None, logs: set[str]) -> list[str]:
     """Numbers that a changed passage brings into the paper and no log contains."""
+    if old is None:
+        return []
     text = _REFERENCE_RE.sub(" ", "\n".join(row.get("changes", [])))
     return sorted(numbers(text) - numbers(old, everywhere=True) - logs)
 

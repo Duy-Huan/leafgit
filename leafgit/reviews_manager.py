@@ -516,15 +516,15 @@ class ReviewsManager:
         self._save(review_file, payload)
         return chosen
 
-    def baseline_text(self, payload: dict[str, Any]) -> str:
-        """The .tex files of the paper that the reviewers read."""
+    def baseline_text(self, payload: dict[str, Any]) -> str | None:
+        """The .tex files of the paper that the reviewers read; None when nobody can tell."""
         from leafgit import submissions
 
         state = submissions.load_state(self.repo_path)
         active = state.revise.baseline_id or state.active_submission_id
         record = next((r for r in state.history if r.id == active), None)
         sha = record.commit_sha if record else str(payload.get("baseline") or "")
-        return committed_text(self.repo_path, sha) if sha else ""
+        return committed_text(self.repo_path, sha) if sha else None
 
     def paper_text(self) -> str:
         return "\n\n".join(tex_files(self.paper_root).values())

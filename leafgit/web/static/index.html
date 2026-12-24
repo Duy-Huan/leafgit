@@ -11713,6 +11713,7 @@
       };
       tbody.innerHTML = rows.length ? rows.map(r => {
         const cid = r.item_id || '';
+        const done = [...(r.changes || []), ...(r.removed || [])].length > 0;  // the passages say where
         const tBadge = typeBadges[r.action_type] || `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${
           r.severity === 'Major' ? 'bg-rose-950 text-rose-300 border border-rose-700' : 'bg-amber-950 text-amber-300 border border-amber-700'
         }">${escHtml(r.severity || 'Minor')}</span>`;
@@ -11720,8 +11721,8 @@
           <td class="p-2 align-top"><span class="font-mono text-[10px] text-amber-300">${escHtml(cid)}</span> <span class="whitespace-pre-line">${escHtml(r.reviewer_comment)}</span></td>
           <td class="p-2 whitespace-nowrap align-top">${tBadge}</td>
           <td class="p-2 font-mono text-sky-300 space-y-1">
-            <div data-span-of="${escHtml(cid)}">${escHtml(r.target_location || 'TBD')}</div>
-            ${cid && (!r.autofix || r.autofix.code === 'target_unresolved') ? `<div class="flex items-center gap-1"><input data-span-input="${escHtml(cid)}" type="text" placeholder="main.tex:L10-L20" class="w-32 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100" /><button type="button" onclick="setReviewSpan(${jsArg(cid)})" class="px-1.5 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200">Set</button></div>` : ''}
+            <div data-span-of="${escHtml(cid)}">${done && [undefined, '', 'TBD'].includes(r.target_location) ? '' : escHtml(r.target_location || 'TBD')}</div>
+            ${cid && !done && (!r.autofix || r.autofix.code === 'target_unresolved') ? `<div class="flex items-center gap-1"><input data-span-input="${escHtml(cid)}" type="text" placeholder="main.tex:L10-L20" class="w-32 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100" /><button type="button" onclick="setReviewSpan(${jsArg(cid)})" class="px-1.5 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200">Set</button></div>` : ''}
           </td>
           <td class="p-2 space-y-1">
             ${r.concern ? `<div class="text-slate-400"><b>Worry:</b> ${escHtml(r.concern)}</div>` : ''}

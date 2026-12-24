@@ -456,11 +456,13 @@ def make(base: Path) -> dict[str, str]:
     )
     library = str(REPO)
     if installed := os.environ.get("LEAFGIT_LIB"):
-        # Only the package itself: an installed LeafGit puts its real `overleaf` and `notebooklm`
-        # first on PATH, where they would hide the fakes. qa/run_installed_qa.py has those.
+        # Without `bin/` and `lgit.py`: an installed LeafGit puts its real `overleaf` and
+        # `notebooklm` first on PATH, where they would hide the fakes. qa/run_installed_qa.py
+        # has those.
         library = str(base / "installed")
         if not Path(library).exists():
-            shutil.copytree(Path(installed) / "leafgit", Path(library) / "leafgit")
+            without = shutil.ignore_patterns("bin", "lgit.py", "plugins", "__pycache__")
+            shutil.copytree(installed, library, ignore=without)
     dead = "http://127.0.0.1:9"
     return {
         "HOME": str(home),
