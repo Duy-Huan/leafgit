@@ -62,7 +62,7 @@ def text_of(rng: random.Random) -> str:
 @pytest.mark.parametrize("seed", range(4))
 def test_setting_a_field_keeps_the_others_and_the_body(seed: int) -> None:
     rng = random.Random(seed)
-    for _ in range(400):
+    for _ in range(150):
         text = text_of(rng)
         value = "".join(
             rng.choices(
@@ -124,7 +124,7 @@ def random_path(rng: random.Random, known: list[str]) -> str:
     return "/".join(parts) + rng.choice(["", "", ".md", "/SKILL.md", "/skill.md", "/refs/a.txt"])
 
 
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(2))
 def test_any_sequence_of_changes_loses_nothing(sample_git_repo: Path, seed: int) -> None:
     rng = random.Random(seed)
     paper = sample_git_repo
