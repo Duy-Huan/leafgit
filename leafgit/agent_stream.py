@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.agent_usage import parse_claude_rate_limit_event
+from leafgit.context_meter import codex_tokens
 from leafgit.fsutil import atomic_write_text
 
 DEFAULT_IDLE_TIMEOUT = 600  # seconds of silence before interrupting a turn
@@ -394,8 +395,9 @@ def extract_tokens(usage: Any) -> dict[str, int] | None:
         or usage.get("cache_read_tokens")
         or 0
     )
+    written = int(usage.get("cache_creation_input_tokens") or 0)  # sent too, and now cached
     out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
-    total = inp + cache
+    total = inp + cache + written
     if total <= 0 and out <= 0:
         return None
     return {
@@ -543,6 +545,9 @@ class StreamParser:
         self._codex_item_text: dict[str, str] = {}
         self._rate_windows: list[dict[str, Any]] = []
         self._tokens: dict[str, int] | None = None
+        self._claude_model = ""
+        self._thread_id = ""  # Codex
+        self.compact_note = ""  # what `/compact` did: Claude gives it no reply text
 
     def _emit(
         self, kind: str, text: str = "", meta: dict[str, Any] | None = None
@@ -583,8 +588,10 @@ class StreamParser:
             self.conversations[self.session_uid] = cid
 
     def _record_tokens(self, usage: Any) -> list[AgentEvent]:
-        found = extract_tokens(usage)
-        if not found:
+        return self._report_tokens(extract_tokens(usage))
+
+    def _report_tokens(self, found: dict[str, int] | None) -> list[AgentEvent]:
+        if not found or found == self._tokens:
             return []
         self._tokens = found
         if self.on_tokens is not None:
@@ -614,9 +621,36 @@ class StreamParser:
             return self._parse_agy(obj)
         return self._parse_gemini(obj)
 
+    def _claude_window(self, usage: Any) -> int:
+        """The context window of the chat's model in a result's ``modelUsage``, or 0."""
+        models = {k: v for k, v in usage.items() if isinstance(v, dict)} if usage else {}
+        for name, info in models.items():
+            same = self._claude_model in (name.split("[")[0], info.get("canonicalModel"))
+            if same or len(models) == 1:
+                return int(info.get("contextWindow") or 0)
+        return 0
+
+    def _claude_compacted(self, obj: dict[str, Any]) -> list[AgentEvent]:
+        """`/compact`, or Claude compacting by itself in the middle of a turn."""
+        if obj.get("compact_result") == "failed":
+            why = str(obj.get("compact_error") or "Claude gave no reason.")
+            self.compact_note = f"Nothing was compacted: {why}"
+        meta = obj.get("compact_metadata")
+        if obj.get("subtype") != "compact_boundary" or not isinstance(meta, dict):
+            return []
+        before, after = int(meta.get("pre_tokens") or 0), int(meta.get("post_tokens") or 0)
+        self.compact_note = "Context compacted."
+        if not before or not after:
+            return []
+        self.compact_note = f"Context compacted: {before:,} → about {after:,} tokens."
+        return self._report_tokens({"context_tokens": after, "estimated": 1})
+
     def _parse_claude(self, obj: dict[str, Any]) -> list[AgentEvent]:
         etype = obj.get("type")
         emitted: list[AgentEvent] = []
+        own = not obj.get("parent_tool_use_id")  # a subagent has a context of its own
+        if etype == "system":
+            return self._claude_compacted(obj) or self._emit("heartbeat")
         if etype == "stream_event":
             inner = obj.get("event")
             if not isinstance(inner, dict):
@@ -626,7 +660,8 @@ class StreamParser:
                 self._saw_thinking_delta = False
                 self._saw_text_delta = False
                 msg = inner.get("message")
-                if isinstance(msg, dict):
+                if isinstance(msg, dict) and own:
+                    self._claude_model = str(msg.get("model") or "")
                     emitted.extend(self._record_tokens(msg.get("usage")))
                 return emitted or self._emit("heartbeat")
             if itype == "content_block_start":
@@ -668,7 +703,9 @@ class StreamParser:
         if etype == "assistant":
             message = obj.get("message")
             if isinstance(message, dict):
-                emitted.extend(self._record_tokens(message.get("usage")))
+                if own:
+                    self._claude_model = str(message.get("model") or self._claude_model)
+                    emitted.extend(self._record_tokens(message.get("usage")))
                 content = message.get("content")
                 if isinstance(content, list):
                     for block in content:
@@ -729,7 +766,13 @@ class StreamParser:
                     emitted.extend(self._emit("error", res_str))
                 elif res_str:
                     self.result_text = res_str
-            emitted.extend(self._record_tokens(obj.get("usage")))
+            # A result sums up every model call of the turn: only the last call is the context.
+            counted = self._tokens or extract_tokens(obj.get("usage"))
+            if counted:
+                window = self._claude_window(obj.get("modelUsage"))
+                emitted.extend(
+                    self._report_tokens({**counted, "max_tokens": window} if window else counted)
+                )
             return emitted or self._emit("heartbeat")
 
         return self._emit("heartbeat")
@@ -737,9 +780,12 @@ class StreamParser:
     def _parse_codex(self, obj: dict[str, Any]) -> list[AgentEvent]:
         etype = str(obj.get("type") or "")
         if etype == "thread.started":
-            self._record_conversation(str(obj.get("thread_id") or ""))
+            self._thread_id = str(obj.get("thread_id") or "")
+            self._record_conversation(self._thread_id)
             return self._emit("heartbeat")
 
+        if etype in ("item.completed", "turn.completed"):
+            self._report_tokens(codex_tokens(self._thread_id))
         if etype in ("item.started", "item.updated", "item.completed"):
             item = obj.get("item")
             if not isinstance(item, dict):
@@ -789,9 +835,6 @@ class StreamParser:
                 if etype == "item.started":
                     return self._tool_started(item_id, tool, params)
             return self._emit("heartbeat")
-
-        if etype == "turn.completed":
-            return self._record_tokens(obj.get("usage")) or self._emit("heartbeat")
 
         if etype in ("error", "turn.failed"):
             err_obj = obj.get("error")
@@ -893,7 +936,8 @@ class StreamParser:
                 rcid = str(res.get("conversation_id") or "")
                 if rcid:
                     self._record_conversation(rcid)
-                emitted.extend(self._record_tokens(res.get("usage")))
+                if self._tokens is None:  # else the steps gave the last call, this is the sum
+                    emitted.extend(self._record_tokens(res.get("usage")))
                 err = str(res.get("error") or "").strip()
                 if err:
                     self.errors.append(err)
@@ -1020,7 +1064,7 @@ class StreamParser:
         if self.text_chunks:
             return "".join(self.text_chunks).strip()
         if self.saw_json:
-            return ""
+            return self.compact_note
         plain = "\n".join(self.plain_lines).strip() or fallback_stdout.strip()
         # A cut-off JSON event is not an answer.
         return "" if plain.startswith(('{"', "[{")) else plain

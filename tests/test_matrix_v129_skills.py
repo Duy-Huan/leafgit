@@ -493,6 +493,7 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
         "self-review-clarity-and-framing",
         "self-review-verdict-and-action",
         "revision-reviewer-intent",
+        "revision-closing-check",
         "revision-manuscript",
     }  # added after 1.29, not in the zip
     assert legacy <= set(core)

@@ -10,18 +10,20 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from leafgit.claims import numbers
 from leafgit.overleaf_wrapper import DATA_DIR, IGNORED_DIRS
-from leafgit.revision_guard import LOGS_DIR
+from leafgit.revision_guard import LOGS_DIR, log_signature, new_logs
 
 if TYPE_CHECKING:
     from leafgit.reviews_manager import ReviewsManager
 
 MAX_LOG_BYTES = 2_000_000
+MIN_ANSWER = 5  # words that an agent has to quote as the answer to one request
 _DID = (
     r"(?:added|revised|rewritten|rewrote|corrected|changed|removed|shortened|expanded|clarified|"
     r"included|inserted|moved|replaced|toned|softened|narrowed|updated|fixed|cut|extended|"
@@ -141,12 +143,19 @@ def is_big(row: dict[str, Any]) -> bool:
         row.get("severity") == "Major"
         or row.get("action_type") in ("experiment_needed", "rebuttal_only")
         or "experiment_baseline" in row  # it was to have an experiment once
+        or row.get("review_severity") == "Major"  # the review calls it so, whatever an agent says
     )
+
+
+def closed_as(row: dict[str, Any]) -> str:
+    """`resolved` (the author says it is done), `closed` (not to be answered) or ''."""
+    closed = row.get("closed")
+    return str(closed.get("as", "")) if isinstance(closed, dict) else ""
 
 
 def needs_approval(row: dict[str, Any]) -> bool:
     """Whether the author still has to agree. Tables from before 1.36 never asked."""
-    if "concern" not in row or not row.get("action_type"):
+    if "concern" not in row or not row.get("action_type") or closed_as(row):
         return False
     return is_big(row) and row.get("approved") != direction_of(row)
 
@@ -155,6 +164,11 @@ def needs_approval(row: dict[str, Any]) -> bool:
 
 
 def _log_numbers(repo: Path) -> set[str]:
+    return _numbers_of(repo, tuple(log_signature(repo)))
+
+
+@lru_cache(maxsize=8)
+def _numbers_of(repo: Path, _signature: tuple[str, ...]) -> set[str]:
     folder = repo / LOGS_DIR
     found = set[str]()
     for path in sorted(folder.rglob("*")) if folder.is_dir() else []:
@@ -170,10 +184,12 @@ def _log_numbers(repo: Path) -> set[str]:
 def item_problems(
     row: dict[str, Any], old: str | None, new: str, logs: set[str]
 ) -> list[dict[str, str]]:
-    """What a reader of the letter could hold against this answer."""
+    """What a reader of the letter could hold against this answer. A comment that the author
+    resolved needs neither a changed passage nor their word, but what the letter says stays true."""
+    ended = closed_as(row)
     answer = _flat(str(row.get("rebuttal_response", "")))
     found: list[tuple[str, str]] = []
-    if not row.get("action_type"):
+    if not row.get("action_type") and not ended:
         return [_problem(row, "unread", "Nobody has read this comment yet.")]
     if needs_approval(row):
         found.append(("not_approved", "The author has not agreed with this direction yet."))
@@ -185,6 +201,8 @@ def item_problems(
             require_changes(row.get("changes", []), row.get("removed", []), old, new)
         except ValueError as exc:
             found.append(("change_gone", str(exc)))
+    elif ended:
+        pass
     elif said := _CLAIMS_RE.search(answer):
         found.append(
             (
@@ -210,6 +228,116 @@ def item_problems(
             )
         )
     return [_problem(row, kind, detail) for kind, detail in found]
+
+
+# -- an agent closes a comment -----------------------------------------------------------------
+
+
+def answer_key(row: dict[str, Any]) -> str:
+    """The answer to a comment as it is now. An agent's check holds for exactly this one."""
+    parts = [row.get("reviewer_comment"), row.get("action_type"), row.get("rebuttal_response")]
+    parts += [*row.get("changes", []), "--", *row.get("removed", [])]
+    return hashlib.sha256("\n".join(_flat(str(p or "")) for p in parts).encode()).hexdigest()[:16]
+
+
+def ask_problems(row: dict[str, Any], asks: list[dict[str, str]], new: str) -> list[str]:
+    """Whether each thing the reviewer asks for (their words) has an answer that is really there:
+    words of the paper as it is now, or of the letter for what is answered in the letter alone."""
+    comment, paper = _flat(str(row.get("reviewer_comment", ""))), _flat(new)
+    changed = [_flat(text) for text in row.get("changes", [])]
+    letter = _flat(str(row.get("rebuttal_response", "")))
+    in_letter = row.get("action_type") == "rebuttal_only" or bool(row.get("removed"))
+    if not asks:
+        return ["Say what the reviewer asks for, each with the words that answer it."]
+    found, new_words = [], False
+    for one in asks:
+        ask, answer = _flat(str(one.get("ask", ""))), _flat(str(one.get("answered_by", "")))
+        if len(ask.split()) < 2 or ask not in comment:
+            found.append(f'Not the reviewer\'s words: "{ask[:120]}".')
+        if len(answer.split()) < MIN_ANSWER:
+            found.append(f'Give the whole sentence that answers "{ask[:80]}".')
+        elif not (answer in paper or (in_letter and answer in letter)):
+            found.append(f'Not in the paper: "{answer[:120]}".')
+        new_words |= any(answer in text or text in answer for text in changed)
+    if changed and not new_words and not found:
+        found.append("None of these answers is in a passage that changed for this comment.")
+    return found
+
+
+def uncovered(row: dict[str, Any], asks: list[dict[str, str]]) -> str:
+    """The rest of the comment, for the author's eye: what the agent did not take for a request."""
+    rest = _flat(str(row.get("reviewer_comment", "")))
+    for one in asks:
+        rest = rest.replace(_flat(str(one.get("ask", ""))), " … ")
+    return _flat(re.sub(r"(?:\W*…\W*)+", " … ", rest)).strip(" …")
+
+
+def closing_problems(
+    manager: ReviewsManager,
+    payload: dict[str, Any],
+    row: dict[str, Any],
+    asks: list[dict[str, str]],
+) -> list[str]:
+    """Why an agent may not close this comment. Stricter than the check of the letter: what cannot
+    be proved here is for the author to resolve."""
+    from leafgit.claim_check import CHECK_SECONDS
+
+    if ended := closed_as(row):
+        return [f"The author {ended} this comment."]
+    if "concern" not in row:
+        return ["This table is from before 1.36: read the comments of the review again."]
+    if row.get("reopened") == answer_key(row):
+        return ["The author opened this comment again: something about its answer has to change."]
+    old, new = manager.baseline_text(payload), manager.paper_text()
+    logs = _log_numbers(manager.repo_path)
+    found = [one["detail"] for one in item_problems(row, old, new, logs)]
+    if old is None:
+        found.append("The version that the reviewers read is not known: the author has to look.")
+    if row.get("action_type") == "experiment_needed" and not new_logs(
+        manager.repo_path, str(row.get("experiment_baseline", ""))
+    ):
+        found.append(f"No new experiment log in {LOGS_DIR} for this comment.")
+    if strange := new_numbers(row, old, logs):
+        found.append(f"New in the paper, and in no log: {', '.join(strange)}.")
+    found += ask_problems(row, asks, new)
+    if not found:  # last, for it may ask NotebookLM
+        cited = _cited(manager, row.get("changes", []), CHECK_SECONDS)
+        found += [f"{one['problem']}: {one['detail']}" for one in cited]
+    return found
+
+
+def item_state(
+    row: dict[str, Any],
+    old: str | None,
+    new: str,
+    logs: set[str],
+    drafts: Callable[[], dict[str, str]],
+) -> dict[str, str]:
+    """Where a comment stands: `resolved` or `closed` by the author, `done` (the answer holds, and
+    an agent checked it against the comment), `fixed` (answered, but not checked or not complete),
+    `worktree` (changed there only) or `open`. It is worked out from the paper as it is now, so a
+    comment opens again by itself when its passage goes. `drafts`: the paper in each worktree."""
+    if ended := closed_as(row):
+        return {"state": ended, "note": str(row["closed"].get("reason", ""))}
+    if "concern" not in row:  # a table from before 1.36 does not say what changed
+        return {"state": "open", "note": ""}
+    problems = item_problems(row, old, new, logs)
+    if not problems:
+        checked = row.get("verified") or {}
+        if checked.get("key") == answer_key(row) and not ask_problems(row, checked["asks"], new):
+            return {"state": "done", "note": ""}
+        return {"state": "fixed", "note": "Not checked against the comment again yet."}
+    changes, removed = row.get("changes", []), row.get("removed", [])
+    if changes or removed:
+        if all(one["problem"] != "change_gone" for one in problems):
+            return {"state": "fixed", "note": problems[0]["detail"]}
+        for branch, text in drafts().items():
+            try:
+                require_changes(changes, removed, old, text)
+            except ValueError:
+                continue
+            return {"state": "worktree", "note": f"Changed in {branch}, not merged yet."}
+    return {"state": "open", "note": problems[0]["detail"]}
 
 
 def _problem(row: dict[str, Any], kind: str, detail: str) -> dict[str, str]:
@@ -239,6 +367,10 @@ def check_reviews(
         old = manager.baseline_text(payload)
         for row in payload["rows"]:
             if "concern" not in row:  # a table from before 1.36, kept as it is
+                continue
+            if closed_as(row) == "closed":
+                detail = "You closed this comment: the letter leaves it out."
+                look_at.append({"review_file": name, **_problem(row, "closed", detail)})
                 continue
             total += 1
             wrong = item_problems(row, old, new, logs)

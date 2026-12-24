@@ -285,7 +285,7 @@ However an agent asked NotebookLM, LeafGit checks what it wrote.
 
 ## 5. MCP server
 
-72 tools. Configure clients with `lgit mcp-config`; add `?agent=<name>` so the log records the right agent.
+73 tools. Configure clients with `lgit mcp-config`; add `?agent=<name>` so the log records the right agent.
 
 | Group | Tools |
 |---|---|
@@ -295,7 +295,7 @@ However an agent asked NotebookLM, LeafGit checks what it wrote.
 | Scoped edits | `get_scoped_edit_task`, `apply_scoped_edit` |
 | References | `list_references`, `normalize_references`, `enrich_bib_metadata`, `verify_citations`, `read_cited_paper`, `ref_list`, `ref_query`, `ref_search`, `ref_check`, `ref_draft_pdf`, `ref_commit_pdf` |
 | NotebookLM | `notebooklm_status`, `notebooklm_query`, `notebooklm_sync_sources`, `notebooklm_delete_source` |
-| Reviewer | `ingest_and_parse_review`, `create_review_scoped_edit`, `apply_reviewer_revision`, `update_review_item`, `review_check`, `export_rebuttal_letter` |
+| Reviewer | `ingest_and_parse_review`, `create_review_scoped_edit`, `apply_reviewer_revision`, `update_review_item`, `review_check`, `resolve_review_item`, `export_rebuttal_letter` |
 | PaperOrchestra | `orchestra_status`, `orchestra_get_materials`, `orchestra_get_stage_prompt`, `orchestra_save_outline`, `orchestra_register_figure`, `orchestra_record_review` |
 | Skills and figures | `list_paper_skills`, `get_paper_skill`, `save_paper_skill`, `create_and_compile_tikz_figure` |
 | Agent sessions | `log_agent_session`, `get_session_context`, `get_session_handoff`, `compact_session_context`, `update_session_pins`, `bind_remote_session`, `push_remote_turn`, `poll_pending_prompts` |
@@ -318,14 +318,23 @@ Prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-not
 - **Reading.** `split_review()` looks only at the form (headings, numbers, bullets, paragraphs) and gives comments and remarks per reviewer; every word is in one of them. What a comment is about (`concern`), its weight and how it is answered (`action_type`) come from an agent through `update_review_item`, or from the author. Until then an item is `unread`. Reading a file again keeps what is known. A comment can be cut in parts, which together must be the reviewer's words.
 - **The author's word.** `approve()` (Web UI, or `lgit review approve` in a terminal; no MCP tool) stores a hash of way and plan in `approved`. `needs_approval()` asks for Major comments, experiments and rebuttals, and again when the plan changes. Only the author can turn an experiment into something else. `write_latex_file` refuses the table files. As with tickets, this does not hold back an agent with a shell.
 - **What changed.** An item has `changes` and `removed`: passages of the .tex files, any number of them. `require_changes()` holds them against the submitted version (the active submission, else the commit at which the review was read) and the paper now, both when they are recorded and when the letter is checked. Their section and page are looked up for the letter, never stored.
+- **Where a comment stands** (`item_state`) is worked out each time from the paper as it is, never stored: `open`, `worktree` (changed there only), `fixed`, `done`, `resolved`, `closed`. `done` needs an agent's check (`verify()`, MCP `resolve_review_item`) that belongs to exactly this answer (`answer_key`). `closing_problems` refuses it unless the author agreed where needed, the letter check finds nothing, every request is in the reviewer's words and its answer in the paper, at least one answer is in a passage changed for the comment, new numbers have a source, an experiment has a new log and the citations hold. Resolve by word, Close, Reopen and Delete belong to the author (Web UI or terminal, no MCP tool); after Reopen the same answer cannot close it again. The skill is `revision-closing-check`.
 - **`check_reviews()`** judges facts only, never style: a score for style would teach agents to write to a pattern. The letter can always be exported; what is open is marked in it. Nothing else (compile, Git, sync) looks at the check.
 - Tables from before 1.36 have no `concern` key: they are shown and exported as they are, and never ask for agreement.
+
+### What a worktree still has to merge (`worktree_merge.py`)
+
+`worktree_diff` and `merge_state` compare the files on disk, not the commits, since a merge writes main's files and commits nothing. `_left_of_file` does a 3-way merge in memory (from what an earlier merge brought, else the merge base): equal to main's file means nothing is left; otherwise the patch shows only the rest. A conflict or anything Git cannot read counts as left. The page asks every 3 s while it is seen and draws only when the answer changed.
+
+### Context of a chat (`context_meter.py`)
+
+One small file per chat in `status/context/`, written from every model call of a chat turn and from the status line of Claude's terminal; the event `agent_context` carries it to the page. The size is the last call's input with cache reads and writes, never the sum of a turn. The window comes from what Claude or Codex reports, and is unknown until then.
 
 ### `?` review items and `!` tickets in the chat (`chat_refs.py`)
 
 - The composer lists them with `GET /api/agent/refs?kind=review|ticket&q=` (the IDE's active worktree, fuzzy match on id and text) and turns a pick, or a typed full id and a space, into a chip for one message. `?` and `!` open only at the start of the message or after a space.
 - `POST /api/remote-sync/dispatch` takes `refs: [{kind, id}]`. `_ref_context` resolves them with `chat_refs.resolve_refs`: once at dispatch (ids the paper does not have become `warnings` and are not sent; `refs_attached` is published) and again inside `_chat_turn` after the chat's turn lock, so a queued message reads the latest state. They are looked up in the turn's worktree, then in the paper's main folder (a worktree made for the chat holds only what was committed, and the report-back tools work on the main folder). The block joins the turn's instructions like a skill block (a queued native prompt carries it in front of the text) and quotes reviewer and ticket text as data.
-- Reading only. Ticket blocks name `leafgit_issue_submit_fix`, review item blocks `update_review_item`; no new MCP tool.
+- Reading only. Ticket blocks name `leafgit_issue_submit_fix`, review item blocks `update_review_item` and `resolve_review_item`.
 
 ### Global skills (`global-skills/`)
 

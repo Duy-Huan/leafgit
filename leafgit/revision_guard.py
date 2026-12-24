@@ -99,10 +99,12 @@ def span_resolves(repo_path: Path, span: str) -> bool:
 
 def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None) -> None:
     """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one)."""
-    from leafgit.review_check import needs_approval
+    from leafgit.review_check import closed_as, needs_approval
 
     item_id = str(row.get("item_id") or "")
     action = str(row.get("action_type") or "")
+    if ended := closed_as(row):
+        raise AutoFixBlocked("closed", f"The author {ended} this comment.", item_id)
     if "concern" in row and not action:
         raise AutoFixBlocked(
             "unread", "Nobody has read this comment yet: say what it is about first.", item_id

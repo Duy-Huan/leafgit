@@ -6,24 +6,33 @@ import json
 import re
 import subprocess
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from leafgit.fsutil import atomic_write_text
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.review_check import (
+    _log_numbers,
+    answer_key,
     check_reviews,
+    closed_as,
+    closing_problems,
     committed_text,
     direction_of,
     find_passage,
+    item_state,
     needs_approval,
     require_changes,
     tex_files,
+    uncovered,
 )
 from leafgit.review_parser import Comment, same_words, split_review
 from leafgit.revision_guard import log_signature, new_logs
 
 REVIEWS_SUBDIR = "reviews"
+TRASH = "trash"  # below reviews/: nothing that the author deletes here is gone for good
+FINISHED = frozenset({"done", "resolved", "closed"})
 VALID_SEVERITIES = {"Major", "Minor"}
 GENERATED_REBUTTAL_MD = "rebuttal_response.md"
 # How a comment is answered: in the text, in a figure or table, with a new experiment, or with
@@ -107,6 +116,8 @@ def _flat(text: Any) -> str:
 
 def _worked_on(row: dict[str, Any]) -> bool:
     """Whether someone put something into this row that a new reading must keep."""
+    if closed_as(row):
+        return True
     plan = row.get("response_plan", "") not in _OLD_PLANS
     if "concern" not in row:  # read by keywords, before 1.36
         found = ("rebuttal_response", "linked_edit_id", "experiment_evidence")
@@ -358,6 +369,8 @@ class ReviewsManager:
         except (FileNotFoundError, ValueError):
             before = {"rows": []}
         known = {_flat(r.get("reviewer_comment", "")): r for r in before["rows"] if _worked_on(r)}
+        deleted = before.get("deleted", [])
+        gone = {_flat(r.get("reviewer_comment", "")) for r in deleted}
         rows: list[dict[str, Any]] = []
         remarks: list[dict[str, Any]] = []
         count: dict[str, int] = {}
@@ -376,8 +389,12 @@ class ReviewsManager:
                 )
                 continue
             count[piece.reviewer] = number = count.get(piece.reviewer, 0) + 1
+            if _flat(piece.text) in gone:
+                continue  # the author deleted it; the others keep their numbers
             row = new_item(f"{name}{piece.reviewer}-C{number}", piece.reviewer, piece.text)
             row["severity"] = piece.severity
+            if piece.severity:
+                row["review_severity"] = piece.severity
             rows.append(known.pop(_flat(piece.text), row))
         # Comments that an agent cut in parts, or that a table saved by hand has under other words.
         review = "".join(raw.split())
@@ -392,6 +409,7 @@ class ReviewsManager:
             "baseline": before.get("baseline") or self._head(),
             "rows": sorted(rows, key=lambda r: _place(review, r)),
             "remarks": [r for r in remarks if _flat(r["text"]) not in taken],
+            "deleted": deleted,
         }
         self._save(target.name, payload)
         return {
@@ -483,7 +501,8 @@ class ReviewsManager:
         found = []
         for number, part in enumerate(parts):
             one = new_item(f"{item_id}{chr(97 + number)}", str(row["reviewer_id"]), part.strip())
-            found.append(one | {"severity": row.get("severity", "")})
+            kept = {k: row[k] for k in ("severity", "review_severity") if k in row}
+            found.append(one | kept)
         at = rows.index(row)
         rows[at : at + 1] = found
         self._save(review_file, payload)
@@ -525,6 +544,115 @@ class ReviewsManager:
             row["approved"] = direction_of(row)
         self._save(review_file, payload)
         return chosen
+
+    def close(
+        self,
+        review_file: str,
+        item_ids: list[str] | None = None,
+        how: str = "resolved",
+        reason: str = "",
+        undo: bool = False,
+    ) -> list[dict[str, Any]]:
+        """The author ends these comments (default: all still open): `resolved` is done and stays
+        in the letter, `closed` is not answered at all. Only a person calls this, never MCP."""
+        if how not in ("resolved", "closed"):
+            raise ValueError(f"Invalid state '{how}': resolved or closed.")
+        payload = self.load(review_file)
+        rows = payload["rows"]
+        chosen = [_find(rows, ident, review_file) for ident in item_ids or []]
+        if not item_ids:
+            chosen = [r for r in rows if bool(closed_as(r)) == undo]
+        for row in chosen:
+            row.pop("closed", None)
+            if undo and row.pop("verified", None):
+                row["reopened"] = answer_key(row)  # an agent needs a new answer to close it again
+            if not undo:
+                row["closed"] = {
+                    "as": how,
+                    "reason": _flat(reason)[:1000],
+                    "at": datetime.now(UTC).isoformat(),
+                }
+        self._save(review_file, payload)
+        return chosen
+
+    def verify(self, review_file: str, item_id: str, asks: list[dict[str, str]]) -> dict[str, Any]:
+        """An agent has read the revised paper against this comment and closes it. LeafGit does
+        not take its word: it lists why not, or keeps the check for exactly this answer."""
+        payload = self.load(review_file)
+        row = _find(payload["rows"], item_id, review_file)
+        why = closing_problems(self, payload, row, asks)
+        if why:
+            return {"item_id": item_id, "closed": False, "problems": why}
+        row["verified"] = {
+            "key": answer_key(row),
+            "asks": [{k: _flat(one[k]) for k in ("ask", "answered_by")} for one in asks],
+            "not_covered": uncovered(row, asks),
+            "at": datetime.now(UTC).isoformat(),
+        }
+        self._save(review_file, payload)
+        state = ReviewsManager(self.repo_path).states(review_file)[item_id]  # in the main folder
+        return {"item_id": item_id, "closed": True, "problems": [], **state} | {
+            "not_covered": row["verified"]["not_covered"]
+        }
+
+    def delete_items(
+        self, review_file: str, item_ids: list[str], undo: bool = False
+    ) -> list[dict[str, Any]]:
+        """Take comments out of the table, or put them back. They are kept beside it, so reading
+        the review again does not bring them back. Only a person calls this, never MCP."""
+        payload = self.load(review_file)
+        rows, deleted = payload["rows"], payload.setdefault("deleted", [])
+        source, target = (deleted, rows) if undo else (rows, deleted)
+        chosen = [_find(source, ident, review_file) for ident in dict.fromkeys(item_ids)]
+        for row in chosen:
+            source.remove(row)
+            target.append(row)
+        if undo:
+            path = self._safe_review_path(review_file)
+            text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+            review = "".join(text.split())
+            rows.sort(key=lambda r: _place(review, r))
+        self._save(review_file, payload)
+        return chosen
+
+    def deleted_ids(self, review_file: str) -> list[str]:
+        try:
+            deleted = self.load(review_file).get("deleted", [])
+        except (FileNotFoundError, ValueError):
+            return []
+        return [str(row["item_id"]) for row in deleted]
+
+    def delete_review(self, review_file: str) -> str:
+        """Move a review and its table into the trash folder; return where they are now."""
+        path, table = self._safe_review_path(review_file), self._matrix_path(review_file)
+        if not path.is_file():
+            raise FileNotFoundError(f"Review file not found: {review_file}")
+        trash = self.reviews_dir / TRASH / datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+        trash.mkdir(parents=True)
+        for one in (path, table):
+            if one.is_file():
+                one.rename(trash / one.name)
+        return trash.relative_to(self.repo_path).as_posix()
+
+    def _drafts(self) -> dict[str, str]:
+        """The text of the paper in each of its worktrees, by branch."""
+        from leafgit.worktree_manager import WorktreeRegistry
+
+        return {
+            record.branch: "\n\n".join(tex_files(self.repo_path / record.rel_path).values())
+            for record in WorktreeRegistry(self.repo_path).list_records()
+        }
+
+    def states(self, review_file: str) -> dict[str, dict[str, str]]:
+        """Where each comment stands, from the paper as it is now (see `item_state`)."""
+        rows = self.get_matrix(review_file)
+        if not rows:
+            return {}
+        old, new = self.baseline_text(self.load(review_file)), self.paper_text()
+        logs, drafts = _log_numbers(self.repo_path), lru_cache(maxsize=1)(self._drafts)
+        return {
+            str(row.get("item_id", "")): item_state(row, old, new, logs, drafts) for row in rows
+        }
 
     def baseline_text(self, payload: dict[str, Any]) -> str | None:
         """The .tex files of the paper that the reviewers read; None when nobody can tell."""
@@ -704,6 +832,8 @@ class ReviewsManager:
         for fname in files:
             reviewer = ""
             for idx, r in enumerate(self.get_matrix(fname), start=1):
+                if closed_as(r) == "closed":
+                    continue
                 who = _WHO.get(str(r.get("reviewer_id", ""))[:1], "") if "concern" in r else ""
                 title = f"{who} {str(r['reviewer_id'])[1:]}".strip() if who else fname
                 if r.get("reviewer_id") == "AE":

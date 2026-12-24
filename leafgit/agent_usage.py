@@ -49,10 +49,11 @@ _WINDOW_LABELS = {
 # It reads the statusLine JSON from stdin, merges `rate_limits` into the LeafGit status file,
 # and exits silently without touching `~/.claude/settings.json`.
 _CLAUDE_STATUSLINE_SCRIPT = """#!{python}
-import contextlib, json, os, sys, tempfile, time
+import contextlib, json, os, re, sys, tempfile, time
 from pathlib import Path
 
 OUT = Path({out_path!r})
+CONTEXT = Path({context_dir!r})
 
 
 def _num(val):
@@ -63,6 +64,52 @@ def _int(val):
     return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
 
 
+def _write(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".usage-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def _compacted(transcript):
+    # Tokens after a /compact that no reply has followed yet: the status line has none then.
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        with open(transcript, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(transcript) - 524288))
+            lines = fh.read().splitlines()
+        for line in reversed(lines):
+            if b'"compact_boundary"' in line:
+                return _int(json.loads(line).get("compactMetadata", {{}}).get("postTokens"))
+            if b'"type":"assistant"' in line:
+                return None
+    return None
+
+
+def _context(data):
+    # How full this session's context is, for the ring of its chat.
+    uid = str(data.get("session_id") or "").replace("-", "")
+    window = data.get("context_window")
+    if not isinstance(window, dict) or not re.fullmatch("[0-9a-f]{{32}}", uid):
+        return
+    size = _int(window.get("context_window_size"))
+    usage = window.get("current_usage")
+    if isinstance(usage, dict):
+        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        used, estimated = sum(_int(usage.get(k)) or 0 for k in keys), False
+    else:
+        used, estimated = _compacted(str(data.get("transcript_path") or "")), True
+    if used and size:
+        _write(CONTEXT / (uid + ".json"), {{
+            "context_tokens": used, "max_tokens": size, "estimated": estimated,
+            "provider": "claude", "updated_at": int(time.time()),
+        }})
+
+
 def main():
     raw = sys.stdin.read()
     if not raw.strip():
@@ -71,7 +118,10 @@ def main():
         data = json.loads(raw)
     except ValueError:
         return
-    limits = data.get("rate_limits") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return
+    _context(data)
+    limits = data.get("rate_limits")
     if not isinstance(limits, dict) or not limits:
         return
     windows = {{}}
@@ -113,15 +163,7 @@ def main():
         "source": "claude statusline",
         "updated_at": int(time.time()),
     }}
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(OUT.parent), prefix=".usage-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
-        os.replace(tmp, OUT)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+    _write(OUT, payload)
 
 
 if __name__ == "__main__":
@@ -616,7 +658,11 @@ def claude_statusline_settings(config_dir: Path, deny: list[str] | None = None) 
     status_dir.mkdir(parents=True, exist_ok=True)
     script_path = status_dir / "claude_statusline.py"
     out_path = claude_usage_path(config_dir)
-    content = _CLAUDE_STATUSLINE_SCRIPT.format(python=sys.executable, out_path=str(out_path))
+    content = _CLAUDE_STATUSLINE_SCRIPT.format(
+        python=sys.executable,
+        out_path=str(out_path),
+        context_dir=str(status_dir / "context"),
+    )
     atomic_write_text(script_path, content)
     script_path.chmod(0o700)
     settings: dict[str, Any] = {"statusLine": {"type": "command", "command": str(script_path)}}

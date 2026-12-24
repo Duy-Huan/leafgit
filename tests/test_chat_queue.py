@@ -469,6 +469,19 @@ def test_steer_live_goes_to_the_running_claude_turn(client: TestClient, turns: T
     turns.gate("too late").set()
 
 
+def test_a_queued_compact_waits_for_its_own_turn(client: TestClient, turns: Turns) -> None:
+    sid = _chat(client)
+    base = f"/api/agent/sessions/{sid}/queue"
+    _send(client, sid, "work")
+    _wait(lambda: turns.prompts == ["work"], "turn")
+    item = _queue(client, sid, "/compact")["item"]
+    # steered into the running turn it would be read as words, not as the command
+    assert client.post(f"{base}/{item['id']}/steer").json()["status"] == "queued"
+    assert [i["prompt"] for i in client.get(base).json()["queue"]] == ["/compact"]
+    turns.gate("work").set()
+    _wait(lambda: not client.get(base).json()["queue"], "its own turn")
+
+
 def test_steer_restarts_the_turn_of_an_agent_without_live_input(
     client: TestClient, turns: Turns
 ) -> None:

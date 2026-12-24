@@ -387,6 +387,18 @@ class ReviewApproveRequest(BaseModel):
     undo: bool = False
 
 
+class ReviewCloseRequest(BaseModel):
+    item_ids: list[str] | None = None  # none: all that are open
+    how: str = "resolved"  # or closed
+    reason: str = Field(default="", max_length=1000)
+    undo: bool = False
+
+
+class ReviewDeleteRequest(BaseModel):
+    item_ids: list[str] = Field(min_length=1)
+    undo: bool = False
+
+
 class ExportRebuttalRequest(BaseModel):
     review_files: list[str] | None = None
     compile_pdf: bool = False
@@ -578,11 +590,16 @@ def create_app(
     from fastapi.responses import JSONResponse
 
     from leafgit.agent_sessions import AgentSessionStore
+    from leafgit.chat_terminal import conversation_exists, session_id_of
     from leafgit.mcp_server import create_mcp_http_manager, create_mcp_sse_app
     from leafgit.project_lifecycle import purge_trash
     from leafgit.sync_engine import AutoSyncDaemon, SyncEngine
     from leafgit.web.account_routes import account_router
-    from leafgit.web.chat_terminal_routes import chat_terminal_router, holds_session
+    from leafgit.web.chat_terminal_routes import (
+        chat_terminal_router,
+        holds_session,
+        release_idle,
+    )
     from leafgit.web.conflict_routes import conflicts_router
     from leafgit.web.hosts import hosts_router
     from leafgit.web.issue_routes import issues_router
@@ -673,7 +690,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.36.2", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.37.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -2005,10 +2022,16 @@ def create_app(
 
     @fastapi_app.get("/api/reviews")
     def list_reviews_api() -> dict[str, Any]:
-        from leafgit.reviews_manager import ReviewsManager
+        from leafgit.reviews_manager import FINISHED, ReviewsManager
 
         proj = _active_project()
-        return {"project": proj.name, "reviews": ReviewsManager(proj.path).list_reviews()}
+        manager = ReviewsManager(proj.path)
+        reviews = manager.list_reviews()
+        for one in reviews:
+            states = manager.states(one["name"]).values()
+            one["items"] = len(states)
+            one["finished"] = sum(s["state"] in FINISHED for s in states)
+        return {"project": proj.name, "reviews": reviews}
 
     @fastapi_app.post("/api/reviews")
     def save_review_api(payload: dict[str, str]) -> dict[str, Any]:
@@ -2143,6 +2166,36 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"review_file": review_file, "items": [row["item_id"] for row in done]}
 
+    def _author_changes(change: Callable[[Any], Any]) -> Any:
+        """Do what only the author may do to a review. MCP has no tool for any of it."""
+        from leafgit.reviews_manager import ReviewsManager
+
+        try:
+            return change(ReviewsManager(_active_project().path))
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @fastapi_app.post("/api/reviews/{review_file}/close")
+    def close_review_api(review_file: str, req: ReviewCloseRequest) -> dict[str, Any]:
+        """Resolve or close comments (all that are open without `item_ids`), or open them again."""
+        done = _author_changes(
+            lambda m: m.close(review_file, req.item_ids, req.how, req.reason, req.undo)
+        )
+        return {"review_file": review_file, "items": [row.get("item_id", "") for row in done]}
+
+    @fastapi_app.post("/api/reviews/{review_file}/delete-items")
+    def delete_review_items_api(review_file: str, req: ReviewDeleteRequest) -> dict[str, Any]:
+        """Take comments out of the table, or put them back with `undo`."""
+        done = _author_changes(lambda m: m.delete_items(review_file, req.item_ids, req.undo))
+        return {"review_file": review_file, "items": [row["item_id"] for row in done]}
+
+    @fastapi_app.delete("/api/reviews/{review_file}")
+    def delete_review_api(review_file: str) -> dict[str, Any]:
+        """Move a review and its table into .paper_materials/reviews/trash/."""
+        return {"moved_to": _author_changes(lambda m: m.delete_review(review_file))}
+
     @fastapi_app.get("/api/reviews/{review_file}/check")
     def check_review_api(review_file: str) -> dict[str, Any]:
         from leafgit.review_check import check_reviews
@@ -2263,11 +2316,18 @@ def create_app(
                 raise HTTPException(status_code=404, detail=f"No such review: {review_file}")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        states = manager.states(review_file)
         shown: list[dict[str, Any]] = [
-            {**r, "autofix": autofix_state(proj.path, r), "needs_approval": needs_approval(r)}
+            {
+                **r,
+                "autofix": autofix_state(proj.path, r),
+                "needs_approval": needs_approval(r),
+                **states[str(r.get("item_id", ""))],
+            }
             for r in rows
         ]
-        return {"review_file": review_file, "rows": shown}
+        gone = manager.deleted_ids(review_file)
+        return {"review_file": review_file, "rows": shown, "deleted": gone}
 
     @fastapi_app.post("/api/bib/search")
     def bib_search_api(req: BibSearchRequest) -> dict[str, Any]:
@@ -2556,8 +2616,9 @@ def create_app(
     )
     from leafgit.agent_usage import PROVIDERS as USAGE_PROVIDERS
     from leafgit.agent_usage import AgentUsageTracker
+    from leafgit.context_meter import UNKNOWN, ContextMeter
     from leafgit.model_scanner import SCAN_PROVIDERS as model_scanner_providers
-    from leafgit.model_scanner import ModelScanner, context_window_for
+    from leafgit.model_scanner import ModelScanner
     from leafgit.registry import get_default_config_dir
 
     effective_cfg_dir = config_dir or get_default_config_dir()
@@ -2568,7 +2629,8 @@ def create_app(
     )
     run_registry = RunRegistry()
     chat_queue = ChatQueue(effective_cfg_dir)
-    session_context_tokens: dict[int, dict[str, Any]] = {}
+    context_meter = ContextMeter(effective_cfg_dir)
+    direct_checkpoints: dict[int, str] = {}  # chat -> commit to go back to (Direct Mode)
     dirty_buffers: dict[str, list[str]] = {}
 
     @fastapi_app.get("/api/ide/dirty-files")
@@ -2660,15 +2722,12 @@ def create_app(
     @fastapi_app.get("/api/agent/context/{session_id}")
     def agent_context_usage(session_id: int) -> dict[str, Any]:
         """Context window % and Direct Mode checkpoint for a session (never fakes 0%)."""
-        return session_context_tokens.get(
-            session_id,
-            {
-                "context_tokens": None,
-                "max_tokens": None,
-                "percent": None,
-                "checkpoint_sha": "",
-            },
-        )
+        detail = session_store.get_session_detail(session_id)
+        reading = UNKNOWN
+        if detail is not None:
+            thread = session_store.native_session(session_id, "codex")
+            reading = context_meter.read(detail["session"]["session_uid"], thread)
+        return {**reading, "checkpoint_sha": direct_checkpoints.get(session_id, "")}
 
     @fastapi_app.post("/api/projects/{name}/protect-main")
     def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
@@ -3114,7 +3173,7 @@ def create_app(
         import time
 
         from leafgit import agent_context, chat_changes, handoff_compiler, permissions
-        from leafgit.agent_runner import AgentError, run_agent, split_command
+        from leafgit.agent_runner import AgentError, is_compact, run_agent, split_command
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
@@ -3122,8 +3181,11 @@ def create_app(
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
+        compacting = is_compact(req.provider, req.prompt)
         mode_preview = (
-            "ask" if req.prompt.strip().lower().startswith(("/leafgit-ask", "/ask")) else "agent"
+            "ask"
+            if compacting or req.prompt.strip().lower().startswith(("/leafgit-ask", "/ask"))
+            else "agent"
         )
         resolution = agent_context.ensure_chat_worktree(
             proj.path,
@@ -3164,8 +3226,14 @@ def create_app(
                     # Handoff only runs when switching across different AI providers
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
-                    mode, prompt = split_command(req.prompt)
-                    if req.pending_handoff or switched:
+                    mode, prompt = split_command(req.prompt, provider)
+                    if compacting:
+                        if switched or not conversation_exists(session_id_of(req.session_uid)):
+                            raise AgentError(
+                                "Nothing to compact yet: Claude has not answered in this chat"
+                                f"{' since ' + str(prev_prov) + ' did' if switched else ''}."
+                            )
+                    elif req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
                             proj.path, workspace_path, wid, popup=req.popup
                         )
@@ -3230,18 +3298,25 @@ def create_app(
                             )
                         ]
 
+                        if checkpoint_sha:
+                            direct_checkpoints[sid] = checkpoint_sha
+                        else:
+                            direct_checkpoints.pop(sid, None)
+
                         def _record_tokens(tok: dict[str, int]) -> None:
-                            max_tok = context_window_for(provider, req.model_name)
                             if provider == "ollama" and ai_cfg["ollama_num_ctx"]:
-                                max_tok = int(ai_cfg["ollama_num_ctx"])
-                            ctx = tok.get("context_tokens", 0)
-                            pct = round(min(100.0, (ctx / max_tok) * 100.0), 1) if max_tok else None
-                            session_context_tokens[sid] = {
-                                "context_tokens": ctx,
-                                "max_tokens": max_tok,
-                                "percent": pct,
-                                "checkpoint_sha": checkpoint_sha,
-                            }
+                                tok = {**tok, "max_tokens": int(ai_cfg["ollama_num_ctx"])}
+                            reading = context_meter.record(
+                                req.session_uid, provider, req.model_name or "", tok
+                            )
+                            bus.publish_sync(  # every model call: the ring moves during the turn
+                                SyncEvent(
+                                    event_type="agent_context",
+                                    project=proj.name,
+                                    message="",
+                                    payload={"session_id": sid, **reading},
+                                )
+                            )
 
                         def _on_stream_event(ev: AgentEvent) -> None:
                             if ev.kind == "thinking" and ev.text:
@@ -3333,13 +3408,6 @@ def create_app(
                                 leaked_main = agent_context.revert_main_leaks(
                                     proj.path, main_watch.before, main_watch.head
                                 )
-                            if checkpoint_sha and sid not in session_context_tokens:
-                                session_context_tokens[sid] = {
-                                    "context_tokens": None,
-                                    "max_tokens": None,
-                                    "percent": None,
-                                    "checkpoint_sha": checkpoint_sha,
-                                }
                     if leaked_main:
                         reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
                 except (AgentError, ValueError, OSError) as exc:
@@ -3356,7 +3424,7 @@ def create_app(
         if not turn_failed and not str(reply or "").strip():
             turn_failed = True
             reply = f"⚠️ {req.provider} returned an empty reply. Send the message again."
-        if not turn_failed:
+        if not turn_failed and not compacting:
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
                     proj.path,
@@ -3522,6 +3590,11 @@ def create_app(
         mcp_state["url"] = f"http://127.0.0.1:{port}/mcp"
         return mcp_state["url"]
 
+    def _session_held(provider: str, chat_uid: str) -> str:
+        """Why the chat must wait for its terminal, or ''; one that only sits there is closed."""
+        why = holds_session(pty_manager, provider, chat_uid)
+        return "" if why and release_idle(pty_manager, provider, chat_uid) else why
+
     def _launch_turn(
         proj: ProjectConfig, req: RemoteDispatchRequest, sid: int, mcp_url: str, skill_block: str
     ) -> None:
@@ -3588,7 +3661,7 @@ def create_app(
             refs=[ChatRef(**r) for r in item["refs"]],
         )
         native = "agy" if provider == "antigravity" else provider
-        held = holds_session(pty_manager, native, req.session_uid)
+        held = await asyncio.to_thread(_session_held, native, req.session_uid)
         try:
             skill_ctx = _skill_context(proj, req)
         except HTTPException as exc:
@@ -3685,6 +3758,8 @@ def create_app(
         Claude takes it as a line on stdin (``mode`` ``live``). The other agents cannot: the turn
         is stopped, its partial reply kept, and the message is the next turn (``restart``). When
         the turn can no longer take it the message stays queued (``status`` ``queued``)."""
+        from leafgit.agent_runner import is_compact
+
         proj = _queue_session(session_id)
         item = chat_queue.get(session_id, item_id)
         if item is None:
@@ -3697,6 +3772,8 @@ def create_app(
             chat_queue.remove(session_id, item_id)
             started = await _start_queued(proj, session_id, item)
             return {"status": "started" if started else "queued", "mode": mode}
+        if is_compact(str(item["provider"] or "claude"), item["prompt"]):
+            return {"status": "queued", "mode": mode}  # a command of its own, after this turn
         outcome = run_registry.steer(
             session_id,
             "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
@@ -3737,7 +3814,7 @@ def create_app(
             # One chat, one native session: its own id, whatever the page sent.
             req.session_uid = detail["session"]["session_uid"]
             provider = "agy" if req.provider == "antigravity" else req.provider
-            if held := holds_session(pty_manager, provider, req.session_uid):
+            if held := await asyncio.to_thread(_session_held, provider, req.session_uid):
                 raise HTTPException(status_code=409, detail=held)
             # Persist active provider/model synchronously before starting turn so UI refreshes
             # never revert #activeChatModelId back to Turn 1's stale model.

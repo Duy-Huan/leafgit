@@ -134,7 +134,13 @@ TERMINAL_COMMANDS = frozenset(
 )
 
 
-def split_command(message: str) -> tuple[str, str]:
+def is_compact(provider: str, message: str) -> bool:
+    """`/compact [what to keep]`: the one command that Claude also takes without a terminal."""
+    words = message.split(None, 1)
+    return provider == "claude" and bool(words) and words[0].lower() == "/compact"
+
+
+def split_command(message: str, provider: str = "") -> tuple[str, str]:
     """(mode, prompt) of a chat message: `/leafgit-ask` only reads, anything else may edit.
 
     `/leafgit-fix` is kept as a plain request. `/ask` and `/fix` are their old spellings.
@@ -152,6 +158,8 @@ def split_command(message: str) -> tuple[str, str]:
         if not text:
             raise AgentError("Write what you want after /leafgit-fix.")
         return "agent", text
+    if is_compact(provider, message):
+        return "ask", "/compact" + message.strip()[len("/compact") :]
     if name in TERMINAL_COMMANDS:
         raise AgentError(
             f"{name} only works in a live terminal session, not in this chat. "

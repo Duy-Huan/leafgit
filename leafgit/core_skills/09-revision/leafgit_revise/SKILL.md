@@ -30,10 +30,13 @@ LeafGit asks the author to agree to the big ones: Major comments, experiments, r
 | `orchestra_get_materials()` | Logs and notes: the answer to a missing number is often there already |
 | `notebooklm_query`, `ref_query`, `ref_search` | When the literature is in doubt: is the reviewer right about prior work? |
 | `review_check()` | Whether every answer is true of the paper. Not whether it is good |
+| `resolve_review_item(...)` | Closes one comment, once the paper holds against it |
 | `export_rebuttal_letter()` | The letter from the answers and passages, with their places |
 
-More on each part, when you want it: `revision-reviewer-intent` (what a comment is really about), `revision-manuscript` (changing the paper), `revision-response-letter` (writing to the reviewers).
+More on each part, when you want it: `revision-reviewer-intent` (what a comment is really about), `revision-manuscript` (changing the paper), `revision-response-letter` (writing to the reviewers), `revision-closing-check` (is a comment really answered?).
 
 ## Before you call it done
 
 Read the paper once from the title to the conclusion, as the reviewer will. Does it still say anywhere what you gave up? Does a new passage sound like an answer to someone who is not in the room? Is a sentence there only because a comment asked for it? Correct that, then let `review_check` find nothing.
+
+Close the comments last, one at a time, with `revision-closing-check`. What you cannot close, name to the author.

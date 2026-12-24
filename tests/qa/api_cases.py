@@ -767,6 +767,21 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/reviews/r1.md/auto-fix", json={"item_id": item_id, "provider": "claude"})
     g("POST", "/api/reviews/ghost.md/auto-fix", NO, json={})
     g("POST", "/api/reviews/link-diff", json={"review_file": "r1.md", "item_id": item_id})
+    asks = [{"ask": "Fix the wording", "answered_by": "words that are nowhere in the paper"}]
+    tool("resolve_review_item", **item, asks=asks, says='"closed":false')
+    tool("resolve_review_item", NO, review_file="ghost.md", item_id=item_id, asks=asks)
+    ends = "/api/reviews/r1.md/close"
+    g("POST", ends, NO, json={"item_ids": ["NOPE"]})
+    g("POST", ends, NO, json={"how": "finished"}, name="only resolved or closed")
+    g("POST", ends, json={"item_ids": [item_id], "how": "closed", "reason": "Out of scope"})
+    tool("resolve_review_item", **item, asks=asks, says="The author closed this comment")
+    g("POST", ends, json={"item_ids": [item_id], "undo": True}, name="open it again")
+    drop = "/api/reviews/r1.md/delete-items"
+    g("POST", drop, json={"item_ids": [item_id]})
+    g("POST", drop, NO, json={"item_ids": [item_id]}, name="deleted twice")
+    g("POST", drop, json={"item_ids": [item_id], "undo": True}, name="put it back")
+    g("DELETE", "/api/reviews/r2.md")
+    g("DELETE", "/api/reviews/r2.md", NO)
     g("GET", "/vendor/tailwindcss.js")
     g("GET", "/vendor/missing.js", NO)
     g(

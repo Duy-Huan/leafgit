@@ -84,26 +84,109 @@ def _untracked_file_diff(wt_path: Path, rel: str) -> tuple[int, str]:
     return len(lines), f"{header}@@ -0,0 +1,{len(lines)} @@\n{body}"
 
 
+def _changed_in(wt_path: Path, base_ref: str) -> list[str]:
+    """Every path of the worktree that differs from `base_ref`, uncommitted and untracked too."""
+    changed = _git_bytes(wt_path, "diff", "--name-only", "--no-renames", "-z", base_ref)
+    new = _git_bytes(wt_path, "ls-files", "--others", "--exclude-standard", "-z")
+    return sorted({*_nul_names(changed), *_nul_names(new)})
+
+
+def _merge_base(wt_path: Path, main_br: str) -> str:
+    return _git(wt_path, "merge-base", main_br, "HEAD", check=False).stdout.strip() or main_br
+
+
+def _left_of_file(
+    root: Path, wt_path: Path, base_ref: str, pending: dict[str, str | None], rel: str
+) -> bytes | None | bool:
+    """What a merge would still change in main's file `rel`, from the files as they are now.
+
+    False: nothing, main's file holds the worktree's change already. True: all of it, or it
+    needs the author. Bytes: main holds a part, and this is its text with the rest. Reads only.
+    """
+    sides: list[bytes | None] = []
+    for folder in (root, wt_path):
+        target = folder / rel
+        if os.path.lexists(target) and (target.is_symlink() or not target.is_file()):
+            return True
+        sides.append(target.read_bytes() if target.is_file() else None)
+    ours, theirs = sides
+    if ours == theirs:
+        return ours is not None and len({os.access(d / rel, os.X_OK) for d in (root, wt_path)}) > 1
+    head = _blob_at(root, "HEAD", rel)
+    landed = rel in pending and ours != (head[1] if head else None)
+    if landed:
+        # A merge wrote this file and nobody committed it: main may have gone on from there.
+        base = _pending_blob(root, pending[rel], None)
+    else:
+        found = _blob_at(root, base_ref, rel)
+        base = found[1] if found else None
+    if theirs == base:
+        return False
+    if ours is None or theirs is None or not _is_text(ours, base, theirs):
+        return True
+    if ours == base:
+        return theirs if landed else True
+    segs = conflict_segments(ours, base or b"", theirs)
+    if _has_conflict(segs):
+        return True
+    merged = b"".join(seg["text"] for seg in segs)
+    return merged if merged != ours else False
+
+
+def merge_state(repo_path: Path, rel_path: str, branch: str) -> str:
+    """`none` (the worktree changed nothing), `in_main` (main's files hold all of it, committed
+    or not) or `left` (there is something to merge)."""
+    root = repo_path.resolve()
+    wt_path = root / rel_path
+    if not wt_path.is_dir():
+        return "none"
+    try:
+        base_ref = _merge_base(wt_path, _main_branch(root))
+        changed = _changed_in(wt_path, base_ref)
+        waiting = _pending_blobs(root, branch)
+        for rel in changed:
+            if _left_of_file(root, wt_path, base_ref, waiting, rel) is not False:
+                return "left"
+    except (WorktreeError, OSError):  # it cannot be told: never claim that it is merged
+        return "left"
+    return "in_main" if changed else "none"
+
+
+def _mark_what_is_left(
+    root: Path, wt_path: Path, base_ref: str, branch: str, files: list[dict[str, Any]]
+) -> None:
+    """Set `in_main` on each file of a diff; one that main holds in part shows only the rest."""
+    pending = _pending_blobs(root, branch)
+    for info in files:
+        left = _left_of_file(root, wt_path, base_ref, pending, info["path"])
+        info["in_main"] = left is False
+        if isinstance(left, bytes):
+            ours = (root / info["path"]).read_bytes().decode("utf-8", "replace").splitlines()
+            rest = left.decode("utf-8", "replace").splitlines()
+            lines = list(difflib.unified_diff(ours, rest, "main", "merged", lineterm=""))
+            info["patch"] = "\n".join(lines) + "\n"
+            info["added"] = sum(ln.startswith("+") for ln in lines[2:])
+            info["deleted"] = sum(ln.startswith("-") for ln in lines[2:])
+
+
 def worktree_diff(repo_path: Path, worktree_id: str) -> dict[str, Any]:
-    """Return per-file stats, statuses, patches, and unified diff of a worktree against `main`."""
+    """Return per-file stats, statuses, patches, and unified diff of a worktree against `main`.
+
+    `in_main` marks what main's files hold already; the totals count what is left to merge."""
     root = repo_path.resolve()
     wt_path, is_main, rec = resolve_workspace_path(root, worktree_id)
     if is_main or rec is None:
         raise WorktreeError("Diff requires a worktree ID, not 'main'.")
     main_br = _main_branch(root)
-    base_ref = _git(wt_path, "merge-base", main_br, "HEAD", check=False).stdout.strip() or main_br
-    status_out = _git(
-        wt_path, "diff", "--name-status", "--no-renames", base_ref, check=False
-    ).stdout
-    statuses: dict[str, str] = {}
-    for line in status_out.splitlines():
-        parts = line.split("\t")
-        statuses[parts[-1]] = parts[0][:1]
-    numstat = _git(wt_path, "diff", "--numstat", "--no-renames", base_ref, check=False).stdout
+    base_ref = _merge_base(wt_path, main_br)
+    listed = _git_bytes(wt_path, "diff", "--name-status", "--no-renames", "-z", base_ref)
+    names = _nul_names(listed)
+    statuses = {rel: st[:1] for st, rel in zip(names[::2], names[1::2], strict=True)}
     files: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for line in numstat.splitlines():
-        parts = line.split("\t")
+    numstat = _git_bytes(wt_path, "diff", "--numstat", "--no-renames", "-z", base_ref)
+    for line in _nul_names(numstat):
+        parts = line.split("\t", 2)
         rel = parts[2]
         seen.add(rel)
         file_patch = _git(wt_path, "diff", "--no-renames", base_ref, "--", rel, check=False).stdout
@@ -121,8 +204,8 @@ def worktree_diff(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     base_patch = _git(wt_path, "diff", "--no-renames", base_ref, check=False).stdout
     if base_patch:
         patch_chunks.append(base_patch)
-    untracked_out = _git(wt_path, "ls-files", "--others", "--exclude-standard", check=False).stdout
-    for rel in sorted({r.strip() for r in untracked_out.splitlines() if r.strip()} - seen):
+    untracked = _git_bytes(wt_path, "ls-files", "--others", "--exclude-standard", "-z")
+    for rel in sorted(set(_nul_names(untracked)) - seen):
         line_cnt, u_patch = _untracked_file_diff(wt_path, rel)
         files.append(
             {
@@ -137,13 +220,18 @@ def worktree_diff(repo_path: Path, worktree_id: str) -> dict[str, Any]:
         if u_patch:
             patch_chunks.append(u_patch)
     wt_stats = worktree_diff_stats(wt_path, base_ref=main_br)
+    _mark_what_is_left(root, wt_path, base_ref, rec.branch, files)
+    left = [f for f in files if not f["in_main"]]
+    dirty_main = set(main_dirty_paths(root))
     return {
         "worktree_id": rec.worktree_id,
         "branch": rec.branch,
         "base": main_br,
         "files": files,
-        "added": sum(f["added"] for f in files),
-        "deleted": sum(f["deleted"] for f in files),
+        "merge_state": "left" if left else "in_main" if files else "none",
+        "main_uncommitted": [f["path"] for f in files if f["in_main"] and f["path"] in dirty_main],
+        "added": sum(f["added"] for f in left),
+        "deleted": sum(f["deleted"] for f in left),
         "dirty": wt_stats["dirty"],
         "dirty_files": wt_stats["dirty_files"],
         "diff": "\n".join(patch_chunks),
@@ -1572,6 +1660,7 @@ def merge_preview(repo_path: Path, worktree_id: str) -> dict[str, Any]:
         "main_dirty_files": [{"path": p, "touched": p in touched} for p in dirty_main],
         # files whose every change main's uncommitted files hold: nothing left to merge there
         "held_uncommitted": [f["path"] for f in files if f["main_local"] and f["in_main"]],
+        "merge_state": merge_state(root, ctx["rec"].rel_path, ctx["rec"].branch),
         "head": ctx["head"],
         "main_head": ctx["main_head"],
         "merge_base": ctx["merge_base"],

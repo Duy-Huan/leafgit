@@ -215,7 +215,7 @@ def test_stream_parser_all_providers() -> None:
     # the end of a step keeps its label (never just "ok" / "error") and says if it failed
     assert any(e.kind == "tool_result" and e.text == "Edit" and e.meta["is_error"] for e in seen)
     assert any(e.kind == "tool_use" and e.meta.get("update") for e in seen)
-    assert usage_seen and tok_seen[-1]["input_tokens"] == 200
+    assert usage_seen and tok_seen[-1]["input_tokens"] == 100  # not the sum
 
     # Claude assistant thinking/text without prior deltas
     cp2 = StreamParser("claude")
@@ -903,7 +903,7 @@ def test_agy_real_event_envelope_effort_and_error_formatting(tmp_path: Path) -> 
     assert convs["agy-live"] == "conv-final"
     assert p.final_thinking() == "Checking equations."
     assert p.final_reply() == "Hello world!"
-    assert tok_seen[-1]["input_tokens"] == 150
+    assert tok_seen[-1]["input_tokens"] == 100  # the last step, not the sum of the result
     assert any(e.kind == "tool_use" and e.text == "run_command" for e in ev_seen)
     assert any(e.kind == "tool_result" and e.meta.get("is_error") is True for e in ev_seen)
 
