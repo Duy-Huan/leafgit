@@ -10,6 +10,7 @@ import pytest
 
 from leafgit.bib_manager import record_renames
 from leafgit.chat_queue import ChatQueue
+from leafgit.fsutil import save_json
 from leafgit.notebooklm_bridge import NotebookLMBridge
 from leafgit.orchestra import PaperOrchestra
 from leafgit.reviews_manager import ReviewsManager
@@ -64,3 +65,16 @@ def test_unreadable_state_is_kept_beside_the_new_one(
     assert path.read_bytes() != held
     copies = list(path.parent.glob(f"{path.name}.broken*"))
     assert [copy.read_bytes() for copy in copies] == [held]
+
+
+def test_every_broken_version_is_kept(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    for held in ("{1", "{2", "{3"):
+        path.write_text(held, encoding="utf-8")
+        path.chmod(0o600)
+        save_json(path, "{}")
+    kept = sorted(p.read_text("utf-8") for p in tmp_path.glob("state.json.broken*"))
+    assert kept == ["{1", "{2", "{3"]
+    path.chmod(0o600)
+    save_json(path, "[]")
+    assert path.stat().st_mode & 0o777 == 0o600  # a private file stays private
