@@ -59,8 +59,8 @@ class ChatQueue:
         with writing(self.path.parent):
             return list(self._load().get(str(session_id), []))
 
-    def add(self, session_id: int | str, fields: dict[str, Any], *, front: bool = False) -> dict:
-        """Append a message (or put it back at the front) and return the stored item."""
+    def add(self, session_id: int | str, fields: dict[str, Any]) -> dict[str, Any]:
+        """Append a message and return the stored item."""
         prompt = str(fields.get("prompt") or "")
         attachments = list(fields.get("attachments") or [])
         if not prompt.strip() and not attachments:
@@ -78,7 +78,7 @@ class ChatQueue:
             items = data.setdefault(str(session_id), [])
             if len(items) >= MAX_ITEMS:
                 raise QueueError(f"At most {MAX_ITEMS} messages can wait in one chat.")
-            items.insert(0 if front else len(items), item)
+            items.append(item)
             self._save(data)
         return item
 
@@ -97,15 +97,9 @@ class ChatQueue:
             self._save(data)
             return found
 
-    def pop_first(self, session_id: int | str) -> dict[str, Any] | None:
-        with writing(self.path.parent):
-            data = self._load()
-            items = data.get(str(session_id), [])
-            if not items:
-                return None
-            first = items.pop(0)
-            self._save(data)
-            return first
+    def first(self, session_id: int | str) -> dict[str, Any] | None:
+        """The next message to run; it stays here until its turn has started."""
+        return next(iter(self.list(session_id)), None)
 
     def update(
         self,

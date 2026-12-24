@@ -648,7 +648,8 @@ def create_app(
         return f"{provider} turn could not finish ({what}). Send the message again."
 
     turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
-    restart_items: dict[int, dict[str, Any]] = {}  # a Steer waiting for the stopped turn to end
+    # Steers at the front of the queue that wait for the turn they stopped to end
+    restarting: dict[int, int] = {}
     mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
 
     def _turn_active(sid: int) -> bool:
@@ -3604,10 +3605,12 @@ def create_app(
         )
 
     async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
-        """Start a queued message as the chat's next turn; back to the front if it cannot."""
+        """Start a queued message as the chat's next turn. It leaves the queue only then: what
+        fails on the way, or a server that is killed, takes no message with it."""
         detail = session_store.get_session_detail(sid)
         if detail is None:
-            return False  # the chat was deleted
+            chat_queue.remove(sid, item["id"])  # the chat was deleted
+            return False
         provider = str(item["provider"] or "claude")
         req = RemoteDispatchRequest(
             provider=provider,
@@ -3629,8 +3632,10 @@ def create_app(
             skill_ctx = _skill_context(proj, req)
         except HTTPException as exc:
             held = held or f"A skill of this message is not available: {exc.detail}"
+        if _turn_active(sid) or chat_queue.get(sid, item["id"]) is None:
+            await _publish_queue(proj, sid)
+            return False  # another tab was faster
         if held:
-            chat_queue.add(sid, item, front=True)
             await _publish_queue(proj, sid, error=held)
             return False
         session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
@@ -3644,6 +3649,7 @@ def create_app(
         _launch_turn(
             proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
         )
+        chat_queue.remove(sid, item["id"])
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
         await _announce_refs(proj, _queued_refs(proj, item))
@@ -3651,16 +3657,11 @@ def create_app(
 
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
         """After a turn: a Steer that stopped it goes first, else the next queued message."""
-        restart = restart_items.pop(sid, None)
-        item = (
-            restart if restart is not None else (chat_queue.pop_first(sid) if ended_well else None)
-        )
-        if item is None:
+        if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
             return
-        if _turn_active(sid):  # another turn began meanwhile: keep the order
-            chat_queue.add(sid, item, front=True)
-            return
-        await _start_queued(proj, sid, item)
+        item = chat_queue.first(sid) if restarting.pop(sid, 0) or ended_well else None
+        if item is not None:
+            await _start_queued(proj, sid, item)
 
     def _queue_session(session_id: int) -> ProjectConfig:
         if session_store.get_session_detail(session_id) is None:
@@ -3694,7 +3695,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         started = False
         if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
-            first = chat_queue.pop_first(session_id) or item
+            first = chat_queue.first(session_id) or item
             started = await _start_queued(proj, session_id, first)
         else:
             await _publish_queue(proj, session_id)
@@ -3738,7 +3739,6 @@ def create_app(
             "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
         )
         if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
-            chat_queue.remove(session_id, item_id)
             started = await _start_queued(proj, session_id, item)
             return {"status": "started" if started else "queued", "mode": mode}
         if is_compact(str(item["provider"] or "claude"), item["prompt"]):
@@ -3748,8 +3748,9 @@ def create_app(
             "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
         )
         if outcome == "restart":
-            chat_queue.remove(session_id, item_id)
-            restart_items[session_id] = item
+            # Behind the Steers before it: each becomes a turn, in their order.
+            chat_queue.update(session_id, item_id, position=restarting.get(session_id, 0))
+            restarting[session_id] = restarting.get(session_id, 0) + 1
             run_registry.stop(session_id)
             await _publish_queue(proj, session_id, steered=item_id)
             return {"status": "steered", "mode": "restart"}
