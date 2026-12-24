@@ -1526,8 +1526,11 @@ def create_review_scoped_edit(
     row = next((r for r in reviews.get_matrix(review_file) if r.get("item_id") == item_id), None)
     if row is None:
         raise KeyError(f"Review item '{item_id}' not found in '{review_file}'.")
-    check_autofix(proj.path, row, span=f"{file_path}:L{start_line}-L{end_line}")
+    root = _workspace_root(proj)
+    span = f"{file_path}:L{start_line}-L{end_line}"
+    check_autofix(proj.path, row, span=span, paper_root=root)
     task = ScopedEditStore(proj.path).create_task(
+        workspace="" if root == proj.path else str(root.relative_to(proj.path)),
         project=proj.name,
         file_path=file_path,
         start_line=start_line,

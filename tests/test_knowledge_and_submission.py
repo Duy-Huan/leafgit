@@ -107,6 +107,15 @@ def test_a_comment_is_linked_to_the_change_in_the_worktree(paper: Path) -> None:
     assert item["linked_diff_excerpt"] == "New sentence here."
 
 
+def test_a_comment_is_edited_in_the_worktree(paper: Path) -> None:
+    manager = ReviewsManager(paper)
+    _read(manager, SAME)
+    manager.update_item("r.md", "R1-C1", action_type="text_edit")
+    (_worktree(paper) / "main.tex").write_text(TEX.replace("Old", "One\nNew"))
+    task = mcp_server.create_review_scoped_edit("r.md", "R1-C1", "main.tex", 4, 5, "shorter")
+    assert task["task"]["original_latex"] == "New sentence here.\n\\end{document}"
+
+
 def test_a_pdf_of_the_worktree_is_drafted(paper: Path) -> None:
     (paper / "others").mkdir(exist_ok=True)
     (paper / "others" / "main.pdf").write_bytes(b"%PDF-1.4 main")
