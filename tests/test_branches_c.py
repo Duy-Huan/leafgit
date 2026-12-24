@@ -63,6 +63,30 @@ def test_crlf_file_that_the_pull_deleted_is_not_written_back(
     assert engine.git.status().clean
 
 
+def test_a_download_keeps_the_mode_and_what_came_meanwhile(
+    sample_git_repo: Path, config_dir: Path
+) -> None:
+    repo = sample_git_repo
+    (repo / ".gitignore").write_text("*.png\n", encoding="utf-8")
+    (repo / "run.sh").write_bytes(b"a\n")
+    (repo / "run.sh").chmod(0o755)
+    ol = MagicMock(spec=OverleafClient)
+
+    def pull(_project: str, dest: Path, mirror: bool = True) -> list[str]:
+        (dest / "run.sh").write_bytes(b"b\n")
+        (dest / "fig.png").write_bytes(b"theirs")
+        (repo / "fig.png").write_bytes(b"made here during the download")
+        return ["run.sh", "fig.png"]
+
+    ol.pull.side_effect = pull
+    engine = _engine(repo, config_dir, ol)
+    engine.git.commit("script")
+    engine._pull_snapshot()
+    held = engine.git._run(["ls-tree", OVERLEAF_BRANCH, "run.sh"])
+    assert held.startswith("100755")
+    assert (repo / "fig.png").read_bytes() == b"made here during the download"
+
+
 def test_snapshot_blob_of_a_folder_is_not_a_file(sample_git_repo: Path, config_dir: Path) -> None:
     (sample_git_repo / "sub").mkdir()
     (sample_git_repo / "sub" / "a.tex").write_text("a\n", encoding="utf-8")
