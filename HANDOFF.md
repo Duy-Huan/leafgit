@@ -7,7 +7,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 ## Where things stand
 
-- **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). Whether it is released and checked as installed: the last entry of `qa/RUNS.md`. 1.36.2 and everything before it is.
+- **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next

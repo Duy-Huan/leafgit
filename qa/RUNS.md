@@ -926,3 +926,15 @@ Closing review comments, `/compact` and the context ring in the chat, idle termi
 | ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
 | `/compact` with the real Claude, through LeafGit's code | scratch folder | 3 turns | 7,987 to about 933 tokens, window of 1,000,000 learned, the next turn still knew the conversation |
 | `resolve_review_item` with a real agent | scratch paper of 1.36 with 11 comments, one sentence planted that takes a claim back | 1 run | It closed 6 with quotes. It left 5 open: 3 for the planted sentence, which `review_check` does not see, 1 whose experiment was never run and 1 for which the author has to give data |
+
+## v1.37.0: installed package (`ai-agents` toolbox, 2026-12-24)
+
+PR #55 was merged, release run 51546692324 was green. GitHub has the 5 files, npm has `@winxkin/leafgit@1.37.0` (npm showed it some minutes after the job had published it).
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.37.0`. The base image was removed |
+| Matrix against the installed library, with M5a | cli 421, api 891, ui 578, combo 2602, audit 4, minor 286 | 0 failed, 0 gaps, in one pass |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
