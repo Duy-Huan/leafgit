@@ -172,6 +172,23 @@ def test_pull_stops_at_a_conflict(first: tuple[Overleaf, Path, Path], tmp_path: 
     assert (repo_b / "old.tex").read_text(encoding="utf-8") == "from the laptop\n"
 
 
+def test_pull_commits_what_is_not_committed_first(
+    first: tuple[Overleaf, Path, Path], tmp_path: Path
+) -> None:
+    overleaf, repo_a, bare = first
+    repo_b = tmp_path / "laptop"
+    git(tmp_path, "clone", "-q", str(bare), str(repo_b))
+    (repo_a / "old.tex").write_text("from the PC\n", encoding="utf-8")
+    git(repo_a, "commit", "-qam", "PC")
+    git(repo_a, "push", "-q")
+    (repo_b / "old.tex").write_text("still being written\n", encoding="utf-8")
+
+    report = engine(repo_b, overleaf, tmp_path / "config_b").pull_github()
+    assert report.status == "conflict" and report.conflicts == ["old.tex"]
+    assert git(repo_b, "show", "HEAD:old.tex") == "still being written"
+    assert (repo_b / "old.tex").read_text(encoding="utf-8") == "still being written\n"
+
+
 def test_pull_needs_github_and_a_work_branch(
     first: tuple[Overleaf, Path, Path], config_dir: Path
 ) -> None:
