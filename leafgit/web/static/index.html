@@ -408,7 +408,8 @@
       #tabIssues > section { width: 100%; min-width: 0; flex: none; border-left: 0; }
       /* Worktrees & Merge: list, actions and diff stack too (the detail pane used to be pushed off screen) */
       #tabWorktrees, #tabSkills { flex-direction: column; overflow-y: auto; }
-      #tabSkills > aside { width: 100% !important; max-height: 50vh; border-right: 0; }
+      #tabSkills > aside { width: 100% !important; flex: none; border-right: 0; }
+      #skillTree { flex: none; max-height: 40vh; }
       #tabSkills > section { flex: none; width: 100%; height: 80vh; }
       #tabWorktrees > aside { width: 100%; max-height: 36vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
       #tabWorktrees > section { flex: none; width: 100%; }
@@ -3081,8 +3082,8 @@
           <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold text-purple-300">This paper (skills/)</summary>
           <div id="skillsPillList" class="pl-1"></div>
         </details>
-        <details id="skillRootCore" open>
-          <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold text-zinc-400">🔒 LeafGit Core (locked)</summary>
+        <details id="skillRootCore" open class="rounded-lg border border-amber-800/60 bg-amber-950/20">
+          <summary class="cursor-pointer select-none px-2 py-1.5 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5"><span class="skill-caret">▸</span><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>LeafGit Core (locked)</summary>
           <div id="coreSkillsPillList" class="pl-1"></div>
         </details>
       </div>
@@ -11426,6 +11427,7 @@
       return html;
     }
 
+    const SKILL_LOCK = '<svg class="w-3 h-3 shrink-0 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
     function skillTreeHtml(skills, locked, words) {
       const groups = new Map();
       for (const s of skills) {
@@ -11433,13 +11435,13 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(s);
       }
-      const item = s => `<button type="button" onclick="openSkill(${jsArg(s.name)})" data-skill="${escHtml(s.name)}" title="${escHtml(s.description || s.title || '')}" class="skill-tree-item w-full text-left px-2 py-1 rounded hover:bg-slate-800 font-mono ${locked ? 'text-zinc-300' : 'text-purple-200'} ${skillDoc?.core && s.name === skillDoc.name ? 'bg-slate-800 ring-1 ring-purple-600/60' : ''}">${locked ? '🔒 ' : ''}${highlightSkillName(s.name, words)}</button>`;
+      const item = s => `<button type="button" onclick="openSkill(${jsArg(s.name)})" data-skill="${escHtml(s.name)}" title="${escHtml(s.description || s.title || '')}" class="skill-tree-item w-full text-left px-2 py-1 rounded hover:bg-slate-800 font-mono ${locked ? 'text-amber-200 flex items-center gap-1.5' : 'text-purple-200'} ${skillDoc?.core && s.name === skillDoc.name ? 'bg-slate-800 ring-1 ring-purple-600/60' : ''}">${locked ? SKILL_LOCK : ''}<span class="truncate">${highlightSkillName(s.name, words)}</span></button>`;
       let html = '';
       for (const [cat, list] of groups) {
         if (!cat) { html += list.map(item).join(''); continue; }
         const open = words.length > 0 || skillOpenFolders.has(`${locked}:${cat}`) || (locked && cat === skillStageFolder);
         html += `<details data-folder="${escHtml(`${locked}:${cat}`)}" ${open ? 'open' : ''} ontoggle="skillFolderToggled(this)">` +
-          `<summary class="cursor-pointer select-none px-1 py-0.5 text-zinc-400">${escHtml(cat)} <span class="text-zinc-600">(${list.length})</span></summary>` +
+          `<summary class="cursor-pointer select-none px-1 py-0.5 text-amber-300">${escHtml(cat)} <span class="text-zinc-500">(${list.length})</span></summary>` +
           `<div class="pl-3">${list.map(item).join('')}</div></details>`;
       }
       return html || '<div class="px-2 py-1 text-slate-500 text-[11px]">No matching skills.</div>';
@@ -11680,8 +11682,8 @@
       document.getElementById('skillInspectorName').textContent = !d ? 'No skill selected' : d.core ? d.name : d.skill || d.path.split('/').pop();
       document.getElementById('skillBreadcrumb').textContent = !d ? '' : d.core ? ['core', d.category].filter(Boolean).join(' / ') : d.path;
       const badge = document.getElementById('skillLockBadge');
-      badge.textContent = own ? (d.worktree ? `WORKTREE ${d.worktree}` : 'EDITABLE') : 'LOCKED';
-      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-semibold border ${!d ? 'hidden' : !own ? 'bg-zinc-800 text-zinc-300 border-zinc-600' : d.worktree ? 'bg-sky-950 text-sky-300 border-sky-700' : 'bg-emerald-950 text-emerald-300 border-emerald-700'}`;
+      badge.innerHTML = own ? escHtml(d.worktree ? `WORKTREE ${d.worktree}` : 'EDITABLE') : `${SKILL_LOCK}LOCKED`;
+      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-semibold border ${!d ? 'hidden' : !own ? 'inline-flex items-center gap-1 bg-amber-950 text-amber-300 border-amber-700' : d.worktree ? 'bg-sky-950 text-sky-300 border-sky-700' : 'bg-emerald-950 text-emerald-300 border-emerald-700'}`;
       const problem = !own ? '' : d.shadowed
         ? 'Not used: LeafGit has a Core skill of this name and always uses that one. This file serves agents that work without LeafGit. Rename it to use it as your own skill.'
         : d.problem || d.readonly;
