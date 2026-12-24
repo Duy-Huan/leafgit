@@ -901,3 +901,15 @@ PR #53 was merged. In the release run (51501200500) the job that installs the RP
 | `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.36.1`. The base image was removed |
 | Matrix against the installed library, with M5a | cli 405, api 880, ui 567, combo 2601, audit 4, minor 266 | 0 failed, 0 gaps, in one pass |
 | M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+
+## v1.36.2: installed package (`ai-agents` toolbox, 2026-12-24)
+
+PR #54 was merged; its release run (51512639490) was green at the first try. GitHub has the 5 files, npm has `@winxkin/leafgit@1.36.2`.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.36.2`. The base image was removed |
+| Matrix against the installed library, with M5a (now with `!` and empty lists) | cli 405, api 879, ui 570, combo 2601, audit 4, minor 286 | 0 failed, 0 gaps, in one pass |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |

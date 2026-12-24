@@ -7,13 +7,12 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 ## Where things stand
 
-- **1.36.0** and everything before it is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`. What 1.36.0 brought: `docs/releases/v1.36.0.md`.
-- **1.36.1** (MN13) and **1.36.2** (MN14, the `?` and `!` lists of the chat) are corrections to it. Whether they are out: `gh release list`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
+- **1.36.2** and everything before it is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`. 1.36.0 brought the revision of a paper after its reviews (`docs/releases/v1.36.0.md`); 1.36.1 and 1.36.2 are corrections (MN13, MN14 in `qa/BUGS.md`).
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next
 
-1. After 1.36.2 is published: update the installed package, run the installed QA (below), add the result to `qa/RUNS.md`, and update this file. Nothing is agreed for the version after it.
+1. Nothing is agreed for the next version.
 2. Open points, none of them blocks a release:
    - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
    - `ref_check` finds about two thirds of the copied sentences in which every third word was changed, and none with every second.
