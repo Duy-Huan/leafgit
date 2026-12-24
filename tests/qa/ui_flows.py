@@ -4107,6 +4107,9 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click("#btnDeleteRepoSkill")
         ui.toast("Deleted repo skill")
 
+    with ui.case("Reviews", "check without a file is refused", NO):
+        ui.click("#btnCheckReview")
+        ui.toast("Select or upload")
     with ui.case("Reviews", "parse without a file is refused", NO):
         ui.click("#btnParseActiveReview")
         ui.toast("Select or upload")
@@ -4127,7 +4130,33 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click('[onclick^="openReviewMatrix"]')
         ui.api("GET", "/api/reviews/round1.md/matrix")
         ui.click("#btnParseActiveReview")
-        ui.toast("Parsed")
+        ui.toast("2 comment(s)")
+        ui.has("#revisionMatrixBody", "Not read yet")
+    with ui.case("Reviews", "a comment needs a way to be answered", NO):
+        ui.click('#revisionMatrixBody [data-approve="ROUND1-C1"] button')
+        ui.toast("Choose how this comment")
+    with ui.case("Reviews", "the author chooses how comments are answered"):
+        for ident, way in (("ROUND1-C1", "text_edit"), ("ROUND1-C2", "experiment_needed")):
+            box = f'#revisionMatrixBody [data-approve="{ident}"]'
+            ui.page.select_option(f"{box} select", way)
+            ui.fill(f"{box} input", "Mind the length")
+            ui.js("openReviewMatrix(activeReviewFile)")  # drawn again while the author types
+            ui.page.wait_for_timeout(300)
+            ui.click(f"{box} button")
+            ui.toast(f"Agreed: {ident}")
+        ui.has("#revisionMatrixBody", "You: Mind the length")
+    with ui.case("Reviews", "take an agreement back, and agree with all"):
+        ui.click('#revisionMatrixBody [onclick*="undo"]')
+        ui.toast("ROUND1-C1 is open again")
+        ui.click('#revisionMatrixBody [onclick*="undo"]')  # the experiment
+        ui.toast("ROUND1-C2 is open again")
+        ui.has("#reviewWaiting", "1 comment waits for you")
+        ui.click('#reviewWaiting [onclick="approveReview()"]')
+        ui.gone("#reviewWaiting")
+    with ui.case("Reviews", "the check says what is open"):
+        ui.click("#btnCheckReview")
+        ui.has("#reviewProblems", "0 of 2 comments answered")
+        ui.has("#reviewProblems", "There is no answer to this comment")
     with ui.case("Reviews", "link revise diff and export the rebuttal letter"):
         ui.mark = len(ui.responses)
         ui.click('#revisionMatrixBody [onclick^="linkReviewDiff"]')

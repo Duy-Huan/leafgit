@@ -114,7 +114,7 @@ def test_reviews_manager_and_point_by_point_revision_matrix(sample_git_repo: Pat
     # Step 1: Call apply_reviewer_revision without matrix -> requires 4-column matrix first
     prompt_res = mgr.apply_revision("round_1_stanford.md")
     assert prompt_res["status"] == "matrix_required"
-    assert "Point-by-Point Revision Matrix" in prompt_res["instruction"]
+    assert "revision_matrix" in prompt_res["instruction"]
     assert "Stanford Agentic Reviewer" in prompt_res["review_content"]
 
     # Step 2: Submit valid 4-column revision matrix

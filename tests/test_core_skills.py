@@ -31,6 +31,7 @@ CATEGORIES = {
     "06-self-review",
     "07-venues-and-templates",
     "08-system-tools",
+    "09-revision",
 }
 
 

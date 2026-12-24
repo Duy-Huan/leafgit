@@ -50,6 +50,7 @@ The "Branches to check" column includes error paths.
 | O01 | Materials, Orchestra | `materials *`, `orchestra *` | Wrong kind, path outside the repo, a stage that waits for the citations | PASS | - |
 | K01 | Skills | `skills *`, global skills | Locked skills cannot be deleted; install, `--live`, uninstall | PASS (per repo), - (global) | - |
 | V01 | Review | `review *`, edit by selection | An applied change is not applied/rejected again; stops if the file changed | PASS | - |
+| V02 | Revise after reviews | `/leafgit-revise`, Read comments, `review plan/approve/check/letter`, Check answers, Export | Several reviewers and an editor in one file, comments over several lines, a remark that asks for something, unread, waiting for the author, another way, a note while the table is drawn again, a plan that changes after the agreement, an experiment without a log, a passage that is not new or gone again, a promise, a number without a source, a table from before 1.36, no notebook; an agent can never agree | PASS (faked); real agents compared blind on a paper with traps | - |
 | N01 | NotebookLM | `nlm status/sync/ask`, notes, sources | Not linked, sign-in error, real answer | PASS (error branches) | WAIT |
 | T01 | Agent sessions | `remote init-hooks/list/open/publish` | URL that is not http(s), a real Claude session | PASS (error branches) | - |
 | E01 | Orca | `orca *` | Not configured, bad URL, real bridge | PASS (error branches) | - |

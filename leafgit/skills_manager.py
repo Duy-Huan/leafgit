@@ -58,6 +58,7 @@ SKILL_ALIASES = {
     "notebooklm_research": "notebooklm-query-protocol",
     "tikz_diagram": "ieee-tikz-design-system",
     "ieee-data-visual-encoding": "ieee-scientific-data-representation",
+    "ieee-rebuttal-revision": "revision-response-letter",
 }
 # Starter copies written into a new paper's skills/ folder for agents without the MCP server.
 STARTER_SKILLS = (

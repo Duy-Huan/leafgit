@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.issues import IssueError, IssueStore
+from leafgit.review_check import needs_approval
 from leafgit.reviews_manager import ReviewsManager
 
 KINDS = ("review", "ticket")
@@ -167,8 +168,14 @@ def _review_block(item: dict[str, Any]) -> str:
         field("reviewer_comment")[:MAX_TEXT],
         ">>>",
     ]
+    if field("concern"):
+        lines += ["", f"The worry behind it: {field('concern')[:MAX_TEXT]}"]
     if field("response_plan"):
         lines += ["", f"Response plan: {field('response_plan')[:MAX_TEXT]}"]
+    if field("author_note"):
+        lines += ["", f"The author's note: {field('author_note')[:MAX_TEXT]}"]
+    if needs_approval(item):
+        lines += ["", "The author has not agreed to this direction yet: do not edit for it."]
     if field("linked_diff_excerpt"):
         lines += [
             "",

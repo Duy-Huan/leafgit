@@ -408,15 +408,18 @@ class SyncEngine:
 
     def _git_with_index(self, index_file: Path, args: list[str]) -> str:
         env = {**os.environ, "GIT_INDEX_FILE": str(index_file)}
-        return subprocess.run(
+        proc = subprocess.run(
             ["git", "-C", str(self.repo_path), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             env=env,
-            check=True,
-        ).stdout.strip()
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise GitError(proc.stderr.strip() or f"git {args[0]} failed")
+        return proc.stdout.strip()
 
     def _is_current_base(self, tree: str) -> bool:
         """True if the tracking branch already holds this tree and HEAD has merged it."""

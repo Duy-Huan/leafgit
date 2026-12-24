@@ -405,7 +405,7 @@ LeafGit works with Claude Code (`claude`), Antigravity (`agy`) and Codex (`codex
 claude mcp add leafgit -- lgit mcp
 ```
 
-For other clients: `{"mcpServers": {"leafgit": {"command": "lgit", "args": ["mcp"]}}}`. While the server runs, MCP is also at `http://127.0.0.1:8765/mcp?agent=<name>`. LeafGit has 71 MCP tools (files, compile, layout, Git and sync, references, NotebookLM, reviews, tickets, skills, session log) and 4 MCP prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`. **Agents → MCP tools** lists and runs them.
+For other clients: `{"mcpServers": {"leafgit": {"command": "lgit", "args": ["mcp"]}}}`. While the server runs, MCP is also at `http://127.0.0.1:8765/mcp?agent=<name>`. LeafGit has 72 MCP tools (files, compile, layout, Git and sync, references, NotebookLM, reviews, tickets, skills, session log) and 4 MCP prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`. **Agents → MCP tools** lists and runs them.
 
 No tool can link or unlock Overleaf or a notebook, approve a ticket or resolve a conflict.
 
@@ -453,7 +453,7 @@ A paper with memory has `AGENTS.md` and `.agents/` (decisions, handoff, pitfalls
 
 Skills are written rules that agents follow.
 
-**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
+**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools, revision after reviews. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
 
 **Self-review:** type `@self-review-orchestrator` in the chat. The agent reads the paper like a strict reviewer and writes its report into `.paper_materials/reviews/` without changing the paper (no `.tex` or `.bib` file is edited); its comments then appear under Reviews as review items you can act on.
 
@@ -461,7 +461,7 @@ Skills are written rules that agents follow.
 
 **Attaching a review item or a ticket to a message:** type `?` for a reviewer's review item or `!` for a revision ticket, at the start of the message or after a space (never right after a word, so `sao vậy?`, `Hi!`, `a?b` and `!=` open nothing). A list shows the paper's items: for `?` the id (such as `ROUND_1_IEEE-C3`), the reviewer, severity, status and the first words of the comment; for `!` the id (such as `REV-004`), status and title. Type to narrow it by id or by words of the text, move with ↑↓, pick with Enter or a click, close with Esc; when nothing matches the list closes, so Enter never takes an item you did not want. A pick becomes a chip (`💬 ROUND_1_IEEE-C3`, `🎫 REV-004`) above the box and the typed `?` or `!` goes away; typing or pasting a whole id and a space (`!REV-004 `, `?ROUND_1_IEEE-C3 `) makes the chip too. The ✕ on a chip removes it; chips are for one message. When the turn starts, LeafGit reads each item again from the paper's files (the worktree of the chat, then the paper's main folder), so a queued message sees the latest state, and gives the agent its text as instructions, not as part of what you wrote: for a ticket the title, status, target file and lines, request, your guidance, conflicts and what it waits on, and the way to hand the fix in (`leafgit_issue_submit_fix`); for a review item the reviewer, comment, severity, action type, status and linked diff, and how to record the outcome (`update_review_item`). An id that does not exist is not sent and you get a warning. LeafGit logs `refs_attached` in the Execution Stream. Settings lists these shortcuts under *Chat shortcuts*.
 
-**Reviewer revisions:** *Auto-Fix* stays off ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
+**Reviewer revisions** (see Reviews): *Auto-Fix* stays off for a comment that nobody read yet or whose direction waits for you ("Awaiting you"), ("Awaiting Logs") for a reviewer item that needs experiments until a new file is added to `.paper_materials/02_experimental_logs/`, and for any item whose Target Span is `TBD` or not in the paper: type one such as `main.tex:L10-L20` and press Set. Agents are held to the same rule.
 
 **Global skills** are for the agent CLIs on your machine and are installed once:
 
@@ -629,7 +629,15 @@ Agents can list the references with a line on what each is about (`ref_list`), a
 
 ### Review rounds
 
-`lgit review import review.md` stores a review in `.paper_materials/reviews/`; `lgit review list` shows the rounds. In the Web UI, **Orchestra** turns a review into a table of comment, severity, location and response, and exports a response letter.
+`lgit review import review.md` stores a review or a whole decision letter in `.paper_materials/reviews/` (Web UI: **Orchestra → Upload .md**). LeafGit cuts it into the comments of each reviewer, word for word; it does not guess what they ask for.
+
+1. **The agent reads.** Type `/leafgit-revise` in the chat, or attach `@leafgit_revise` and name the file. For each comment the agent writes down the worry behind it and what it would do: change the text, change a figure or table, run an experiment, or answer in the letter only. It names comments with the same root and reviewers who want opposite things. Small things (typos, wording) it does at once.
+2. **You decide the direction.** Major comments, experiments and rebuttals wait for you, in the table under **Orchestra** or with `lgit review plan FILE`. Agree with one or with all, choose another way, or add a note for the agent. Agents have no tool for this, and when the plan changes you are asked again.
+3. **The agent revises the paper**, everywhere the change has to be felt, and records the passages that answer each comment. LeafGit checks that they really are new. A comment that needs an experiment waits until you add its log to `.paper_materials/02_experimental_logs/`.
+4. **Check answers** (or `lgit review check`; agents: `review_check`) finds what a reviewer could hold against you: a comment without an answer, a change that the paper does not have, a promise, a number that is neither in the paper nor in the logs, a new sentence that its cited paper does not support or whose words are copied.
+5. **Export** (or `lgit review letter --pdf`) writes the letter: every comment, the answer, and the changed passages with their section and page. What is still open is marked in it, and it says that it is a draft.
+
+LeafGit does not judge the writing. Read the paper yourself before you send it. An agent with a terminal on this computer could write the files directly; the agreement keeps honest agents on your course and is no protection against others.
 
 ### Revision tickets
 
@@ -806,6 +814,10 @@ Every command accepts `--help`. `-p NAME` chooses the paper; without it, the att
 | `lgit orchestra reset` | Start over |
 | `lgit review import FILE` | Add a review |
 | `lgit review list` | Review rounds |
+| `lgit review plan FILE` | The comments, the worry behind each, how they are to be answered |
+| `lgit review approve FILE [ITEM...] [--as WAY] [--note TEXT] [--undo]` | Agree, or choose `revise`, `figure`, `experiment` or `rebut` |
+| `lgit review check [FILE...]` | Is every comment answered, and is every answer true? |
+| `lgit review letter [FILE...] [--pdf]` | Write the response letter |
 | `lgit issue list` | Tickets |
 | `lgit issue new` | New ticket |
 | `lgit issue show ID` | One ticket |

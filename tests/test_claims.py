@@ -108,8 +108,8 @@ There is also a language model with 175 billion parameters."""
         (
             "The leading models are based on complicated recurrent or convolutional neural nets "
             "that include an encoder.",
-            "models are based on ... recurrent or convolutional neural ... "
-            "that include an encoder.",
+            "The dominant models are based on complex recurrent or convolutional neural networks "
+            "that include an encoder",
         ),
         ("GPT-3 is a language model with 175 billion parameters [a].", ""),  # names and numbers
         ("Earlier work used recurrence or convolution in both halves of the network [a].", ""),

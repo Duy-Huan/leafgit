@@ -2,19 +2,21 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.35.0
+**Version in this tree:** 1.36.0
 **Updated:** 2026-12-23
 
 ## Where things stand
 
-- **1.35.0** is complete in this tree: NotebookLM as a colleague that agents think with (`notebooklm_query` with `cite_keys` and `after`, a line on each paper in `ref_list`), `ref_check` for every citing sentence (true, and in the writers' own words), `ref_search`, and the gate before Writing in PaperOrchestra. What changed: `docs/releases/v1.35.0.md`. Whether it is out: `gh release view v1.35.0`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
-- **1.34.0** and everything before it is released, and its installed package was checked.
+- **1.36.0** is complete in this tree: revising a paper after its reviews (skill group `09-revision`, the author's agreement to the direction, `review_check`, a letter from verified passages). What changed: `docs/releases/v1.36.0.md`. Whether it is out: `gh release view v1.36.0`. Whether the installed package was checked: the last entries of `qa/RUNS.md`.
+- **1.35.0** and everything before it is released (GitHub and npm), and its installed package was checked.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next
 
-1. After 1.35.0 is published: update the installed package, run the installed QA (below), add the result to `qa/RUNS.md`, and update this file.
+1. After 1.36.0 is published: update the installed package, run the installed QA (below), add the result to `qa/RUNS.md`, and update this file.
 2. Open points, none of them blocks a release:
+   - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
+   - `ref_check` finds about two thirds of the copied sentences in which every third word was changed, and none with every second.
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
    - Do exported experiment results of a paper belong in `materials/` (which `lgit repo check` calls a loose folder) or in `others/`? The author has not decided.
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
@@ -113,7 +115,7 @@ The reasons are in `CLAUDE.md`; these are the ones that are easy to break by acc
 - **NotebookLM is the agent's tool.** Guidance shows how one can think with it and prescribes no steps, no number of questions and no plan for the text. A plan with a fixed pipeline was turned down. LeafGit checks the result instead, and only the author accepts a sentence that a paper does not support.
 - **Only papers in `refs.bib`** are used for a literature review. No search for new ones.
 - **`.ref/` stays on the computer**: never on GitHub, never on Overleaf.
-- **The skills from the author's own collection keep their text.** A test names the six that the author had rewritten in 1.35. LeafGit's additions go into a `LEAFGIT.md` beside the skill.
+- **The skills from the author's own collection keep their text.** A test names the six that the author had rewritten in 1.35, and the one that was merged into `09-revision` in 1.36. LeafGit's additions go into a `LEAFGIT.md` beside the skill.
 - **Nothing is created, linked, unlocked or deleted for the author by an agent**: GitHub repositories, Overleaf projects, notebooks.
 - **Tests with real accounts** use only the test resources (the Overleaf project `test`, the notebook `leafgit-test`, repositories `leafgit-test*`), and invented IDs where a refusal is expected. No containers are left behind.
 - Reports to the author are short and in Vietnamese; the repository is in English.
@@ -122,6 +124,6 @@ The reasons are in `CLAUDE.md`; these are the ones that are easy to break by acc
 
 - In `leafgit-test` the sources `[citekey] …` belong to the tests of `ref_check` (`tests/qa/claims/`); other sources there do not.
 - NotebookLM refuses a question of more than about 5,300 bytes, or 4,300 in Vietnamese (`ASK_BYTES`). `notebooklm ask --new` deletes the author's conversation: never use it.
-- The matrix on the installed package has about 28 failures that come from the environment (cli 27, ui 1), because the bundled tools come before the fakes on `PATH`. `minor` must have none.
+- The matrix on the installed package runs with a copy of its library without the bundled tools, so that the fakes are used. `qa/run_installed_qa.py` covers those tools.
 - Do not edit the tree while the tests or the matrix run on it. Copy it first.
 - `/tmp` is empty after a restart. Anything worth keeping goes into the repository.

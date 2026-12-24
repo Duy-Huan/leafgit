@@ -845,3 +845,20 @@ def test_no_mcp_tool_resolves_conflicts() -> None:
     from leafgit.mcp_server import MCP_TOOL_FUNCTIONS
 
     assert not [name for name in MCP_TOOL_FUNCTIONS if "resolve" in name or "conflict" in name]
+
+
+def test_a_read_that_git_refuses_for_a_moment(make: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    paper = make({"main.tex": BASE.encode()})
+    monkeypatch.setattr(cf.time, "sleep", lambda seconds: None)
+    real, refusals = SyncEngine._git_with_index, ["fatal: not a valid object name: HEAD"]
+
+    def busy(self: SyncEngine, index: Path, args: list[str]) -> str:
+        if refusals:
+            raise GitError(refusals.pop())
+        return real(self, index, args)
+
+    monkeypatch.setattr(SyncEngine, "_git_with_index", busy)
+    assert cf.scan(paper.engine()).files == []
+    monkeypatch.undo()
+    with pytest.raises(GitError, match="ghost"):  # Git's own reason, not a CalledProcessError
+        paper.engine()._git_with_index(paper.repo / "index", ["read-tree", "ghost"])

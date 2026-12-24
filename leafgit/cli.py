@@ -25,6 +25,7 @@ from leafgit.cli_conflicts import conflicts_app, resolve_cmd
 from leafgit.cli_issues import issue_app
 from leafgit.cli_new import new_cmd, remotes_app
 from leafgit.cli_refs import ref_app
+from leafgit.cli_reviews import review_app
 from leafgit.cli_submissions import present_app, submit_app
 from leafgit.cli_templates import templates_app
 from leafgit.cli_versions import versions_app
@@ -102,9 +103,6 @@ app.add_typer(orchestra_app, name="orchestra")
 skills_app = typer.Typer(help="Manage per-repo mandatory paper writing & TikZ skills (skills/).")
 app.add_typer(skills_app, name="skills")
 
-review_app = typer.Typer(
-    help="Manage reviewer feedback & 4-column Point-by-Point Revision Matrices."
-)
 app.add_typer(review_app, name="review")
 
 remote_app = typer.Typer(
@@ -960,42 +958,6 @@ def auth_overleaf_cmd(
 def auth_notebooklm_cmd() -> None:
     """Sign in to NotebookLM in Firefox."""
     _browser_sign_in("notebooklm", "NotebookLM")
-
-
-@review_app.command("import")
-def review_import_cmd(
-    src_path: Path = typer.Argument(..., help="Markdown file with reviewer comments."),
-    name: str | None = typer.Option(None, "--name", "-n", help="Target filename in reviews/."),
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """Import a Stanford Agentic / IEEE / Scopus review into .paper_materials/reviews/."""
-    from leafgit.reviews_manager import ReviewsManager
-
-    proj = _get_project(project)
-    with _cli_errors(OSError, ValueError):
-        content = src_path.expanduser().resolve().read_text(encoding="utf-8", errors="replace")
-        saved = ReviewsManager(proj.path).save_review(name or src_path.name, content)
-    console.print(f"[green]Imported review[/green] -> {saved['rel_path']}")
-
-
-@review_app.command("list")
-def review_list_cmd(
-    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
-) -> None:
-    """List stored review rounds and Point-by-Point Revision Matrix status."""
-    from leafgit.reviews_manager import ReviewsManager
-
-    proj = _get_project(project)
-    items = ReviewsManager(proj.path).list_reviews()
-    if not items:
-        console.print("No review rounds stored in .paper_materials/reviews/.")
-        return
-    table = Table(title=f"Review Rounds ({proj.name})")
-    table.add_column("File")
-    table.add_column("Revision Matrix")
-    for r in items:
-        table.add_row(str(r["name"]), "Saved ✓" if r["has_matrix"] else "Pending")
-    console.print(table)
 
 
 @app.command("login")

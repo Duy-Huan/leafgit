@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
+from difflib import SequenceMatcher
 from functools import lru_cache
+from itertools import pairwise
 
 from pydantic import BaseModel
 
@@ -56,11 +59,12 @@ OWN_RE = re.compile(
 )
 _PIECE = 12  # letters compared at a time, so that a header inside a quote does not matter
 _ENOUGH = 0.6
-# Whose words a sentence uses. Of 195 sentences that agents wrote about papers they had read, none
-# shared more than 6 words in a row with them, and those were terms and numbers.
+# Whose words a sentence uses. Measured on 451 sentences that people and agents wrote about papers
+# they had read: none shared more than 8 words in a row with them, or more than 64% of its words
+# in the order of one passage. A copy with every fourth word changed shares 71% or more.
 COPIED_RUN = 9  # words in a row
-_COPIED_PIECE = 4  # or a piece of this many, and around the same place in the source ...
-_COPIED_WORDS, _COPIED_SHARE = 12, 0.6  # ... most of a sentence that is not a short one
+_COPIED_WORDS, _COPIED_SHARE = 14, 0.66  # of the words of a sentence that is not a short one
+_STEP, _PASSAGES = 6, 12  # words that passages are apart, and how many are compared
 # A quotation may begin or end in another sentence.
 _QUOTED_RE = re.compile(r"``.*?(?:''|\"|$)|“.*?(?:”|$)|\".*?\"|^[^`“\"]*?(?:''|”)")
 
@@ -173,41 +177,69 @@ def _source_letters(source: str) -> str:
     return _letters(source)
 
 
-def _shared(parts: list[list[str]], there: str, least: int) -> list[list[str]]:
-    """The pieces of at least so many words in a row that a text has in common with a source."""
-    found = []
-    for words in parts:
-        end = taken = 0
-        for start in range(len(words)):
-            before, end = end, max(start, end)
-            while end < len(words) and _letters("".join(words[start : end + 1])) in there:
-                end += 1
-            if end > before and end - start >= least:
-                found.append(words[max(start, taken) : end])
-                taken = end
-    return found
+def _run(words: list[str], there: str) -> str:
+    """The longest run of these words that a source has, too."""
+    longest, end = (0, 0), 0
+    for start in range(len(words)):
+        end = max(start, end)
+        while end < len(words) and _letters("".join(words[start : end + 1])) in there:
+            end += 1
+        longest = max(longest, (end - start, start))
+    length, start = longest
+    return " ".join(words[start : start + length]) if length >= COPIED_RUN else ""
+
+
+@lru_cache(maxsize=32)
+def _source_words(source: str) -> tuple[list[str], list[str], dict[tuple[str, str], list[int]]]:
+    """(words, their letters, where each pair of neighbours stands) of a source."""
+    whole = re.sub(r"(?<=\w)-\s*\n\s*", "", _MARK_RE.sub("", source))
+    words = [word for word in whole.split() if _letters(word)]
+    letters = [_letters(word) for word in words]
+    pairs: dict[tuple[str, str], list[int]] = {}
+    for at, pair in enumerate(pairwise(letters)):
+        pairs.setdefault(pair, []).append(at)
+    return words, letters, pairs
+
+
+def _in_common(left: list[str], right: list[str]) -> int:
+    """How many words two passages share in the same order."""
+    row = [0] * (len(right) + 1)
+    for word in left:
+        before = 0
+        for at, other in enumerate(right, 1):
+            before, row[at] = row[at], before + 1 if word == other else max(row[at], row[at - 1])
+    return row[-1]
+
+
+def _reworded(said: list[str], source: str) -> str:
+    """The passage of a source that a sentence follows word by word, with a few words changed."""
+    words, letters, pairs = _source_words(source)
+    votes: Counter[int] = Counter()  # which passages have several of its pairs of neighbours
+    for at, pair in enumerate(pairwise(said)):
+        votes.update((place - at) // _STEP for place in pairs.get(pair, ()))
+    for part, _ in votes.most_common(_PASSAGES):
+        start = max(0, part * _STEP - _STEP)
+        near = letters[start : start + len(said) + 3 * _STEP]
+        if _in_common(said, near) >= _COPIED_SHARE * len(said):
+            same = SequenceMatcher(None, said, near, autojunk=False).get_matching_blocks()
+            last = same[-2].b + same[-2].size  # the last block of all is empty
+            return " ".join(words[start + same[0].b : start + last])
+    return ""
 
 
 def copied_from(text: str, source: str) -> str:
-    """The words that a sentence takes over from a source as they stand; empty when it is written
-    in words of its own. What stands in quotation marks is a quotation, and terms are no copy."""
-    there = _source_letters(source)
+    """The words of a source that a sentence takes over, as they stand or with a few of them
+    changed; empty when it is written in words of its own. What stands in quotation marks is a
+    quotation, and terms are no copy."""
     parts = [
         [word for word in part.split() if _letters(word)]
         for part in _QUOTED_RE.split(re.sub(r"\[[^\[\]]*\]", " ", text))
     ]
-    if runs := _shared(parts, there, COPIED_RUN):
-        return " ... ".join(" ".join(run) for run in runs)
-    # One sentence of the source with a few words changed: its pieces stand close together there.
-    total = sum(map(len, parts))
-    around = len(_letters("".join(map("".join, parts))))
-    for piece in _shared(parts, there, _COPIED_PIECE) if total >= _COPIED_WORDS else []:
-        for place in re.finditer(re.escape(_letters("".join(piece))), there):
-            near = there[max(0, place.start() - around) : place.end() + around]
-            runs = _shared(parts, near, _COPIED_PIECE - 1)
-            if sum(map(len, runs)) >= _COPIED_SHARE * total:
-                return " ... ".join(" ".join(run) for run in runs)
-    return ""
+    there = _source_letters(source)
+    if run := next(filter(None, (_run(words, there) for words in parts)), ""):
+        return run
+    said = [_letters(word) for words in parts for word in words]
+    return _reworded(said, source) if len(said) >= _COPIED_WORDS else ""
 
 
 def is_quote_of(quote: str, source: str) -> bool:

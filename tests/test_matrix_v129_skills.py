@@ -30,6 +30,7 @@ from leafgit.skills_manager import (
     SKILL_ALIASES,
     STAGE_SUGGESTIONS,
     SkillsManager,
+    core_skill,
     load_core_skills,
     suggest_skills,
 )
@@ -455,6 +456,8 @@ REWRITTEN = {
     "leafgit-paper-workflow",
     "orchestra_plot_lit_sync",
 }
+# Merged into the group for revisions in 1.36, also with their word.
+MERGED = {"ieee_rebuttal_and_revision_skill": "revision-response-letter"}
 
 
 def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None:
@@ -463,6 +466,10 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
     assert len(texts) == 27
     seen: set[str] = set()
     for name, text in texts.items():
+        if merged := MERGED.get(Path(name).stem):
+            assert core_skill("ieee-rebuttal-revision") is core[merged]
+            seen.add(merged)
+            continue
         folder = name.split("/")[1]
         match = [s for s in core.values() if s.content.startswith(text.rstrip())]
         if not match and Path(name).stem in REWRITTEN:
@@ -485,6 +492,8 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
         "self-review-methodology-soundness",
         "self-review-clarity-and-framing",
         "self-review-verdict-and-action",
+        "revision-reviewer-intent",
+        "revision-manuscript",
     }  # added after 1.29, not in the zip
     assert legacy <= set(core)
     assert set(core) == seen | legacy | self_review

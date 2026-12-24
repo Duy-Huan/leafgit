@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -453,11 +454,18 @@ def make(base: Path) -> dict[str, str]:
         f'[url "{github}/"]\n\tinsteadOf = https://github.com/\n',
         encoding="utf-8",
     )
+    library = str(REPO)
+    if installed := os.environ.get("LEAFGIT_LIB"):
+        # Only the package itself: an installed LeafGit puts its real `overleaf` and `notebooklm`
+        # first on PATH, where they would hide the fakes. qa/run_installed_qa.py has those.
+        library = str(base / "installed")
+        if not Path(library).exists():
+            shutil.copytree(Path(installed) / "leafgit", Path(library) / "leafgit")
     dead = "http://127.0.0.1:9"
     return {
         "HOME": str(home),
         "PATH": f"{fake}{os.pathsep}/usr/bin{os.pathsep}/bin",
-        "PYTHONPATH": os.environ.get("LEAFGIT_LIB", str(REPO)),
+        "PYTHONPATH": library,
         "LEAFGIT_CONFIG_DIR": str(base / "config"),
         "LEAFGIT_APP_DIR": str(base / "app"),
         "TMUX_TMPDIR": str(base / "tmux"),

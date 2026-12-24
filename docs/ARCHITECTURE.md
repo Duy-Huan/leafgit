@@ -115,7 +115,7 @@ Shell layout (`index.html`, every identifier prefixed `layout`): the left bar `#
 | | `claims.py`, `claim_check.py` | Whether the cited papers say what the sentences of the paper claim (4.8c) |
 | | `agent_skills.py` | The agent's own skills for the chat's `/` menu (`GET /api/agent/skills?agent=`): frontmatter `name`/`description` only from the folders `global-skills/install-global-skills.sh` writes (and the paper's `.claude/skills` for Claude), size and count capped, no path or body returned; no MCP tool |
 | | `skills_manager.py`, `core_skills/` | Locked Core skills (`core_skills/<category>/<id>/SKILL.md`, read recursively with their YAML frontmatter, old names kept as aliases), the paper's own `skills/` at any depth, the skill block of one chat turn, TikZ figures |
-| | `reviews_manager.py`, `revision_guard.py` | Reviewer comments, response table; whether an item may be auto-fixed |
+| | `review_parser.py`, `reviews_manager.py`, `review_check.py`, `revision_guard.py`, `cli_reviews.py` | Reviews cut into comments word for word; how each is answered, the author's agreement and the letter; whether the answers are true of the paper; whether an item may be edited now |
 | | `orchestra.py`, `materials.py` | PaperOrchestra workflow, material store |
 | | `notebooklm_bridge.py` | Cited question answering, source sync |
 | | `plugins.py` | Choose the plugin version in use, update from PyPI / GitHub |
@@ -272,7 +272,7 @@ However an agent asked NotebookLM, LeafGit checks what it wrote.
 
 - **What is checked.** `claims_in()` finds the sentences with a `\cite`, and the sentences with a number that follow, in the same paragraph, on a citation of exactly one paper: that is where writers put most numbers. Sentences about the writers' own work ("we", "our", "chúng tôi") do not follow on, and tables and formulas are left out. A sentence that cites three papers is checked against each.
 - **Two judges.** NotebookLM gets up to 20 numbered sentences of up to 12 papers in one question (fewer when they are long, because it refuses a question of more than about 5,300 bytes, or 4,300 of Vietnamese: `ASK_BYTES`; a refused one is asked in halves), four questions at a time, and says SUPPORTED, GENERAL, PARTLY, CONTRADICTED or NOT FOUND, with a quote. LeafGit believes a SUPPORTED only when that quote is in the text of the source and so is every number of the sentence. A sentence without a verdict is asked about once more.
-- **Whose words.** `copied_from()` compares a sentence that is right with the text of the paper, on this computer: `COPIED_RUN` words in a row, or most of a longer sentence out of one place with some words changed, make it `copied`. Quotation marks and the paper's title are no copy. Sentences without a citation or number are compared too (`Claim.aside`), with every paper that their paragraph cites; NotebookLM is not asked about them, and they are not counted as right.
+- **Whose words.** `copied_from()` compares a sentence that is right with the text of the paper, on this computer: `COPIED_RUN` words in a row, or two thirds of the words of a longer sentence in the order of one passage, make it `copied`. Quotation marks and the paper's title are no copy. Sentences without a citation or number are compared too (`Claim.aside`), with every paper that their paragraph cites; NotebookLM is not asked about them, and they are not counted as right.
 - **Verdicts.** `contradicted`, `not_found`, `overstated`, `unproven` and `copied` have to be corrected; for `not_found`, `closest` names another reference that seems to be meant. `uncited` (a follow-on sentence that the paper says nothing about) is only pointed out. `unchecked` has no source in the notebook.
 - **Kept** per source in `.paper_materials/claim_checks/<source id>.json`, which goes to GitHub, under a hash of the sentence and the place of the citation in it. Only new or changed sentences are asked about, and a verdict does not depend on the file or the line.
 - **Accepting.** The author keeps a sentence with a reason, in the Web UI (`POST /api/refs/claims/accept`) or a terminal (`lgit ref accept`). There is no MCP tool for it, `write_latex_file` refuses the verdict files, and one that an agent changed by itself during a chat turn is put back: LeafGit knows its own by their sha256 in `.leafgit/claim_checks.json`, and trusts the committed ones (`is_ours`). As with tickets, this does not hold back an agent with a shell in a terminal.
@@ -285,7 +285,7 @@ However an agent asked NotebookLM, LeafGit checks what it wrote.
 
 ## 5. MCP server
 
-71 tools. Configure clients with `lgit mcp-config`; add `?agent=<name>` so the log records the right agent.
+72 tools. Configure clients with `lgit mcp-config`; add `?agent=<name>` so the log records the right agent.
 
 | Group | Tools |
 |---|---|
@@ -295,23 +295,31 @@ However an agent asked NotebookLM, LeafGit checks what it wrote.
 | Scoped edits | `get_scoped_edit_task`, `apply_scoped_edit` |
 | References | `list_references`, `normalize_references`, `enrich_bib_metadata`, `verify_citations`, `read_cited_paper`, `ref_list`, `ref_query`, `ref_search`, `ref_check`, `ref_draft_pdf`, `ref_commit_pdf` |
 | NotebookLM | `notebooklm_status`, `notebooklm_query`, `notebooklm_sync_sources`, `notebooklm_delete_source` |
-| Reviewer | `ingest_and_parse_review`, `create_review_scoped_edit`, `apply_reviewer_revision`, `update_review_item`, `export_rebuttal_letter` |
+| Reviewer | `ingest_and_parse_review`, `create_review_scoped_edit`, `apply_reviewer_revision`, `update_review_item`, `review_check`, `export_rebuttal_letter` |
 | PaperOrchestra | `orchestra_status`, `orchestra_get_materials`, `orchestra_get_stage_prompt`, `orchestra_save_outline`, `orchestra_register_figure`, `orchestra_record_review` |
 | Skills and figures | `list_paper_skills`, `get_paper_skill`, `save_paper_skill`, `create_and_compile_tikz_figure` |
 | Agent sessions | `log_agent_session`, `get_session_context`, `get_session_handoff`, `compact_session_context`, `update_session_pins`, `bind_remote_session`, `push_remote_turn`, `poll_pending_prompts` |
 
 PaperOrchestra's stage follows the agent: `orchestra_get_stage_prompt` for a stage (and `orchestra_save_outline`, `orchestra_register_figure`, an improving review) moves the pipeline forward to it and never back; only a reset goes back. The stepper and the `@skill` suggestions read that stage.
 
-No tool creates, links or unlocks an Overleaf project or notebook, approves a ticket or resolves a conflict.
+No tool creates, links or unlocks an Overleaf project or notebook, approves a ticket, agrees to the direction of a revision or resolves a conflict.
 
 Prompts: `leafgit-remote`, `leafgit-scoped-edit`, `leafgit-revise`, `leafgit-notebooklm-research`.
 
 ### Core skills, `@skill` and Auto-Fix guardrails
 
-- **Core skills** ship in `leafgit/core_skills/` as `<category>/<id>/SKILL.md` (`00-grounding` to `08-system-tools`). `skills_manager.load_core_skills()` reads them once, with `name` and `description` from the frontmatter and the category from the folder. A `LEAFGIT.md` beside a skill is appended to it: LeafGit's own rules (never create a notebook, figures in `images/`) kept apart from the skill text. `SKILL_ALIASES` keeps the names used before 1.29 (`ieee_conference`, `notebooklm_research`, `tikz_diagram`). Core skills are locked: the Web API, CLI and MCP refuse to save or delete them. `GET /api/skills` returns `id`, `name`, `description`, `scope`, `locked`, `category`, `path`.
+- **Core skills** ship in `leafgit/core_skills/` as `<category>/<id>/SKILL.md` (`00-grounding` to `09-revision`). `skills_manager.load_core_skills()` reads them once, with `name` and `description` from the frontmatter and the category from the folder. A `LEAFGIT.md` beside a skill is appended to it: LeafGit's own rules (never create a notebook, figures in `images/`) kept apart from the skill text. `SKILL_ALIASES` keeps the names used before 1.29 (`ieee_conference`, `notebooklm_research`, `tikz_diagram`). Core skills are locked: the Web API, CLI and MCP refuse to save or delete them. `GET /api/skills` returns `id`, `name`, `description`, `scope`, `locked`, `category`, `path`.
 - **`/` and `@` in the chat box**: `@` lists LeafGit's skills (`GET /api/skills`) and makes chips; `/` lists the agent's own skills (`GET /api/agent/skills`, `agent_skills.py`) and, at the very start of a message, its CLI commands, and writes `/name` into the text (MN01).
 - **`@skill`**: `POST /api/remote-sync/dispatch` takes `skills: [{id, mode: once|pinned}]`. Unknown names are refused with 404 before anything starts; more than 12 give 400. `SkillsManager.turn_context()` builds one block that `_chat_turn` adds to the turn's instructions (`system_prompt`), after `split_command`, so `/` commands route as before: Claude gets it with `--append-system-prompt` (a resumed chat does not keep a copy per message), Ollama in the system message, Codex, Antigravity and Gemini ahead of the message in their single prompt argument, whose total size `run_agent` checks against `MAX_ARG_BYTES`. It is never saved as the author's message; a queued prompt for a native session (`run: false`) still carries it in front of the text. The server publishes `skill_injected` (skills, modes, `estimated_tokens`), shown in the Execution Stream, and warns when a local model (`ollama`) gets more than 2. Pinned skills live in the browser, per chat and worktree. `GET /api/skills/suggest` gives one to three skills for the PaperOrchestra stage or the worktree's name.
 - **Auto-Fix** (`revision_guard.check_autofix`): refused for a Needs Exp item until a new or changed non-empty file appears in `.paper_materials/02_experimental_logs/` (the matrix keeps a signature of the logs from when the item was flagged, so setting the status back by hand does not unlock it), for a Target Span that is empty, `TBD` or not in the paper (`file:Lstart-Lend`, `\section{..}`, `\label{..}`), for rebuttal-only items and for items not open. The same check runs in `POST /api/reviews/{file}/auto-fix` (409 with `code`) and in the MCP tool `create_review_scoped_edit`. `GET .../matrix` returns the verdict of each row for the button; `PATCH .../items/{id}` sets a Target Span. No MCP tool may skip it.
+
+### Revising after reviews (`review_parser.py`, `reviews_manager.py`, `review_check.py`)
+
+- **Reading.** `split_review()` looks only at the form (headings, numbers, bullets, paragraphs) and gives comments and remarks per reviewer; every word is in one of them. What a comment is about (`concern`), its weight and how it is answered (`action_type`) come from an agent through `update_review_item`, or from the author. Until then an item is `unread`. Reading a file again keeps what is known. A comment can be cut in parts, which together must be the reviewer's words.
+- **The author's word.** `approve()` (Web UI, or `lgit review approve` in a terminal; no MCP tool) stores a hash of way and plan in `approved`. `needs_approval()` asks for Major comments, experiments and rebuttals, and again when the plan changes. Only the author can turn an experiment into something else. `write_latex_file` refuses the table files. As with tickets, this does not hold back an agent with a shell.
+- **What changed.** An item has `changes` and `removed`: passages of the .tex files, any number of them. `require_changes()` holds them against the submitted version (the active submission, else the commit at which the review was read) and the paper now, both when they are recorded and when the letter is checked. Their section and page are looked up for the letter, never stored.
+- **`check_reviews()`** judges facts only, never style: a score for style would teach agents to write to a pattern. The letter can always be exported; what is open is marked in it. Nothing else (compile, Git, sync) looks at the check.
+- Tables from before 1.36 have no `concern` key: they are shown and exported as they are, and never ask for agreement.
 
 ### `?` review items and `!` tickets in the chat (`chat_refs.py`)
 

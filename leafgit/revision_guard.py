@@ -99,8 +99,14 @@ def span_resolves(repo_path: Path, span: str) -> bool:
 
 def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None) -> None:
     """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one)."""
+    from leafgit.review_check import needs_approval
+
     item_id = str(row.get("item_id") or "")
     action = str(row.get("action_type") or "")
+    if "concern" in row and not action:
+        raise AutoFixBlocked(
+            "unread", "Nobody has read this comment yet: say what it is about first.", item_id
+        )
     status = str(row.get("status") or "")
     if action == "rebuttal_only":
         raise AutoFixBlocked(
@@ -117,6 +123,10 @@ def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None)
     if status not in ACTIONABLE_STATUSES:
         raise AutoFixBlocked(
             "not_actionable", f"Status '{status}' is not open for editing.", item_id
+        )
+    if needs_approval(row):
+        raise AutoFixBlocked(
+            "not_approved", "The author has not agreed with this direction yet.", item_id
         )
     target = str(row.get("target_location") or "") if span is None else span
     if not span_resolves(repo_path, target):

@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from itertools import takewhile
@@ -137,6 +138,14 @@ def _check_repo(engine: SyncEngine) -> str:
 
 def _local_commit(engine: SyncEngine) -> tuple[str, str]:
     """(commit, tree) of the working tree as a backup commit would record it."""
+    try:
+        return _read_local(engine)
+    except GitError:  # a sync at work can hold back or move what is read here for a moment
+        time.sleep(0.3)
+        return _read_local(engine)
+
+
+def _read_local(engine: SyncEngine) -> tuple[str, str]:
     head_tree = engine.git._run(["rev-parse", "HEAD^{tree}"])
     with tempfile.TemporaryDirectory(prefix="leafgit_idx_") as tmp:
         index = Path(tmp) / "index"
