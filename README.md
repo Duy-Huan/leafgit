@@ -1,10 +1,49 @@
 # LeafGit (`lgit`)
 
-**Local-first LaTeX authoring, GitHub version control, and Overleaf Free sync platform** — an RPM installed inside a Fedora **Toolbx**, next to your agent CLIs, with:
+**Write LaTeX papers on your own computer, with AI agents beside you, and keep them in step with GitHub and Overleaf Free.**
 
-1. **CLI (`lgit`, also `leafgit`)**: Run the server, register local Git paper repos (`lgit register`), compile locally with TeX Live, lint/initialize repo layouts (`lgit repo init` / `check`), and run safe 3-way Git <-> Overleaf Free sync (powered by [`dylantmoore/overleaf-cli`](https://github.com/dylantmoore/overleaf-cli)).
-2. **MCP Server (`FastMCP`, 57 tools)**: Serves Streamable HTTP (`/mcp`, `/mcp/http`), SSE (`/mcp/sse`), and `stdio` so AI agents (Claude Code, Antigravity, Codex) can read/write `.tex`/`.bib`, compile locally, check repo layout, commit/push to GitHub, and sync with Overleaf.
-3. **Web IDE & Sync Dashboard (`FastAPI` + `WebSocket`, 7 Tabs)**: LaTeX IDE + live PDF preview, 3-Way Git & Overleaf Sync Monitor, MCP Playground, Visual Reference Manager (Google/Semantic Scholar), AI Sessions & Live Model Pool, PaperOrchestra / Skills / Reviewer Revision Matrix, and NotebookLM 3-Pane Studio.
+![The Web IDE: files, LaTeX source and the compiled PDF side by side](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-ide.png)
+
+LeafGit runs on your machine and works on ordinary Git repositories. You edit, compile and review in the browser; Claude Code, Codex or Antigravity work on the same paper; and nothing an agent writes reaches your main version until you merge it.
+
+### Agents write in their own copy
+
+Open a chat, give the agent a task and attach the skills it should follow. With a Git worktree for the chat, its changes stay apart from your paper.
+
+![An agent chat that works in its own worktree](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-chat.png)
+
+### You decide what goes in
+
+The Merge Center shows what changed, word by word. Take all of it or only the parts you agree with.
+
+![The Merge Center with the changes of a worktree](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-merge.png)
+
+### Teach it your house rules
+
+Skills are plain Markdown files in the paper's `skills/` folder. Write them on the page or in any editor: they show up within seconds. The locked, gold Core skills come with LeafGit.
+
+![The Skills tab with the folder tree and the editor](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-skills.png)
+
+### Answer reviewers comment by comment
+
+LeafGit splits a review into its comments, word for word. An agent proposes how to answer each one, you agree or change the direction, and the answers go into the rebuttal letter.
+
+![Reviewer comments with the proposed answers](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-reviews.png)
+
+### References you can check
+
+Find papers, keep their PDFs on your computer, and check whether each citing sentence says what the cited paper says.
+
+![The reference manager](https://raw.githubusercontent.com/Duy-Huan/leafgit/main/docs/screenshots/intro-references.png)
+
+### Also included
+
+- **Safe three-way sync** between your repository, GitHub and Overleaf Free (powered by [`dylantmoore/overleaf-cli`](https://github.com/dylantmoore/overleaf-cli)). A conflict stops the sync and waits for you.
+- **NotebookLM** as a research colleague for you and your agents.
+- **VS Code in the browser**, web terminals, and remote work over SSH.
+- **Three ways in:** the Web IDE, the `lgit` command line, and an MCP server with 73 tools for any agent that speaks MCP.
+
+*The pictures show an invented paper.* Overleaf and NotebookLM are reached through unofficial tools; when one of them fails, compiling, Git and the MCP server keep working.
 
 > **Documentation:**
 > - System architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
@@ -22,10 +61,9 @@ Each GitHub release carries, side by side, a package for every system and `SHA25
 |---|---|---|
 | Fedora (Toolbx) | `leafgit-<version>-1.noarch.rpm` | the steps below |
 | Debian 12+, Ubuntu 24.04+ | `leafgit_<version>_amd64.deb` / `_arm64.deb` | `sudo apt update && sudo apt install ./leafgit_*.deb` |
-| macOS | `leafgit-<version>-macos-arm64.pkg` / `-x86_64.pkg` | `curl -fsSL https://github.com/Duy-Huan/leafgit/releases/latest/download/install-macos.sh \| bash` |
 | Windows (WSL2) | `leafgit-<version>-windows-setup.exe` | run it (`wsl --install` first if WSL is not set up) |
 
-Opening an unsigned installer: on **macOS** use System Settings → Privacy & Security → **Open Anyway**; on **Windows** SmartScreen, **More info** → **Run anyway**. Requirements, sign-ins, updating and removing per system are in the [User Guide](docs/USER_GUIDE.md). `lgit update` always fetches the package matching the way you installed.
+Opening an unsigned installer: on **Windows** SmartScreen, **More info** → **Run anyway**. Requirements, sign-ins, updating and removing per system are in the [User Guide](docs/USER_GUIDE.md). `lgit update` always fetches the package matching the way you installed.
 
 The rest of this section is the Fedora install.
 
