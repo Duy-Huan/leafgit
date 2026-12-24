@@ -109,6 +109,29 @@ def test_reviews_without_a_matrix_and_without_ids_are_skipped(paper: Path) -> No
     assert len(chat_refs.list_refs(paper, "review")) == 3
 
 
+def test_a_worktree_also_lists_what_only_the_main_folder_has(paper: Path, tmp_path: Path) -> None:
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    assert chat_refs.list_refs(worktree, "review") == []
+    reviews = ReviewsManager(worktree)
+    reviews.save_review("round_1_ieee.md", "1. Changed in the worktree, and longer than before.\n")
+    reviews.parse_review_markdown("round_1_ieee.md")
+    items = chat_refs.list_refs(worktree, "review", main=paper)
+    assert [i["id"] for i in items] == ["ROUND_1_IEEE-C1", "ROUND_1_IEEE-C2", "ROUND_1_IEEE-C3"]
+    assert items[0]["text"].startswith("Changed in the worktree")
+    assert len(chat_refs.list_refs(worktree, "ticket", main=paper)) == 2
+    assert len(chat_refs.list_refs(paper, "review", main=paper)) == 3
+    ReviewsManager(paper).save_review("round_2.md", "1. Not read into comments yet.\n")
+    assert chat_refs.unread_reviews(worktree, paper) == chat_refs.unread_reviews(paper) == 1
+
+
+def test_more_comments_than_a_handful_are_listed(paper: Path) -> None:
+    reviews = ReviewsManager(paper)
+    reviews.save_review("long.md", "".join(f"{i}. Comment number {i}\n" for i in range(1, 31)))
+    reviews.parse_review_markdown("long.md")
+    assert len(chat_refs.list_refs(paper, "review")) == 33
+
+
 def test_resolve_a_ticket_with_everything_the_agent_needs(paper: Path) -> None:
     store = IssueStore(paper)
     store.create("Reviewer #3 - Comment 2", "minor-wording", "main.tex", "Typo.", ["REV-001"], [])
@@ -305,7 +328,8 @@ def test_the_refs_route_follows_the_worktree_of_the_ide(world: dict[str, Any]) -
     )
     got = client.get("/api/agent/refs", params={"kind": "ticket"}).json()
     assert got["worktree_id"] == wt.worktree_id
-    assert [r["id"] for r in got["refs"]] == ["REV-001"]
+    # The worktree's own ticket, then the one that only the main folder has.
+    assert [r["id"] for r in got["refs"]] == ["REV-001", "REV-002"]
     assert got["refs"][0]["title"].startswith("Only in the side")
     assert got["branch"] == wt.branch
 

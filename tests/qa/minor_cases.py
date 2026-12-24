@@ -92,7 +92,7 @@ PLACES = {
     "on a new line": ("line one\n", ""),
     "caret in the middle": ("polish ", " and more"),
 }
-TRIGGERS = ("/", "@", "?")
+TRIGGERS = ("/", "@", "?", "!")
 AGENT_FOLDERS = {
     "claude": (".claude/skills",),
     "codex": (".codex/skills", ".agents/skills"),
@@ -114,9 +114,10 @@ def expect_menu(trigger: str, place: str, provider: str) -> dict[str, Any]:
         return {"menu": "slash" if skills or start else None, "commands": start, "skills": skills}
     if trigger == "@":
         return {"menu": "skill", "commands": False, "skills": set()}
-    # `?` asks about a ticket or a review: after a space or at the start only
+    # `?` a review item, `!` a ticket: after a space or at the start only. With nothing to list the
+    # menu says why (MN14).
     return {
-        "menu": "ref?" if place != "inside a word" else None,
+        "menu": "ref" if place != "inside a word" else None,
         "commands": False,
         "skills": set(),
     }
@@ -135,6 +136,7 @@ STATE = r"""
       ? q('#slashCommandMenu [data-agent-skill]').map(b => b.dataset.agentSkill) : [],
     leafgit: q('#slashCommandMenu [data-skill-pick], #skillMenu [data-skill-pick]')
       .filter(b => b.closest('#slashCommandMenu')).map(b => b.dataset.skillPick),
+    refText: shown('refMenu') ? document.getElementById('refMenu').innerText : '',
     skillItems: q('#skillMenu [data-skill-pick]').length,
     value: document.getElementById('chatComposerInput').value,
   };
@@ -216,8 +218,6 @@ class Minor:
         def ready(s: dict[str, Any]) -> bool:
             if want["menu"] == "slash":
                 return s["slash"] and (not want["skills"] or bool(s["agent"]))
-            if want["menu"] == "ref?":
-                return True  # the ? menu lists tickets and reviews, if the paper has any
             return want["menu"] is None or s[str(want["menu"])]
 
         s = self._settle(ready)
@@ -242,9 +242,11 @@ class Minor:
                 problems.append("the / menu opened for @")
         else:
             if s["slash"] or s["skill"]:
-                problems.append("a skill menu opened for ?")
+                problems.append(f"a skill menu opened for {trigger}")
             if want["menu"] is None and s["ref"]:
-                problems.append("the ? menu opened inside a word")
+                problems.append(f"the {trigger} menu opened inside a word")
+            if want["menu"] and not s["refText"].strip():
+                problems.append(f"a bare {trigger} shows neither items nor why there are none")
         self.page.keyboard.press("Escape")
         self._type("", "", "")
         self.add(

@@ -20,7 +20,7 @@ from leafgit.review_check import (
     require_changes,
     tex_files,
 )
-from leafgit.review_parser import same_words, split_review
+from leafgit.review_parser import Comment, same_words, split_review
 from leafgit.revision_guard import log_signature, new_logs
 
 REVIEWS_SUBDIR = "reviews"
@@ -339,6 +339,13 @@ class ReviewsManager:
         )
         return done.stdout.strip()
 
+    def _ids_taken(self, review_file: str, pieces: list[Comment]) -> bool:
+        """Whether another review has comments under the names of these reviewers."""
+        mine = {piece.reviewer for piece in pieces}
+        others = [r["name"] for r in self.list_reviews() if r["name"] != review_file]
+        ids = {str(row.get("item_id", "")) for name in others for row in self.get_matrix(name)}
+        return any(re.fullmatch(rf"{re.escape(who)}-[CN]\d+[a-z]*", i) for who in mine for i in ids)
+
     def parse_review_markdown(self, review_file: str) -> dict[str, Any]:
         """Cut a review into its comments, word for word. What they ask for is not guessed: an
         agent reads them and says so with `update_item`. What is known about a comment stays."""
@@ -354,19 +361,22 @@ class ReviewsManager:
         rows: list[dict[str, Any]] = []
         remarks: list[dict[str, Any]] = []
         count: dict[str, int] = {}
-        for piece in split_review(raw, target.stem.upper()):
+        pieces = split_review(raw, target.stem.upper())
+        # Two decision letters both have a Reviewer 1, and an ID names one comment of the paper.
+        name = f"{target.stem.upper()}-" if self._ids_taken(target.name, pieces) else ""
+        for piece in pieces:
             if piece.remark:
                 number = sum(r["reviewer_id"] == piece.reviewer for r in remarks) + 1
                 remarks.append(
                     {
-                        "item_id": f"{piece.reviewer}-N{number}",
+                        "item_id": f"{name}{piece.reviewer}-N{number}",
                         "reviewer_id": piece.reviewer,
                         "text": piece.text,
                     }
                 )
                 continue
             count[piece.reviewer] = number = count.get(piece.reviewer, 0) + 1
-            row = new_item(f"{piece.reviewer}-C{number}", piece.reviewer, piece.text)
+            row = new_item(f"{name}{piece.reviewer}-C{number}", piece.reviewer, piece.text)
             row["severity"] = piece.severity
             rows.append(known.pop(_flat(piece.text), row))
         # Comments that an agent cut in parts, or that a table saved by hand has under other words.

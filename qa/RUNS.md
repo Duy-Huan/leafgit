@@ -876,3 +876,16 @@ PR #52 was merged; its release run (51488515242) was green at the first try. The
 | Evals on the installed package | - | not run: no `ANTHROPIC_API_KEY`. The CI evals passed |
 
 This is the first installed matrix without a failure. The sandbox now runs a copy of the installed library without its bundled `overleaf` and `notebooklm`, so that the fakes are used. In the first pass that copy also lacked the VS Code extension, which the package has: 2 api, 1 ui and 62 audit findings, all about `/api/vscode/*`. The copy has it now, and those three surfaces were run again.
+
+## v1.36.2: the `?` and `!` lists of the chat (from source, 2026-12-24)
+
+The author reported that a bare `?` or `!` shows no IDs (MN14). The class M1 had looked at `?` only, and had accepted a menu that stays closed. It checks both signs now, and that a bare one lists something or says why not.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4657 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 405, api 879, ui 570, combo 2601, audit 4, minor 266 | 0 failed, 0 gaps |
+| `minor` again, with the stricter M1 | venv | 286 | 0 failed |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+
+E2E and stress ran in CI only.

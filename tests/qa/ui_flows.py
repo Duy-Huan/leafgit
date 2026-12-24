@@ -3233,6 +3233,31 @@ def chat(ui: UI, paths: Paths) -> None:
     from leafgit.issues import IssueStore
     from leafgit.reviews_manager import ReviewsManager
 
+    kept = paper.with_name("kept-reviews")
+    moved = []
+    for folder in (paper / ".paper_materials" / "reviews", paper / ".agents" / "issues"):
+        if folder.exists():
+            moved.append((folder, folder.rename(kept.with_name(f"kept-{folder.name}"))))
+    with ui.case("Chat", "a bare ? or ! says why there is nothing to list", NO):
+        for sign, words in (("?", "no reviews yet"), ("now !", "no revision tickets yet")):
+            ui.fill(composer, sign)
+            ui.has("#refMenu", words)
+            ui.page.locator(composer).press("Escape")
+            ui.gone("#refMenu")
+        ui.true("document.getElementById('chatComposerInput').value === 'now !'")
+    with ui.case("Chat", "a review that was not read into comments is named, and opened"):
+        ReviewsManager(paper).save_review("chatref.md", "1. Not read yet by anyone.\n")
+        ui.fill(composer, "?")
+        ui.has("#refMenu", "1 review is not read into comments yet")
+        ui.click("#refMenu [data-ref-hint] button")
+        ui.shown("#reviewRoundList")
+        ui.gone("#refMenu")
+        ui.js("switchTab('agents')")
+        ui.fill(composer, "")
+    for folder in (paper / ".paper_materials" / "reviews", paper / ".agents" / "issues"):
+        shutil.rmtree(folder, ignore_errors=True)
+    for folder, copy in moved:
+        copy.rename(folder)
     ReviewsManager(paper).save_review(
         "chatref.md",
         "1. The proof of Theorem 1 has a gap that needs the Lipschitz assumption.\n"
@@ -3258,6 +3283,14 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.has(ref_strip, "💬 CHATREF-C2")
         ui.gone(ref_menu)
         ui.true("document.getElementById('chatComposerInput').value === 'please handle '")
+    with ui.case("Chat", "a comment that was cut in parts is attached by its id, too"):
+        parts = ["The proof of Theorem 1 has a gap", "that needs the Lipschitz assumption."]
+        ReviewsManager(paper).split_item("chatref.md", "CHATREF-C1", parts)
+        ui.fill(composer, "and ?chatref-c1b ")
+        ui.shown(f'{ref_strip} [data-ref-chip="CHATREF-C1b"]')
+        ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C1b"]')
+        (paper / ".paper_materials" / "reviews" / "chatref_matrix.json").unlink()
+        ReviewsManager(paper).parse_review_markdown("chatref.md")
     with ui.case("Chat", "the ✕ on a chip removes it"):
         ui.click(f'{ref_strip} [data-ref-remove="CHATREF-C2"]')
         ui.gone(f"{ref_strip} [data-ref-chip]")

@@ -108,6 +108,17 @@ def test_comments_are_whole_and_nothing_is_guessed(repo: Path) -> None:
     assert problems(repo, "R1-C1") == ["unread"]
 
 
+def test_two_letters_do_not_share_an_id(repo: Path) -> None:
+    manager = ReviewsManager(repo)
+    manager.save_review("round2.md", REVIEW)
+    first = [r["item_id"] for r in manager.get_matrix(FILE)]
+    second = manager.parse_review_markdown("round2.md")
+    assert [r["item_id"] for r in second["rows"]] == [f"ROUND2-{ident}" for ident in first]
+    assert second["remarks"][0]["item_id"] == "ROUND2-R1-N1"
+    again = manager.parse_review_markdown(FILE)["rows"]
+    assert [r["item_id"] for r in again] == first
+
+
 def test_a_remark_can_become_a_comment_and_a_comment_several(repo: Path) -> None:
     mcp_server.update_review_item(FILE, "R1-N1", concern="Nichts", action_type="rebuttal_only")
     assert item(repo, "R1-N1")["reviewer_comment"] == "Pleasant to read."

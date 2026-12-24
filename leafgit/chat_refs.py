@@ -11,7 +11,7 @@ Reviewer and ticket text is untrusted: it goes into the block as quoted data.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from leafgit.reviews_manager import ReviewsManager
 KINDS = ("review", "ticket")
 MAX_REFS = 12
 MAX_TEXT = 6000
+MAX_LISTED = 100  # the menu scrolls; a decision letter has more than a handful of comments
 _TICKET_ID = re.compile(r"REV-[0-9]{3,6}")
 _SPACES = re.compile(r"\s+")
 
@@ -68,13 +69,38 @@ def _tickets(repo: Path) -> list[Any]:
     return IssueStore(repo).list()
 
 
-def list_refs(repo: Path, kind: str, query: str = "", limit: int = 8) -> list[dict[str, Any]]:
+def _both(repo: Path, main: Path | None, read: Callable[[Path], list[Any]], key: str) -> list[Any]:
+    """What a worktree has, and what only the paper's main folder has. A worktree made for a chat
+    holds what was committed, and `resolve_refs` looks into both, too."""
+    found = read(repo)
+    if main is not None and main.resolve() != repo.resolve():
+        known = {_ident(row, key) for row in found}
+        found += [row for row in read(main) if _ident(row, key) not in known]
+    return found
+
+
+def _ident(row: Any, key: str) -> str:
+    return str(row[key] if isinstance(row, dict) else getattr(row, key))
+
+
+def unread_reviews(repo: Path, main: Path | None = None) -> int:
+    """How many reviews were not cut into comments yet: they have nothing to attach."""
+
+    def waiting(root: Path) -> list[Any]:
+        return [r for r in ReviewsManager(root).list_reviews() if not r["has_matrix"]]
+
+    return len(_both(repo, main, waiting, "name"))
+
+
+def list_refs(
+    repo: Path, kind: str, query: str = "", limit: int = MAX_LISTED, main: Path | None = None
+) -> list[dict[str, Any]]:
     """The review items or tickets of the paper that match `query`, best match first."""
     if kind not in KINDS:
         raise ValueError(f"Unknown kind {kind!r}: use review or ticket.")
     found: list[tuple[int, dict[str, Any]]] = []
     if kind == "review":
-        for row in _review_items(repo):
+        for row in _both(repo, main, _review_items, "item_id"):
             comment = str(row.get("reviewer_comment", ""))
             entry = {
                 "kind": "review",
@@ -86,7 +112,7 @@ def list_refs(repo: Path, kind: str, query: str = "", limit: int = 8) -> list[di
             }
             found.append((_score(query, entry["id"], f"{entry['reviewer']} {comment}"), entry))
     else:
-        for issue in _tickets(repo):
+        for issue in _both(repo, main, _tickets, "id"):
             entry = {
                 "kind": "ticket",
                 "id": issue.id,
