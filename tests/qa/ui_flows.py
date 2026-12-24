@@ -3520,6 +3520,26 @@ def chat(ui: UI, paths: Paths) -> None:
         )
         ui.click(ui.on("killPty()"))
         ui.click("#btnSessionViewChat")
+    with ui.case("Chat", "a terminal left waiting gives its session back without asking"):
+        ui.js("document.getElementById('terminalStatus').textContent = ''")  # of the last case
+        ui.fill(composer, "/mod")
+        ui.click('#slashCommandMenu [data-slash-cmd="/model"]')
+        ui.has("#terminalStatus", "Sent /model", 40)
+        ui.click("#btnSessionViewChat")
+        asked_before = len(ui.dialogs)
+        send("after the terminal")
+        ui.has("#agentChatTimeline", "after the terminal", 20)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        assert ui.dialogs[asked_before:] == [], ui.dialogs[asked_before:]
+        ui.shown("#agentChatTimeline")
+        listed = ui.js("fetch('/api/pty/sessions').then(r => r.json())")["sessions"]
+        assert not [s for s in listed if s["session_id"].startswith("native_claude_")], listed
+    with ui.case("Chat", "the ring follows the turn, and /compact stays in the chat"):
+        ui.has("#usageRingPct", "42%", 20)
+        send("/compact")
+        ui.has("#agentChatTimeline", "Context compacted: 420,000 → about 9,000 tokens.", 40)
+        ui.shown("#agentChatTimeline")
+        ui.has("#usageRingPct", "~<1%", 20)
     with ui.case("Chat", "an agent failure appears in the chat", NO):
         send("boom")
         ui.has("#agentChatTimeline", "fake agent failure", 40)
@@ -3790,7 +3810,9 @@ def session_list(ui: UI, paths: Paths) -> None:
         ui.click("#btnCommandPalette")
         ui.fill("#cmdPaletteInput", "compact")
         ui.click("#cmdPaletteList button")
-        ui.toast("compacted")
+        ui.api("POST", "/api/remote-sync/dispatch")
+        ui.has("#agentChatTimeline", "Nothing to compact yet", 40)
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
     with ui.case("Sessions", "sync sessions from the repository"):
         ui.click("#btnHydrateSessions")
         ui.toast("Synced repo sessions")
@@ -4173,7 +4195,7 @@ def orchestra(ui: UI, paths: Paths) -> None:
             box = f'#revisionMatrixBody [data-approve="{ident}"]'
             ui.page.select_option(f"{box} select", way)
             ui.fill(f"{box} input", "Mind the length")
-            ui.js("openReviewMatrix(activeReviewFile)")  # drawn again while the author types
+            ui.js("reviewShown = ''; openReviewMatrix(activeReviewFile)")  # drawn while they type
             ui.page.wait_for_timeout(300)
             ui.click(f"{box} button")
             ui.toast(f"Agreed: {ident}")
@@ -4218,6 +4240,55 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
         ui.shown('[onclick^="undoChatChange"]', 40)
     git(paper, "checkout", "-q", "--", "main.tex")
+    tab(ui, "Orchestra")
+    row, state = '#revisionMatrixBody [data-review-item="ROUND1-C1"]', "[data-review-state='{}']"
+    with ui.case("Reviews", "Resolve ends a comment and Reopen takes it back"):
+        ui.has("#reviewProgress", "0 of 2 comments finished")
+        ui.click(f'{row} [title^="It is done"]')
+        ui.toast("Resolved: ROUND1-C1")
+        ui.shown(f"{row} {state.format('resolved')}")
+        ui.has("#reviewProgress", "1 of 2 comments finished")
+        ui.click(f'{row} [title^="Open this comment again"]')
+        ui.toast("Open again: ROUND1-C1")
+        ui.shown(f"{row} {state.format('open')}")
+    with ui.case("Reviews", "Close asks why, and the reason stays with the comment"):
+        ui.answer = "Out of scope"
+        ui.click(f'{row} [title^="Do not answer it"]')
+        ui.toast("Closed: ROUND1-C1")
+        ui.answer = ""
+        ui.shown(f"{row} {state.format('closed')}")
+        ui.has(row, "Out of scope")
+        ui.click(f'{row} [title^="Open this comment again"]')
+        ui.shown(f"{row} {state.format('open')}")
+    with ui.case("Reviews", "a deleted comment leaves the table and can be put back"):
+        ui.click(f'{row} [title^="Take it out"]')
+        ui.toast("Deleted ROUND1-C1")
+        ui.gone(row)
+        ui.click("#btnParseActiveReview")  # reading the review again does not bring it back
+        ui.toast("1 comment(s)")
+        ui.gone(row)
+        ui.click("#btnRestoreReviewItems")
+        ui.toast("Put back: ROUND1-C1")
+        ui.shown(row)
+    with ui.case("Reviews", "Close all and Resolve all end what is still open"):
+        ui.click("#btnCloseReview")
+        ui.has("#reviewProgress", "2 of 2 comments finished")
+        ui.gone("#btnResolveReview")
+        ui.js("endReviewItems(null, { undo: true })")
+        ui.has("#reviewProgress", "0 of 2 comments finished")
+        ui.click("#btnResolveReview")
+        ui.has("#reviewProgress", "2 of 2 comments finished")
+    with ui.case("Reviews", "a refused change of a review says why", NO):
+        stub(ui, "**/api/reviews/round1.md/close", {"detail": "The table is broken"}, 400)
+        ui.js("endReviewItems(null, { undo: true })")
+        ui.toast("The table is broken")
+        ui.page.unroute("**/api/reviews/round1.md/close")
+    with ui.case("Reviews", "Delete review moves the file and its table to the trash"):
+        ui.click("#btnDeleteReview")
+        ui.toast("Moved to .paper_materials/reviews/trash/")
+        ui.gone("#btnDeleteReview")
+        kept = sorted((paper / ".paper_materials" / "reviews" / "trash").glob("*/round1*"))
+        assert [p.name for p in kept] == ["round1.md", "round1_matrix.json"], kept
 
 
 @flow
@@ -4751,8 +4822,10 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#usageRingBtn")
         ui.has("#usagePopoverBody", "190,000 / 200,000")
         ui.click("#btnUsageCompact")
-        ui.api("POST", "/api/agent/sessions/.*/compact")
+        ui.api("POST", "/api/remote-sync/dispatch")
         ui.gone("#usageRingPopover")
+        ui.has("#agentChatTimeline", "Nothing to compact yet", 40)
+        ui.shown("#agentChatTimeline")  # not the terminal
         ui.page.unroute("**/api/agent/context/*")
         ui.js("refreshUsageRing()")
         ui.has("#usageRingPct", "—")
@@ -4859,13 +4932,28 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.js("document.getElementById('btnAiResolveConflicts').classList.remove('hidden')")
         ui.click("#btnAiResolveConflicts")
         ui.api("POST", "/api/worktrees/wt-ui-wt/resolve-conflicts")
+        # Nothing to merge: no button offers it. A change shows up by itself, and the button too.
+        ui.gone("#btnMergeIntoMain")
+        landed = paths["paper"] / "from-wt.tex"
+        source = paths["paper"] / ".leafgit" / "worktrees" / "ui-wt" / "from-wt.tex"
+        source.write_text("From the worktree.\n", encoding="utf-8")
+        ui.shown("#btnMergeIntoMain")
         ui.click("#btnValidateMerge")
         ui.api("POST", "/api/worktrees/wt-ui-wt/validate")
         ui.click("#btnMergeIntoMain")
         ui.api("POST", "/api/worktrees/wt-ui-wt/merge")
         ui.gone("#mergeCenterModal")
+        assert landed.is_file()
+        ui.click("#btnHeaderWorktreeSwitcher")
+        ui.shown('#headerWorktreeList > div:has-text("ui-wt") [data-in-main]')
+        ui.click("#btnHeaderWorktreeSwitcher")
         ui.click("#btnOpenMergeCenter")
         ui.shown("#mergeCenterModal")
+        ui.has("#mergePickFiles", "Nothing to merge")
+        ui.gone("#btnMergeIntoMain")
+        ui.gone("#btnMergeSelected")
+        landed.unlink()  # dropped in main: it can be merged again
+        ui.shown("#btnMergeIntoMain")
         ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
         ui.click("#btnDeleteWorktreeCenter")
         ui.js("window.confirm = window.__origConfirm;")
@@ -5000,6 +5088,26 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.gone("#mergeCenterModal")
         tab(ui, "Worktrees")
         ui.page.locator('#wtTabList > div:has-text("diff-tab")').first.click()
+        # Merged, not committed: the page says so instead of offering the merge again.
+        ui.has("#wtTabInMain", "1 file(s) are not committed yet")
+        ui.gone("#btnWtTabMerge")
+        ui.gone("#btnWtTabMergePick")
+        ui.has("#wtTabFileList", "✓ in main")
+        ui.has("#wtTabDiffViewer", "Nothing is left to merge")
+        ui.has('#wtTabList > div:has-text("diff-tab")', "✓ In main")
+        ui.page.locator('#wtTabFileList button:has-text("main.tex")').first.click()
+        ui.has("#wtTabDiffViewer", "% tab-diff-line")
+        ui.page.locator("#wtTabFileList button").first.click()
+        ui.click("#btnWtTabGoCommit")
+        ui.shown("#tabSync")
+        tab(ui, "Worktrees")
+        # An edit made by anyone shows without a refresh, and only what is new to main.
+        tex = paths["paper"] / ".leafgit" / "worktrees" / "diff-tab" / "main.tex"
+        tex.write_text("% live line\n" + tex.read_text("utf-8"), encoding="utf-8")
+        ui.has("#wtTabDiffViewer", "% live line")
+        ui.shown("#btnWtTabMerge")
+        ui.gone("#wtTabInMain")
+        assert "+% tab-diff-line" not in ui.js("window.wtTabDiffData.files[0].patch")
         ui.click("#btnWtTabSync")
         ui.api("POST", "/api/worktrees/wt-diff-tab/sync-from-main")
         ui.js("document.getElementById('btnWtTabAiResolve').classList.remove('hidden')")
@@ -5016,9 +5124,11 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.click("#btnWtTabMerge")
         ui.api("POST", "/api/worktrees/wt-diff-tab/merge", 200)
         ui.until(
-            lambda: "% tab-diff-line" in (paths["paper"] / "main.tex").read_text("utf-8"),
+            lambda: "% live line" in (paths["paper"] / "main.tex").read_text("utf-8"),
             "worktree edit merged into main.tex",
         )
+        ui.gone("#btnWtTabMerge")
+        ui.shown("#wtTabInMain")
         ui.js("window.__origConfirm = window.confirm; window.confirm = () => true;")
         ui.click("#btnWtTabDelete")
         ui.js("window.confirm = window.__origConfirm;")

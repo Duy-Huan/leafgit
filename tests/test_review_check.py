@@ -543,3 +543,210 @@ def test_web(repo: Path, config_dir: Path) -> None:
     assert client.get(f"{base}/check").json()["items"] == 4
     assert client.get("/api/reviews/no.md/check").status_code == 404
     assert client.get("/api/reviews/a..b/check").status_code == 400
+
+
+# -- the end of a comment --
+
+
+def state(repo: Path, ident: str) -> str:
+    return ReviewsManager(repo).states(FILE)[ident]["state"]
+
+
+CLAIM = "It reads printed forms in 310 ms"
+ASKS = [
+    {"ask": "The claim goes beyond the data", "answered_by": f"{CLAIM}~\\cite{{a_b}}."},
+    {"ask": "no speed is given", "answered_by": CLAIM},
+]
+
+
+def test_an_agent_closes_what_the_paper_answers(repo: Path) -> None:
+    manager = answered(repo)
+    assert state(repo, "R1-C1") == "fixed"
+    done = mcp_server.resolve_review_item(FILE, "R1-C1", ASKS)
+    assert done["closed"] is True and done["state"] == "done" and done["not_covered"] == "and"
+    rebuttal = [{"ask": "Add handwriting.", "answered_by": "We have no such data."}]
+    assert mcp_server.resolve_review_item(FILE, "R2-C1", rebuttal)["closed"] is True
+    removed = [{"ask": "A typo in the results.", "answered_by": "Corrected."}]
+    short = mcp_server.resolve_review_item(FILE, "R1-C2", removed)
+    assert short["closed"] is False and "whole sentence" in short["problems"][0]
+
+    # the passage goes: the comment opens again by itself, and comes back with it
+    edit(repo, CLAIM, "It reads forms", "main.tex")
+    assert state(repo, "R1-C1") == "open"
+    edit(repo, "It reads forms", CLAIM, "main.tex")
+    assert state(repo, "R1-C1") == "done"
+
+    # the author opens it again: the same answer does not close it a second time
+    manager.close(FILE, ["R1-C1"], undo=True)
+    assert state(repo, "R1-C1") == "fixed"
+    again = mcp_server.resolve_review_item(FILE, "R1-C1", ASKS)
+    assert "opened this comment again" in again["problems"][0]
+    manager.update_item(FILE, "R1-C1", rebuttal_response="We narrowed the claim to printed forms.")
+    assert mcp_server.resolve_review_item(FILE, "R1-C1", ASKS)["closed"] is True
+    # another answer was never checked, and one with something wrong in it is not done
+    manager.update_item(FILE, "R1-C1", rebuttal_response="We narrowed it.")
+    assert state(repo, "R1-C1") == "fixed"
+    manager.update_item(FILE, "R1-C1", rebuttal_response="We added 83 forms.")
+    found = manager.states(FILE)["R1-C1"]
+    assert found["state"] == "fixed" and "83" in found["note"]
+
+
+def refused(ident: str, *asks: tuple[str, str]) -> str:
+    given = [{"ask": ask, "answered_by": answer} for ask, answer in asks]
+    found = mcp_server.resolve_review_item(FILE, ident, given)
+    assert found["closed"] is False
+    return " ".join(found["problems"])
+
+
+def test_an_agent_cannot_talk_a_comment_closed(repo: Path) -> None:
+    manager = answered(repo)
+    good = (ASKS[0]["ask"], ASKS[0]["answered_by"])
+    assert "Say what the reviewer asks" in refused("R1-C1")
+    assert "Not the reviewer's words" in refused("R1-C1", ("add a figure", good[1]))
+    assert "Not in the paper" in refused("R1-C1", (good[0], "It is now fast on every machine."))
+    old = "It reads 91.4\\% of the fields."
+    assert "in a passage that changed" in refused("R1-C1", (good[0], old))
+    # the letter counts only where the answer is in the letter alone
+    said = "We narrowed the claim and report 310 ms"
+    assert "Not in the paper" in refused("R1-C1", (good[0], said))
+
+    # calling a Major comment Minor does not spare the author's word
+    payload = manager.load(FILE)
+    payload["rows"][0]["review_severity"] = "Major"
+    payload["rows"][0].pop("approved", None)
+    manager._save(FILE, payload)
+    assert "has not agreed" in refused("R1-C1", good)
+    manager.approve(FILE, ["R1-C1"])
+    # an experiment needs a log, a number needs a source
+    manager.approve(FILE, ["R1-C1"], action_type="experiment_needed")
+    manager.update_item(FILE, "R1-C1", action_type="experiment_needed")
+    assert "No new experiment log" in refused("R1-C1", good)
+    edit(repo, "It reads 91.4", "It has 77 layers. It reads 91.4")
+    manager.update_item(FILE, "R1-C2", changes=["It has 77 layers."], removed=[])
+    assert "in no log: 77" in refused("R1-C2", ("A typo in the results.", "It has 77 layers."))
+    manager.close(FILE, ["R1-C2"], "closed")
+    assert "The author closed this" in refused("R1-C2", good)
+    payload = manager.load(FILE)
+    del payload["rows"][0]["concern"]
+    manager._save(FILE, payload)
+    assert "before 1.36" in refused("R1-C1", good) and state(repo, "R1-C1") == "open"
+
+
+def test_without_the_submitted_paper_only_the_author_closes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answered(repo)
+    monkeypatch.setattr(ReviewsManager, "baseline_text", lambda self, payload: None)
+    assert "the author has to look" in refused("R1-C1", (ASKS[0]["ask"], ASKS[0]["answered_by"]))
+
+
+def test_a_wrong_citation_keeps_a_comment_open(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answered(repo)
+    wrong = [{"item_id": "", "problem": "contradicted", "detail": "It is 3.5"}]
+    monkeypatch.setattr(review_check, "_cited", lambda *args: wrong)
+    given = (ASKS[0]["ask"], ASKS[0]["answered_by"])
+    assert refused("R1-C1", given) == "contradicted: It is 3.5"
+
+
+def test_a_change_in_a_worktree_is_done_when_it_is_merged(repo: Path) -> None:
+    from leafgit.worktree_manager import create_worktree
+
+    manager = ReviewsManager(repo)
+    triage(manager, FILE, "text", "text", "rebuttal", "rebuttal")
+    record = create_worktree(repo, "revise", activate=False)
+    draft = repo / record.rel_path
+    text = "It reads printed forms, and nothing else, at 91.4\\%."
+    edit(draft, "It works on any document.", text, "main.tex")
+    there = ReviewsManager(repo, draft)
+    there.update_item(FILE, "R1-C1", rebuttal_response="We narrowed the claim.", changes=[text])
+    done = there.verify(FILE, "R1-C1", [{"ask": "The claim goes beyond", "answered_by": text}])
+    assert done["closed"] is True and done["state"] == "worktree" and record.branch in done["note"]
+    edit(draft, text, "Something else.", "main.tex")
+    assert state(repo, "R1-C1") == "open"
+    edit(repo, "It works on any document.", text, "main.tex")
+    assert state(repo, "R1-C1") == "done"
+
+
+def test_the_author_resolves_closes_and_deletes(repo: Path) -> None:
+    manager = ReviewsManager(repo)
+    manager.close(FILE, ["R1-C1"])
+    manager.close(FILE, ["R2-C1"], "closed", "Another\npaper")
+    assert manager.states(FILE)["R2-C1"] == {"state": "closed", "note": "Another paper"}
+    assert autofix_state(repo, item(repo, "R1-C1"))["code"] == "closed"
+    with pytest.raises(ValueError, match="resolved or closed"):
+        manager.close(FILE, None, "gone")
+    found = review_check.check_reviews(manager, [FILE])
+    problems = {(p["item_id"], p["problem"]) for p in found["problems"]}
+    assert ("R1-C1", "no_answer") in problems and ("R1-C1", "unread") not in problems
+    assert "R2-C1" not in {p["item_id"] for p in found["problems"]}
+    assert found["items"] == 3 and "leaves it out" in found["look_at"][0]["detail"]
+    manager.update_item(FILE, "R1-C1", rebuttal_response="We have added it.")
+    problems = {p["item_id"] for p in review_check.check_reviews(manager, [FILE])["problems"]}
+    assert "R1-C1" not in problems  # the author's word that it is there
+    assert "handwriting" not in manager.export_rebuttal_letter()["markdown"]
+
+    manager.parse_review_markdown(FILE)  # reading again keeps it
+    assert state(repo, "R1-C1") == "resolved"
+    assert [r["item_id"] for r in manager.close(FILE)] == ["R1-C2", "R2-C2"]
+    assert len(manager.close(FILE, undo=True)) == 4 and state(repo, "R2-C1") == "open"
+
+    manager.delete_items(FILE, ["R1-C1", "R1-C1"])
+    manager.parse_review_markdown(FILE)  # and does not bring back what was deleted
+    assert list(manager.states(FILE)) == ["R1-C2", "R2-C1", "R2-C2"]
+    assert manager.deleted_ids(FILE) == ["R1-C1"] and manager.deleted_ids("no.md") == []
+    manager.delete_items(FILE, ["R1-C1"], undo=True)
+    assert list(manager.states(FILE))[0] == "R1-C1" and manager.deleted_ids(FILE) == []
+
+    trash = repo / manager.delete_review(FILE)
+    assert sorted(p.name for p in trash.iterdir()) == [FILE, "round1_matrix.json"]
+    assert manager.list_reviews() == [] and manager.states(FILE) == {}
+    with pytest.raises(FileNotFoundError):
+        manager.delete_review(FILE)
+    manager.save_review("plain.md", "x")
+    assert len(list((repo / manager.delete_review("plain.md")).iterdir())) == 1
+
+
+def test_no_tool_does_what_is_the_authors(repo: Path) -> None:
+    names = set(mcp_server.MCP_TOOL_FUNCTIONS)
+    assert "resolve_review_item" in names
+    assert not {n for n in names if "review" in n and ("delete" in n or "close" in n)}
+    from leafgit.chat_refs import list_refs, resolve_refs
+
+    ReviewsManager(repo).close(FILE, ["R1-C1"], "closed", "Not ours")
+    refs = list_refs(repo, "review")
+    assert refs[-1]["id"] == "R1-C1" and refs[-1]["state"] == "closed"
+    block = resolve_refs(repo, [("review", "R1-C1")])["block"]
+    assert "The author closed this comment: Not ours." in block and "resolve_review_item" in block
+
+
+def test_ending_comments_on_the_web(repo: Path, config_dir: Path) -> None:
+    client = TestClient(create_app(config_dir=config_dir))
+    base = f"/api/reviews/{FILE}"
+    done = client.post(f"{base}/close", json={"item_ids": ["R1-C1"], "reason": "ok"})
+    assert done.json()["items"] == ["R1-C1"]
+    review = client.get("/api/reviews").json()["reviews"][0]
+    assert (review["finished"], review["items"]) == (1, 4)
+    row = client.get(f"{base}/matrix").json()["rows"][0]
+    assert (row["state"], row["note"]) == ("resolved", "ok")
+    assert client.post(f"{base}/close", json={"how": "x"}).status_code == 400
+    assert client.post(f"{base}/close", json={"item_ids": ["NO"]}).status_code == 404
+    assert client.post(f"{base}/delete-items", json={"item_ids": ["R1-C1"]}).status_code == 200
+    assert client.get(f"{base}/matrix").json()["deleted"] == ["R1-C1"]
+    assert client.post(f"{base}/delete-items", json={"item_ids": []}).status_code == 422
+    assert "trash" in client.delete(base).json()["moved_to"]
+    assert client.delete(base).status_code == 404
+
+
+def test_ending_comments_in_a_terminal(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for command in ("resolve", "close", "delete"):
+        assert "Run this in a terminal" in lgit(command, FILE).output
+    monkeypatch.setattr(cli_reviews, "sys", type("S", (), {"stdin": _Terminal()}))
+    assert "1 resolved" in lgit("resolve", FILE, "R1-C1", answer="y\n").output
+    assert "1 closed" in lgit("close", FILE, "R2-C1", "-r", "No", answer="y\n").output
+    shown = lgit("plan", FILE).output
+    assert "✓ resolved by you" in shown and "closed by you" in shown
+    assert "2 open again" in lgit("close", FILE, "--undo", answer="y\n").output
+    assert "1 deleted" in lgit("delete", FILE, "R1-C1", answer="y\n").output
+    assert "1 put back" in lgit("delete", FILE, "R1-C1", "--undo", answer="y\n").output
+    assert "Name the comments" in lgit("delete", FILE, "--undo").output
+    assert "trash" in lgit("delete", FILE, answer="y\n").output

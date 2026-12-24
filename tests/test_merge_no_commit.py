@@ -24,10 +24,12 @@ from leafgit.worktree_manager import WorktreeError, create_worktree
 from leafgit.worktree_merge import (
     merge_preview,
     merge_selected,
+    merge_state,
     merge_to_main,
     pending_merge,
     record_merged_commit,
     validate_merge,
+    worktree_diff,
 )
 
 BASE = [f"line {i}" for i in range(1, 21)]
@@ -459,3 +461,90 @@ def test_the_status_answers_when_git_cannot_read_the_pending_record(
         assert client.post("/api/worktrees/main/activate").status_code == 200
         res = client.get("/api/git/status")
         assert res.status_code == 200 and res.json()["pending_merge"] is None
+
+
+# --- what is left to merge -----------------------------------------------------------------------
+
+
+def _left(repo: Path, wid: str) -> tuple[str, dict[str, bool]]:
+    found = worktree_diff(repo, wid)
+    rec = worktree_merge.WorktreeRegistry(repo).get(wid)
+    assert rec is not None
+    assert merge_state(repo, rec.rel_path, rec.branch) == found["merge_state"]
+    assert merge_preview(repo, wid)["merge_state"] == found["merge_state"]
+    return found["merge_state"], {f["path"]: f["in_main"] for f in found["files"]}
+
+
+def test_nothing_is_left_once_main_holds_it(world: tuple[Path, Path, str]) -> None:
+    repo, wt, wid = world
+    assert _left(repo, wid)[0] == "left"
+    merge_to_main(repo, wid)
+    state, files = _left(repo, wid)
+    assert state == "in_main" and files and all(files.values())
+    found = worktree_diff(repo, wid)
+    assert found["main_uncommitted"] == sorted(files) and found["added"] == 0
+    # the next edit in the worktree shows alone, not with what main took already
+    old = (wt / "body.tex").read_bytes()
+    (wt / "body.tex").write_bytes(b"% next\n" + old)
+    body = next(f for f in worktree_diff(repo, wid)["files"] if f["path"] == "body.tex")
+    assert (body["added"], body["deleted"]) == (1, 0) and "+% next" in body["patch"]
+    (wt / "body.tex").write_bytes(old)
+    # main goes on from there: still merged
+    text = (repo / "body.tex").read_text("utf-8")
+    (repo / "body.tex").write_text(text + "main's own line\n", encoding="utf-8")
+    assert _left(repo, wid)[0] == "in_main"
+    # a new edit in the worktree, not even committed, is what is left, and only that
+    lines = (wt / "body.tex").read_text("utf-8")
+    (wt / "body.tex").write_text("% new\n" + lines, encoding="utf-8")
+    found = worktree_diff(repo, wid)
+    body = next(f for f in found["files"] if f["path"] == "body.tex")
+    assert found["merge_state"] == "left" and (body["added"], body["deleted"]) == (1, 0)
+    assert "+% new" in body["patch"] and "own line" not in body["patch"].replace(" main's", "")
+    # main drops the merge: everything is left again
+    _git(repo, "checkout", "-q", "--", "body.tex")
+    (repo / "new.tex").unlink()
+    (wt / "body.tex").write_text(lines, encoding="utf-8")
+    assert _left(repo, wid) == ("left", dict.fromkeys(files, False))
+
+
+def test_after_the_commit_and_without_a_change_nothing_differs(
+    world: tuple[Path, Path, str],
+) -> None:
+    repo, _, wid = world
+    res = merge_to_main(repo, wid)
+    GitManager(repo).commit(res["commit_message"])
+    assert _left(repo, wid) == ("none", {})
+
+
+def test_files_copied_by_hand_count_as_merged(world: tuple[Path, Path, str]) -> None:
+    repo, wt, wid = world
+    name = "hình một.tex"
+    (wt / name).write_text("mới\n", encoding="utf-8")
+    assert _left(repo, wid)[1][name] is False
+    for file in ("body.tex", "new.tex", name):
+        (repo / file).write_bytes((wt / file).read_bytes())
+    assert _left(repo, wid)[0] == "in_main"
+    (wt / name).chmod(0o755)
+    assert _left(repo, wid)[1][name] is False
+    (wt / name).chmod(0o644)
+    # a folder in the way, or a conflict, is never "merged"
+    (repo / name).unlink()
+    (repo / name).mkdir()
+    assert _left(repo, wid)[1][name] is False
+    (repo / "body.tex").write_text(_lines(i2="MAIN three"), encoding="utf-8")
+    (wt / "body.tex").write_text(_lines(i2="WT other"), encoding="utf-8")
+    assert _left(repo, wid)[1]["body.tex"] is False
+
+
+def test_a_worktree_that_git_cannot_read_is_not_called_merged(
+    world: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, wt, _ = world
+    rel = wt.relative_to(repo).as_posix()
+    assert merge_state(repo, "gone", "x") == "none"
+
+    def broken(*args: Any, **kwargs: Any) -> bytes:
+        raise WorktreeError("no")
+
+    monkeypatch.setattr(worktree_merge, "_git_bytes", broken)
+    assert merge_state(repo, rel, "x") == "left"

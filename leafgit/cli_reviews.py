@@ -30,6 +30,17 @@ WAYS = {
 }
 
 
+STATES = {
+    "": "",
+    "open": "",
+    "done": "✓ done, checked",
+    "fixed": "✓ answered, not checked yet",
+    "worktree": "changed in a worktree, not merged yet",
+    "resolved": "✓ resolved by you",
+    "closed": "closed by you",
+}
+
+
 def _say(text: str, style: str = "") -> None:
     console.print(text, style=style, markup=False, highlight=False, soft_wrap=True)
 
@@ -71,13 +82,13 @@ def review_list_cmd(project: str | None = _PROJECT) -> None:
         _say(f"{item['name']}  {state}")
 
 
-def _show(row: dict[str, Any]) -> None:
+def _show(row: dict[str, Any], state: str = "") -> None:
     from leafgit.review_check import needs_approval
 
     way = next((k for k, v in WAYS.items() if v == row.get("action_type")), "not read yet")
-    state = "waits for you" if needs_approval(row) else "agreed" if row.get("approved") else ""
-    words = [str(row.get("item_id", "")), str(row.get("severity", "")), way, state]
-    _say("  ".join(word for word in words if word), "yellow" if state == "waits for you" else "")
+    agreed = "waits for you" if needs_approval(row) else "agreed" if row.get("approved") else ""
+    words = [str(row.get("item_id", "")), str(row.get("severity", "")), way, agreed, STATES[state]]
+    _say("  ".join(word for word in words if word), "yellow" if agreed == "waits for you" else "")
     _say(f"  Reviewer: {' '.join(str(row.get('reviewer_comment', '')).split())}", "dim")
     for label, key in (("Worry", "concern"), ("Plan", "response_plan"), ("You", "author_note")):
         if row.get(key):
@@ -95,9 +106,9 @@ def review_plan_cmd(review_file: str = _FILE, project: str | None = _PROJECT) ->
     with _reviews(project) as (_, reviews):
         if not reviews.get_matrix(review_file):
             reviews.parse_review_markdown(review_file)
-        rows = reviews.get_matrix(review_file)
+        rows, states = reviews.get_matrix(review_file), reviews.states(review_file)
     for row in rows:
-        _show(row)
+        _show(row, states[str(row.get("item_id", ""))]["state"])
     unread = sum("concern" in row and not row.get("action_type") for row in rows)
     if unread:
         _say(f"{unread} comment(s) not read yet: ask your agent with /leafgit-revise.")
@@ -117,9 +128,7 @@ def review_approve_cmd(
     """Agree with how comments are to be answered, or choose another way."""
     from leafgit.review_check import needs_approval
 
-    if not sys.stdin.isatty():
-        _say("Only the author agrees to a direction. Run this in a terminal.", "red")
-        raise typer.Exit(code=1)
+    _need_author("agrees to a direction")
     with _reviews(project) as (_, reviews):
         if way is not None and way not in WAYS:
             raise ValueError(f"No such way: {way}. Use {', '.join(WAYS)}.")
@@ -136,6 +145,67 @@ def review_approve_cmd(
         typer.confirm(question, abort=True)
         done = reviews.approve(review_file, items or None, note, WAYS[way] if way else None, undo)
     _say(f"{len(done)} {'open again' if undo else 'agreed'}.", "green")
+
+
+def _need_author(what: str) -> None:
+    if not sys.stdin.isatty():
+        _say(f"Only the author {what}. Run this in a terminal.", "red")
+        raise typer.Exit(code=1)
+
+
+@review_app.command("resolve")
+def review_resolve_cmd(
+    review_file: str = _FILE,
+    items: list[str] = typer.Argument(None, help="Only these comments, e.g. R1-C2; else all."),
+    undo: bool = typer.Option(False, "--undo", help="Open them again."),
+    project: str | None = _PROJECT,
+) -> None:
+    """Say that comments are done. They stay in the letter."""
+    _end(review_file, items, "resolved", "", undo, project)
+
+
+@review_app.command("close")
+def review_close_cmd(
+    review_file: str = _FILE,
+    items: list[str] = typer.Argument(None, help="Only these comments, e.g. R1-C2; else all."),
+    reason: str = typer.Option("", "--reason", "-r", help="Why, for yourself and the agent."),
+    undo: bool = typer.Option(False, "--undo", help="Open them again."),
+    project: str | None = _PROJECT,
+) -> None:
+    """Close comments that you do not answer. The letter leaves them out."""
+    _end(review_file, items, "closed", reason, undo, project)
+
+
+def _end(
+    review_file: str, items: list[str], how: str, reason: str, undo: bool, project: str | None
+) -> None:
+    _need_author("ends a comment")
+    with _reviews(project) as (_, reviews):
+        what = ", ".join(items) if items else f"every comment of {review_file}"
+        typer.confirm(f"{'Open again' if undo else f'Mark as {how}'}: {what}?", abort=True)
+        done = reviews.close(review_file, items or None, how, reason, undo)
+    _say(f"{len(done)} {'open again' if undo else how}.", "green")
+
+
+@review_app.command("delete")
+def review_delete_cmd(
+    review_file: str = _FILE,
+    items: list[str] = typer.Argument(None, help="Only these comments; else the whole review."),
+    undo: bool = typer.Option(False, "--undo", help="Put deleted comments back."),
+    project: str | None = _PROJECT,
+) -> None:
+    """Delete comments, or a whole review (it is moved to .paper_materials/reviews/trash/)."""
+    _need_author("deletes a comment or a review")
+    with _reviews(project) as (_, reviews):
+        if undo and not items:
+            raise ValueError("Name the comments to put back.")
+        what = ", ".join(items) if items else review_file
+        typer.confirm(f"{'Put back' if undo else 'Delete'} {what}?", abort=True)
+        if items:
+            done = reviews.delete_items(review_file, items, undo)
+            _say(f"{len(done)} {'put back' if undo else 'deleted'}.", "green")
+        else:
+            _say(f"Moved to {reviews.delete_review(review_file)}", "green")
 
 
 @review_app.command("check")

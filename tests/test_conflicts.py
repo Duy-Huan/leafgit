@@ -844,7 +844,8 @@ def test_web_lists_previews_and_applies(make: Any) -> None:
 def test_no_mcp_tool_resolves_conflicts() -> None:
     from leafgit.mcp_server import MCP_TOOL_FUNCTIONS
 
-    assert not [name for name in MCP_TOOL_FUNCTIONS if "resolve" in name or "conflict" in name]
+    named = [name for name in MCP_TOOL_FUNCTIONS if "resolve" in name or "conflict" in name]
+    assert named == ["resolve_review_item"]  # a reviewer's comment, not a sync
 
 
 def test_a_read_that_git_refuses_for_a_moment(make: Any, monkeypatch: pytest.MonkeyPatch) -> None:

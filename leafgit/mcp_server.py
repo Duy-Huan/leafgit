@@ -1451,6 +1451,27 @@ def review_check(
     }
 
 
+@mcp.tool()
+def resolve_review_item(
+    review_file: str, item_id: str, asks: list[dict[str, str]], project: str | None = None
+) -> dict[str, Any]:
+    """Close one reviewer comment after you have read the revised paper against it again.
+
+    First read the skill `revision-closing-check`. `asks` holds everything the reviewer asks for
+    in this comment: `{"ask": <their words, copied>, "answered_by": <the sentence of the paper
+    that answers it, copied from the .tex file; of the letter for a rebuttal>}`.
+
+    LeafGit checks it and refuses (`closed` false, with `problems`) while the author has not
+    agreed to a big one, a passage or number cannot be found, a cited paper does not support a
+    sentence, or the author opened the comment again and nothing changed since. Never bend the
+    quotes until it passes: mend the paper, or tell the author what is left. In a worktree the
+    comment is done once the change is merged, and it opens again when the passage goes. To drop
+    or delete a comment is the author's choice; there is no tool for it.
+    """
+    proj = _resolve_project(project)
+    return {"project": proj.name, **_reviews(proj).verify(review_file, item_id, asks)}
+
+
 def _reviews(proj: ProjectConfig) -> ReviewsManager:
     """The reviews of a paper, and its text as this agent sees it (perhaps in a worktree)."""
     from leafgit.reviews_manager import ReviewsManager
@@ -1792,6 +1813,7 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "ingest_and_parse_review": ingest_and_parse_review,
     "update_review_item": update_review_item,
     "review_check": review_check,
+    "resolve_review_item": resolve_review_item,
     "create_review_scoped_edit": create_review_scoped_edit,
     "export_rebuttal_letter": export_rebuttal_letter,
     "orchestra_status": orchestra_status,

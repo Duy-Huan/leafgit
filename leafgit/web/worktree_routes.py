@@ -24,6 +24,7 @@ from leafgit.worktree_merge import (
     list_conflicts,
     merge_preview,
     merge_selected,
+    merge_state,
     merge_to_main,
     resolve_conflict_regions,
     sync_from_main,
@@ -92,6 +93,7 @@ def worktree_router(
         except WorktreeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         for item in summary["worktrees"]:
+            item["merge_state"] = merge_state(proj.path, item["rel_path"], item["branch"])
             item["active_runs"] = pins.active_runs(item["worktree_id"])
         return {"project": proj.name, **summary}
 

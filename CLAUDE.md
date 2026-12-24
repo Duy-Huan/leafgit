@@ -123,9 +123,13 @@ The release also has a `.deb`, a macOS package and a Windows (WSL2) installer; `
 
 Codex: `codex app-server` JSON-RPC (`account/rateLimits/read`), agy: `agy usage --json`, Claude: the `rate_limit_event` of LeafGit's own `stream-json` chat turns and a `statusLine` command passed with `--settings` to the terminals LeafGit opens (never edit the author's `~/.claude/settings.json`). Read no token, call no private web endpoint; what an agent does not report stays `None` (shown unknown, never 0%). No MCP tool.
 
+### Context ring (`context_meter.py`; `tests/test_context_meter.py`)
+
+The context is the input of the last model call with its cache reads and writes, never a turn's sum. A window that the agent does not report stays unknown: do not guess it for Claude or Codex.
+
 ### Chat terminal (`chat_terminal.py`, `web/chat_terminal_routes.py`)
 
-Interactive CLI commands and Remote Control run in the chat's native session in a terminal. Keep one writer per session, type only into a visibly empty input box, and add no MCP tool.
+Interactive CLI commands and Remote Control run in the chat's native session in a terminal. Keep one writer per session, type only into a visibly empty input box, close a terminal for the chat only when it waits there with no Remote Control (`release_idle`), and add no MCP tool. Claude's `/compact` runs in the chat.
 
 ### VS Code in the Web IDE (`vscode_server.py`, `cli_vscode.py`, `web/vscode_routes.py`; `tests/test_vscode_server.py`, fake `tests/qa/fake_code_server.py`)
 
@@ -139,7 +143,7 @@ code-server and LaTeX Workshop versions and sha256 are pinned in `vscode_server.
 
 ### Revising after reviews (`review_parser.py`, `reviews_manager.py`, `review_check.py`, `cli_reviews.py`; `tests/test_review_parser.py`, `test_review_check.py`)
 
-LeafGit cuts reviews into comments word for word and never guesses what they ask for: agents read, the author decides. Only the author agrees to the direction of a Major comment, an experiment or a rebuttal (`approve`: Web UI or terminal): add no MCP tool for that. The letter tells only of passages that `require_changes` finds new in the paper. `check_reviews` judges facts, never style. The skills of `09-revision` guide thinking and prescribe no steps; the measure is the revised paper, which must read as if written in one go.
+LeafGit cuts reviews into comments word for word and never guesses what they ask for: agents read, the author decides. Only the author agrees to the direction of a Major comment, an experiment or a rebuttal (`approve`: Web UI or terminal): add no MCP tool for that. An agent closes a comment only through `resolve_review_item`, whose rules (`closing_problems`) must stay strict; Resolve by word, Close, Reopen and Delete have no MCP tool. The letter tells only of passages that `require_changes` finds new in the paper. `check_reviews` judges facts, never style. The skills of `09-revision` guide thinking and prescribe no steps; the measure is the revised paper, which must read as if written in one go.
 
 ### Command line output (`leafgit/console.py`; `tests/test_console.py`)
 

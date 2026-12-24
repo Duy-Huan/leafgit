@@ -75,6 +75,19 @@ def holds_session(pty_manager: PtyManager, provider: str, chat_uid: str) -> str:
     )
 
 
+def release_idle(pty_manager: PtyManager, provider: str, chat_uid: str) -> bool:
+    """Close this chat's terminal when nothing is lost by it, so the chat can go on: it waits at an
+    empty input box, and no Remote Control hangs on it. Otherwise the author decides."""
+    running = running_terminal(pty_manager, provider, chat_uid)
+    screen = running.screen() if running else None
+    if running is None or screen is None or not term.ready_for_command(screen):
+        return False
+    if term.read_screen(screen, running.screen(history=True) or "")[0] != "idle":
+        return False
+    pty_manager.kill(term.terminal_id(provider, chat_uid))
+    return True
+
+
 def _unavailable(provider: str, name: str) -> str:
     agent = NAMES[provider]
     if name == "/leafgit-remote":

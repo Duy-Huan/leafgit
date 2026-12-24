@@ -38,6 +38,10 @@ def test_split_command() -> None:
     ):
         with pytest.raises(AgentError, match="only works in a live terminal"):
             split_command(terminal_only)
+    # Claude compacts without a terminal, too; Codex only in its own
+    assert split_command(" /COMPACT keep the plan ", "claude") == ("ask", "/compact keep the plan")
+    with pytest.raises(AgentError, match="only works in a live terminal"):
+        split_command("/compact", "codex")
     for empty in ("/fix", "/ask   "):
         with pytest.raises(AgentError, match="Write what you want"):
             split_command(empty)

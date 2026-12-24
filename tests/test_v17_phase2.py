@@ -450,7 +450,7 @@ def test_agent_runner_effort_permissions_tokens_gemini_and_429(
     )
     c_tok: list[dict[str, int]] = []
     assert agent_runner._claude_reply(claude_stream, on_tokens=c_tok.append) == "done"
-    assert c_tok[0]["input_tokens"] == 600
+    assert c_tok[0]["input_tokens"] == 500  # the last call, not the sum of the turn
 
     codex_stream = "\n".join(
         [
@@ -465,7 +465,7 @@ def test_agent_runner_effort_permissions_tokens_gemini_and_429(
     )
     x_tok: list[dict[str, int]] = []
     assert agent_runner._codex_reply(codex_stream, "", "s", None, on_tokens=x_tok.append)[0] == "ok"
-    assert x_tok[0]["context_tokens"] == 450
+    assert x_tok == []  # only the sum of the thread: test_context_meter.py has the real count
 
     agy_json = json.dumps(
         {"response": "yo", "usage": {"input_tokens": 100, "cache_read_tokens": 25}}
@@ -492,7 +492,14 @@ def test_phase2_web_endpoints_and_handoff_turn(
 
     stream = "\n".join(
         [
-            json.dumps({"type": "result", "result": "ok reply", "usage": {"input_tokens": 1000}}),
+            json.dumps(
+                {
+                    "type": "result",
+                    "result": "ok reply",
+                    "usage": {"input_tokens": 1000},
+                    "modelUsage": {"claude-x": {"contextWindow": 200_000}},
+                }
+            ),
         ]
     )
     fake_cli("claude", f"print({stream!r})")

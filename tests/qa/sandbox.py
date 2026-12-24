@@ -148,6 +148,24 @@ elif Path(sys.argv[0]).name == "agy":
     prompt = sys.argv[sys.argv.index("-p") + 1]
 else:
     prompt = sys.argv[-1]
+if live and Path(sys.argv[0]).name == "claude":  # the context, reported as the real CLI does
+    def tell(kind, **more):
+        print(json.dumps({"type": kind, **more}), flush=True)
+    window = {"claude-fake": {"contextWindow": 1000000}}
+    if prompt.split()[:1] == ["/compact"]:
+        sizes = {"pre_tokens": 420000, "post_tokens": 9000}
+        tell("system", subtype="compact_boundary", compact_metadata=sizes)
+        tell("result", subtype="success", result="", usage={}, modelUsage=window)
+        sys.exit(0)
+    flags = [i for i, a in enumerate(sys.argv) if a in ("--session-id", "--resume")]
+    if flags:
+        named = sys.argv[flags[0] + 1]
+        saved = Path.home() / ".claude" / "projects" / "fake" / (named + ".jsonl")
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text("{}")
+    usage = {"input_tokens": 20000, "cache_creation_input_tokens": 400000}
+    begun = {"type": "message_start", "message": {"model": "claude-fake", "usage": usage}}
+    tell("stream_event", event=begun)
 asked = prompt.split("Instruction from the author:")[-1]  # not the earlier turns
 if "boom" in asked:
     sys.exit("fake agent failure")
@@ -190,7 +208,10 @@ else:
 if Path(sys.argv[0]).name == "agy":
     reply = json.dumps({"response": reply, "conversation_id": "c1"})
 if live:
-    print(json.dumps({"type": "result", "subtype": "success", "result": reply}), flush=True)
+    done = {"type": "result", "subtype": "success", "result": reply}
+    if Path(sys.argv[0]).name == "claude":
+        done["modelUsage"] = window
+    print(json.dumps(done), flush=True)
 else:
     print(reply)
 """

@@ -340,6 +340,29 @@ def test_running_terminals_are_typed_into_only_when_ready(
         assert _run(web, "/remote-control", chat_id=chat)["url"] == URL
 
 
+def test_an_idle_terminal_gives_the_chat_back(
+    web: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _run(web, "/model")
+    prompt = {"provider": "claude", "prompt": "hi", "run": True, "session_id": started["chat_id"]}
+    screens: dict[str, str | None] = {"now": None}
+
+    def held() -> bool:
+        return web.post("/api/remote-sync/dispatch", json=prompt).status_code == 409
+
+    def running() -> bool:
+        listed = web.get("/api/pty/sessions").json()["sessions"]
+        return any(s["session_id"] == started["terminal"] for s in listed)
+
+    monkeypatch.setattr(PtySession, "screen", lambda self, history=False: screens["now"])
+    # what cannot be seen, what is typed or running, and Remote Control stay the author's
+    for screen in (None, "❯ a draft", f"{ACTIVE}\n{CLAUDE_IDLE}"):
+        screens["now"] = screen
+        assert held() and running(), screen
+    screens["now"] = CLAUDE_IDLE
+    assert not held() and not running()
+
+
 def test_leafgit_remote_asks_before_installing(web: TestClient, paper: Path) -> None:
     asked = _run(web, "/leafgit-remote")
     assert asked["state"] == "needs_install" and not (paper / ".claude").exists()

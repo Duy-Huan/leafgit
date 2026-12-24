@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.issues import IssueError, IssueStore
-from leafgit.review_check import needs_approval
-from leafgit.reviews_manager import ReviewsManager
+from leafgit.review_check import closed_as, needs_approval
+from leafgit.reviews_manager import FINISHED, ReviewsManager
 
 KINDS = ("review", "ticket")
 MAX_REFS = 12
@@ -58,10 +58,14 @@ def _review_items(repo: Path) -> list[dict[str, Any]]:
     for review in mgr.list_reviews():
         if not review["has_matrix"]:
             continue
+        states = mgr.states(review["name"])
         for row in mgr.get_matrix(review["name"]):
             ident = str(row.get("item_id", ""))
             if ident:
-                items.append({**row, "item_id": ident, "review_file": review["name"]})
+                state = states[ident]["state"]
+                items.append(
+                    {**row, "item_id": ident, "review_file": review["name"], "state": state}
+                )
     return items
 
 
@@ -108,6 +112,7 @@ def list_refs(
                 "reviewer": str(row.get("reviewer_id", "")),
                 "severity": str(row.get("severity", "")),
                 "status": str(row.get("status", "")),
+                "state": row["state"],
                 "text": _short(comment, 120),
             }
             found.append((_score(query, entry["id"], f"{entry['reviewer']} {comment}"), entry))
@@ -121,7 +126,9 @@ def list_refs(
                 "source": issue.source,
             }
             found.append((_score(query, issue.id, f"{issue.source} {issue.request}"), entry))
-    ranked = [e for s, e in sorted(found, key=lambda p: -p[0]) if s > 0]  # stable: file order
+    # Stable: file order. What is finished comes last among equals.
+    found.sort(key=lambda p: (-p[0], p[1].get("state", p[1]["status"]) in FINISHED))
+    ranked = [entry for score, entry in found if score > 0]
     return ranked[:limit]
 
 
@@ -200,6 +207,9 @@ def _review_block(item: dict[str, Any]) -> str:
         lines += ["", f"Response plan: {field('response_plan')[:MAX_TEXT]}"]
     if field("author_note"):
         lines += ["", f"The author's note: {field('author_note')[:MAX_TEXT]}"]
+    if ended := closed_as(item):
+        why = str(item["closed"].get("reason", ""))
+        lines += ["", f"The author {ended} this comment{f': {why[:MAX_TEXT]}' if why else ''}."]
     if needs_approval(item):
         lines += ["", "The author has not agreed to this direction yet: do not edit for it."]
     if field("linked_diff_excerpt"):
@@ -214,8 +224,10 @@ def _review_block(item: dict[str, Any]) -> str:
     lines += [
         "",
         "When you have handled it, record that with the MCP tool `update_review_item` "
-        f'(review_file="{item["review_file"]}", item_id="{item["item_id"]}", status=..., '
-        "target_location=..., rebuttal_response=...).",
+        f'(review_file="{item["review_file"]}", item_id="{item["item_id"]}", concern=..., '
+        "action_type=..., severity=..., changes=[the new passages, copied from the .tex files], "
+        "rebuttal_response=...). Then read the paper again with the reviewer's eyes, and close the "
+        "comment with `resolve_review_item` when it holds (skill `revision-closing-check`).",
     ]
     return "\n".join(lines)
 

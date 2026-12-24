@@ -368,6 +368,23 @@ def run_matrix(base: Path) -> list[Result]:
     c("review check", [], NO, "no_answer")
     c("review check", ["--json"], NO, '"problems"')
     c("review letter", [], says="A draft")
+    c("review resolve", ["reviewer1.md"], NO, "Only the author")
+    c("review resolve", ["reviewer1.md", "R9-C9"], NO, "R9-C9", answer="y")
+    c("review resolve", ["reviewer1.md"], NO, "Aborted", answer="n", name="review resolve (no)")
+    c("review resolve", ["reviewer1.md"], says="1 resolved", answer="y")
+    c("review plan", ["reviewer1.md"], says="resolved by you", name="review plan (resolved)")
+    c("review resolve", ["reviewer1.md", "--undo"], says="1 open again", answer="y")
+    first = ["reviewer1.md", "REVIEWER1-C1"]
+    c("review close", first, NO, "Only the author")
+    c("review close", [*first, "-r", "Out of scope"], says="1 closed", answer="y")
+    c("review plan", ["reviewer1.md"], says="closed by you", name="review plan (closed)")
+    c("review close", [*first, "--undo"], says="1 open again", answer="y")
+    c("review delete", first, NO, "Only the author")
+    c("review delete", first, says="1 deleted", answer="y")
+    c("review delete", ["reviewer1.md", "--undo"], NO, "Name the comments", answer="y")
+    c("review delete", [*first, "--undo"], says="1 put back", answer="y")
+    c("review delete", ["reviewer1.md"], says="trash", answer="y", name="review delete (all of it)")
+    c("review delete", ["reviewer1.md"], NO, "not found", answer="y", name="review delete (gone)")
 
     # Repo layout
     bare = base / "papers" / "layout"

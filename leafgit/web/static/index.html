@@ -2145,6 +2145,7 @@
             <span id="wtTabSummary" class="text-[11px] font-mono text-zinc-400"></span>
           </div>
           <div id="wtTabStatusBanner" class="hidden text-[11px] text-emerald-300"></div>
+          <div id="wtTabInMain" class="hidden items-center gap-2 text-[11px] text-emerald-300"></div>
         </div>
         <div id="wtTabActions" class="flex items-center gap-1.5 flex-wrap">
           <div class="inline-flex rounded-lg bg-[#0e0e12] border border-zinc-800 p-0.5 text-[11px]">
@@ -3107,6 +3108,7 @@
           </div>
         </div>
         <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
+        <div id="reviewActions" class="hidden flex items-center gap-2 flex-wrap text-[11px] text-slate-300"></div>
         <div id="reviewWaiting" class="hidden flex items-center gap-2 flex-wrap text-xs text-amber-200 bg-amber-950/40 border border-amber-800/60 rounded-lg p-2"></div>
         <div id="reviewProblems" class="hidden text-xs space-y-1 bg-slate-950 border border-slate-800 rounded-lg p-2 max-h-48 overflow-auto"></div>
         <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-lg">
@@ -9400,6 +9402,7 @@
       const termPanel = document.getElementById('sessionTerminalPanel');
       if (chatView) chatView.classList.toggle('hidden', isTerm);
       if (termPanel) termPanel.classList.toggle('hidden', !isTerm);
+      if (!isTerm) refreshUsageRing();
       const btnChat = document.getElementById('btnSessionViewChat');
       const btnTerm = document.getElementById('btnSessionViewTerminal');
       if (btnChat) {
@@ -9563,14 +9566,12 @@
 
     async function compactCurrentSession() {
       if (!selectedAgentSessionId) return showToast('Select a session to compact', true);
-      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/compact`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      if (!res.ok) return showToast('Failed to compact session', true);
-      showToast('Session context compacted cleanly!');
-      await selectAgentSession(selectedAgentSessionId);
+      const provider = document.getElementById('activeChatAgentSelect').value || 'claude';
+      if (!(NATIVE_SLASH_COMMANDS[provider] || []).some(c => c.cmd === '/compact')) {
+        return showToast(`${provider} has no command to compact a conversation`, true);
+      }
+      if (runsInTerminal('/compact')) return runInTerminal(provider, '/compact');
+      await sendChatMessage('/compact');
     }
 
     function renderPendingAttachments() {
@@ -9638,7 +9639,7 @@
       claude: [
         { cmd: '/leafgit-remote', desc: 'Remote Control for this chat, plus hooks that copy terminal turns here' },
         { cmd: '/remote-control', desc: 'Continue this chat on claude.ai or your phone' },
-        { cmd: '/compact', desc: 'Summarize the conversation to free context' },
+        { cmd: '/compact', desc: 'Summarize the conversation to free context', chat: true },
         { cmd: '/model', desc: 'Switch the Claude model' },
         { cmd: '/usage', desc: 'Session cost and plan usage' },
         { cmd: '/status', desc: 'Version, account, model and MCP servers' },
@@ -9780,7 +9781,7 @@
             return `<button type="button" role="option" data-slash-cmd="${escHtml(it.name)}" onmousedown="event.preventDefault()" onclick="pickSlashCommand(${jsArg(it.name)})" class="w-full text-left px-2.5 py-1.5 rounded-xl ${tone} flex items-center justify-between gap-3 transition">` +
               `<span class="font-mono text-xs font-semibold text-amber-300 shrink-0">${escHtml(it.name)}</span>` +
               `<span class="text-[11px] text-zinc-400 truncate">${escHtml(it.desc)}</span>` +
-              (TERMINAL_ONLY_COMMANDS.has(it.name) ? '<span class="text-[10px] text-zinc-500 shrink-0">terminal</span>' : '') +
+              (runsInTerminal(it.name) ? '<span class="text-[10px] text-zinc-500 shrink-0">terminal</span>' : '') +
             `</button>`;
           }
           return `<button type="button" role="option" data-agent-skill="${escHtml(it.name)}" onmousedown="event.preventDefault()" onclick="pickAgentSkill(${i})" class="w-full text-left px-2.5 py-1.5 rounded-xl ${tone} flex items-center gap-2 transition">` +
@@ -9838,11 +9839,18 @@
 
     // Interactive CLI commands: the chat runs the agent without a terminal, where they do nothing,
     // so they open this chat's native session in the CLI Terminal.
+    // `chat: true` marks what the CLI also takes without a terminal.
     const TERMINAL_ONLY_COMMANDS = new Set(Object.values(NATIVE_SLASH_COMMANDS).flat().map(c => c.cmd));
+
+    function runsInTerminal(cmd) {
+      const provider = document.getElementById('activeChatAgentSelect').value || 'claude';
+      const own = (NATIVE_SLASH_COMMANDS[provider] || []).find(c => c.cmd === cmd);
+      return TERMINAL_ONLY_COMMANDS.has(cmd) && !own?.chat;
+    }
 
     function pickSlashCommand(cmd) {
       const input = document.getElementById('chatComposerInput');
-      if (TERMINAL_ONLY_COMMANDS.has(cmd)) {
+      if (runsInTerminal(cmd)) {
         hideSlashMenu();
         input.value = '';
         runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', cmd);
@@ -10188,7 +10196,7 @@
         `<div class="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center justify-between"><span>${title}</span><span class="font-mono text-zinc-600">↑↓ Enter · Esc</span></div>` +
         refMenuItems.map((r, i) => {
           const meta = kind === 'review'
-            ? `<span class="hidden sm:inline text-[10px] text-zinc-500 truncate">${escHtml(r.reviewer)}</span><span class="px-1.5 rounded text-[9px] font-bold ${r.severity === 'Major' ? 'bg-rose-900 text-rose-200' : 'bg-zinc-700 text-zinc-200'}">${escHtml(r.severity)}</span><span class="text-[10px] text-zinc-400">${escHtml(r.status)}</span>`
+            ? `<span class="hidden sm:inline text-[10px] text-zinc-500 truncate">${escHtml(r.reviewer)}</span><span class="px-1.5 rounded text-[9px] font-bold ${r.severity === 'Major' ? 'bg-rose-900 text-rose-200' : 'bg-zinc-700 text-zinc-200'}">${escHtml(r.severity)}</span><span data-ref-state="${escHtml(r.state)}" class="text-[10px] ${REVIEW_STATES[r.state] ? 'text-emerald-300' : 'text-zinc-400'}">${REVIEW_STATES[r.state] ? REVIEW_STATES[r.state][0] : escHtml(r.status)}</span>`
             : `<span class="px-1.5 rounded text-[9px] font-bold bg-zinc-700 text-zinc-200">${escHtml(r.status)}</span>`;
           return `<button type="button" role="option" data-ref-pick="${escHtml(r.id)}" onmousedown="event.preventDefault(); pickRefMenu(${i})" class="w-full min-w-0 text-left px-2.5 py-1.5 rounded-xl flex flex-col gap-0.5 transition ${i === refMenuIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/80'}">` +
             `<span class="flex items-center gap-2 min-w-0"><span class="font-mono text-xs font-semibold text-sky-300 shrink-0">${REF_ICONS[kind]} ${escHtml(r.id)}</span>${meta}</span>` +
@@ -10337,24 +10345,29 @@
       });
     })();
 
-    async function sendChatMessage() {
+    // `command` is sent by a button: what the author has typed, attached or picked stays.
+    async function sendChatMessage(command = '') {
       hideSlashMenu();
       const input = document.getElementById('chatComposerInput');
-      const rawText = input.value.trim();
+      const rawText = command || input.value.trim();
+      const firstWord = rawText.split(/\s/)[0].toLowerCase();
+      const compacting = firstWord === '/compact' && !runsInTerminal(firstWord);
+      if (compacting && !selectedAgentSessionId) return showToast('Open the chat to compact first', true);
+      const alone = Boolean(command) || compacting;
       if (!rawText && !pendingAttachments.length && !composerRefs.length) return;
-      if (TERMINAL_ONLY_COMMANDS.has(rawText.split(/\s/)[0].toLowerCase())) {
+      if (runsInTerminal(firstWord)) {
         input.value = '';
         await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
         return;
       }
       const content = rawText || (composerRefs.length ? 'Work on the attached items.' : '');
       // The agent may edit files on disk: what is in the editor must be there first.
-      if (!/^\/(leafgit-)?ask\b/i.test(content) && currentFile && !await saveBeforeScopedEdit(currentFile)) return;
+      if (!compacting && !/^\/(leafgit-)?ask\b/i.test(content) && currentFile && !await saveBeforeScopedEdit(currentFile)) return;
       const agent = document.getElementById('activeChatAgentSelect').value || 'claude';
       const modelId = document.getElementById('activeChatModelId').value || null;
       if (!await pruneMissingSkills()) return;
-      const skillsToSend = composerSkills.map(c => ({ id: c.id, mode: c.mode }));
-      const refsToSend = composerRefs.map(r => ({ kind: r.kind, id: r.id }));
+      const skillsToSend = alone ? [] : composerSkills.map(c => ({ id: c.id, mode: c.mode }));
+      const refsToSend = alone ? [] : composerRefs.map(r => ({ kind: r.kind, id: r.id }));
 
       if (!selectedAgentSessionId) {
         const title = (pendingNewSessionTitle || rawText || pendingAttachments[0]?.original_name || 'New Chat').slice(0, 160);
@@ -10384,9 +10397,9 @@
       const sendingKey = selectedAgentSessionId || 0;
       chatSending.add(sendingKey);
       try {
-      const attachmentsToSend = [...pendingAttachments];
-      input.value = '';
-      pendingAttachments = [];
+      const attachmentsToSend = alone ? [] : [...pendingAttachments];
+      if (!command) input.value = '';
+      if (!alone) pendingAttachments = [];
       renderPendingAttachments();
 
       const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/messages`, {
@@ -10394,13 +10407,13 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           role: 'user',
-          content: refChipsLabel() + (content || '(Attached files)'),
+          content: (alone ? '' : refChipsLabel()) + (content || '(Attached files)'),
           attachments: attachmentsToSend,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
-        input.value = rawText;
-        pendingAttachments = attachmentsToSend;
+        if (!command) input.value = rawText;
+        if (!alone) pendingAttachments = attachmentsToSend;
         renderPendingAttachments();
         return showToast(`Failed to send message: ${await apiError(res)}`, true);
       }
@@ -10422,7 +10435,7 @@
             effort: window.v17Effort || 'medium',
             permission: window.v17Permission || 'ask',
             worktree_id: window.v17ActiveWorktree || 'main',
-            pending_handoff: Boolean(window.v17PendingHandoff),
+            pending_handoff: Boolean(window.v17PendingHandoff) && !compacting,
             skills: skillsToSend,
             refs: refsToSend,
           }),
@@ -10446,7 +10459,7 @@
         thinking: '',
         text: '',
         tools: [],
-        status: `${agent} is working…`,
+        status: compacting ? 'Compacting the conversation…' : `${agent} is working…`,
       });
       ensureChatElapsedTicker();
       syncSendButtonState(sessionId);
@@ -10467,13 +10480,15 @@
         chatWaiting.delete(sessionId);
         chatStreamState.delete(sessionId);
         syncSendButtonState(sessionId);
-        input.value = rawText;
+        if (!command) input.value = rawText;
         return showToast(`Could not start ${agent}: ${await apiError(sent)}`, true);
       }
       const started = await sent.json().catch(() => ({}));
       if ((started.warnings || []).length) showToast(started.warnings[0], true);
-      dropOnceSkills();
-      clearRefChips();
+      if (!alone) {
+        dropOnceSkills();
+        clearRefChips();
+      }
       pollChatReply(sessionId, userMsgId);
       await selectAgentSession(sessionId);
       } finally {
@@ -11407,10 +11422,15 @@
         const rd = await rRes.json();
         const reviews = rd.reviews || [];
         document.getElementById('reviewRoundList').innerHTML = reviews.map(r =>
-          `<button onclick="openReviewMatrix(${jsArg(r.name)})" class="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-amber-700/60 text-amber-200 font-mono">${escHtml(r.name)}${r.has_matrix ? ' ✓' : ''}</button>`
+          `<button onclick="openReviewMatrix(${jsArg(r.name)})" class="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-amber-700/60 text-amber-200 font-mono">${escHtml(r.name)}${r.items ? ` ${r.finished}/${r.items}${r.finished === r.items ? ' ✓' : ''}` : ''}</button>`
         ).join('') || '<span class="text-slate-500">No reviews imported</span>';
         if (reviews.length) {
           openReviewMatrix(activeReviewFile && reviews.some(r => r.name === activeReviewFile) ? activeReviewFile : reviews[0].name);
+        } else {
+          activeReviewFile = '';
+          reviewShown = '';
+          document.getElementById('revisionMatrixBody').innerHTML = '<tr><td colspan="4" class="p-3 text-slate-500">Upload reviewer .md files or select a review round above.</td></tr>';
+          for (const box of ['reviewWaiting', 'reviewProblems', 'reviewActions']) document.getElementById(box).classList.add('hidden');
         }
       }
     }
@@ -11696,7 +11716,7 @@
 
     function autoFixButton(cid, state) {
       if (state && !state.allowed) {
-        const label = { needs_experiment: '⏳ Awaiting Logs', not_approved: '⏳ Awaiting you', unread: '· Not read yet' }[state.code] || '🤖 Auto-Fix';
+        const label = { needs_experiment: '⏳ Awaiting Logs', not_approved: '⏳ Awaiting you', unread: '· Not read yet', closed: '· Ended' }[state.code] || '🤖 Auto-Fix';
         return `<button type="button" disabled data-autofix="${escHtml(cid)}" data-autofix-state="${escHtml(state.code)}" title="${escHtml(state.reason)}" class="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-500 font-medium cursor-not-allowed">${label}</button>`;
       }
       return `<button type="button" data-autofix="${escHtml(cid)}" data-autofix-state="ok" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button>`;
@@ -11715,19 +11735,96 @@
       showToast(`Target Span set for ${itemId}`, 'success');
     }
 
-    // Logs can arrive from an upload, an agent or a file manager: look again while items wait for them.
+    // An agent, a merge or a new log changes where a comment stands: look again while it is seen.
     setInterval(() => {
       if (!activeReviewFile || document.hidden) return;
-      if (document.querySelector('[data-autofix-state="needs_experiment"]')) openReviewMatrix(activeReviewFile);
+      if (document.getElementById('revisionMatrixBody').offsetParent) openReviewMatrix(activeReviewFile);
     }, 8000);
+
+    let reviewShown = '';  // what the table shows: it is drawn again only when that changed
+
+    const REVIEW_STATES = {
+      done: ['✓ Done, checked', 'bg-emerald-900 text-emerald-100 border-emerald-600', 'An agent read the paper against this comment again, and LeafGit found every quote'],
+      fixed: ['✓ Fixed in the paper', 'bg-emerald-950 text-emerald-300 border-emerald-800', ''],
+      worktree: ['Fixed, not merged', 'bg-sky-950 text-sky-300 border-sky-700', ''],
+      resolved: ['✓ Resolved by you', 'bg-emerald-900 text-emerald-100 border-emerald-600', ''],
+      closed: ['Closed by you', 'bg-zinc-800 text-zinc-300 border-zinc-600', 'Not answered: the letter leaves it out'],
+    };
+
+    function reviewStateBadge(r) {
+      const [label, color, about] = REVIEW_STATES[r.state] || ['Open', 'bg-slate-900 text-slate-400 border-slate-700', ''];
+      return `<div class="mt-1"><span data-review-state="${escHtml(r.state)}" title="${escHtml(r.note || about)}" class="px-1.5 py-0.5 rounded border text-[10px] ${color}">${label}</span></div>`;
+    }
+
+    // An agent can only close a comment that LeafGit finds answered; the rest is the author's.
+    function endControls(cid, r) {
+      const button = (label, call, title, color) => `<button type="button" onclick="${call}" title="${title}" class="px-2 py-0.5 rounded text-[10px] font-medium ${color}">${label}</button>`;
+      const quiet = 'bg-slate-800 hover:bg-slate-700 text-slate-200';
+      const ended = ['resolved', 'closed', 'done'].includes(r.state);
+      return (ended ? button('↺ Reopen', `endReviewItems([${jsArg(cid)}], { undo: true })`, 'Open this comment again', quiet)
+        : button('✓ Resolve', `endReviewItems([${jsArg(cid)}])`, 'It is done; its answer stays in the letter', 'bg-emerald-800 hover:bg-emerald-700 text-emerald-50')
+          + button('Close', `closeReviewItem(${jsArg(cid)})`, 'Do not answer it: the letter leaves it out', quiet))
+        + button('🗑 Delete', `deleteReviewItem(${jsArg(cid)})`, 'Take it out of the table; it can be put back', 'bg-slate-800 hover:bg-rose-900 text-rose-200');
+    }
+
+    async function reviewCall(method, path, body) {
+      const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}${path}`, {
+        method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+      }).catch(() => null);
+      if (!res || !res.ok) { showToast(await apiError(res), true); return null; }
+      const d = await res.json();
+      await loadSkillsAndReviews();
+      return d;
+    }
+
+    async function endReviewItems(ids, more = {}) {
+      const d = await reviewCall('POST', '/close', { item_ids: ids, ...more });
+      if (d) showToast(`${more.undo ? 'Open again' : more.how === 'closed' ? 'Closed' : 'Resolved'}: ${d.items.join(', ') || 'nothing was open'}`, 'success');
+    }
+
+    async function closeReviewItem(cid) {
+      const reason = prompt(`Close ${cid || 'every open comment'}? It will not be answered in the letter.\nWhy (optional):`, '');
+      if (reason !== null) await endReviewItems(cid ? [cid] : null, { how: 'closed', reason });
+    }
+
+    async function deleteReviewItem(cid) {
+      if (!confirm(`Delete ${cid} from the table? You can put it back.`)) return;
+      if (await reviewCall('POST', '/delete-items', { item_ids: [cid] })) showToast(`Deleted ${cid}`, 'success');
+    }
+
+    async function restoreReviewItems(ids) {
+      if (await reviewCall('POST', '/delete-items', { item_ids: ids, undo: true })) showToast(`Put back: ${ids.join(', ')}`, 'success');
+    }
+
+    async function deleteReviewFile() {
+      if (!confirm(`Delete the review ${activeReviewFile} and its table? Both are moved to .paper_materials/reviews/trash/.`)) return;
+      const d = await reviewCall('DELETE', '');
+      if (d) showToast(`Moved to ${d.moved_to}`, 'success');
+    }
+
+    function drawReviewActions(rows, deleted) {
+      const box = document.getElementById('reviewActions');
+      const finished = rows.filter(r => ['done', 'resolved', 'closed'].includes(r.state)).length;
+      const open = rows.some(r => !['resolved', 'closed'].includes(r.state));
+      const quiet = 'px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200';
+      box.classList.remove('hidden');
+      box.innerHTML = `<span id="reviewProgress" class="flex-1">${rows.length ? `${finished} of ${rows.length} comments finished` : ''}</span>`
+        + (deleted.length ? `<button id="btnRestoreReviewItems" type="button" onclick="${escHtml(`restoreReviewItems(${JSON.stringify(deleted)})`)}" class="${quiet}">↺ Put back ${deleted.length} deleted</button>` : '')
+        + (open ? `<button id="btnResolveReview" type="button" onclick="endReviewItems(null)" class="${quiet}">✓ Resolve all</button><button id="btnCloseReview" type="button" onclick="closeReviewItem('')" class="${quiet}">Close all</button>` : '')
+        + '<button id="btnDeleteReview" type="button" onclick="deleteReviewFile()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900 text-rose-200">🗑 Delete review</button>';
+    }
 
     async function openReviewMatrix(reviewFile) {
       if (activeReviewFile !== reviewFile) document.getElementById('reviewProblems').classList.add('hidden');
       activeReviewFile = reviewFile;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
-      if (!res.ok) return;
+      if (!res.ok || activeReviewFile !== reviewFile) return;
       const d = await res.json();
+      const now = JSON.stringify(d);
+      if (now === reviewShown) return;
+      reviewShown = now;
       const rows = d.rows || [];
+      drawReviewActions(rows, d.deleted || []);
       const tbody = document.getElementById('revisionMatrixBody');
       // The table is drawn again while the author types: a note that is not sent yet stays.
       const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement)]);
@@ -11743,9 +11840,9 @@
         const tBadge = typeBadges[r.action_type] || `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${
           r.severity === 'Major' ? 'bg-rose-950 text-rose-300 border border-rose-700' : 'bg-amber-950 text-amber-300 border border-amber-700'
         }">${escHtml(r.severity || 'Minor')}</span>`;
-        return `<tr>
+        return `<tr data-review-item="${escHtml(cid)}" class="${['resolved', 'closed'].includes(r.state) ? 'opacity-60' : ''}">
           <td class="p-2 align-top"><span class="font-mono text-[10px] text-amber-300">${escHtml(cid)}</span> <span class="whitespace-pre-line">${escHtml(r.reviewer_comment)}</span></td>
-          <td class="p-2 whitespace-nowrap align-top">${tBadge}</td>
+          <td class="p-2 whitespace-nowrap align-top">${tBadge}${reviewStateBadge(r)}</td>
           <td class="p-2 font-mono text-sky-300 space-y-1">
             <div data-span-of="${escHtml(cid)}">${done && [undefined, '', 'TBD'].includes(r.target_location) ? '' : escHtml(r.target_location || 'TBD')}</div>
             ${cid && !done && (!r.autofix || r.autofix.code === 'target_unresolved') ? `<div class="flex items-center gap-1"><input data-span-input="${escHtml(cid)}" type="text" placeholder="main.tex:L10-L20" class="w-32 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100" /><button type="button" onclick="setReviewSpan(${jsArg(cid)})" class="px-1.5 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200">Set</button></div>` : ''}
@@ -11757,9 +11854,10 @@
             ${(r.conflicts_with || []).length ? `<div class="text-rose-300">Against: ${escHtml(r.conflicts_with.join(', '))}</div>` : ''}
             ${r.author_note ? `<div class="text-emerald-300">You: ${escHtml(r.author_note)}</div>` : ''}
             ${(r.changes || []).length ? `<details><summary class="cursor-pointer text-emerald-300">${r.changes.length} changed passage${r.changes.length === 1 ? '' : 's'}</summary>${r.changes.map(t => `<div class="mt-1 text-[11px] font-mono whitespace-pre-wrap text-emerald-200/90 border-l-2 border-emerald-800 pl-2">${escHtml(t)}</div>`).join('')}</details>` : ''}
+            ${r.state === 'done' ? `<details data-review-asks><summary class="cursor-pointer text-emerald-300">What was checked</summary>${r.verified.asks.map(a => `<div class="mt-1 border-l-2 border-emerald-800 pl-2"><div class="text-slate-400">Asked: ${escHtml(a.ask)}</div><div>${escHtml(a.answered_by)}</div></div>`).join('')}${r.verified.not_covered ? `<div class="mt-1 text-amber-200">Not taken for a request: ${escHtml(r.verified.not_covered)}</div>` : ''}</details>` : ''}
             ${r.rebuttal_response ? `<details><summary class="cursor-pointer text-sky-300">Answer in the letter</summary><div class="mt-1 whitespace-pre-wrap">${escHtml(r.rebuttal_response)}</div></details>` : ''}
-            ${approveControls(cid, r)}
-            ${cid ? `<div class="flex items-center gap-1.5 flex-wrap">${autoFixButton(cid, r.autofix)}<button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button></div>` : ''}
+            ${['resolved', 'closed'].includes(r.state) ? (r.note ? `<div class="text-slate-400">Why: ${escHtml(r.note)}</div>` : '') : approveControls(cid, r)}
+            ${cid ? `<div class="flex items-center gap-1.5 flex-wrap">${autoFixButton(cid, r.autofix)}<button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button>${endControls(cid, r)}</div>` : ''}
             ${r.linked_diff_excerpt ? `<div class="text-[10px] text-emerald-300/90 font-mono truncate max-w-xs" title="${escHtml(r.linked_diff_excerpt)}">Diff: ${escHtml(r.linked_diff_excerpt)}</div>` : ''}
           </td>
         </tr>`;
@@ -13699,14 +13797,21 @@
     // amber from 75%, red from 90% or when the chosen model has reached its quota.
     let usageRingSeq = 0;  // only the latest refresh paints: an older answer arriving late is dropped
 
-    async function refreshUsageRing() {
+    // The CLI Terminal reports its context to the server only: look there while the ring is seen.
+    setInterval(() => {
+      if (selectedAgentSessionId && !document.hidden && document.getElementById('usageRingBtn')?.offsetParent) refreshUsageRing();
+    }, 4000);
+
+    // `live`: a reading that the running turn just sent.
+    async function refreshUsageRing(live = null) {
       const seq = ++usageRingSeq;
       const pctEl = document.getElementById('usageRingPct');
       const arc = document.getElementById('usageRingArc');
       const body = document.getElementById('usagePopoverBody');
       const id = selectedAgentSessionId;
       let d = { percent: null };
-      if (id) {
+      if (id && live) d = { checkpoint_sha: window.v17CheckpointSha, ...live };
+      else if (id) {
         const res = await fetch(`/api/agent/context/${id}`).catch(() => null);
         if (id !== selectedAgentSessionId) return;  // the author moved to another chat meanwhile
         if (res && res.ok) d = await res.json().catch(() => ({ percent: null }));
@@ -13714,6 +13819,7 @@
       if (seq !== usageRingSeq) return;
       window.v17CheckpointSha = d.checkpoint_sha || '';
       const known = d.percent !== null && d.percent !== undefined;
+      const about = d.estimated ? '~' : '';
       const prov = document.getElementById('activeChatAgentSelect')?.value || '';
       const modelId = document.getElementById('activeChatModelId')?.value || '';
       const pInfo = (window.v17ScannerData?.providers || {})[prov];
@@ -13721,7 +13827,7 @@
       const limited = mInfo?.status === 'rate_limited' || (pInfo?.status === 'rate_limited' && !mInfo);
       const reason = mInfo?.cooldown_reason || pInfo?.cooldown_reason || 'Quota reached';
       const colour = limited || (known && d.percent >= 90) ? '#f43f5e' : (known && d.percent >= 75 ? '#f59e0b' : '#10b981');
-      if (pctEl) pctEl.textContent = known ? `${Math.round(d.percent)}%` : '—';
+      if (pctEl) pctEl.textContent = known ? `${about}${d.percent < 1 ? '<1' : Math.round(d.percent)}%` : d.context_tokens ? `${Math.round(d.context_tokens / 1000)}k` : '—';
       if (arc) {
         arc.setAttribute('stroke', colour);
         arc.setAttribute('stroke-dashoffset', String(known ? Math.max(0, 44 - (44 * d.percent) / 100) : 44));
@@ -13730,8 +13836,10 @@
       if (!body) return;
       const line = (text, cls = '') => { const el = document.createElement('div'); el.className = cls; el.textContent = text; return el; };
       const rows = [line(known
-        ? `Context: ${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`
+        ? `Context: ${about}${d.context_tokens.toLocaleString()} / ${d.max_tokens.toLocaleString()} tokens (${d.percent}%)`
+        : d.context_tokens ? `Context: ${d.context_tokens.toLocaleString()} tokens (the size of the window shows after the first reply)`
         : 'Context: unknown (appears after a turn)')];
+      if (d.estimated) rows.push(line('Just compacted: exact again with the next reply.', 'text-[10px] text-zinc-500'));
       if (limited) rows.push(line(`Quota: ${reason}. Pick another model in the picker; the chat carries over.`, 'text-rose-300'));
       else if (pInfo && prov) rows.push(line(pInfo.status === 'available' ? 'Quota: no limit reached' : `Status: ${String(pInfo.status).replace(/_/g, ' ')}`));
       const compact = document.createElement('button');
@@ -13741,7 +13849,7 @@
       compact.className = 'mt-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200';
       compact.textContent = 'Compact context';
       compact.title = 'Summarise the older turns; the summary and pinned files stay';
-      compact.onclick = async () => { document.getElementById('usageRingPopover')?.classList.add('hidden'); await compactCurrentSession(); refreshUsageRing(); };
+      compact.onclick = async () => { document.getElementById('usageRingPopover')?.classList.add('hidden'); await compactCurrentSession(); };
       rows.push(compact, line('Switching model hands the chat over automatically.', 'text-[10px] text-zinc-500'));
       body.replaceChildren(...rows);
     }
@@ -14340,7 +14448,9 @@
                 ${cur
                   ? '<span class="px-2 py-0.5 rounded-md bg-emerald-600 text-[10px] font-semibold text-white">Active</span>'
                   : `<button type="button" onclick="switchActiveWorktree(${jsArg(w.worktree_id)}); document.getElementById('headerWorktreePopover')?.classList.add('hidden')" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-100">Switch</button>`}
-                <button type="button" onclick="openMergeCenterForWorktree(${jsArg(w.worktree_id)})" class="px-2 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 text-[11px] text-emerald-200" title="Open Merge Center">Merge</button>
+                ${w.merge_state === 'in_main'
+                  ? '<span data-in-main class="px-1.5 text-[11px] text-emerald-300" title="main\'s files already hold every change of this worktree">✓ In main</span>'
+                  : `<button type="button" onclick="openMergeCenterForWorktree(${jsArg(w.worktree_id)})" class="px-2 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 text-[11px] text-emerald-200" title="Open Merge Center">Merge</button>`}
                 <button type="button" onclick="deleteWorktreeFromHeader(${jsArg(w.worktree_id)})" class="px-1.5 py-1 rounded-lg bg-zinc-800 hover:bg-rose-900 text-[11px] text-zinc-400 hover:text-rose-200" title="Delete worktree">✕</button>
               </div>
             </div>
@@ -14482,7 +14592,7 @@
               </div>
               <div class="font-mono text-[10px] text-zinc-500 truncate">${escHtml(w.branch)}</div>
               <div class="flex items-center justify-between gap-1 pt-0.5">
-                <span class="text-[10px] ${inIde ? 'text-emerald-300 font-medium' : 'text-zinc-500'}">${inIde ? '● Active in IDE' : (w.dirty ? '● Uncommitted edits' : 'Ready to review')}</span>
+                <span class="text-[10px] ${inIde ? 'text-emerald-300 font-medium' : 'text-zinc-500'}">${inIde ? `● Active in IDE${w.merge_state === 'in_main' ? ' · ✓ In main' : ''}` : (w.merge_state === 'in_main' ? '✓ In main' : w.dirty ? '● Uncommitted edits' : w.merge_state === 'none' ? 'No changes yet' : 'Ready to review')}</span>
                 <button type="button" onclick="event.stopPropagation(); openWorktreeInIde(${jsArg(w.worktree_id)})" class="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200">Open IDE</button>
               </div>
             </div>`;
@@ -14512,15 +14622,20 @@
     async function loadWorktreeTabDiff(wid) {
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/diff`).catch(() => null);
       if (!res || !res.ok) return;
-      const d = await res.json();
+      const text = await res.text();
+      if (wid !== window.wtTabSelectedId) return;  // another worktree was picked meanwhile
+      const d = JSON.parse(text);
+      wtDiffShown = text;
       window.wtTabDiffData = d;
       const files = d.files || [];
+      const left = files.filter(f => !f.in_main);
+      showWtMergeState(d);
       document.getElementById('wtTabTitle').textContent = wid.replace(/^wt-/, '');
       const bp = document.getElementById('wtTabBranchPill');
       if (bp) { bp.textContent = `${d.branch} → ${d.base || 'main'}`; bp.classList.remove('hidden'); }
       const sum = document.getElementById('wtTabSummary');
       const dirtyCount = Number(d.dirty || 0);
-      if (sum) sum.innerHTML = `${files.length} file(s) · <span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">-${d.deleted || 0}</span>${dirtyCount ? ` · <span class="text-amber-300">${dirtyCount} uncommitted</span>` : ''}`;
+      if (sum) sum.innerHTML = `${left.length} file(s)${files.length > left.length ? ' to merge' : ''} · <span class="text-emerald-400">+${d.added || 0}</span> <span class="text-rose-400">-${d.deleted || 0}</span>${dirtyCount ? ` · <span class="text-amber-300">${dirtyCount} uncommitted</span>` : ''}`;
       const dirtyBar = document.getElementById('wtTabDirtyBar');
       const dirtyLbl = document.getElementById('wtTabDirtyLabel');
       if (dirtyBar && dirtyLbl) {
@@ -14530,10 +14645,54 @@
           dirtyLbl.textContent = `● ${dirtyCount} uncommitted change(s)${preview ? `: ${preview}` : ''}`;
         }
       }
-      document.getElementById('wtTabFileCount').textContent = String(files.length);
+      document.getElementById('wtTabFileCount').textContent = String(left.length);
       renderWtTabFileList();
       renderWtTabDiffViewer();
     }
+
+    let wtDiffShown = '';  // the answer that the tab shows
+    let wtWatching = false;
+
+    // What main already holds is not offered again: the merge buttons go, and the page says why.
+    function showWtMergeState(d) {
+      const nothing = d.merge_state !== 'left';
+      for (const id of ['btnWtTabMerge', 'btnWtTabMergePick', 'btnWtTabValidate']) document.getElementById(id).classList.toggle('hidden', nothing);
+      for (const id of ['chkWtTabAutoCommit', 'chkWtTabCompileGate']) document.getElementById(id).closest('label').classList.toggle('hidden', nothing);
+      const box = document.getElementById('wtTabInMain');
+      const merged = d.merge_state === 'in_main';
+      box.classList.toggle('hidden', !merged);
+      box.classList.toggle('flex', merged);
+      const open = (d.main_uncommitted || []).length;
+      const base = escHtml(d.base || 'main');
+      box.innerHTML = !merged ? '' : open
+        ? `<span>✓ Merged: ${base}'s files hold every change; ${open} file(s) are not committed yet.</span><button id="btnWtTabGoCommit" type="button" onclick="switchTab('sync')" class="px-2 py-0.5 rounded bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100">Commit in the Git tab</button>`
+        : `<span>✓ Merged: ${base} holds every change of this worktree.</span>`;
+    }
+
+    // The files change under the page (an agent, an editor, a merge, a commit): keep up with them.
+    async function watchWorktrees() {
+      const wid = window.wtTabSelectedId;
+      const inTab = Boolean(wid && document.getElementById('tabWorktrees').offsetParent);
+      const inCenter = Boolean(document.getElementById('btnCloseMergeCenter').offsetParent);
+      if (wtWatching || document.hidden || !(inTab || inCenter)) return;
+      wtWatching = true;
+      try {
+        if (inTab) {
+          const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/diff`);
+          if (res.ok && await res.text() !== wtDiffShown && wid === window.wtTabSelectedId) {
+            const view = document.getElementById('wtTabDiffViewer');
+            const top = view.scrollTop;
+            await loadWorktreesTab(wid);
+            view.scrollTop = top;
+          }
+        }
+        // Not while the author settles a conflict: a new list would take their typing away.
+        const typing = document.activeElement?.closest?.('#mergePicker textarea, #localMergeModal');
+        if (inCenter && !typing) await loadMergePicker(true);
+      } catch (_err) { /* the server is away: the next look tells */ }
+      wtWatching = false;
+    }
+    setInterval(watchWorktrees, 3000);
 
     function renderWtTabFileList() {
       const box = document.getElementById('wtTabFileList');
@@ -14545,10 +14704,10 @@
         if (st === 'D') return '<span class="w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center bg-rose-950 text-rose-300 border border-rose-700/60 shrink-0">D</span>';
         return '<span class="w-4 h-4 rounded text-[10px] font-bold flex items-center justify-center bg-amber-950 text-amber-300 border border-amber-700/60 shrink-0">M</span>';
       };
-      const allBtn = `<button type="button" onclick="selectWtDiffFile('__all__')" class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11px] transition ${window.wtTabSelectedFile === '__all__' ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/50'}"><span>All changed files</span><span class="font-mono text-[10px] text-zinc-500">${files.length}</span></button>`;
+      const allBtn = `<button type="button" onclick="selectWtDiffFile('__all__')" class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11px] transition ${window.wtTabSelectedFile === '__all__' ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/50'}"><span>${files.some(f => f.in_main) ? 'All that is left to merge' : 'All changed files'}</span><span class="font-mono text-[10px] text-zinc-500">${files.filter(f => !f.in_main).length}</span></button>`;
       const rows = files.map(f => {
         const active = window.wtTabSelectedFile === f.path;
-        return `<button type="button" onclick="selectWtDiffFile(${jsArg(f.path)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] transition ${active ? 'bg-emerald-950/50 border border-emerald-600/50 text-zinc-100 font-medium' : 'text-zinc-300 hover:bg-zinc-800/60'}"><span class="flex items-center gap-1.5 min-w-0">${statusBadge(f.status)}<span class="font-mono truncate" title="${escHtml(f.path)}">${escHtml(f.path)}</span></span><span class="font-mono text-[10px] shrink-0"><span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span></span></button>`;
+        return `<button type="button" onclick="selectWtDiffFile(${jsArg(f.path)})" class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] transition ${active ? 'bg-emerald-950/50 border border-emerald-600/50 text-zinc-100 font-medium' : 'text-zinc-300 hover:bg-zinc-800/60'}"><span class="flex items-center gap-1.5 min-w-0">${statusBadge(f.status)}<span class="font-mono truncate" title="${escHtml(f.path)}">${escHtml(f.path)}</span></span><span class="font-mono text-[10px] shrink-0">${f.in_main ? '<span class="text-emerald-300" title="main holds this change">✓ in main</span>' : `<span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span>`}</span></button>`;
       }).join('');
       box.innerHTML = allBtn + (rows || '<div class="text-center text-[11px] text-zinc-500 py-6">No file changes vs main yet.</div>');
     }
@@ -14628,6 +14787,7 @@
             <div class="flex items-center gap-2 min-w-0">
               <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${stCls}">${escHtml(f.status || 'M')}</span>
               <span class="font-mono font-semibold text-zinc-100 truncate">${escHtml(f.path)}</span>
+              ${f.in_main ? '<span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700/60 text-[10px] text-emerald-300">✓ in main</span>' : ''}
               ${f.untracked ? '<span class="px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/60 text-[10px] text-amber-300">untracked</span>' : ''}
               <span class="font-mono text-[11px]"><span class="text-emerald-400">+${f.added}</span> <span class="text-rose-400">-${f.deleted}</span></span>
             </div>
@@ -14642,10 +14802,10 @@
       const d = window.wtTabDiffData;
       if (!box || !d) return;
       const all = d.files || [];
-      const shown = window.wtTabSelectedFile === '__all__' ? all : all.filter(f => f.path === window.wtTabSelectedFile);
+      const shown = window.wtTabSelectedFile === '__all__' ? all.filter(f => !f.in_main) : all.filter(f => f.path === window.wtTabSelectedFile);
       box.innerHTML = shown.length
         ? shown.map(renderFileDiffCard).join('')
-        : '<div class="text-center text-zinc-500 py-16">This worktree has no changes against <span class="font-mono text-zinc-300">main</span> yet.</div>';
+        : `<div class="text-center text-zinc-500 py-16">${all.length ? 'Nothing is left to merge. Pick a file on the left to see what was merged.' : `Nothing differs from <span class="font-mono text-zinc-300">${escHtml(d.base || 'main')}</span>.`}</div>`;
     }
 
     async function createWorktreeFromTab() {
@@ -14928,11 +15088,19 @@
       return !item.in_main && !item.conflict;
     }
 
-    async function loadMergePicker() {
+    let mergePreviewShown = '';
+
+    // `watching`: a look in between. Nothing is drawn unless something changed, and the picks stay.
+    async function loadMergePicker(watching = false) {
       const wid = window.v17ActiveWorktree;
       const status = document.getElementById('mergeCenterStatus');
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/merge-preview`);
-      const d = await res.json().catch(() => ({}));
+      const text = await res.text().catch(() => '');
+      if (watching && (!res.ok || text === mergePreviewShown || wid !== window.v17ActiveWorktree)) return;
+      mergePreviewShown = text;
+      let d = {};
+      try { d = JSON.parse(text); } catch (_err) { /* no JSON: said below */ }
+      showMergeCenterState(d);
       if (!res.ok) {
         window.mergePick = null;
         renderMergePicker();
@@ -14944,7 +15112,10 @@
       const held = new Set(d.held_uncommitted || []);
       d.files = (d.files || []).filter(f => !held.has(f.path));
       const sel = {};
+      const before = watching ? window.mergePick : null;
       for (const f of d.files || []) {
+        const was = before?.preview?.files?.find(x => x.path === f.path);
+        if (was && JSON.stringify(was) === JSON.stringify(f)) { sel[f.path] = before.sel[f.path]; continue; }
         sel[f.path] = f.whole_file
           ? _mergePickDefault(f)
           : new Set(f.hunks.filter(_mergePickDefault).map(h => h.id));
@@ -14965,7 +15136,7 @@
             : `(No committed change against ${d.into || 'main'} yet)`;
       }
       const dirty = document.getElementById('mergePickDirty');
-      dirty?.classList.toggle('hidden', !d.dirty);
+      dirty?.classList.toggle('hidden', !d.dirty || d.merge_state !== 'left');
       if (d.dirty) {
         const shown = (d.dirty_files || []).slice(0, 4).join(', ');
         document.getElementById('mergePickDirtyLabel').textContent =
@@ -14978,6 +15149,12 @@
         mainDirty.textContent = `${nDirty} uncommitted file(s) in main are kept as they are`;
       }
       renderMergePicker();
+    }
+
+    function showMergeCenterState(d) {
+      const nothing = Boolean(d.merge_state) && d.merge_state !== 'left';
+      for (const id of ['btnMergeIntoMain', 'btnValidateMerge', 'mergePickBar']) document.getElementById(id).classList.toggle('hidden', nothing);
+      for (const id of ['chkMergeAutoCommit', 'chkMergeCompileGate']) document.getElementById(id).closest('label').classList.toggle('hidden', nothing);
     }
 
     const MERGE_LABELS = {
@@ -15621,7 +15798,9 @@
         }
         if (ev.event_type === 'refs_updated' && document.getElementById('tabBib').offsetParent) refsChanged();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
-        if (ev.event_type === 'agent_stream' && ev.payload) {
+        if (ev.event_type === 'agent_context') {
+          if (ev.payload.session_id === selectedAgentSessionId) refreshUsageRing(ev.payload);
+        } else if (ev.event_type === 'agent_stream' && ev.payload) {
           handleAgentStreamEvent(ev.payload);
         } else if (ev.event_type === 'chat_queue') {
           handleChatQueueEvent(ev.payload);

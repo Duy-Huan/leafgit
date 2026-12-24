@@ -68,6 +68,7 @@ Git-ignored files never go to Overleaf (except PDF figures included via `\includ
 5. **Reviewer Revisions (`.paper_materials/reviews/`):**
    - Read the skill `leafgit_revise` and work in your own way. `ingest_and_parse_review(review_file)` gives the comments word for word; `update_review_item(...)` records what each is really about, how you would answer it, and later the changed passages and the answer.
    - The author agrees to the direction of big comments (Major, experiments, rebuttals) in LeafGit before you change the paper for them. Propose them together, then wait.
+   - When the paper answers a comment, read the skill `revision-closing-check`, read the revised paper as that reviewer, and close it with `resolve_review_item`. If it is refused, mend the paper or tell the author what is left. Never close comments in a batch.
    - Think about the paper first: one good argument often answers several comments, and a changed claim has to change everywhere. Never invent a result, never promise. `review_check()` finds nothing open before you call the revision done; `export_rebuttal_letter()` writes the letter.
 6. **Layout Check, Compile, Commit, Sync & Session Log:** Before syncing, call `check_repo_layout()` and resolve all `error` findings (and warnings where practical). Then run `compile_project()`, `git_commit_and_push()`, `sync_3way()`, and **always** call `log_agent_session(...)` at the end of every task.
 
