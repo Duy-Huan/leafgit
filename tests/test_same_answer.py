@@ -89,6 +89,17 @@ def test_a_ticket_of_the_page_reaches_an_agent_in_a_worktree_and_comes_back(
     assert api.get(f"/api/issues/{ident}").json()["status"] == "needs_review"
 
 
+def test_what_is_known_about_the_papers_stays_in_the_main_folder(
+    api: TestClient, draft: Path, sample_git_repo: Path
+) -> None:
+    known = sample_git_repo / ".paper_materials" / "bib_knowledge.json"
+    known.parent.mkdir(exist_ok=True)
+    known.write_text('{"new": {"abstract": "We found it."}}', encoding="utf-8")
+    (draft / "main.tex").write_text(TEX.replace("gone", "new"), encoding="utf-8")
+    assert mcp_server.verify_citations()["verified_metadata"] == ["new"]
+    assert mcp_server.read_cited_paper("new")["abstract"] == "We found it."
+
+
 REFUSED = ["../x.tex", "/etc/x.tex", ".git/config", ".GIT/hooks/x", "a\0b.tex", "", "latexmkrc"]
 
 
@@ -127,8 +138,9 @@ def test_a_locked_file_is_locked_for_agents_and_the_terminal(
     assert (sample_git_repo / "refs.bib").read_bytes() == before
 
 
-def test_an_empty_commit_message_is_refused_alike(api: TestClient) -> None:
+def test_an_empty_commit_message_is_refused_alike(api: TestClient, sample_git_repo: Path) -> None:
     text = "Write a commit message."
+    (sample_git_repo / "main.tex").write_text("x", encoding="utf-8")
     assert api.post("/api/git/commit", json={"message": " "}).json()["detail"] == text
     assert text in CliRunner().invoke(cli.app, ["git", "commit", "-m", " "]).output
     with pytest.raises(ValueError, match=text):
