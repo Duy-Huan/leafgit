@@ -900,7 +900,7 @@ def test_overleaf_merge_failure_without_conflicts_raises_git_error(
 
 
 def test_bibtex_is_written_in_google_scholar_format() -> None:
-    from leafgit.bib_manager import parse_bibtex, serialize_bibtex
+    from leafgit.bib_manager import format_bibtex_entry, parse_bibtex
 
     scholar = (
         "@article{hong2022spectralformer,\n"
@@ -916,11 +916,15 @@ def test_bibtex_is_written_in_google_scholar_format() -> None:
         "  doi={10.1109/TGRS.2021.3130716}\n"
         "}\n"
     )
-    out = serialize_bibtex(parse_bibtex(scholar))
+
+    def written(text: str) -> str:
+        return format_bibtex_entry(parse_bibtex(text)[0])
+
+    out = written(scholar)
     assert out.splitlines()[1:9] == scholar.splitlines()[1:9]
     assert "  archivePrefix={arXiv}" in out
-    assert serialize_bibtex(parse_bibtex(out)) == out
-    assert serialize_bibtex(parse_bibtex("@misc{empty,\n}\n")).startswith("@misc{empty,\n}")
+    assert written(out) == out
+    assert written("@misc{empty,\n}\n").startswith("@misc{empty,\n}")
 
 
 def _tree_cli(calls: list[list[str]], folder_id: str = "new-sections"):

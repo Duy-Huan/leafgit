@@ -14,7 +14,7 @@ import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from leafgit import __version__
-from leafgit.fsutil import atomic_write_text, os_error_text
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text, os_error_text, save_source
 
 _POLITE_UA = f"LeafGit/{__version__} (https://github.com/Duy-Huan/leafgit)"
 
@@ -51,6 +51,7 @@ _SCHOLAR_FIELD_ORDER = (
 _FIELD_CASE = {"archiveprefix": "archivePrefix", "primaryclass": "primaryClass"}
 
 _ENTRY_START_RE = re.compile(r"@([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,")
+_NEXT_ENTRY_RE = re.compile(r"^[ \t]*@[a-zA-Z]+\s*\{", re.MULTILINE)
 _CID_RE = re.compile(r'data-cid="([^"]+)"')
 _PAPER_LINK_RE = re.compile(r'<h3[^>]*class="gs_rt"[^>]*>.*?<a[^>]*href="([^"]+)"', re.DOTALL)
 _BIB_LINK_RE = re.compile(r'href="(https://scholar\.googleusercontent\.com/scholar\.bib[^"]+)"')
@@ -199,6 +200,10 @@ class BibEntry(BaseModel):
     scholar_url: str = ""
     fields: dict[str, str] = Field(default_factory=dict)
     raw_bibtex: str = ""
+    # Fields that name a macro (`journal = tip`, `month = jan`): in braces they would be its name.
+    macros: list[str] = Field(default_factory=list)
+    # LeafGit cannot read all of it (a missing brace, `"a" # b`): it is written back as it was.
+    verbatim: bool = False
 
 
 def scholar_style_key(entry: BibEntry) -> str:
@@ -211,15 +216,17 @@ def _scholar_search_url(query: str) -> str:
     return f"https://scholar.google.com/scholar?q={urllib.parse.quote_plus(query)}"
 
 
-def _parse_fields(body: str) -> dict[str, str]:
+def _parse_fields(body: str) -> tuple[dict[str, str], list[str], bool]:
+    """(fields, those of them that are macros, whether all of the text was understood)."""
     fields: dict[str, str] = {}
+    macros: list[str] = []
     i = 0
     n = len(body)
     while i < n:
         while i < n and body[i] in " \t\r\n,":
             i += 1
         if i >= n:
-            break
+            return fields, macros, True
         key_start = i
         while i < n and (body[i].isalnum() or body[i] in "_-"):
             i += 1
@@ -269,15 +276,20 @@ def _parse_fields(body: str) -> dict[str, str]:
             while i < n and body[i] not in ",\r\n}":
                 i += 1
             value = body[val_start:i].strip()
+            if value and not value.isdigit():
+                macros.append(key)
         fields[key] = re.sub(r"\s+", " ", value)
-    return fields
+    return fields, macros, not body[i:].strip()
 
 
 def format_bibtex_entry(entry: BibEntry) -> str:
     """Format a BibEntry the way Google Scholar's Cite -> BibTeX writes it."""
+    if entry.verbatim:
+        return re.sub(r"\{\s*[^,\s]+", lambda _m: f"{{{entry.cite_key}", entry.raw_bibtex, count=1)
     present = [k for k in _SCHOLAR_FIELD_ORDER if entry.fields.get(k)]
     present += sorted(k for k, v in entry.fields.items() if v and k not in _SCHOLAR_FIELD_ORDER)
-    body = ",\n".join(f"  {_FIELD_CASE.get(k, k)}={{{entry.fields[k]}}}" for k in present)
+    value = {k: v if k in entry.macros else f"{{{v}}}" for k, v in entry.fields.items()}
+    body = ",\n".join(f"  {_FIELD_CASE.get(k, k)}={value[k]}" for k in present)
     return "\n".join(
         part for part in (f"@{entry.entry_type}{{{entry.cite_key},", body, "}") if part
     )
@@ -285,7 +297,14 @@ def format_bibtex_entry(entry: BibEntry) -> str:
 
 def parse_bibtex(text: str) -> list[BibEntry]:
     """Parse a .bib string into structured BibEntry objects with Google Scholar links."""
+    return _parse_with_rest(text)[0]
+
+
+def _parse_with_rest(text: str) -> tuple[list[BibEntry], list[str]]:
+    """(the entries, the text before each of them and after the last): `@string`, comments."""
     entries: list[BibEntry] = []
+    rest: list[str] = []
+    end = 0
     pos = 0
     length = len(text)
 
@@ -307,9 +326,11 @@ def parse_bibtex(text: str) -> list[BibEntry]:
         if entry_type in {"comment", "preamble", "string"}:
             pos = idx
             continue
-        body_end = idx - 1 if depth == 0 else idx
-        body = text[body_start:body_end]
-        fields = _parse_fields(body)
+        if depth:  # a brace is missing: the next entry is not a part of this one
+            following = _NEXT_ENTRY_RE.search(text, body_start)
+            idx = following.start() if following else length
+        body = text[body_start : idx if depth else idx - 1]
+        fields, macros, understood = _parse_fields(body)
         title = fields.get("title", "")
         venue = fields.get("journal") or fields.get("booktitle") or fields.get("publisher", "")
         clean_title = title.replace("{", "").replace("}", "")
@@ -326,17 +347,29 @@ def parse_bibtex(text: str) -> list[BibEntry]:
             doi=fields.get("doi", ""),
             scholar_url=scholar_url,
             fields=fields,
+            macros=macros,
+            verbatim=bool(depth) or not understood,
         )
         entry.raw_bibtex = text[match.start() : idx].strip()
         entries.append(entry)
-        pos = idx
+        rest.append(text[end : match.start()])
+        pos = end = idx
 
-    return entries
+    return entries, [*rest, text[end:]]
 
 
-def serialize_bibtex(entries: list[BibEntry]) -> str:
-    """Serialize a list of BibEntry items into a normalized .bib file string."""
-    return "\n\n".join(format_bibtex_entry(e) for e in entries) + ("\n" if entries else "")
+def write_bib(path: Path, entries: Sequence[BibEntry | None]) -> None:
+    """Put `entries` in place of those in the file: one for each (None: deleted), then new ones.
+
+    What is no entry (`@string`, `@preamble`, comments) stays where it is.
+    """
+    text = path.read_bytes().decode("utf-8", "replace") if path.is_file() else ""
+    _, rest = _parse_with_rest(text)
+    parts = [rest[0].removeprefix("\ufeff")]
+    for at, entry in enumerate(entries, 1):
+        parts += [format_bibtex_entry(entry) if entry else "", rest[at] if at < len(rest) else ""]
+    whole = "\n\n".join(part.strip() for part in parts if part.strip())
+    save_source(path, whole.replace("\r\n", "\n") + ("\n" if whole else ""))
 
 
 class ScholarBibClient:
@@ -594,7 +627,7 @@ class BibManager:
             )
             new_entry.raw_bibtex = format_bibtex_entry(new_entry)
             bib_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(bib_path, serialize_bibtex([*existing, new_entry]))
+            write_bib(bib_path, [*existing, new_entry])
             return new_entry, renamed_keys, tex_updates
         others = {e.cite_key for e in existing if e.cite_key != old_key}
         if old_entry is not None and old_key != new_entry.cite_key:
@@ -613,13 +646,14 @@ class BibManager:
             ):
                 # adding another paper under a key already in use: give it its own key
                 new_entry.cite_key = _unique_cite_key(new_entry.cite_key, others | {same.cite_key})
-            by_key = {e.cite_key: e for e in existing}
-            by_key[new_entry.cite_key] = new_entry
-            updated_list = list(by_key.values())
+            at = [i for i, e in enumerate(existing) if e.cite_key == new_entry.cite_key]
+            updated_list = [*existing, *([] if at else [new_entry])]
+            if at:
+                updated_list[at[0]] = new_entry
         new_entry.raw_bibtex = format_bibtex_entry(new_entry)
 
         bib_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(bib_path, serialize_bibtex(updated_list))
+        write_bib(bib_path, updated_list)
         if renamed_keys and log_root is not None:
             record_renames(log_root, renamed_keys, bib_path.name)
         if renamed_keys and repo_path is not None:
@@ -630,10 +664,9 @@ class BibManager:
     def delete_entry(self, bib_path: Path, cite_key: str) -> bool:
         """Delete a BibTeX entry by cite_key; return True if removed."""
         existing = self.list_entries(bib_path)
-        remaining = [e for e in existing if e.cite_key != cite_key]
-        if len(remaining) == len(existing):
+        if all(e.cite_key != cite_key for e in existing):
             return False
-        atomic_write_text(bib_path, serialize_bibtex(remaining))
+        write_bib(bib_path, [e if e.cite_key != cite_key else None for e in existing])
         return True
 
     def normalize_file(
@@ -722,7 +755,7 @@ class BibManager:
         if last_rate_exc is not None and attempted > 0 and len(rate_limited) == attempted:
             raise last_rate_exc
 
-        atomic_write_text(bib_path, serialize_bibtex(new_list))
+        write_bib(bib_path, new_list)
         tex_updates: dict[str, int] = {}
         if renamed_keys and repo_path is not None:
             record_renames(repo_path, renamed_keys, bib_path.name)
@@ -794,7 +827,7 @@ class BibManager:
             result[idx] = new
             replaced[old.cite_key] = new.cite_key
 
-        atomic_write_text(bib_path, serialize_bibtex(result))
+        write_bib(bib_path, result)
         tex_updates: dict[str, int] = {}
         if renamed_keys and repo_path is not None:
             record_renames(repo_path, renamed_keys, bib_path.name)
@@ -1408,7 +1441,8 @@ def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[s
         rel = tex_file.relative_to(root)
         if any(part in IGNORED_DIRS for part in rel.parts):
             continue
-        original = tex_file.read_text(encoding="utf-8", errors="replace")
+        # Bytes that are no UTF-8, and Windows line ends, come back out as they went in.
+        original = tex_file.read_bytes().decode("utf-8", "surrogateescape")
         file_hits = 0
 
         def _replace_match(m: re.Match[str]) -> str:
@@ -1439,7 +1473,7 @@ def rewrite_cite_keys_in_tex(repo_path: Path, key_map: dict[str, str]) -> dict[s
             lambda m: _KEY_GROUP_RE.sub(_replace_match, m.group(0)), rewritten
         )
         if file_hits > 0 and rewritten != original:
-            atomic_write_text(tex_file, rewritten)
+            atomic_write_bytes(tex_file, rewritten.encode("utf-8", "surrogateescape"))
             updates[rel.as_posix()] = file_hits
     return updates
 
