@@ -128,6 +128,6 @@ The reasons are in `CLAUDE.md`; these are the ones that are easy to break by acc
 
 - In `leafgit-test` the sources `[citekey] …` belong to the tests of `ref_check` (`tests/qa/claims/`); other sources there do not.
 - NotebookLM refuses a question of more than about 5,300 bytes, or 4,300 in Vietnamese (`ASK_BYTES`). `notebooklm ask --new` deletes the author's conversation: never use it.
-- The matrix on the installed package has about 28 failures that come from the environment (cli 37, ui 1), because the bundled tools come before the fakes on `PATH`. `minor` must have none.
+- The matrix on the installed package has 38 failures that come from the environment (cli 37, ui 1), because the bundled tools come before the fakes on `PATH`. `minor` must have none.
 - Do not edit the tree while the tests or the matrix run on it. Copy it first.
 - `/tmp` is empty after a restart. Anything worth keeping goes into the repository.
