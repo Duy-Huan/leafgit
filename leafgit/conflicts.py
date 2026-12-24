@@ -506,7 +506,7 @@ def _refresh_remote(engine: SyncEngine, found: ConflictSet) -> None:
         return
     tree = ["rev-parse", f"{OVERLEAF_BRANCH}^{{tree}}"]
     before = engine.git._run(tree)
-    engine._pull_snapshot(found.branch)
+    engine._pull_snapshot()
     if engine.git._run(tree) != before:
         raise ConflictMoved(moved)
     found.theirs = engine.git._run(["rev-parse", OVERLEAF_BRANCH])

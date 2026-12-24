@@ -18,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from leafgit.event_bus import EventBus, FileLock, SyncEvent
-from leafgit.fsutil import atomic_write_bytes, atomic_write_text
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text, writing
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import (
     MAX_DOC_CHARS,
@@ -28,6 +28,7 @@ from leafgit.overleaf_wrapper import (
     OverleafError,
     is_ignored_path,
     is_local_only,
+    prune_empty_dirs,
     referenced_pdfs,
     withheld_files,
 )
@@ -208,11 +209,12 @@ class SyncEngine:
             )
         )
 
-    def _ignored_files(self) -> dict[str, bytes]:
+    def _ignored_files(self) -> set[str]:
+        """Files Git ignores here, that a pull must neither replace nor delete."""
         listing = self.git._run(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
         figures = referenced_pdfs(self.repo_path)
         return {
-            rel: (self.repo_path / rel).read_bytes()
+            rel
             for rel in listing.split("\0")
             if rel
             and (not is_ignored_path(rel) or rel in figures)
@@ -258,67 +260,82 @@ class SyncEngine:
             if remote.get(rel) != digest and (rel in remote or not is_local_only(rel))
         ]
 
-    def _pull_keeping_crlf(self) -> list[str]:
-        """Mirror Overleaf into the worktree, keeping CRLF in files that use it here.
+    def _pull_snapshot(self) -> list[str]:
+        """Commit the Overleaf snapshot on the tracking branch, without touching the paper's files.
+
+        The download takes its time: the author and agents go on writing, and the process may
+        be killed. So it goes to a temporary folder with an index of its own.
+        """
+        exists = self._branch_exists(OVERLEAF_BRANCH)
+        # A first snapshot shares no history with the user branch: differing files then
+        # conflict instead of silently replacing newer local work with Overleaf's copy.
+        base = OVERLEAF_BRANCH if exists else "HEAD"
+        ignored = self._ignored_files()
+        with tempfile.TemporaryDirectory(prefix="leafgit_pull_") as tmp:
+            index, folder = Path(tmp) / "index", Path(tmp) / "files"
+            folder.mkdir()
+            pulled = self.overleaf.pull(self.overleaf_id, folder, mirror=True)
+            self._git_with_index(index, ["read-tree", base])
+            held = {
+                path: meta.split()[0]
+                for meta, _, path in (
+                    entry.partition("\t")
+                    for entry in self._git_with_index(index, ["ls-files", "-s", "-z"]).split("\0")
+                    if entry
+                )
+            }
+            here = [rel for rel in pulled if (folder / rel).is_file()]
+            for rel in here:
+                self._as_it_was_here(folder / rel, rel, held.get(rel, ""), base)
+            self._ignored_on_remote = {
+                rel: _file_hash(Path(rel), (folder / rel).read_bytes())
+                for rel in ignored.intersection(here)
+            }
+            self._seen = _read_files(folder, here)
+            # Never commit locally ignored paths on the tracking branch, or the merge refuses them.
+            hidden = ignored | self._git_ignored([rel for rel in here if rel not in held])
+            links = {rel for rel, mode in held.items() if mode == "120000"}
+            taken = [rel for rel in here if rel not in hidden | links]
+            gone = [
+                rel
+                for rel in held
+                if rel not in pulled and not is_ignored_path(rel) and not is_local_only(rel)
+            ]
+            names = "\0"
+            self._git_with_index(
+                index, ["update-index", "--force-remove", "-z", "--stdin"], names.join(gone)
+            )
+            if taken:
+                listed = ["--pathspec-from-file=-", "--pathspec-file-nul"]
+                add = [f"--work-tree={folder}", "--literal-pathspecs", "add", "-f", *listed]
+                self._git_with_index(index, add, names.join(taken), folder)
+            tree = self._git_with_index(index, ["write-tree"])
+            for rel in hidden.difference(ignored):  # Git cannot bring these along
+                if not os.path.lexists(self.repo_path / rel):
+                    atomic_write_bytes(self.repo_path / rel, self._seen[rel])
+        if not exists or tree != self.git._run(["rev-parse", f"{OVERLEAF_BRANCH}^{{tree}}"]):
+            parent = ["-p", OVERLEAF_BRANCH] if exists else []
+            message = "sync(overleaf): pull snapshot from Overleaf"
+            sha = self.git._run(["commit-tree", tree, *parent, "-m", message])
+            self.git._run(["update-ref", f"refs/heads/{OVERLEAF_BRANCH}", sha])
+        return pulled
+
+    def _as_it_was_here(self, path: Path, rel: str, mode: str, base: str) -> None:
+        """Give a downloaded file the line ends and the mode that `base` has it with.
 
         Overleaf returns every document with LF, which would otherwise rewrite all lines of
         a Windows-style file and conflict with any local edit.
         """
-        crlf = [
-            path
-            for path in self.repo_path.rglob("*")
-            if path.suffix.lower() in TEXT_SUFFIXES
-            and not is_ignored_path(path.relative_to(self.repo_path).as_posix())
-            and path.is_file()
-            and b"\r\n" in path.read_bytes()
-        ]
-        pulled = self.overleaf.pull(self.overleaf_id, self.repo_path, mirror=True)
-        for path in crlf:
-            if path.is_file():
-                atomic_write_bytes(path, _lf(path.read_bytes()).replace(b"\n", b"\r\n"))
-        return pulled
-
-    def _note_remote_copies(self, ignored: dict[str, bytes], pulled: list[str]) -> None:
-        """Hash Overleaf's version of ignored files before the local ones are put back."""
-        self._ignored_on_remote = {
-            rel: _file_hash(path, path.read_bytes())
-            for rel in ignored
-            if rel in pulled and (path := self.repo_path / rel).is_file()
-        }
-
-    def _pull_snapshot(self, user_branch: str) -> list[str]:
-        """Commit the Overleaf snapshot on the tracking branch, then always return home."""
-        exists = self._branch_exists(OVERLEAF_BRANCH)
-        # Capture ignored files on user_branch: the tracking branch may have an older .gitignore.
-        ignored = self._ignored_files()
-        # A first snapshot shares no history with the user branch: differing files then
-        # conflict instead of silently replacing newer local work with Overleaf's copy.
-        self.git._run(["checkout", *([] if exists else ["--orphan"]), OVERLEAF_BRANCH])
-        discard = False
-        try:
-            pulled = self._pull_keeping_crlf()
-            self._note_remote_copies(ignored, pulled)
-            self._seen = _read_files(self.repo_path, pulled)
-            # Never commit locally ignored paths on the tracking branch, or the merge refuses them.
-            for rel in ignored:
-                (self.repo_path / rel).unlink(missing_ok=True)
-            self.git.commit("sync(overleaf): pull snapshot from Overleaf", add_all=True)
-        except BaseException:
-            if exists:
-                # Keep the half-written snapshot recoverable and off the user's branch.
-                self.git.run_raw(["stash", "push", "-u", "-m", "leafgit: failed Overleaf pull"])
-            else:
-                # An unborn branch cannot stash: commit the leftovers there and drop it.
-                self.git.commit("sync(overleaf): failed first pull", add_all=True)
-                discard = True
-            raise
-        finally:
-            self.git._run(["checkout", user_branch])
-            if discard:
-                self.git._run(["branch", "-D", OVERLEAF_BRANCH])
-            for rel, data in ignored.items():
-                atomic_write_bytes(self.repo_path / rel, data)
-        return pulled
+        if mode == "100755":
+            path.chmod(0o755)
+        if mode and path.suffix.lower() in TEXT_SUFFIXES:
+            before = subprocess.run(
+                ["git", "-C", str(self.repo_path), "cat-file", "blob", f"{base}:{rel}"],
+                capture_output=True,
+                check=False,
+            )
+            if b"\r\n" in before.stdout:
+                path.write_bytes(_lf(path.read_bytes()).replace(b"\n", b"\r\n"))
 
     def _abort_conflicted_merge(self, pulled: list[str], error_detail: str = "") -> SyncReport:
         conflict_out = self.git._run(["diff", "--name-only", "--diff-filter=U"])
@@ -345,17 +362,19 @@ class SyncEngine:
         """Bring in commits pushed from other machines; return a report on conflict."""
         if self.git.run_raw(["fetch", "origin", branch]).returncode != 0:
             return None  # nothing to fetch yet; a real remote problem surfaces on push
-        proc = self.git.run_raw(["merge", "--no-edit", "FETCH_HEAD"])
-        if proc.returncode == 0:
-            return None
-        conflicts = [
-            line
-            for line in self.git._run(["diff", "--name-only", "--diff-filter=U"]).splitlines()
-            if line
-        ]
-        self.git.run_raw(["merge", "--abort"])
-        if not conflicts:
-            raise GitError(proc.stderr.strip() or proc.stdout.strip() or "git merge failed")
+        with writing(self.repo_path):
+            self.git.auto_backup("pre-github-pull")  # what was saved during the fetch
+            proc = self.git.run_raw(["merge", "--no-edit", "FETCH_HEAD"])
+            if proc.returncode == 0:
+                return None
+            conflicts = [
+                line
+                for line in self.git._run(["diff", "--name-only", "--diff-filter=U"]).splitlines()
+                if line
+            ]
+            self.git.run_raw(["merge", "--abort"])
+            if not conflicts:
+                raise GitError(proc.stderr.strip() or proc.stdout.strip() or "git merge failed")
         report = SyncReport(
             status="conflict",
             project=self.project_name,
@@ -406,10 +425,17 @@ class SyncEngine:
                 return parts[0], parts[2]
         return None
 
-    def _git_with_index(self, index_file: Path, args: list[str]) -> str:
+    def _git_with_index(
+        self, index_file: Path, args: list[str], given: str = "", folder: Path | None = None
+    ) -> str:
         env = {**os.environ, "GIT_INDEX_FILE": str(index_file)}
+        where = ["-C", str(self.repo_path)]
+        if folder:  # files that are not in the repository's folder
+            git_dir = self.git._run(["rev-parse", "--absolute-git-dir"])
+            where = ["-C", str(folder), f"--git-dir={git_dir}"]
         proc = subprocess.run(
-            ["git", "-C", str(self.repo_path), *args],
+            ["git", *where, *args],
+            input=given,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -475,10 +501,16 @@ class SyncEngine:
         """Which of these paths Git ignores, whether or not they exist locally."""
         if not paths:
             return set()
-        proc = self.git.run_raw(
-            ["-c", "core.quotePath=false", "check-ignore", "--no-index", "--", *paths]
+        proc = subprocess.run(
+            ["git", "-C", str(self.repo_path), "check-ignore", "--no-index", "-z", "--stdin"],
+            input="\0".join(paths),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            check=False,
         )
-        return set(proc.stdout.splitlines())
+        return {rel for rel in proc.stdout.split("\0") if rel}
 
     def _push_to_overleaf(
         self, pulled: list[str]
@@ -581,23 +613,19 @@ class SyncEngine:
         if self.git.status().branch != OVERLEAF_BRANCH:
             self._advance_overleaf_base([r for r in unsynced if not is_local_only(r)])
 
-    def _untracked_files(self) -> dict[str, bytes]:
+    def _untracked_files(self) -> set[str]:
         listing = self.git._run(["ls-files", "-z", "--others", "--exclude-standard"])
-        return {
-            rel: (self.repo_path / rel).read_bytes()
-            for rel in listing.split("\0")
-            if rel and not is_ignored_path(rel) and (self.repo_path / rel).is_file()
-        }
+        return {rel for rel in listing.split("\0") if rel and not is_ignored_path(rel)}
 
-    def _oversized_documents(self) -> dict[str, bytes]:
+    def _oversized_documents(self) -> set[str]:
         """Documents Overleaf cannot hold, so their absence there says nothing."""
-        found: dict[str, bytes] = {}
+        found: set[str] = set()
         for rel in compute_file_hashes(self.repo_path):
             path = self.repo_path / rel
             if path.suffix.lower() in TEXT_SUFFIXES and path.stat().st_size > MAX_DOC_CHARS:
                 data = path.read_bytes()
                 if len(_lf(data).decode("utf-8", errors="replace")) > MAX_DOC_CHARS:
-                    found[rel] = data
+                    found.add(rel)
         return found
 
     def mirror_pull(self, backup: bool = True) -> tuple[str | None, list[str]]:
@@ -611,29 +639,47 @@ class SyncEngine:
             if backup:
                 self._ensure_gitignore_leafgit()
                 backup_sha = self.git.auto_backup("pre-pull")
-            repo = self.git.is_repo()
-            ignored = self._ignored_files() if repo else {}
-            untracked = self._untracked_files() if repo and not backup else {}
-            oversized = self._oversized_documents()
-            try:
-                files = self._pull_keeping_crlf()
-                absent = {r: d for r, d in oversized.items() if not (self.repo_path / r).exists()}
-                for rel, data in absent.items():
-                    atomic_write_bytes(self.repo_path / rel, data)
-                if backup:
-                    # The pulled .gitignore may differ: never commit what was ignored here.
-                    for rel in ignored:
-                        (self.repo_path / rel).unlink(missing_ok=True)
-                    self.git.auto_backup("overleaf-pull")
-            finally:
-                for rel, data in ignored.items():
-                    atomic_write_bytes(self.repo_path / rel, data)
-                for rel, data in untracked.items():
-                    if not (self.repo_path / rel).exists():
-                        atomic_write_bytes(self.repo_path / rel, data)
+            with tempfile.TemporaryDirectory(prefix="leafgit_pull_") as tmp:
+                files = self.overleaf.pull(self.overleaf_id, Path(tmp), mirror=True)
+                with writing(self.repo_path):
+                    if backup:  # what was saved while Overleaf answered
+                        backup_sha = self.git.auto_backup("pre-pull") or backup_sha
+                    repo = self.git.is_repo()
+                    ignored = self._ignored_files() if repo else set()
+                    untracked = self._untracked_files() if repo and not backup else set()
+                    oversized = {rel for rel in self._oversized_documents() if rel not in files}
+                    self._mirror(Path(tmp), files, ignored, ignored | untracked | oversized)
+                    if backup:
+                        # The pulled .gitignore may differ: never commit what was ignored here.
+                        bare = sorted(ignored - self._git_ignored(sorted(ignored)))
+                        self.git._run(
+                            ["add", "-A", "--", ".", *(f":(exclude,literal){r}" for r in bare)]
+                        )
+                        self.git.commit(
+                            "chore(leafgit): auto-backup (overleaf-pull)", add_all=False
+                        )
             if backup:
-                self._record_synced(sorted(absent), set(ignored))
+                self._record_synced(sorted(oversized), ignored)
             return backup_sha, files
+
+    def _mirror(self, source: Path, files: list[str], mine: set[str], kept: set[str]) -> None:
+        """Make the paper's folder hold `files` from `source`; `mine` are not replaced, `kept`
+        not deleted."""
+        for rel in files:
+            target = self.repo_path / rel
+            if rel in mine or not (source / rel).is_file():
+                continue
+            data = (source / rel).read_bytes()
+            is_text = target.suffix.lower() in TEXT_SUFFIXES and target.is_file()
+            if is_text and b"\r\n" in target.read_bytes():
+                data = _lf(data).replace(b"\n", b"\r\n")
+            atomic_write_bytes(target.resolve(), data)
+        for path in sorted(self.repo_path.rglob("*")):
+            rel = path.relative_to(self.repo_path).as_posix()
+            away = rel not in files and rel not in kept
+            if away and path.is_file() and not is_ignored_path(rel) and not is_local_only(rel):
+                path.unlink()
+        prune_empty_dirs(self.repo_path)
 
     def _merged_base(self) -> str | None:
         """The last Overleaf state merged here, or None before the first sync.
@@ -827,7 +873,7 @@ class SyncEngine:
                 if branch in ("HEAD", OVERLEAF_BRANCH):
                     raise GitError(f"Check out your working branch first (now on {branch}).")
                 self.git.auto_backup("pre-first-sync")
-                self._pull_snapshot(branch)
+                self._pull_snapshot()
                 seen = {
                     rel: _file_hash(Path(rel), data)
                     for rel, data in self._seen.items()
@@ -861,7 +907,7 @@ class SyncEngine:
             self._adopt_shared_base()
 
         try:
-            pulled = self._pull_snapshot(user_branch)
+            pulled = self._pull_snapshot()
         except OverleafError as exc:
             saved = ""
             if push_github:
@@ -875,11 +921,13 @@ class SyncEngine:
                 "packs the paper to upload by hand."
             ) from exc
         merge = ["merge", "--no-edit", "--allow-unrelated-histories", OVERLEAF_BRANCH]
-        merge_proc = self.git.run_raw(merge)
-        if merge_proc.returncode != 0:
-            return self._abort_conflicted_merge(
-                pulled, merge_proc.stderr.strip() or merge_proc.stdout.strip()
-            )
+        with writing(self.repo_path):
+            self.git.auto_backup("pre-3way-sync")  # what was saved while Overleaf answered
+            merge_proc = self.git.run_raw(merge)
+            if merge_proc.returncode != 0:
+                return self._abort_conflicted_merge(
+                    pulled, merge_proc.stderr.strip() or merge_proc.stdout.strip()
+                )
 
         if push_github:
             self.git.push(branch=user_branch)
