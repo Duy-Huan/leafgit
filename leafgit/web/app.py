@@ -31,7 +31,15 @@ from leafgit import file_locks
 from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.fsutil import atomic_write_text, lines_of, one_writer, os_error_text, save_source
+from leafgit.fsutil import (
+    atomic_write_bytes,
+    atomic_write_text,
+    lines_of,
+    one_writer,
+    os_error_text,
+    save_source,
+    writing,
+)
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import IGNORED_DIRS, OverleafAuthError, OverleafClient, OverleafError
 from leafgit.registry import (
@@ -43,6 +51,7 @@ from leafgit.registry import (
     ProjectRegistry,
     RegistryError,
 )
+from leafgit.worktree_registry import WorktreeRegistryError
 
 STATIC_DIR = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
@@ -797,6 +806,10 @@ def create_app(
         status = 404 if isinstance(exc, ProjectNotFoundError) else 409
         return JSONResponse(status_code=status, content={"detail": str(exc)})
 
+    @fastapi_app.exception_handler(WorktreeRegistryError)
+    async def _worktree_list_error(_request: Request, exc: WorktreeRegistryError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     @fastapi_app.exception_handler(OverleafError)
     async def _overleaf_error(_request: Request, exc: OverleafError) -> JSONResponse:
         status = 401 if isinstance(exc, OverleafAuthError) else 502
@@ -1070,12 +1083,11 @@ def create_app(
         target = _tree_path(root, f"{folder}/{name}" if folder else name)
         rel = target.relative_to(root.resolve()).as_posix()
         data = await file.read()
-        if target.exists() and not (overwrite and target.is_file()):
-            raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("wb" if overwrite else "xb") as fp:
-                fp.write(data)
+            with writing(root):
+                if target.exists() and not (overwrite and target.is_file()):
+                    raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
+                atomic_write_bytes(target, data)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"Cannot upload: {exc.strerror}") from exc
         _tree_changed(proj.name, f"Uploaded {rel}", rel)
@@ -3139,6 +3151,7 @@ def create_app(
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
+        put_back = f".leafgit/put-back/{sid}-{int(time.time())}"
         main_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
@@ -3368,10 +3381,13 @@ def create_app(
                             if main_watch is not None:
                                 agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
-                                    proj.path, main_watch.before, main_watch.head
+                                    proj.path,
+                                    main_watch.before,
+                                    main_watch.head,
+                                    proj.path / put_back,
                                 )
                     if leaked_main:
-                        reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
+                        reply += agent_context.format_main_leak_warning(leaked_main, put_back)
                 except (AgentError, ValueError, OSError) as exc:
                     turn_failed = True
                     reply = f"⚠️ {exc}"

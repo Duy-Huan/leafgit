@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 from leafgit.skills_manager import (
     FRONTMATTER,
     NOT_SKILLS,
@@ -174,6 +174,7 @@ def with_meta(text: str, **fields: str) -> str:
     return f"{opened}{head}{closed}{text[match.end() :]}"
 
 
+@one_writer(lambda mgr, *_args, **_more: mgr.repo_path)
 def write(
     mgr: SkillsManager,
     rel: str,
@@ -227,6 +228,7 @@ def _refuse_taken(mgr: SkillsManager, rel: str) -> None:
             raise FileExistsError(f"{taken} exists already.")
 
 
+@one_writer(lambda mgr, *_args, **_more: mgr.repo_path)
 def create_skill(
     mgr: SkillsManager, name: str, *, folder: str = "", description: str = "", source: str = ""
 ) -> dict[str, Any]:
@@ -250,6 +252,7 @@ def create_skill(
     return read(mgr, f"{node}/{SKILL_FILE}")
 
 
+@one_writer(lambda mgr, *_args, **_more: mgr.repo_path)
 def create_folder(mgr: SkillsManager, rel: str) -> str:
     rel = safe_rel(rel)
     _refuse_taken(mgr, rel)
@@ -277,6 +280,7 @@ def _entry(mgr: SkillsManager, rel: str) -> tuple[Path, str, list[str]]:
     return path, worktree, held
 
 
+@one_writer(lambda mgr, *_args, **_more: mgr.repo_path)
 def move(mgr: SkillsManager, rel: str, new_rel: str) -> str:
     """Rename or move a folder, a skill (its folder or its .md file) or a file; the new path."""
     rel, new_rel = _listed(mgr, rel), safe_rel(new_rel)
@@ -336,6 +340,7 @@ def what_goes(mgr: SkillsManager, rel: str) -> list[dict[str, Any]]:
     return [{"path": f, "committed": f in safe} for f in held]
 
 
+@one_writer(lambda mgr, *_args, **_more: mgr.repo_path)
 def delete(mgr: SkillsManager, rel: str, files: list[str]) -> None:
     """Delete a file, a skill or an empty folder; `files` is what the author agreed to lose."""
     rel = _listed(mgr, rel)

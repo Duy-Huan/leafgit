@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import PLAIN_NAMES, parse_porcelain_z
 from leafgit.worktree_registry import (
     BRANCH_PREFIX,
@@ -73,7 +74,7 @@ def ensure_git_exclude(repo_path: Path, entry: str = _EXCLUDE_ENTRY) -> Path:
     lines = [line.strip() for line in existing.splitlines()]
     if entry not in lines:
         sep = "" if (not existing or existing.endswith("\n")) else "\n"
-        exclude.write_text(f"{existing}{sep}{entry}\n", encoding="utf-8")
+        atomic_write_text(exclude, f"{existing}{sep}{entry}\n")
     return exclude
 
 

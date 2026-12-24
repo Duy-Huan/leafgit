@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import functools
+import itertools
+import json
 import os
 import re
 import stat
@@ -44,6 +46,18 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
 def atomic_write_text(path: Path, content: str, *, mode: int | None = None) -> None:
     """Atomically write UTF-8 text to path using a same-directory temp file and os.replace."""
     atomic_write_bytes(path, content.encode("utf-8"), mode=mode)
+
+
+def save_json(path: Path, text: str) -> None:
+    """Write a JSON state file. One that cannot be read (cut off, or with the marks of a Git
+    merge) counts as empty where it is loaded: it is kept beside the new one, not replaced."""
+    if path.is_file():
+        try:
+            json.loads(path.read_bytes())
+        except ValueError:
+            copies = (path.with_name(f"{path.name}.broken{n or ''}") for n in itertools.count())
+            path.replace(next(copy for copy in copies if not copy.exists()))
+    atomic_write_text(path, text)
 
 
 LOCK_SECONDS = 30.0

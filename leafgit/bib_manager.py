@@ -24,9 +24,9 @@ from pydantic import BaseModel, Field
 from leafgit import __version__
 from leafgit.fsutil import (
     atomic_write_bytes,
-    atomic_write_text,
     one_writer,
     os_error_text,
+    save_json,
     save_source,
     writing,
 )
@@ -1312,7 +1312,7 @@ class PaperReader:
 
     def save_knowledge(self, knowledge: dict[str, dict[str, Any]]) -> None:
         """Persist enriched paper knowledge sidecar."""
-        atomic_write_text(self.knowledge_path, json.dumps(knowledge, indent=2))
+        save_json(self.knowledge_path, json.dumps(knowledge, indent=2))
 
     def _safe_pdf_cache_path(self, cite_key: str) -> Path:
         """Where versions before 1.33 kept a downloaded PDF; it is only read now."""
@@ -1563,7 +1563,7 @@ def record_renames(repo_path: Path, renames: dict[str, str], bib_file: str = "")
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
     rows += [{"old": o, "new": n, "bib_file": bib_file, "at": now} for o, n in clean.items()]
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(rows[-MAX_RENAMES:], indent=1))
+    save_json(path, json.dumps(rows[-MAX_RENAMES:], indent=1))
 
 
 def cite_sync_plan(repo_path: Path, bib_path: Path) -> dict[str, Any]:

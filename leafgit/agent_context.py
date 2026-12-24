@@ -273,9 +273,14 @@ def _moved_paths(repo: Path, head_before: str) -> set[str]:
 
 
 def revert_main_leaks(
-    repo_path: Path, before_main: chat_changes.Snapshot, head_before: str = ""
+    repo_path: Path,
+    before_main: chat_changes.Snapshot,
+    head_before: str = "",
+    copies: Path | None = None,
 ) -> list[str]:
     """Put back the files an agent changed on protected ``main`` during its turn.
+
+    What they held goes to ``copies``: it may be the author's, from another editor or a terminal.
 
     Not put back: LeafGit's own state (`LEAFGIT_STATE`), what the author changed through the
     Web IDE meanwhile (already in ``before_main``, see `MainWatch`), and the files a commit
@@ -289,12 +294,15 @@ def revert_main_leaks(
         if old == new or name.startswith(LEAFGIT_STATE) or name in moved:
             continue
         if not isinstance(old, str):
+            if copies is not None and new is not None:
+                (copies / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo_path / name).replace(copies / name)
             chat_changes._put(repo_path, name, old)
         reverted.append(name)
     return reverted
 
 
-def format_main_leak_warning(leaked_paths: list[str]) -> str:
+def format_main_leak_warning(leaked_paths: list[str], copies: str = "") -> str:
     """Format a warning appended to the chat turn when protected ``main`` edits were reverted."""
     if not leaked_paths:
         return ""
@@ -302,4 +310,5 @@ def format_main_leak_warning(leaked_paths: list[str]) -> str:
     return (
         f"\n\n> ⚠️ **Protect main guard:** Unauthorized edits on `main` were reverted ({listed}). "
         "Work stays isolated in the chat worktree."
+        + (f" If a change was yours, its text is in `{copies}`." if copies else "")
     )

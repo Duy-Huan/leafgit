@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.claim_check import VERDICTS_DIR, is_ours
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text
 
 MAX_FILE = 1_000_000  # larger files are compared by size and time only, and cannot be undone
 MAX_DIFF_LINES = 400
@@ -59,8 +59,7 @@ def _put(repo: Path, name: str, content: bytes | None) -> None:
     if content is None:
         path.unlink(missing_ok=True)
     else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        atomic_write_bytes(path, content)
 
 
 def _diff(name: str, before: bytes | str | None, after: bytes | str | None) -> str:

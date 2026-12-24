@@ -197,7 +197,7 @@ class SyncEngine:
         existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
         if ".leafgit/" not in existing.splitlines():
             sep = "" if (not existing or existing.endswith("\n")) else "\n"
-            gitignore.write_text(f"{existing}{sep}.leafgit/\n", encoding="utf-8")
+            atomic_write_text(gitignore, f"{existing}{sep}.leafgit/\n")
 
     def _publish(self, event_type: str, message: str, payload: dict[str, Any]) -> None:
         self.bus.publish_sync(

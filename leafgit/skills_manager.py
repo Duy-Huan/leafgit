@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from leafgit.compiler import LatexCompiler, with_vietnamese_fontenc
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 from leafgit.orchestra import PaperOrchestra
 
 if TYPE_CHECKING:
@@ -442,6 +442,7 @@ class SkillsManager:
             return own.path
         return self._safe_skill_path(skill_name).relative_to(self.repo_path).as_posix()
 
+    @one_writer(lambda self, *_args, **_more: self.repo_path)
     def save_skill(
         self,
         skill_name: str,

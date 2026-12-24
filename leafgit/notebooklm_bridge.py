@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from leafgit.event_bus import FileLock
 from leafgit.export import local_references
-from leafgit.fsutil import atomic_write_bytes, atomic_write_text, one_writer, writing
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text, one_writer, save_json, writing
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.registry import get_default_config_dir
 
@@ -264,7 +264,7 @@ class NotebookLMBridge:
             return []
 
     def _save_notes(self, notes: list[dict[str, str]]) -> None:
-        atomic_write_text(self.notes_path, json.dumps(notes[-50:], indent=2) + "\n")
+        save_json(self.notes_path, json.dumps(notes[-50:], indent=2) + "\n")
 
     @one_writer(lambda self, *_a, **_k: self.repo_path)
     def save_note(self, title: str, content: str, kind: str = "note") -> dict[str, str]:
@@ -309,7 +309,7 @@ class NotebookLMBridge:
 
     def _save_config(self, cfg: NotebookLMConfig) -> None:
         cfg.updated_at = datetime.now(UTC).isoformat()
-        atomic_write_text(self.config_path, json.dumps(cfg.model_dump(), indent=2) + "\n")
+        save_json(self.config_path, json.dumps(cfg.model_dump(), indent=2) + "\n")
 
     def _load_cache(self) -> list[NotebookLMQueryResult]:
         if not self.cache_path.is_file():

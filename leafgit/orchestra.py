@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from leafgit.claim_check import GATE_SECONDS, literature_gate
-from leafgit.fsutil import atomic_write_text, one_writer, writing
+from leafgit.fsutil import one_writer, save_json, writing
 from leafgit.git_ops import GitManager
 from leafgit.materials import MATERIALS_DIR_NAME, MaterialsManager
 from leafgit.overleaf_wrapper import DATA_DIR
@@ -86,7 +86,7 @@ class PaperOrchestra:
     def _save(self, state: OrchestraState) -> OrchestraState:
         self.materials.ensure_structure()
         state.updated_at = datetime.now(UTC).isoformat()
-        atomic_write_text(self.state_path, state.model_dump_json(indent=2))
+        save_json(self.state_path, state.model_dump_json(indent=2))
         return state
 
     @staticmethod

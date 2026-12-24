@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text, writing
+from leafgit.fsutil import save_json, writing
 
 QUEUE_FILE = "chat_queue.json"
 MAX_ITEMS = 50  # per chat
@@ -53,7 +53,7 @@ class ChatQueue:
 
     def _save(self, data: dict[str, list[dict[str, Any]]]) -> None:
         data = {k: v for k, v in data.items() if v}
-        atomic_write_text(self.path, json.dumps(data, ensure_ascii=False))
+        save_json(self.path, json.dumps(data, ensure_ascii=False))
 
     def list(self, session_id: int | str) -> list[dict[str, Any]]:
         with writing(self.path.parent):

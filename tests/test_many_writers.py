@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -269,3 +271,42 @@ def test_a_notebook_locked_or_changed_during_a_sync_stays_so(
     now = bridge._load_config()
     assert (now.notebook_id, now.locked) == (("second", False) if other else ("first", True))
     assert [s["title"] for s in now.synced_sources] == ([] if other else ["A page"])
+
+
+def test_of_two_saves_of_a_skill_only_one_wins(config_dir: Path, sample_git_repo: Path) -> None:
+    ProjectRegistry(config_dir).add_project("paper", sample_git_repo, "")
+    skill = sample_git_repo / "skills" / "tone.md"
+    skill.parent.mkdir()
+    skill.write_text("start\n", encoding="utf-8")
+    api, url = TestClient(create_app(config_dir=config_dir)), "/api/skill-files"
+    for n in range(ROUNDS):
+        base = api.get(url, params={"path": "skills/tone.md"}).json()["hash"]
+
+        def save(who: int, n: int = n, base: str = base) -> int:
+            body = {"path": "skills/tone.md", "content": f"{who} {n}\n", "expected": base}
+            return api.put(url, json=body).status_code
+
+        with ThreadPoolExecutor(WRITERS) as pool:
+            assert sorted(pool.map(save, range(WRITERS))) == [200] + [409] * (WRITERS - 1)
+
+
+def test_an_upload_on_a_full_disk_keeps_the_file_it_would_replace(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    ProjectRegistry(config_dir).add_project("paper", sample_git_repo, "")
+    api, held = TestClient(create_app(config_dir=config_dir)), sample_git_repo / "main.tex"
+    before = held.read_bytes()
+    room = 10_000
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (room, hard))
+    try:
+        answer = api.post(
+            "/api/files/upload",
+            params={"overwrite": True},
+            files={"file": ("main.tex", b"x" * room * 3)},
+        )
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    assert answer.status_code == 400
+    assert held.read_bytes() == before

@@ -54,6 +54,23 @@ def test_leafgit_state_and_landed_commits_are_not_put_back(sample_git_repo: Path
     assert review.exists() and (repo / "landed.tex").read_text("utf-8") == "from a merge\n"
 
 
+def test_what_the_guard_puts_back_can_still_be_found(sample_git_repo: Path) -> None:
+    """The author may have written it in another editor while the agent worked."""
+    repo, copies = sample_git_repo, sample_git_repo / ".leafgit" / "put-back" / "1"
+    watch = agent_context.watch_main(repo)
+    (repo / "main.tex").write_text("an hour of work\n", "utf-8")
+    (repo / "images").mkdir()
+    (repo / "images" / "big.png").write_bytes(b"x" * (chat_changes.MAX_FILE + 1))
+    (repo / "refs.bib").unlink()
+    agent_context.unwatch_main(watch)
+    put_back = agent_context.revert_main_leaks(repo, watch.before, watch.head, copies)
+    assert put_back == ["images/big.png", "main.tex", "refs.bib"]
+    assert (repo / "refs.bib").is_file() and not (repo / "images" / "big.png").exists()
+    assert (copies / "main.tex").read_text("utf-8") == "an hour of work\n"
+    assert (copies / "images" / "big.png").stat().st_size > chat_changes.MAX_FILE
+    assert "`.leafgit/x`" in agent_context.format_main_leak_warning(put_back, ".leafgit/x")
+
+
 def test_moved_paths_needs_a_head_that_moved(sample_git_repo: Path, tmp_path: Path) -> None:
     head = agent_context._head(sample_git_repo)
     assert agent_context._moved_paths(sample_git_repo, "") == set()

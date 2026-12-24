@@ -16,7 +16,7 @@ from typing import Any
 
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
-from leafgit.fsutil import atomic_write_text, save_source, writing
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text, save_source, writing
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.worktree_manager import (
     WorktreeError,
@@ -340,8 +340,7 @@ def resolve_conflict_regions(
     for rel, data in contents.items():
         # `rel` is one of the paths git itself reported as conflicted.
         target = wt_path / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        atomic_write_bytes(target, data)
         _git(wt_path, "--literal-pathspecs", "add", "--", rel)
     left = sorted(pending - set(choices))
     committed = False
@@ -722,10 +721,7 @@ def _read_tree(root: Path, old: str, new: str) -> None:
 
 
 def _write_file(root: Path, rel: str, data: bytes, mode: int) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    os.chmod(target, mode)
+    atomic_write_bytes(root / rel, data, mode=mode)
 
 
 def _working_form(root: Path, rel: str, clean: bytes) -> bytes:
@@ -1230,15 +1226,19 @@ def merge_to_main(
     if rec is None:
         raise WorktreeError(f"Worktree '{worktree_id}' not found.")
     auto_committed = False
-    with writing(root):
-        if auto_commit:
-            snap = commit_worktree(
-                root, worktree_id, f"Worktree {rec.name}: commit changes before merge"
-            )
-            auto_committed = bool(snap["committed"])
-        check = validate_merge(
-            root, worktree_id, compile_check=compile_check, main_tex=main_tex, engine=engine
+    if auto_commit:
+        snap = commit_worktree(
+            root, worktree_id, f"Worktree {rec.name}: commit changes before merge"
         )
+        auto_committed = bool(snap["committed"])
+    if compile_check:  # it takes its time, and the author goes on saving
+        compiled = validate_merge(
+            root, worktree_id, compile_check=True, main_tex=main_tex, engine=engine
+        )
+        if not compiled["ok"]:
+            raise WorktreeError(" ".join(compiled["errors"]))
+    with writing(root):
+        check = validate_merge(root, worktree_id, main_tex=main_tex, engine=engine)
         if not check["ok"]:
             raise WorktreeError(" ".join(check["errors"]))
         main_br = _main_branch(root)

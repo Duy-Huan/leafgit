@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text, one_writer
+from leafgit.fsutil import atomic_write_text, one_writer, save_json
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.review_check import (
@@ -341,7 +341,7 @@ class ReviewsManager:
         payload["updated_at"] = datetime.now(UTC).isoformat()
         payload["markdown_table"] = self._format_markdown_table(payload["rows"])
         text = json.dumps(payload, indent=2, ensure_ascii=False)
-        atomic_write_text(self._matrix_path(review_file), text)
+        save_json(self._matrix_path(review_file), text)
 
     def _head(self) -> str:
         """The commit that the paper is at: what the reviews are about, unless it was submitted."""

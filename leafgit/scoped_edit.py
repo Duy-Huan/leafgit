@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import atomic_write_text, lines_of, one_writer, save_source
+from leafgit.fsutil import lines_of, one_writer, save_json, save_source
 
 
 class ScopedEditTask(BaseModel):
@@ -65,7 +65,7 @@ class ScopedEditStore:
         return tasks
 
     def _save_all(self, tasks: list[ScopedEditTask]) -> None:
-        atomic_write_text(
+        save_json(
             self.store_path, json.dumps([t.model_dump() for t in tasks[-50:]], indent=2) + "\n"
         )
 
