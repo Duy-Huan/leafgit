@@ -18,7 +18,9 @@ import yaml
 
 from leafgit.fsutil import atomic_write_text
 from leafgit.skills_manager import (
+    FRONTMATTER,
     NOT_SKILLS,
+    NOT_UTF8,
     SKILL_FILE,
     SKILLS_DIR_NAME,
     Skill,
@@ -32,7 +34,6 @@ from leafgit.skills_manager import (
 from leafgit.worktree_manager import _git
 
 MAX_FILE_BYTES = 1_000_000
-_FRONTMATTER = re.compile(r"\A---\r?\n(.*?\r?\n)??---(?:\r?\n|\Z)", re.DOTALL)
 
 
 def safe_rel(rel: str) -> str:
@@ -41,16 +42,16 @@ def safe_rel(rel: str) -> str:
     if parts[0] == SKILLS_DIR_NAME:
         parts = parts[1:]
     for part in parts:
-        if (
-            not part
-            or part.startswith(".")
-            or ".." in part
-            or re.search(r"[\\\x00-\x1f\x7f]", part)
-        ):
+        if not part or part.startswith(".") or re.search(r"[\\\x00-\x1f\x7f]", part):
             raise ValueError(f"'{rel}' is not a name for a file or folder in skills/.")
     if not parts:
         raise ValueError("Give a name.")
     return "/".join([SKILLS_DIR_NAME, *parts])
+
+
+def _listed(mgr: SkillsManager, rel: str) -> str:
+    """A path as the tree shows it, also one that LeafGit would not give; else `safe_rel`."""
+    return rel if rel in mgr.files() else safe_rel(rel)
 
 
 def _place(root: Path, rel: str) -> Path:
@@ -108,7 +109,7 @@ def tree(mgr: SkillsManager) -> dict[str, Any]:
     return {
         "skills": mgr.list_skills(own),
         "shadowed": [{"name": s.id, "path": s.path, "worktree": s.worktree} for s in shadowed],
-        "folders": sorted(folders),
+        "folders": sorted(f for f in folders if not NOT_UTF8.search(f)),
         "files": files,
         "worktree": mgr.worktree.name if mgr.worktree else "",
     }
@@ -116,7 +117,7 @@ def tree(mgr: SkillsManager) -> dict[str, Any]:
 
 def read(mgr: SkillsManager, rel: str) -> dict[str, Any]:
     """One file as it is now, with the hash that a save must bring back."""
-    rel = safe_rel(rel)
+    rel = _listed(mgr, rel)
     found = mgr.files().get(rel)
     if found is None:
         raise FileNotFoundError(f"{rel} does not exist.")
@@ -147,23 +148,25 @@ def read(mgr: SkillsManager, rel: str) -> dict[str, Any]:
 
 def with_meta(text: str, **fields: str) -> str:
     """`text` with these frontmatter fields set and every other line as it was."""
-    match = _FRONTMATTER.match(text)
+    match = FRONTMATTER.match(text)
+    end = "\r\n" if "\r\n" in text else "\n"
+    lines = {k: f"{k}: {json.dumps(v, ensure_ascii=False)}{end}" for k, v in fields.items()}
     if match is None:
-        head = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
-        return f"---\n{head}---\n\n{text}"
-    head = match.group(1) or ""
+        mark = "\ufeff" if text.startswith("\ufeff") else ""
+        head = "".join(lines.values())
+        return f"{mark}---{end}{head}---{end}{end}{text.removeprefix(mark)}"
+    opened, head, closed = match[1], match[2] or "", match[3]
     try:
         broken = not isinstance(yaml.safe_load(head) or {}, dict)
     except yaml.YAMLError:
         broken = True
     if broken:
         raise ValueError("The lines between --- at the top cannot be read. Correct them first.")
-    for key, value in fields.items():
-        line = f"{key}: {json.dumps(value, ensure_ascii=False)}\n"
+    for key, line in lines.items():
         # The field with the lines that continue it (a folded or a quoted text).
-        old = re.compile(rf"^{re.escape(key)}[ \t]*:.*\n(?:[ \t]+.*\n|[ \t]*\n(?=[ \t]))*", re.M)
+        old = re.compile(rf"^{re.escape(key)}[ \t]*:.*\n(?:[ \t]+.*\n|[ \t]*\r?\n(?=[ \t]))*", re.M)
         head = old.sub(lambda _m, new=line: new, head, count=1) if old.search(head) else head + line
-    return f"---\n{head}---\n{text[match.end() :]}"
+    return f"{opened}{head}{closed}{text[match.end() :]}"
 
 
 def write(
@@ -175,7 +178,7 @@ def write(
     description: str | None = None,
 ) -> dict[str, Any]:
     """Save a file, or add one to a skill (`expected` empty). SkillChanged if it moved on."""
-    rel = safe_rel(rel)
+    rel = _listed(mgr, rel)
     found = mgr.files().get(rel)
     if found is not None:
         worktree = found[1]
@@ -265,7 +268,7 @@ def _entry(mgr: SkillsManager, rel: str) -> tuple[Path, str, list[str]]:
 
 def move(mgr: SkillsManager, rel: str, new_rel: str) -> str:
     """Rename or move a folder, a skill (its folder or its .md file) or a file; the new path."""
-    rel, new_rel = safe_rel(rel), safe_rel(new_rel)
+    rel, new_rel = _listed(mgr, rel), safe_rel(new_rel)
     path, worktree, _files = _entry(mgr, rel)
     skill = _skill_at(mgr, rel)
     if path.is_file() and rel.lower().endswith(".md") and not new_rel.lower().endswith(".md"):
@@ -297,13 +300,14 @@ def _rename_inside(target: Path, skill: Skill, new_name: str) -> None:
     """The `name:` of a skill follows its folder when it said the same before."""
     old = PurePosixPath(skill.id).name
     file = target / PurePosixPath(skill.path).name if target.is_dir() else target
-    if _split_frontmatter(skill.content)[0].get("name") == old:
+    whole = "\ufffd" not in skill.content  # else not UTF-8: writing it would lose its letters
+    if whole and _split_frontmatter(skill.content)[0].get("name") == old:
         atomic_write_text(file, with_meta(skill.content, name=new_name))
 
 
 def what_goes(mgr: SkillsManager, rel: str) -> list[dict[str, Any]]:
     """The files a deletion takes, and whether Git still holds each of them as it is now."""
-    rel = safe_rel(rel)
+    rel = _listed(mgr, rel)
     path, worktree, held = _entry(mgr, rel)
     skill = _skill_at(mgr, rel)
     if skill is not None and rel != skill.node:
@@ -323,7 +327,7 @@ def what_goes(mgr: SkillsManager, rel: str) -> list[dict[str, Any]]:
 
 def delete(mgr: SkillsManager, rel: str, files: list[str]) -> None:
     """Delete a file, a skill or an empty folder; `files` is what the author agreed to lose."""
-    rel = safe_rel(rel)
+    rel = _listed(mgr, rel)
     if sorted(files) != sorted(f["path"] for f in what_goes(mgr, rel)):
         raise SkillChanged(f"The files of {rel} changed meanwhile. Look again.")
     path = _entry(mgr, rel)[0]
