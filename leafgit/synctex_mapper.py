@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from leafgit.compiler import BUILD_DIR, pdf_path_for, revise_pdf_path_for
+from leafgit.fsutil import lines_of
 from leafgit.overleaf_wrapper import IGNORED_DIRS
 
 _MACRO_ARG_RE = re.compile(r"\\(?:textbf|textit|emph|texttt|underline|textrm|textsf)\{([^{}]*)\}")
@@ -111,7 +112,7 @@ def _align_snippet_in_file(
     needle = _normalize_plain(selected_text)
     if not needle:
         return None
-    lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = lines_of(tex_path.read_text(encoding="utf-8", errors="replace"))
     if not lines:
         return None
 
@@ -179,7 +180,7 @@ def locate_word(
     word = clean_word(word)
     if not word:
         return None
-    lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = lines_of(tex_path.read_text(encoding="utf-8", errors="replace"))
     target = anchor_line if anchor_line is not None else 1
     stages = (
         re.compile(rf"(?<![A-Za-z\\]){re.escape(word)}(?![A-Za-z])"),
@@ -230,7 +231,7 @@ def resolve_pdf_selection(
         found = locate_word(tex_path, clicked, anchor) if clicked else None
         if found is not None:
             f_line, f_col, f_end = found
-            text = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()[f_line - 1]
+            text = lines_of(tex_path.read_text(encoding="utf-8", errors="replace"))[f_line - 1]
             return ResolvedSelection(
                 file_path=rel,
                 start_line=f_line,
@@ -253,7 +254,7 @@ def resolve_pdf_selection(
                     method="synctex",
                     stale=stale,
                 )
-        all_lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        all_lines = lines_of(tex_path.read_text(encoding="utf-8", errors="replace"))
         clamped = min(max(1, anchor), max(1, len(all_lines)))
         exact_line = all_lines[clamped - 1] if all_lines else ""
         return ResolvedSelection(
@@ -285,11 +286,8 @@ def resolve_pdf_selection(
             if found is not None:
                 s_line, col, end_col = found
                 e_line = s_line
-                exact = (
-                    (root / rel)
-                    .read_text(encoding="utf-8", errors="replace")
-                    .splitlines()[s_line - 1]
-                )
+                source = (root / rel).read_text(encoding="utf-8", errors="replace")
+                exact = lines_of(source)[s_line - 1]
             return ResolvedSelection(
                 file_path=rel,
                 start_line=s_line,
@@ -303,7 +301,7 @@ def resolve_pdf_selection(
     # Final fallback: anchor to line 1 of main_tex
     main_path = root / main_tex
     first_line = (
-        main_path.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+        lines_of(main_path.read_text(encoding="utf-8", errors="replace"))[0]
         if main_path.is_file() and main_path.read_text(encoding="utf-8", errors="replace").strip()
         else ""
     )
@@ -341,7 +339,7 @@ def synctex_inverse(
         stale = _is_stale(tex_path, target_pdf)
         # If Revise Mode PDF pointed into build/<stem>_revise.tex, map back to author source
         if rel.startswith(f"{BUILD_DIR}/"):
-            lines = tex_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = lines_of(tex_path.read_text(encoding="utf-8", errors="replace"))
             idx = min(max(0, anchor - 1), max(0, len(lines) - 1))
             snippet = selected_text.strip() or (lines[idx] if lines else "")
             snippet = re.sub(r"\\DIF(?:add|del|addFL|delFL)\{([^}]*)\}", r"\1", snippet)

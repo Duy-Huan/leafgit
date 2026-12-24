@@ -17,7 +17,7 @@ from typing import Any
 
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, save_source
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.worktree_manager import (
     WorktreeError,
@@ -461,7 +461,7 @@ def apply_conflict_resolutions(
         target = (wt_path / rel).resolve()
         if not target.is_relative_to(wt_path):
             raise WorktreeError(f"Invalid path outside worktree: {rel}")
-        target.write_text(content, encoding="utf-8")
+        save_source(target, content)
         _git(wt_path, "add", rel)
     if commit:
         _git(

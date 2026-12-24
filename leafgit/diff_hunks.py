@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from leafgit.fsutil import lines_of, save_source
+
 _WORD_RE = re.compile(r"\S+|\s+")
 
 
@@ -103,8 +105,8 @@ def compute_minor_hunks(
             return {"path": rel_posix, "head_sha": head_sha, "hunk_count": 0, "hunks": []}
         live_content = target.read_text(encoding="utf-8", errors="replace")
 
-    old_lines = head_text.splitlines()
-    new_lines = live_content.splitlines()
+    old_lines = lines_of(head_text)
+    new_lines = lines_of(live_content)
     sm = difflib.SequenceMatcher(None, old_lines, new_lines)
     hunks: list[DiffHunk] = []
 
@@ -203,7 +205,7 @@ def revert_single_hunk(repo_path: Path, rel_path: str, hunk_id: str) -> dict[str
         raise KeyError(f"Diff hunk '{hunk_id}' not found in '{rel_path}'.")
     hunk = DiffHunk(**hunk_dict)
 
-    lines = raw_text.splitlines()
+    lines = lines_of(raw_text)
     if hunk.op == "delete":
         insert_at = max(0, min(len(lines), hunk.new_end))
         updated = lines[:insert_at] + hunk.old_lines + lines[insert_at:]
@@ -213,7 +215,7 @@ def revert_single_hunk(repo_path: Path, rel_path: str, hunk_id: str) -> dict[str
         updated = lines[:start_idx] + hunk.old_lines + lines[end_idx:]
 
     new_text = "\n".join(updated) + ("\n" if had_trailing_nl and updated else "")
-    target.write_text(new_text, encoding="utf-8")
+    save_source(target, new_text)
     after = compute_minor_hunks(root, rel_path, live_content=new_text)
     return {
         "path": after["path"],

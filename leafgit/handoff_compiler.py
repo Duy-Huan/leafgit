@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from leafgit.fsutil import lines_of
 from leafgit.git_ops import PLAIN_NAMES
 from leafgit.worktree_lifecycle import transcripts_dir
 
@@ -53,7 +54,7 @@ def read_transcript(
     if not path.is_file():
         return []
     turns: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in lines_of(path.read_text(encoding="utf-8", errors="replace")):
         if not line.strip():
             continue
         with contextlib.suppress(ValueError):

@@ -31,6 +31,7 @@ from leafgit import file_locks
 from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
+from leafgit.fsutil import atomic_write_text, lines_of, os_error_text, save_source
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import IGNORED_DIRS, OverleafAuthError, OverleafClient, OverleafError
 from leafgit.registry import (
@@ -58,6 +59,8 @@ class AddProjectRequest(BaseModel):
 class SaveFileRequest(BaseModel):
     path: str
     content: str
+    # The text as it was opened: when the file on disk is another one by now, nothing is written.
+    base: str | None = None
 
 
 class CreateEntryRequest(BaseModel):
@@ -882,12 +885,17 @@ def create_app(
 
     @fastapi_app.exception_handler(FileNotFoundError)
     def missing_file(_request: Request, exc: FileNotFoundError) -> JSONResponse:
-        from leafgit.fsutil import os_error_text
-
         return JSONResponse({"detail": os_error_text(exc)}, status_code=404)
 
+    @fastapi_app.exception_handler(OSError)
+    def disk_error(_request: Request, exc: OSError) -> JSONResponse:
+        # A full disk or a folder without write permission is the author's to know of.
+        logger.warning("The request failed on the disk", exc_info=exc)
+        return JSONResponse({"detail": os_error_text(exc)}, status_code=400)
+
+    @fastapi_app.exception_handler(OverflowError)  # a number that SQLite cannot hold
     @fastapi_app.exception_handler(ValueError)
-    def bad_value(_request: Request, exc: ValueError) -> JSONResponse:
+    def bad_value(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
     fastapi_app.include_router(account_router(config_dir))
@@ -1123,8 +1131,15 @@ def create_app(
     def save_file(req: SaveFileRequest) -> dict[str, Any]:
         proj = _active_project()
         target = _writable_path(_workspace_root(proj), req.path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(req.content, encoding="utf-8")
+        if target.is_dir():
+            raise HTTPException(status_code=400, detail=f"{req.path or 'This'} is a folder.")
+        if req.base is not None and target.is_file():
+            now = target.read_text(encoding="utf-8", errors="replace")
+            if now not in (req.base.replace("\r\n", "\n"), req.content.replace("\r\n", "\n")):
+                raise HTTPException(
+                    status_code=409, detail=f"{req.path} changed on disk since you opened it."
+                )
+        save_source(target, req.content)
         bus.publish_sync(
             SyncEvent(
                 event_type="file_saved",
@@ -1144,7 +1159,7 @@ def create_app(
         for path in _iter_text_files(root, req.file_path):
             rel = path.relative_to(root).as_posix()
             for lineno, line in enumerate(
-                path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+                lines_of(path.read_text(encoding="utf-8", errors="replace")), start=1
             ):
                 m = pattern.search(line)
                 if m:
@@ -1187,7 +1202,7 @@ def create_app(
             if count > 0:
                 pending.append((path, updated, count))
         for path, updated, count in pending:
-            path.write_bytes(updated.encode("utf-8"))
+            atomic_write_text(path, updated)
             files_modified.append(path.relative_to(root).as_posix())
             total_replacements += count
         if files_modified:
