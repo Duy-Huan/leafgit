@@ -226,9 +226,9 @@ def is_local_only(rel_posix: str) -> bool:
 
 def _validate_project_id(project_id: str) -> str:
     clean = project_id.strip()
-    if clean == "local_only":
+    if clean in ("", "local_only"):
         raise OverleafCommandError("This project is not linked to an Overleaf project.")
-    if not clean or clean.startswith("-") or any(ch.isspace() for ch in clean):
+    if clean.startswith("-") or any(ch.isspace() for ch in clean):
         raise ValueError(f"Invalid Overleaf project ID: {project_id!r}")
     return clean
 

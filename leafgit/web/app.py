@@ -474,7 +474,7 @@ def _safe_path(root: Path, rel_path: str) -> Path:
 def _writable_path(root: Path, rel_path: str) -> Path:
     """Like _safe_path, but refuse writes into .git (hooks and config can execute code)."""
     target = _safe_path(root, rel_path)
-    if ".git" in target.relative_to(root.resolve()).parts:
+    if ".git" in target.relative_to(root.resolve()).as_posix().lower().split("/"):
         raise HTTPException(status_code=400, detail="Writing inside .git is not allowed.")
     if target.name.lower() in LATEXMK_RC_NAMES:
         raise HTTPException(status_code=400, detail="latexmkrc files cannot be changed here.")

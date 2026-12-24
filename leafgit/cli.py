@@ -49,6 +49,7 @@ from leafgit.registry import (
     register_repo,
 )
 from leafgit.server import setup_env
+from leafgit.worktree_registry import WorktreeRegistryError
 
 app = typer.Typer(
     name="lgit",
@@ -2624,10 +2625,10 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request otherwise
     try:
         app()
-    except (OverleafError, GitError, RegistryError) as exc:
+    except (OverleafError, GitError, RegistryError, WorktreeRegistryError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1) from exc
-    except FileNotFoundError as exc:  # a folder moved away under a command: say which
+    except OSError as exc:  # a folder moved away under a command, a full disk: say which
         from leafgit.fsutil import os_error_text
 
         console.print(f"[red]Error:[/red] {os_error_text(exc)}")

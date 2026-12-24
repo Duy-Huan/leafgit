@@ -301,6 +301,8 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
     if target.name.lower() == "notebooklm_config.json":
         raise ValueError("The NotebookLM link is the author's choice: it cannot be written here.")
     parts = [part.lower() for part in target.relative_to(ws_root.resolve()).parts]
+    if parts[0] == ".ref":
+        raise ValueError("The PDFs in .ref/ are the author's; ref_commit_pdf adds one.")
     if parts[:2] == [".agents", "issues"]:
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
     if parts[:2] == [".paper_materials", "claim_checks"]:
@@ -370,6 +372,8 @@ def git_commit_and_push(
 ) -> dict[str, Any]:
     """Commit all local changes and optionally push to GitHub."""
     proj = _resolve_project(project)
+    if not message.strip():
+        raise ValueError("Write a commit message.")
     gm = GitManager(_workspace_root(proj))
     commit_sha = gm.commit(message, add_all=True)
     pushed = False
@@ -510,7 +514,7 @@ def list_references(bib_file: str = "refs.bib", project: str | None = None) -> d
     from leafgit.bib_manager import BibManager
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
+    bib_path = _safe_project_path(_workspace_root(proj), bib_file)
     entries = BibManager().list_entries(bib_path)
     return {
         "project": proj.name,
@@ -537,14 +541,15 @@ def normalize_references(
     from leafgit.bib_manager import BibManager
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    _refuse_locked_target(proj, proj.path, bib_path)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    _refuse_locked_target(proj, root, bib_path)
     report = BibManager().normalize_file(
         bib_path,
         sync_scholar=sync_scholar,
         cite_key=cite_key,
         sync_cite_keys=sync_cite_keys,
-        repo_path=proj.path,
+        repo_path=root,
     )
     return {"project": proj.name, "bib_file": bib_file, **report}
 
@@ -700,9 +705,10 @@ def enrich_bib_metadata(
     from leafgit.bib_manager import PaperReader
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    _refuse_locked_target(proj, proj.path, bib_path)
-    report = PaperReader(proj.path).enrich_bib(bib_path, cite_key=cite_key)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    _refuse_locked_target(proj, root, bib_path)
+    report = PaperReader(root).enrich_bib(bib_path, cite_key=cite_key)
     return {"project": proj.name, "bib_file": bib_file, **report}
 
 
@@ -723,8 +729,9 @@ def read_cited_paper(
     from leafgit.ref_query import RefQuery
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    paper = PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    paper = PaperReader(root, by_agent=True).read_paper(cite_key, bib_path, max_chars)
     if full_text:
         return paper
     if not paper.get("abstract"):
@@ -745,8 +752,9 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
     from leafgit.bib_manager import verify_citations as _verify_citations
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    return {"project": proj.name, **_verify_citations(proj.path, bib_path)}
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    return {"project": proj.name, **_verify_citations(root, bib_path)}
 
 
 @mcp.tool()
@@ -985,7 +993,7 @@ def create_and_compile_tikz_figure(
     return {
         "project": proj.name,
         **_create_tikz(
-            repo_path=proj.path,
+            repo_path=_workspace_root(proj),
             figure_name=figure_name,
             tikz_code=tikz_code,
             layout=layout,
@@ -1255,7 +1263,7 @@ def pre_submit_check(
 
     proj = _resolve_project(project)
     report = run_pre_submit_check(
-        proj.path,
+        _workspace_root(proj),
         proj.main_tex,
         double_blind=double_blind,
         max_pages=max_pages,
@@ -1291,7 +1299,7 @@ def generate_paper_presentation(
 
     proj = _resolve_project(project)
     res = generate_presentation(
-        proj.path, proj.main_tex, kind=kind, theme=theme, compile_pdf=compile_pdf
+        _workspace_root(proj), proj.main_tex, kind=kind, theme=theme, compile_pdf=compile_pdf
     )
     return {"project": proj.name, **res}
 
@@ -1302,7 +1310,7 @@ def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
     from leafgit.advisor import build_advisor_review_pack as _build_pack
 
     proj = _resolve_project(project)
-    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
+    res = _build_pack(_workspace_root(proj), proj.main_tex, project_name=proj.name)
     return {"project": proj.name, **res}
 
 
@@ -1666,7 +1674,7 @@ def check_repo_layout(project: str | None = None) -> dict[str, Any]:
     from leafgit.repo_layout import check_report
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **check_report(proj.path, proj.main_tex)}
+    return {"project": proj.name, **check_report(_workspace_root(proj), proj.main_tex)}
 
 
 @mcp.tool()
@@ -1677,7 +1685,7 @@ def init_repo_layout(
     from leafgit.repo_layout import init_layout
 
     proj = _resolve_project(project)
-    created = init_layout(proj.path, title, proj.main_tex, kind)
+    created = init_layout(_workspace_root(proj), title, proj.main_tex, kind)
     return {"project": proj.name, "created": created}
 
 
@@ -1687,7 +1695,10 @@ def latex_outline(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, "outline": latex_tools.outline(proj.path, proj.main_tex)}
+    return {
+        "project": proj.name,
+        "outline": latex_tools.outline(_workspace_root(proj), proj.main_tex),
+    }
 
 
 @mcp.tool()
@@ -1696,7 +1707,7 @@ def latex_problems(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **latex_tools.problems(proj.path, proj.main_tex)}
+    return {"project": proj.name, **latex_tools.problems(_workspace_root(proj), proj.main_tex)}
 
 
 @mcp.tool()
@@ -1705,7 +1716,7 @@ def latex_word_count(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **latex_tools.word_count(proj.path, proj.main_tex)}
+    return {"project": proj.name, **latex_tools.word_count(_workspace_root(proj), proj.main_tex)}
 
 
 def _issue_call(project: str | None, action: Callable[[Any], Any]) -> tuple[str, Any]:
@@ -1713,7 +1724,7 @@ def _issue_call(project: str | None, action: Callable[[Any], Any]) -> tuple[str,
     issues = importlib.import_module("leafgit.issues")
     proj = _resolve_project(project)
     try:
-        return proj.name, action(issues.IssueStore(proj.path))
+        return proj.name, action(issues.IssueStore(_workspace_root(proj)))
     except issues.IssueError as exc:
         raise ValueError(str(exc)) from exc
 
