@@ -69,8 +69,8 @@ PAPER_SKILLS: dict[str, tuple[str, str]] = {
         "When you use AI edit on a selection.",
     ),
     "leafgit_revise": (
-        "Splits reviewer comments into items, fixes each in place without inventing results, "
-        "and exports a response letter.",
+        "Reads what the reviewers are worried about, asks you about the direction, revises the "
+        "paper as a whole without inventing results, and writes the letter to the reviewers.",
         "When you have a review to answer.",
     ),
     "leafgit_remote": (

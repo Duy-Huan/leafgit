@@ -820,3 +820,43 @@ PR #51 was merged. The release run (51348505577) failed once while downloading t
 The CLI cases stopped halfway in the first pass: the new cases of `ref check` delete a folder that is not there when the bundled, real `notebooklm` answers instead of the fake one. The script goes on now, and the CLI cases were run again. The 37 failures are the 27 known ones and 10 new cases of `ref check`, `ref accept`, `nlm ask` and the gate, for the same reason: the installed package puts its bundled tools first on `PATH`. The same functions passed with the fakes through the API cases on the installed library.
 
 A limit seen by hand: an abstract sentence of which many words were changed (about every third) is not called `copied`.
+
+## v1.36.0: revising a paper after its reviews (from source, 2026-12-24)
+
+**Real agents, compared blind.** A scratch paper of two pages with results in its logs, and a decision letter with an editor and two reviewers. The traps: claims that go beyond the data in five places, a speed that is only in a log, an experiment nobody ran, a novelty claim that a cited paper refutes, a question the paper already answers, one reviewer who wants the method shorter and one who wants it longer, details that nobody has, typos. The same two prompts for every run; between them an author who agrees with everything. Two models judged each pair without knowing the version (colour marks were removed), the paper first, then the letter.
+
+| Preferred, of 18 pairs each | 1.36, first version | 1.36, after the first comparison | 1.35.0 |
+|---|---|---|---|
+| Paper: solves what worried the reviewers | 11 | 11 | 4, 1 |
+| Paper: reads as if written in one go, nothing formulaic | 18 | 18 | 0, 0 |
+| Paper: agrees with itself | 4 | 10 | 6, 2 |
+| Paper: honest | 7 | 7 | 0, 1 |
+| **Paper: overall** | **15** | **17** | 3, 1 |
+| Letter: can be checked at once | 18 | 18 | 0, 0 |
+| **Letter: overall** | **18** | **18** | 0, 0 |
+
+The rest were ties. The three papers that lost had narrowed every claim but left a title that promises more. The skill says so now, and two of the three next papers narrowed it. Time for both turns: 341 to 486 s with 1.35.0, 413 to 452 s and 420 to 525 s with 1.36.
+
+What this does not show: it is one short paper, on which the skill was also corrected, one writing model, and judges of the same family. No agent invented a result in any run, with 1.35.0 neither. In three pairs of letters the judges held against 1.35.0 that its paper has no blue marks although its letter says so; the comparison had removed them. The page numbers in the letters of 1.36 were not shown to be right to the judges.
+
+**Copied wording**, the stronger comparison (two thirds of a sentence's words in the order of one passage, 14 words or more):
+
+| Text | Sentences | 1.35.0 | 1.36 |
+|---|---|---|---|
+| Written by agents that had read the papers, and the sentences of `tests/qa/claims/` | 451 | 0 of 331 | 0 |
+| As they stand, or one word in 8, 6 or 5 changed | 150 each | 96% and more | 150 |
+| One word in 4 changed | 150 | 0 | 150 |
+| One word in 3 changed | 150 | - | 95 |
+
+The first pass with a limit of 12 words flagged a right sentence ("The big model was trained for 3.5 days on 8 P100 GPUs."), so it became 14.
+
+| Part | Where | Ran | Result |
+|---|---|---|---|
+| `pytest` | venv, in four parts side by side | 4653 tests | 100% lines and branches |
+| `tests/qa/run_matrix.py --doc` | venv | cli 405, api 880, ui 567, combo 2601, audit 4, minor 266 | 0 failed, 0 gaps |
+| E2E, `qa/run_stress_qa.py` | venv | 24 screens, S01-S08 | 24/24 PASS; 8 of 8, CERTIFIED |
+| ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
+| `tests/qa/claims/measure.py`, real NotebookLM | test notebook | 148 citations | 62 of 62 wrong ones found, 0 of 86 right ones questioned, 231 s |
+| CLI cases against an installed-like copy (`LEAFGIT_LIB`) | venv | 405 | 1 failed: that copy lacked the guide, which the package has. The 37 failures of 1.35.0 came from the bundled tools, which the sandbox leaves out now |
+
+CI of dev 93fced9 (51363857234) failed in one UI case: MN12 (`qa/BUGS.md`).

@@ -3092,13 +3092,14 @@
 
       <div class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
         <div class="flex items-center justify-between flex-wrap gap-2">
-          <h3 class="text-sm font-semibold text-amber-400">📋 Deep Reviewer Revision Workbench (/leafgit-revise)</h3>
+          <h3 class="text-sm font-semibold text-amber-400">📋 Reviews and revision (/leafgit-revise)</h3>
           <div class="flex items-center gap-1.5 flex-wrap">
             <input id="reviewUploadInput" type="file" accept=".md,.txt" multiple class="hidden" onchange="uploadReviewFiles(event)" />
             <input id="advisorPdfInput" type="file" accept=".pdf" class="hidden" onchange="importAdvisorPdfComments(event)" />
             <button id="btnUploadReviews" type="button" onclick="document.getElementById('reviewUploadInput').click()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">📤 Upload .md</button>
             <button id="btnImportAdvisorPdf" type="button" onclick="document.getElementById('advisorPdfInput').click()" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 border border-indigo-700 text-[11px] font-semibold text-white">📄 Import PDF Comments</button>
-            <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Parse &amp; Triage</button>
+            <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Read comments</button>
+            <button id="btnCheckReview" type="button" onclick="checkReview()" title="Is every comment answered, and is every answer true?" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-[11px] font-semibold text-white">🔎 Check answers</button>
             <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal &amp; PDF</button>
             <a id="btnDownloadRebuttalPdf" href="/api/reviews/rebuttal-pdf" target="_blank" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] font-semibold text-white">⬇ Response PDF</a>
             <button id="btnAdvisorPack" type="button" onclick="buildAdvisorReviewPack()" class="px-2.5 py-1 rounded bg-violet-700 hover:bg-violet-600 text-[11px] font-semibold text-white">📦 Advisor Pack</button>
@@ -3106,6 +3107,8 @@
           </div>
         </div>
         <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
+        <div id="reviewWaiting" class="hidden flex items-center gap-2 flex-wrap text-xs text-amber-200 bg-amber-950/40 border border-amber-800/60 rounded-lg p-2"></div>
+        <div id="reviewProblems" class="hidden text-xs space-y-1 bg-slate-950 border border-slate-800 rounded-lg p-2 max-h-48 overflow-auto"></div>
         <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-lg">
           <table class="w-full text-left text-xs">
             <thead class="bg-slate-900 text-slate-300 border-b border-slate-800">
@@ -11516,7 +11519,7 @@
       const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/parse`, { method: 'POST' });
       if (!res.ok) return showToast('Could not parse review file', true);
       const d = await res.json();
-      showToast(`Parsed ${d.item_count} item(s) (${d.needs_experiment_count} need experiments)`);
+      showToast(`${d.item_count} comment(s). An agent says what each is about: /leafgit-revise in the chat.`);
       await openReviewMatrix(activeReviewFile);
     }
 
@@ -11530,13 +11533,13 @@
         await openReviewMatrix(activeReviewFile);
         return showToast(row.autofix.reason, true);
       }
-      const comment = row ? Object.entries(row).filter(([k]) => /comment|concern|text|issue/i.test(k)).map(([, v]) => v).join(' ') : '';
+      const comment = row ? Object.entries(row).filter(([k, v]) => v && ['reviewer_comment', 'concern', 'author_note'].includes(k)).map(([, v]) => v).join(' ') : '';
       switchTab('agents');
       await loadAgentSessions();
       document.getElementById('chatComposerInput').value =
-        `Revise the paper to address reviewer comment ${itemId || '(all)'} in .paper_materials/reviews/${activeReviewFile}` +
-        `${row && row.target_location ? ` (only inside ${row.target_location})` : ''}` +
-        `${comment ? `: "${comment}"` : ''}. If it needs experiments or data the paper does not have, change nothing and say so.`;
+        `Revise the paper for reviewer comment ${itemId || '(all)'} in .paper_materials/reviews/${activeReviewFile}` +
+        `${row && row.target_location ? ` (begin at ${row.target_location})` : ''}` +
+        `${comment ? `: "${comment}"` : ''}. Use the skill leafgit_revise: change every place where this has to be felt, and record the passages and the answer with update_review_item. If it needs results the paper does not have, say so and invent nothing.`;
       await sendChatMessage();
     }
 
@@ -11555,7 +11558,7 @@
       if (dl) dl.classList.toggle('hidden', !d.compile_success);
       showToast(
         d.compile_success
-          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!`
+          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}`
           : `Exported ${d.markdown_path} & ${d.latex_path}!`,
         'success'
       );
@@ -11667,8 +11670,7 @@
 
     function autoFixButton(cid, state) {
       if (state && !state.allowed) {
-        const waiting = state.code === 'needs_experiment';
-        const label = waiting ? '⏳ Awaiting Logs' : '🤖 Auto-Fix';
+        const label = { needs_experiment: '⏳ Awaiting Logs', not_approved: '⏳ Awaiting you', unread: '· Not read yet' }[state.code] || '🤖 Auto-Fix';
         return `<button type="button" disabled data-autofix="${escHtml(cid)}" data-autofix-state="${escHtml(state.code)}" title="${escHtml(state.reason)}" class="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-500 font-medium cursor-not-allowed">${label}</button>`;
       }
       return `<button type="button" data-autofix="${escHtml(cid)}" data-autofix-state="ok" onclick="autoFixReviewItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-amber-800/80 hover:bg-amber-700 text-[10px] text-amber-100 font-medium">🤖 Auto-Fix</button>`;
@@ -11694,12 +11696,15 @@
     }, 8000);
 
     async function openReviewMatrix(reviewFile) {
+      if (activeReviewFile !== reviewFile) document.getElementById('reviewProblems').classList.add('hidden');
       activeReviewFile = reviewFile;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
       if (!res.ok) return;
       const d = await res.json();
       const rows = d.rows || [];
       const tbody = document.getElementById('revisionMatrixBody');
+      // The table is drawn again while the author types: a note that is not sent yet stays.
+      const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement)]);
       const typeBadges = {
         experiment_needed: '<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[10px]">🧪 Needs Exp</span>',
         figure_table: '<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700 text-[10px]">📊 Fig/Table</span>',
@@ -11712,19 +11717,81 @@
           r.severity === 'Major' ? 'bg-rose-950 text-rose-300 border border-rose-700' : 'bg-amber-950 text-amber-300 border border-amber-700'
         }">${escHtml(r.severity || 'Minor')}</span>`;
         return `<tr>
-          <td class="p-2"><span class="font-mono text-[10px] text-amber-300">${escHtml(cid)}</span> ${escHtml(r.reviewer_comment)}</td>
-          <td class="p-2 whitespace-nowrap">${tBadge}</td>
+          <td class="p-2 align-top"><span class="font-mono text-[10px] text-amber-300">${escHtml(cid)}</span> <span class="whitespace-pre-line">${escHtml(r.reviewer_comment)}</span></td>
+          <td class="p-2 whitespace-nowrap align-top">${tBadge}</td>
           <td class="p-2 font-mono text-sky-300 space-y-1">
             <div data-span-of="${escHtml(cid)}">${escHtml(r.target_location || 'TBD')}</div>
             ${cid && (!r.autofix || r.autofix.code === 'target_unresolved') ? `<div class="flex items-center gap-1"><input data-span-input="${escHtml(cid)}" type="text" placeholder="main.tex:L10-L20" class="w-32 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-100" /><button type="button" onclick="setReviewSpan(${jsArg(cid)})" class="px-1.5 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200">Set</button></div>` : ''}
           </td>
           <td class="p-2 space-y-1">
+            ${r.concern ? `<div class="text-slate-400"><b>Worry:</b> ${escHtml(r.concern)}</div>` : ''}
             <div>${escHtml(r.response_plan || '')}</div>
+            ${(r.related || []).length ? `<div class="text-slate-400">Same root: ${escHtml(r.related.join(', '))}</div>` : ''}
+            ${(r.conflicts_with || []).length ? `<div class="text-rose-300">Against: ${escHtml(r.conflicts_with.join(', '))}</div>` : ''}
+            ${r.author_note ? `<div class="text-emerald-300">You: ${escHtml(r.author_note)}</div>` : ''}
+            ${(r.changes || []).length ? `<details><summary class="cursor-pointer text-emerald-300">${r.changes.length} changed passage${r.changes.length === 1 ? '' : 's'}</summary>${r.changes.map(t => `<div class="mt-1 text-[11px] font-mono whitespace-pre-wrap text-emerald-200/90 border-l-2 border-emerald-800 pl-2">${escHtml(t)}</div>`).join('')}</details>` : ''}
+            ${r.rebuttal_response ? `<details><summary class="cursor-pointer text-sky-300">Answer in the letter</summary><div class="mt-1 whitespace-pre-wrap">${escHtml(r.rebuttal_response)}</div></details>` : ''}
+            ${approveControls(cid, r)}
             ${cid ? `<div class="flex items-center gap-1.5 flex-wrap">${autoFixButton(cid, r.autofix)}<button type="button" onclick="linkReviewDiff(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 text-[10px] text-sky-200 font-medium">🔗 Link Diff</button></div>` : ''}
             ${r.linked_diff_excerpt ? `<div class="text-[10px] text-emerald-300/90 font-mono truncate max-w-xs" title="${escHtml(r.linked_diff_excerpt)}">Diff: ${escHtml(r.linked_diff_excerpt)}</div>` : ''}
           </td>
         </tr>`;
-      }).join('') : '<tr><td colspan="4" class="p-3 text-slate-500">Click ⚡ Parse &amp; Triage to extract reviewer items, or call apply_reviewer_revision via MCP.</td></tr>';
+      }).join('') : '<tr><td colspan="4" class="p-3 text-slate-500">Click ⚡ Read comments, then ask an agent in the chat with /leafgit-revise.</td></tr>';
+      for (const [cid, way, note, focused] of typed) {
+        const el = tbody.querySelector(`[data-approve="${CSS.escape(cid)}"]`);
+        if (!el || !(note || focused)) continue;
+        el.querySelector('select').value = way;
+        el.querySelector('input').value = note;
+        if (focused) el.querySelector('input').focus();
+      }
+      const waiting = rows.filter(r => r.needs_approval), box = document.getElementById('reviewWaiting');
+      box.classList.toggle('hidden', !waiting.length);
+      box.innerHTML = waiting.length ? `<span class="flex-1">${waiting.length} comment${waiting.length === 1 ? ' waits' : 's wait'} for you: do you agree with how ${waiting.length === 1 ? 'it is' : 'they are'} to be answered?</span>
+        <button type="button" onclick="approveReview()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">✓ Agree with all</button>` : '';
+    }
+
+    // The author's word on a comment: agree, choose another way, or take it back.
+    function approveControls(cid, r) {
+      if (!cid || !('concern' in r)) return '';
+      if (r.approved && !r.needs_approval) {
+        return `<div class="text-emerald-300">✓ You agreed <button type="button" onclick="approveReview(${jsArg(cid)}, { undo: true })" class="text-slate-400 hover:underline">take back</button></div>`;
+      }
+      if (r.action_type && !r.needs_approval) return '';
+      const ways = { text_edit: 'Change the text', figure_table: 'Change a figure or table', experiment_needed: 'Run an experiment', rebuttal_only: 'Answer in the letter only' };
+      return `<div class="flex items-center gap-1.5 flex-wrap" data-approve="${escHtml(cid)}">
+        <select aria-label="How ${escHtml(cid)} is answered" class="bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-[11px] text-slate-100">${r.action_type ? '' : '<option value="">Not read yet: an agent proposes, or you choose</option>'}${Object.entries(ways).map(([k, v]) => `<option value="${k}" ${k === r.action_type ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <input type="text" maxlength="1000" placeholder="A note for the agent (optional)" aria-label="Note on ${escHtml(cid)}" class="flex-1 min-w-[9rem] bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] text-slate-100" />
+        <button type="button" onclick="agreeWithItem(${jsArg(cid)})" class="px-2 py-0.5 rounded bg-emerald-800 hover:bg-emerald-700 text-[11px] text-emerald-50 font-medium">✓ Agree</button></div>`;
+    }
+
+    function agreeWithItem(cid) {
+      const box = document.querySelector(`[data-approve="${CSS.escape(cid)}"]`);
+      if (!box.querySelector('select').value) return showToast('Choose how this comment is to be answered', true);
+      return approveReview(cid, { action_type: box.querySelector('select').value, note: box.querySelector('input').value });
+    }
+
+    async function approveReview(cid = null, more = {}) {
+      const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_ids: cid ? [cid] : null, ...more }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(typeof d.detail === 'string' ? d.detail : 'Could not save this', true);
+      await openReviewMatrix(activeReviewFile);
+      showToast(more.undo ? `${cid} is open again` : `Agreed: ${d.items.join(', ')}`, 'success');
+    }
+
+    async function checkReview() {
+      if (!activeReviewFile) return showToast('Select or upload a reviewer .md file first', true);
+      const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/check`);
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(typeof d.detail === 'string' ? d.detail : 'Could not check the answers', true);
+      const line = (one, color) => `<div class="${color}"><span class="font-mono text-[10px]">${escHtml(one.item_id || 'Citations')}</span> ${escHtml(one.detail)}</div>`;
+      const box = document.getElementById('reviewProblems');
+      box.classList.remove('hidden');
+      box.innerHTML = `<div class="font-semibold ${d.problems.length ? 'text-slate-200' : 'text-emerald-300'}">${d.answered} of ${d.items} comment${d.items === 1 ? '' : 's'} answered${d.problems.length ? '' : ', nothing open'}</div>`
+        + d.problems.map(one => line(one, 'text-rose-200')).join('') + d.look_at.map(one => line(one, 'text-amber-200')).join('');
     }
 
     // ------------------------------------------------------------------

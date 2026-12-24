@@ -137,6 +137,10 @@ code-server and LaTeX Workshop versions and sha256 are pinned in `vscode_server.
 - `scaffold.py` (`cli_new.py`, `zip_import.py`, `web/new_routes.py`, data in `leafgit/templates/`; `tests/test_new.py`): never creates or links an Overleaf project, never writes into a non-empty folder, rolls back on failure. No MCP tool.
 - `issues.py` (`cli_issues.py`, `web/issue_routes.py`; `tests/test_issues.py`, `test_issue_front_ends.py`): per-repo state in `.agents/issues/`. MCP tools `leafgit_issue_list/get/create/submit_fix` only; none may approve, reject or write guidance, and `write_latex_file` refuses ticket files. Keep it that way. CLI approve/reject need a terminal.
 
+### Revising after reviews (`review_parser.py`, `reviews_manager.py`, `review_check.py`, `cli_reviews.py`; `tests/test_review_parser.py`, `test_review_check.py`)
+
+LeafGit cuts reviews into comments word for word and never guesses what they ask for: agents read, the author decides. Only the author agrees to the direction of a Major comment, an experiment or a rebuttal (`approve`: Web UI or terminal): add no MCP tool for that. The letter tells only of passages that `require_changes` finds new in the paper. `check_reviews` judges facts, never style. The skills of `09-revision` guide thinking and prescribe no steps; the measure is the revised paper, which must read as if written in one go.
+
 ### Command line output (`leafgit/console.py`; `tests/test_console.py`)
 
 Every `cli*.py` prints through this `Console`: it knows only LeafGit's own colours, so `[key]` or `\begin{figure}[t]` in what it prints stays. A new colour goes into its pattern; print a whole text (a skill, a prompt) with `markup=False`.

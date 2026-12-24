@@ -749,6 +749,18 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/skills/suggest?worktree=wt-outline")
     g("GET", "/api/skills/ieee_conference")
     g("POST", "/api/reviews/r1.md/auto-fix", NO, json={"item_id": item_id, "provider": "claude"})
+    item = {"review_file": "r1.md", "item_id": item_id}
+    tool("review_check", says="Nobody has read this comment")
+    tool("update_review_item", NO, **item, severity="Huge", says="Invalid severity")
+    tool("update_review_item", NO, **item, changes=["Not there"], says="not in the paper")
+    plan = {"action_type": "text_edit", "severity": "Major", "concern": "Unclear"}
+    tool("update_review_item", **item, **plan, says='"needs_approval":true')
+    g("GET", "/api/reviews/r1.md/check")
+    g("GET", "/api/reviews/ghost.md/check", NO)
+    g("POST", "/api/reviews/r1.md/auto-fix", NO, json={"item_id": item_id}, name="not agreed yet")
+    g("POST", "/api/reviews/r1.md/approve", NO, json={"item_ids": ["NOPE"]})
+    g("POST", "/api/reviews/ghost.md/approve", NO, json={})
+    g("POST", "/api/reviews/r1.md/approve", json={"note": "Keep it short"})
     g("PATCH", f"/api/reviews/r1.md/items/{item_id}", NO, json={"target_location": "none.tex:L1"})
     g("PATCH", "/api/reviews/r1.md/items/NOPE", NO, json={"target_location": "main.tex:L1"})
     g("PATCH", f"/api/reviews/r1.md/items/{item_id}", json={"target_location": "main.tex:L1"})

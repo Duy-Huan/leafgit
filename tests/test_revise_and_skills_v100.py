@@ -22,6 +22,7 @@ from leafgit.registry import ProjectRegistry
 from leafgit.reviews_manager import ReviewsManager
 from leafgit.skills_manager import CORE_MCP_SKILLS, SkillsManager
 from leafgit.web.app import create_app
+from tests.reviews import triage
 
 runner = CliRunner()
 
@@ -113,9 +114,10 @@ def test_deep_reviewer_revision_engine_mcp_and_api(tmp_path: Path, monkeypatch: 
     mgr.save_review("r1.md", r1_text)
     parsed = ingest_and_parse_review("r1.md")
     assert parsed["item_count"] == 4
-    assert parsed["needs_experiment_count"] == 1
-    action_types = [r["action_type"] for r in parsed["rows"]]
-    assert action_types == ["experiment_needed", "figure_table", "rebuttal_only", "text_edit"]
+    assert parsed["needs_experiment_count"] == 0  # nothing is guessed
+    assert [r.get("severity") for r in parsed["rows"]] == ["Major", "Minor", None, None]
+    triage(mgr, "r1.md", "experiment", "figure", "rebuttal", "text")
+    assert ingest_and_parse_review("r1.md")["needs_experiment_count"] == 1
 
     # Paragraph fallback parser when no numbered bullets
     mgr.save_review("r2.md", "This entire paragraph requests clearer notation in Section 3.")
@@ -151,7 +153,7 @@ def test_deep_reviewer_revision_engine_mcp_and_api(tmp_path: Path, monkeypatch: 
     assert (repo_dir / rebuttal["markdown_path"]).is_file()
     assert (repo_dir / rebuttal["latex_path"]).is_file()
     assert "R1-C1" in rebuttal["markdown"]
-    assert "ablation_v2.csv" in rebuttal["markdown"]
+    assert "Added Table II" in rebuttal["markdown"] and rebuttal["open"] > 0
 
     # Export with empty review file skipped cleanly
     mgr.save_review("empty.md", "")
@@ -179,7 +181,10 @@ def test_deep_reviewer_revision_engine_mcp_and_api(tmp_path: Path, monkeypatch: 
     # Auto-fix on unparsed review + specific item + 404 item
     mgr.save_review("unparsed.md", "1. Tighten abstract wording cleanly.\n")
     af_res = client.post("/api/reviews/unparsed.md/auto-fix", json={"provider": "claude"})
-    # A parsed item has no Target Span yet: refused until one that exists is set.
+    assert af_res.status_code == 409 and af_res.json()["detail"]["code"] == "unread"
+    triage(mgr, "unparsed.md", "text")
+    af_res = client.post("/api/reviews/unparsed.md/auto-fix", json={"provider": "claude"})
+    # An item has no Target Span yet: refused until one that exists is set.
     assert af_res.status_code == 409 and af_res.json()["detail"]["code"] == "target_unresolved"
     item_url = "/api/reviews/unparsed.md/items/UNPARSED-C1"
     assert client.patch(item_url, json={"target_location": "main.tex:L99"}).status_code == 400

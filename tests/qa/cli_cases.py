@@ -359,6 +359,15 @@ def run_matrix(base: Path) -> list[Result]:
     c("review import", [str(review)])
     c("review import", [str(base / "nothing.md")], NO)
     c("review list", [], says="reviewer1")
+    c("review plan", ["reviewer1.md"], says="not read yet")
+    c("review plan", ["ghost.md"], NO, "not found")
+    c("review approve", ["reviewer1.md"], NO, "terminal")
+    c("review approve", ["reviewer1.md", "R9-C9", "--as", "rebut"], says="Nothing", answer="y")
+    one = ["reviewer1.md", "REVIEWER1-C1", "--as", "rebut", "-n", "Be kind"]
+    c("review approve", one, says="1 agreed", answer="y", name="lgit review approve (another way)")
+    c("review check", [], NO, "no_answer")
+    c("review check", ["--json"], NO, '"problems"')
+    c("review letter", [], says="A draft")
 
     # Repo layout
     bare = base / "papers" / "layout"

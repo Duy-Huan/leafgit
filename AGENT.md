@@ -66,7 +66,9 @@ Git-ignored files never go to Overleaf (except PDF figures included via `\includ
    - Two things hold for the result. Write nothing about a paper from memory. And `ref_check(text=...)` or `ref_check(file=...)` finds nothing wrong before you call a text with citations done; only the author can accept a sentence that its paper does not support, and PaperOrchestra does not go on to Writing before. It also finds sentences that take over a paper's wording. Write as a researcher writes an article: take what a paper found, say it in your own sentences where your argument needs it, and cite it.
    - `enrich_bib_metadata()` completes the BibTeX, and `verify_citations()` checks the keys.
 5. **Reviewer Revisions (`.paper_materials/reviews/`):**
-   - Before editing `.tex` for any reviewer feedback (Stanford Agentic Reviewer, IEEE/Scopus), you **MUST** call `apply_reviewer_revision(paper_name, review_file, revision_matrix=[...])` with the 4-column Point-by-Point Revision Matrix (`reviewer_comment`, `severity`, `target_location`, `response_plan`).
+   - Read the skill `leafgit_revise` and work in your own way. `ingest_and_parse_review(review_file)` gives the comments word for word; `update_review_item(...)` records what each is really about, how you would answer it, and later the changed passages and the answer.
+   - The author agrees to the direction of big comments (Major, experiments, rebuttals) in LeafGit before you change the paper for them. Propose them together, then wait.
+   - Think about the paper first: one good argument often answers several comments, and a changed claim has to change everywhere. Never invent a result, never promise. `review_check()` finds nothing open before you call the revision done; `export_rebuttal_letter()` writes the letter.
 6. **Layout Check, Compile, Commit, Sync & Session Log:** Before syncing, call `check_repo_layout()` and resolve all `error` findings (and warnings where practical). Then run `compile_project()`, `git_commit_and_push()`, `sync_3way()`, and **always** call `log_agent_session(...)` at the end of every task.
 
 ## 4. Mandatory Session Logging

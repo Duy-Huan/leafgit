@@ -32,6 +32,7 @@ from leafgit.server import app_dir
 
 if TYPE_CHECKING:
     from leafgit.ref_query import RefQuery
+    from leafgit.reviews_manager import ReviewsManager
 
 # A Git hook or agent setting written by a tool call would run code later.
 _OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
@@ -295,6 +296,10 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
     if parts[:2] == [".paper_materials", "claim_checks"]:
         raise ValueError("Verdicts on citations come from ref_check. Only the author accepts one.")
+    if parts[:2] == [".paper_materials", "reviews"] and target.name.endswith("_matrix.json"):
+        raise ValueError(
+            "Review tables change through update_review_item. Only the author agrees to them."
+        )
     _refuse_locked_target(proj, ws_root, target)
     atomic_write_text(target, content)
     EventBus().publish_sync(
@@ -984,7 +989,11 @@ def apply_reviewer_revision(
     review_file: str,
     revision_matrix: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Enforce a 4-column Point-by-Point Revision Matrix before editing .tex for reviews."""
+    """Save a table of comment, severity, place and response for a review in one go.
+
+    For a review with several comments, `ingest_and_parse_review` and `update_review_item` keep
+    more: what each comment is about, the author's agreement and the passages that answer it.
+    """
     from leafgit.reviews_manager import ReviewsManager
 
     proj = _resolve_project(paper_name)
@@ -1323,30 +1332,38 @@ def apply_scoped_edit(
 
 @mcp.prompt(name="leafgit-revise")
 def leafgit_revise_prompt(review_file: str = "", item_id: str = "") -> str:
-    """Execute zero-hallucination, pinpoint reviewer revision using hard-locked scoped edits."""
+    """Revise the paper after its reviews, and answer the reviewers."""
     scope = (
-        f"item `{item_id}` in `{review_file}`" if item_id else f"`{review_file or 'all reviews'}`"
+        f"comment `{item_id}` of `{review_file}`"
+        if item_id
+        else f"`{review_file or 'all reviews'}`"
     )
     return (
-        f"# /leafgit-revise — Pinpoint Reviewer Revision ({scope})\n\n"
-        "1. Call `ingest_and_parse_review(review_file)` to inspect triaged reviewer items.\n"
-        "2. For `text_edit` items: locate exact lines, call `create_review_scoped_edit(...)`, "
-        "and submit ONLY the locked slice via `apply_scoped_edit(...)`.\n"
-        "3. For `experiment_needed` items: NEVER fabricate results. Check "
-        "`.paper_materials/02_experimental_logs/` via `orchestra_get_materials()`; if missing, "
-        "mark `status='needs_experiment'` with an exact `experiment_spec`.\n"
-        "4. Update `rebuttal_response` for each item and call `export_rebuttal_letter()`.\n"
+        f"# /leafgit-revise: revise the paper after its reviews ({scope})\n\n"
+        "Read `get_paper_skill('leafgit_revise')` and work in your own way.\n\n"
+        "`ingest_and_parse_review` gives the comments word for word. Read them together with the "
+        "paper, and record with `update_review_item` what each one is really about and how you "
+        "would answer it. The author agrees to the direction of the big ones before you change "
+        "the paper for them. What counts is the paper that comes out: its argument is better, it "
+        "reads as if written in one go, and it agrees with itself from abstract to conclusion. "
+        "The letter tells only what is really in it (`review_check`).\n"
     )
 
 
 @mcp.tool()
 def ingest_and_parse_review(review_file: str, project: str | None = None) -> dict[str, Any]:
-    """Parse a reviewer .md file into triaged items (text_edit, experiment_needed, figure_table)."""
-    from leafgit.reviews_manager import ReviewsManager
+    """The comments of a review file in `.paper_materials/reviews/`, word for word.
 
+    LeafGit only cuts the text; what a comment asks for is yours to understand. `remarks` are
+    greetings, praise and summaries: when one asks for something after all, `update_review_item`
+    with its item_id makes it a comment. Reading a file again keeps what is known already.
+    """
     proj = _resolve_project(project)
-    res = ReviewsManager(proj.path).parse_review_markdown(review_file)
-    return {"project": proj.name, **res}
+    res = _reviews(proj).parse_review_markdown(review_file)
+    rows = [{k: v for k, v in row.items() if v not in ("", "TBD", [])} for row in res["rows"]]
+    for row in rows:
+        row.pop("experiment_baseline", None)
+    return {"project": proj.name, **res, "rows": rows}
 
 
 @mcp.tool()
@@ -1361,12 +1378,37 @@ def update_review_item(
     experiment_evidence: str | None = None,
     rebuttal_response: str | None = None,
     project: str | None = None,
+    concern: str | None = None,
+    severity: str | None = None,
+    action_type: str | None = None,
+    related: list[str] | None = None,
+    conflicts_with: list[str] | None = None,
+    changes: list[str] | None = None,
+    removed: list[str] | None = None,
+    parts: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Update status, target lines, experiment gap/evidence, or rebuttal for a reviewer item."""
-    from leafgit.reviews_manager import ReviewsManager
+    """Record what a reviewer's comment is about, how it is answered, and where the paper changed.
+
+    For the author, in their language: `concern` (the worry behind the comment, in a sentence)
+    and `response_plan` (what you would do, and why). `severity`: Major or Minor. `action_type`:
+    `text_edit`, `figure_table`, `experiment_needed` (results that the paper and
+    `.paper_materials/02_experimental_logs/` do not have; `experiment_spec` says which) or
+    `rebuttal_only` (reasons in the letter alone). `related` and `conflicts_with` name other
+    comments. The author agrees to big ones (Major, experiments, rebuttals) in LeafGit;
+    `needs_approval` tells when that is open, and no tool does it for them.
+
+    For the letter: `rebuttal_response` in English. `changes` are the new or rewritten passages
+    of the paper that answer the comment, copied from the .tex files, as many as there are;
+    `removed` are passages that are gone. LeafGit checks them against the paper, and adds them to
+    the letter with their place. `parts` cuts a comment that asks for several things.
+    """
+    from leafgit.review_check import needs_approval
 
     proj = _resolve_project(project)
-    row = ReviewsManager(proj.path).update_item(
+    manager = _reviews(proj)
+    if parts:
+        return {"project": proj.name, "items": manager.split_item(review_file, item_id, parts)}
+    row = manager.update_item(
         review_file=review_file,
         item_id=item_id,
         status=status,
@@ -1376,8 +1418,44 @@ def update_review_item(
         experiment_spec=experiment_spec,
         experiment_evidence=experiment_evidence,
         rebuttal_response=rebuttal_response,
+        concern=concern,
+        severity=severity,
+        action_type=action_type,
+        related=related,
+        conflicts_with=conflicts_with,
+        changes=changes,
+        removed=removed,
     )
-    return {"project": proj.name, "item": row}
+    return {"project": proj.name, "item": row, "needs_approval": needs_approval(row)}
+
+
+@mcp.tool()
+def review_check(
+    review_files: list[str] | None = None, project: str | None = None
+) -> dict[str, Any]:
+    """Whether the answers to the reviewers hold. Run it before you call a revision done.
+
+    `problems`: a comment without an answer, a direction the author has not agreed to, an answer
+    that tells of a change the paper does not have, a promise, a number that is neither in the
+    paper nor in the logs, and new sentences that their cited paper does not support or whose
+    words are copied. `look_at` is for your judgement. It does not judge the writing: read the
+    revised passages again yourself, with what stands before and after them.
+    """
+    from leafgit.claim_check import CHECK_SECONDS
+    from leafgit.review_check import check_reviews
+
+    proj = _resolve_project(project)
+    return {
+        "project": proj.name,
+        **check_reviews(_reviews(proj), review_files, seconds=CHECK_SECONDS),
+    }
+
+
+def _reviews(proj: ProjectConfig) -> ReviewsManager:
+    """The reviews of a paper, and its text as this agent sees it (perhaps in a worktree)."""
+    from leafgit.reviews_manager import ReviewsManager
+
+    return ReviewsManager(proj.path, _workspace_root(proj))
 
 
 @mcp.tool()
@@ -1393,7 +1471,8 @@ def create_review_scoped_edit(
     """Create a hard-locked ScopedEditTask bound to a specific reviewer item_id.
 
     Refused (error "Auto-Fix blocked (<code>)") for Needs Exp items without new logs in
-    .paper_materials/02_experimental_logs/, rebuttal-only items and unresolvable spans.
+    .paper_materials/02_experimental_logs/, rebuttal-only items, comments that nobody read or
+    whose direction the author has not agreed to, and unresolvable spans.
     """
     from leafgit.reviews_manager import ReviewsManager
     from leafgit.revision_guard import check_autofix
@@ -1427,11 +1506,12 @@ def create_review_scoped_edit(
 def export_rebuttal_letter(
     review_files: list[str] | None = None, project: str | None = None
 ) -> dict[str, Any]:
-    """Generate publication-ready Point-by-Point Rebuttal Letters (.md and .tex)."""
-    from leafgit.reviews_manager import ReviewsManager
+    """Write the letter to the reviewers (.md and .tex) from the answers and changed passages.
 
+    What `review_check` still finds is marked [OPEN: ...] in it, and `open` counts it.
+    """
     proj = _resolve_project(project)
-    res = ReviewsManager(proj.path).export_rebuttal_letter(review_files=review_files)
+    res = _reviews(proj).export_rebuttal_letter(review_files=review_files, main_tex=proj.main_tex)
     return {"project": proj.name, **res}
 
 
@@ -1711,6 +1791,7 @@ MCP_TOOL_FUNCTIONS: dict[str, Any] = {
     "apply_scoped_edit": apply_scoped_edit,
     "ingest_and_parse_review": ingest_and_parse_review,
     "update_review_item": update_review_item,
+    "review_check": review_check,
     "create_review_scoped_edit": create_review_scoped_edit,
     "export_rebuttal_letter": export_rebuttal_letter,
     "orchestra_status": orchestra_status,

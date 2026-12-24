@@ -380,6 +380,13 @@ class ReviewSpanRequest(BaseModel):
     target_location: str
 
 
+class ReviewApproveRequest(BaseModel):
+    item_ids: list[str] | None = None  # none: all that wait
+    action_type: str | None = None
+    note: str = Field(default="", max_length=1000)
+    undo: bool = False
+
+
 class ExportRebuttalRequest(BaseModel):
     review_files: list[str] | None = None
     compile_pdf: bool = False
@@ -666,7 +673,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.35.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.36.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -2079,10 +2086,10 @@ def create_app(
         )
         prompt = (
             f"[/leafgit-revise | Review: {review_file} | Skill: core://leafgit_revise.md]\n"
-            f"Target item(s): {spans}\n"
-            "Follow strict zero-hallucination protocol: use create_review_scoped_edit + "
-            "apply_scoped_edit for text_edit items, only inside the given Target Span; flag "
-            "missing experimental data as status='needs_experiment' without fabricating numbers."
+            f"Comment(s) and where to begin: {spans}\n"
+            "Revise the paper for them as the skill describes, wherever the change has to be "
+            "felt, and record the changed passages and your answer with update_review_item. "
+            "Results that the paper and its logs do not have are never made up."
         )
         entry = enqueue_outbound_prompt(repo_path=proj.path, provider=req.provider, prompt=prompt)
         await bus.publish(
@@ -2119,6 +2126,35 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"project": proj.name, "item": {**row, "autofix": autofix_state(proj.path, row)}}
 
+    @fastapi_app.post("/api/reviews/{review_file}/approve")
+    def approve_review_api(review_file: str, req: ReviewApproveRequest) -> dict[str, Any]:
+        """The author agrees with how comments are answered. MCP has no tool for it."""
+        from leafgit.reviews_manager import ReviewsManager
+
+        proj = _active_project()
+        try:
+            done = ReviewsManager(proj.path).approve(
+                review_file, req.item_ids, req.note, req.action_type, req.undo
+            )
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"review_file": review_file, "items": [row["item_id"] for row in done]}
+
+    @fastapi_app.get("/api/reviews/{review_file}/check")
+    def check_review_api(review_file: str) -> dict[str, Any]:
+        from leafgit.review_check import check_reviews
+        from leafgit.reviews_manager import ReviewsManager
+
+        proj = _active_project()
+        try:
+            return check_reviews(ReviewsManager(proj.path), [review_file])
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @fastapi_app.post("/api/reviews/link-diff")
     def link_review_diff_api(req: LinkReviewDiffRequest) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
@@ -2142,6 +2178,7 @@ def create_app(
                 review_files=req.review_files,
                 compile_pdf=req.compile_pdf,
                 revise_color_hex=req.revise_color_hex,
+                main_tex=proj.main_tex,
             )
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -2213,6 +2250,7 @@ def create_app(
 
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
+        from leafgit.review_check import needs_approval
         from leafgit.reviews_manager import ReviewsManager
         from leafgit.revision_guard import autofix_state
 
@@ -2224,7 +2262,10 @@ def create_app(
                 raise HTTPException(status_code=404, detail=f"No such review: {review_file}")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        shown: list[dict[str, Any]] = [{**r, "autofix": autofix_state(proj.path, r)} for r in rows]
+        shown: list[dict[str, Any]] = [
+            {**r, "autofix": autofix_state(proj.path, r), "needs_approval": needs_approval(r)}
+            for r in rows
+        ]
         return {"review_file": review_file, "rows": shown}
 
     @fastapi_app.post("/api/bib/search")

@@ -18,6 +18,7 @@ from leafgit.revision_guard import (
     log_signature,
     span_resolves,
 )
+from tests.reviews import triage
 
 REVIEW = "r1.md"
 ITEMS = (
@@ -41,6 +42,7 @@ def paper(tmp_path: Path, monkeypatch: Any) -> Path:
     manager = ReviewsManager(repo)
     manager.save_review(REVIEW, ITEMS)
     manager.parse_review_markdown(REVIEW)
+    triage(manager, REVIEW, "experiment", "text", "rebuttal")
     return repo
 
 
@@ -118,8 +120,12 @@ def test_needs_exp_waits_for_a_new_log(paper: Path) -> None:
 def test_logs_that_were_already_there_do_not_unlock(paper: Path) -> None:
     _add_log(paper, "old.csv")
     manager = ReviewsManager(paper)
-    manager.parse_review_markdown(REVIEW)
-    assert _row(paper, "R1-C1")["status"] == "needs_experiment"
+    manager.save_review("r2.md", ITEMS)
+    manager.parse_review_markdown("r2.md")
+    triage(manager, "r2.md", "experiment", "text", "rebuttal")
+    assert manager.get_matrix("r2.md")[0]["status"] == "needs_experiment"
+    manager.parse_review_markdown("r2.md")  # reading again changes nothing that is known
+    assert manager.get_matrix("r2.md")[0]["status"] == "needs_experiment"
 
 
 def test_setting_the_status_back_does_not_bypass_the_gate(paper: Path) -> None:
@@ -133,6 +139,8 @@ def test_an_item_flagged_by_an_agent_waits_for_a_log_too(paper: Path) -> None:
     assert not autofix_state(paper, _row(paper, "R1-C2"))["allowed"]
     update_review_item(REVIEW, "R1-C2", status="pending")
     assert not autofix_state(paper, _row(paper, "R1-C2"))["allowed"]
+    ReviewsManager(paper).update_item(REVIEW, "R1-C2", action_type="experiment_needed")
+    ReviewsManager(paper).approve(REVIEW)
     _add_log(paper, "new.csv")
     assert autofix_state(paper, _row(paper, "R1-C2"))["allowed"]
 

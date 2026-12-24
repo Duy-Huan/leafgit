@@ -23,6 +23,7 @@ from leafgit.registry import ProjectRegistry
 from leafgit.reviews_manager import ReviewsManager
 from leafgit.web.app import create_app
 from leafgit.worktree_manager import create_worktree
+from tests.reviews import triage
 
 REPLY = "Refs turn answered."
 FAKE = """#!{python}
@@ -49,6 +50,7 @@ REVIEW = (
 def _paper(root: Path) -> None:
     ReviewsManager(root).save_review("round_1_ieee.md", REVIEW)
     ReviewsManager(root).parse_review_markdown("round_1_ieee.md")
+    triage(ReviewsManager(root), "round_1_ieee.md", "rebuttal", "experiment", "figure")
     store = IssueStore(root)
     store.create(
         "Reviewer #2 - Comment 4",
@@ -164,13 +166,21 @@ def test_resolve_a_review_item(paper: Path) -> None:
         linked_baseline_sha="abc",
     )
     matrix.write_text(json.dumps(data), encoding="utf-8")
-    data["rows"][0]["response_plan"] = ""
-    matrix.write_text(json.dumps(data), encoding="utf-8")
+    ReviewsManager(paper).update_item(
+        "round_1_ieee.md", "ROUND_1_IEEE-C3", response_plan="Larger fonts", concern="Unreadable"
+    )
+    ReviewsManager(paper).approve("round_1_ieee.md", ["ROUND_1_IEEE-C3"], note="In colour")
     both = chat_refs.resolve_refs(
         paper, [("review", "ROUND_1_IEEE-C1"), ("review", "ROUND_1_IEEE-C3")]
     )
     assert [a["id"] for a in both["attached"]] == ["ROUND_1_IEEE-C1", "ROUND_1_IEEE-C3"]
     assert both["block"].count("Response plan:") == 1  # C1 has none
+    assert "The worry behind it: Unreadable" in both["block"]
+    assert "The author's note: In colour" in both["block"]
+    assert "do not edit for it" not in both["block"]
+    ReviewsManager(paper).approve("round_1_ieee.md", ["ROUND_1_IEEE-C1"], undo=True)
+    again = chat_refs.resolve_refs(paper, [("review", "ROUND_1_IEEE-C1")])["block"]
+    assert "The author has not agreed to this direction yet: do not edit for it." in again
     block = chat_refs.resolve_refs(paper, [("review", "ROUND_1_IEEE-C1")])["block"]
     assert "Linked scoped edit: edit-7" in block
     assert "Linked diff (main.tex, from abc)" in block

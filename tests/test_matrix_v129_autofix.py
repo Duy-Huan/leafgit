@@ -21,6 +21,7 @@ from leafgit.mcp_server import create_review_scoped_edit
 from leafgit.registry import ProjectRegistry
 from leafgit.reviews_manager import ReviewsManager
 from leafgit.web.app import create_app
+from tests.reviews import triage
 
 REVIEW = "r1.md"
 COMMENTS = {
@@ -129,11 +130,13 @@ def _paper(world: dict[str, Any], setup: str, logs: str, span: str) -> tuple[str
     manager = ReviewsManager(repo)
     manager.save_review(REVIEW, f"1. {COMMENTS[kind]}\n")
     manager.parse_review_markdown(REVIEW)
+    triage(manager, REVIEW, kind)
     item = manager.get_matrix(REVIEW)[0]["item_id"]
     if status is not None:
         manager.update_item(REVIEW, item, status=status)
     # Stored as is: the span field's own refusal is checked separately.
     manager.update_item(REVIEW, item, target_location=span)
+    manager.approve(REVIEW)
     time.sleep(0.002)  # A log written now gets a newer mtime than the baseline.
     folder = _logs_dir(repo)
     if logs in ("new-after-flag", "new-then-deleted", "new-seen-then-deleted"):
@@ -269,6 +272,7 @@ def test_auto_fix_of_a_whole_review_sends_only_the_allowed_items(world: dict[str
     manager = ReviewsManager(repo)
     manager.save_review(REVIEW, "".join(f"{i}. {c}\n" for i, c in enumerate(COMMENTS.values(), 1)))
     manager.parse_review_markdown(REVIEW)
+    triage(manager, REVIEW, *COMMENTS)
     rows = manager.get_matrix(REVIEW)
     for row in rows:
         manager.update_item(REVIEW, row["item_id"], target_location="main.tex:L1-L2")
