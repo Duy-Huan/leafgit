@@ -1724,7 +1724,7 @@ def _issue_call(project: str | None, action: Callable[[Any], Any]) -> tuple[str,
     issues = importlib.import_module("leafgit.issues")
     proj = _resolve_project(project)
     try:
-        return proj.name, action(issues.IssueStore(_workspace_root(proj)))
+        return proj.name, action(issues.IssueStore(proj.path))  # the author's page reads them there
     except issues.IssueError as exc:
         raise ValueError(str(exc)) from exc
 

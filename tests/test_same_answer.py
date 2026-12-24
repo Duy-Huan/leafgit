@@ -78,6 +78,17 @@ def test_an_agent_changes_the_references_of_its_worktree_only(
     assert {p: p.read_bytes() for p in sample_git_repo.glob("*.*") if p.is_file()} == main
 
 
+def test_a_ticket_of_the_page_reaches_an_agent_in_a_worktree_and_comes_back(
+    api: TestClient, draft: Path, sample_git_repo: Path
+) -> None:
+    made = {"source": "Reviewer 1 - Comment 1", "type": "minor-wording", "target": "main.tex:L1"}
+    ident = api.post("/api/issues", json={**made, "request": "Explain sigma"}).json()["id"]
+    assert [i["id"] for i in mcp_server.leafgit_issue_list()["issues"]] == [ident]
+    sha = GitManager(draft).commit("Explain sigma")
+    mcp_server.leafgit_issue_submit_fix(ident, str(sha), "We now explain sigma.")
+    assert api.get(f"/api/issues/{ident}").json()["status"] == "needs_review"
+
+
 REFUSED = ["../x.tex", "/etc/x.tex", ".git/config", ".GIT/hooks/x", "a\0b.tex", "", "latexmkrc"]
 
 
