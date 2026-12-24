@@ -889,3 +889,15 @@ The author reported that a bare `?` or `!` shows no IDs (MN14). The class M1 had
 | ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
 
 E2E and stress ran in CI only.
+
+## v1.36.1: installed package (`ai-agents` toolbox, 2026-12-24)
+
+PR #53 was merged. In the release run (51501200500) the job that installs the RPM in the Toolbx image reached its limit of 30 minutes and was cancelled (nothing was published yet); the repeated job was green. GitHub has the 5 files, npm has `@winxkin/leafgit@1.36.1`.
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.36.1`. The base image was removed |
+| Matrix against the installed library, with M5a | cli 405, api 880, ui 567, combo 2601, audit 4, minor 266 | 0 failed, 0 gaps, in one pass |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
