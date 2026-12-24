@@ -4255,6 +4255,13 @@ def skills(ui: UI, paths: Paths) -> None:
         ui.has("#skillWorktreeNote", "skilltest")
         ui.click(f'{own} [data-skill="agent_made"]')
         ui.has("#skillLockBadge", "WORKTREE skilltest")
+        ui.click("#btnToggleAddSkill")  # the author's own go there as well, until the merge
+        ui.fill("#newRepoSkillName", "author_made")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created skills/author_made/SKILL.md")
+        ui.has("#skillLockNotice", "when you merge it")
+        assert (folder / "skills/author_made/SKILL.md").is_file()
+        assert not (top / "author_made").exists()
         ui.js("window.v17ActiveWorktree = 'main'")
         ui.until(
             lambda: not ui.page.locator(f'{own} [data-skill="agent_made"]').count(),

@@ -11527,7 +11527,7 @@
       document.getElementById('skillsCountBadge').textContent = `${coreCount} core · ${skillCatalog.length - coreCount} repo`;
       const note = document.getElementById('skillWorktreeNote');
       note.classList.toggle('hidden', !skillTreeData.worktree);
-      note.textContent = `With what the worktree ${skillTreeData.worktree} added or changed.`;
+      note.textContent = `You are in the worktree ${skillTreeData.worktree}: what you create or edit is saved there and goes to main when you merge it.`;
       const options = skillTreeData.folders.map(f => f.replace(/^skills\//, '')).filter(f => !skillTreeData.files.some(x => skillNodeOf(x.path) === `skills/${f}`));
       document.getElementById('skillFolderOptions').innerHTML = options.map(f => `<option value="${escHtml(f)}"></option>`).join('');
     }
@@ -11690,7 +11690,8 @@
       document.getElementById('skillProblem').textContent = problem || '';
       show('skillProblem', problem);
       document.getElementById('skillLockNotice').textContent = !d ? '' : !own ? 'A Core skill cannot be changed. Copy it to this paper to make your own version.'
-        : d.worktree ? `Saved in the worktree ${d.worktree}; other chats see it once it is merged.` : '';
+        : d.worktree ? `Saved in the worktree ${d.worktree}. It goes to main when you merge it.`
+          : skillTreeData.worktree ? `This is main's version. Save keeps yours in the worktree ${skillTreeData.worktree} until you merge it.` : '';
       show('skillDescriptionRow', own && d.skill && !d.readonly);
       show('btnSaveRepoSkill', own && !d.readonly);
       show('btnDeleteRepoSkill', own);
@@ -11768,6 +11769,7 @@
         folder: document.getElementById('newRepoSkillFolder').value.trim(),
         description: document.getElementById('newRepoSkillDescription').value.trim(),
         source: document.getElementById('newRepoSkillSource').value,
+        worktree: skillWorktree(),
       });
       if (!made.ok) return showToast(made.why, true);
       for (const id of ['newRepoSkillName', 'newRepoSkillFolder', 'newRepoSkillDescription']) document.getElementById(id).value = '';
@@ -11789,7 +11791,7 @@
     async function createSkillFolder() {
       const path = document.getElementById('newSkillFolderPath').value.trim();
       if (!path) return showToast('Enter a folder name', true);
-      const made = await sendSkillChange('/api/skill-files/folder', { path });
+      const made = await sendSkillChange('/api/skill-files/folder', { path, worktree: skillWorktree() });
       if (!made.ok) return showToast(made.why, true);
       document.getElementById('newSkillFolderPath').value = '';
       toggleSkillFolderForm(false);

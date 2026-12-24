@@ -433,12 +433,10 @@ class SkillsManager:
         *,
         folder: str = "",
         expected: str | None = None,
-        in_worktree: bool = False,
     ) -> dict[str, Any]:
         """Create or update a per-repo custom skill (locked Core MCP skills cannot be modified).
 
-        The version in use is changed where it lies and a new skill goes to the main folder;
-        `in_worktree` (an agent at work in a worktree) writes to the worktree in every case.
+        In a worktree everything is saved there and reaches main with the merge.
         `expected` is the hash of the version that was opened: another one raises SkillChanged.
         """
         clean = _clean_name(skill_name)
@@ -453,8 +451,7 @@ class SkillsManager:
             now = file_hash(current.read_bytes()) if current.is_file() else ""
             if now != expected:
                 raise SkillChanged(f"{rel} changed since you opened it.")
-        target = self.workspace / rel if in_worktree else current
-        top = (self.workspace if in_worktree or (held and held[1]) else self.repo_path) / "skills"
+        target, top = self.workspace / rel, self.workspace / SKILLS_DIR_NAME
         if not target.resolve().is_relative_to(top.resolve()):
             raise ValueError(f"Unsafe skill name: {skill_name}")
         atomic_write_text(target, content)

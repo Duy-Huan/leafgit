@@ -962,7 +962,7 @@ def save_paper_skill(
     proj = _resolve_project(project)
     skills = _skills(proj)
     _refuse_locked(proj, skills.skill_rel_path(skill_name, folder))
-    saved = skills.save_skill(skill_name, content, folder=folder, in_worktree=True)
+    saved = skills.save_skill(skill_name, content, folder=folder)
     return {"project": proj.name, **saved}
 
 

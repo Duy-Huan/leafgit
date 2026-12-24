@@ -462,7 +462,7 @@ Skills are written rules that agents follow.
 - **Rename / Move** and **Delete** are at the top right for a skill, and appear on a folder when you point at it. Delete lists every file that goes and says which ones Git cannot bring back. Only an empty folder can be deleted.
 - `Ctrl+S` or **Save** saves. ⚠ marks a skill with a problem, for example a header that cannot be read.
 - **The page follows the files.** A skill that you, an agent or `git pull` writes into `skills/` shows within a few seconds, here and in the `@` menu, and a message always carries the file as it is when its turn starts. If a file changes while you edit it, your text stays and the page asks which version to keep.
-- **Worktrees:** a chat in a worktree also gets the skills that were added or changed there. They carry the worktree's name until you merge them. For everything else the main folder counts, so a skill that you correct there reaches every chat at once. New skills go to the main folder. What an agent saves in a worktree chat stays in its worktree.
+- **Worktrees:** a chat in a worktree also gets the skills that were added or changed there. They carry the worktree's name until you merge them. While you are in a worktree, every skill that you or an agent create or edit is saved in that worktree, and **the merge brings it to main** with the rest. Skills that the worktree did not change come from the main folder as they are now.
 
 In a terminal: `lgit skills list`, `show`, `add NAME --file FILE [--folder writing]` and `remove NAME` (`--whole` when the skill has more files). **Use in chat** attaches the open skill to your message.
 

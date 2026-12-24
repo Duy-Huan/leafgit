@@ -138,10 +138,11 @@ def test_saving_writes_the_version_in_use(paper: Path, worktree: tuple[str, Path
     assert (folder / "skills/mine.md").read_text() == "# Mine 2\n"
     assert not (paper / "skills/mine.md").exists()
     assert here.save_skill("new", "# N\n", folder="a/b")["rel_path"] == "skills/a/b/new/SKILL.md"
-    assert (paper / "skills/a/b/new/SKILL.md").is_file()
+    assert (folder / "skills/a/b/new/SKILL.md").is_file()
+    assert not (paper / "skills/a").exists()
     assert here.save_skill("new", "# N2\n", folder="a/b")["rel_path"] == "skills/a/b/new/SKILL.md"
     # an agent at work in the worktree never writes to main
-    here.save_skill("tone", "# Tone\nAgent.\n", in_worktree=True)
+    here.save_skill("tone", "# Tone\nAgent.\n")
     assert "Old." in (paper / "skills/tone.md").read_text()
     assert "Agent." in here.get_skill("tone")
     with pytest.raises(SkillChanged):
@@ -152,7 +153,7 @@ def test_saving_writes_the_version_in_use(paper: Path, worktree: tuple[str, Path
     here.save_skill("mine", "# Mine 3\n", expected=opened)
     with pytest.raises(PermissionError):
         here.save_skill("ieee_conference", "x", folder="a")
-    (paper / "skills" / "out").symlink_to(paper.parent)
+    (folder / "skills" / "out").symlink_to(paper.parent)
     with pytest.raises(ValueError, match="Unsafe"):
         here.save_skill("x", "x", folder="out")
 
@@ -308,6 +309,51 @@ def test_what_a_worktree_still_holds(paper: Path, worktree: tuple[str, Path]) ->
     put(folder, "tone.md", "# Tone\nAgent.\n")
     with pytest.raises(ValueError, match="version in the main folder"):
         skill_files.what_goes(mgr, "tone.md")
+
+
+def test_what_is_made_in_a_worktree_reaches_main_with_the_merge(
+    config_dir: Path, paper: Path, worktree: tuple[str, Path]
+) -> None:
+    ProjectRegistry(config_dir).add_project("paper", paper, "")
+    wid, folder = worktree
+    api, url = TestClient(create_app(config_dir=config_dir)), "/api/skill-files"
+
+    def seen(where: str) -> dict[str, str]:
+        skills = api.get("/api/skills", params={"worktree": where}).json()["skills"]
+        return {s["id"]: s["worktree"] for s in skills if s["source"] == "repo"}
+
+    body = {"name": "abc", "folder": "w", "worktree": wid}
+    assert api.post(f"{url}/skill", json=body).json()["worktree"] == "draft"
+    tone = api.get(url, params={"path": "tone.md", "worktree": wid}).json()
+    edit = {"path": "tone.md", "content": "# Tone\nMine.\n", "expected": tone["hash"]}
+    assert api.put(url, json={**edit, "worktree": wid}).json()["worktree"] == "draft"
+    assert api.post(f"{url}/folder", json={"path": "e", "worktree": wid}).status_code == 201
+    assert not (paper / "skills/w").exists() and not (paper / "skills/e").exists()
+    assert "Old." in (paper / "skills/tone.md").read_text()
+    assert seen(wid) == {"abc": "draft", "tone": "draft"} and seen("main") == {"tone": ""}
+    assert "skills/e" in skill_files.tree(SkillsManager.at(paper, wid))["folders"]
+    gone = {"path": "e", "files": [], "worktree": wid}
+    assert (
+        api.post(f"{url}/delete", json=gone).status_code == 200
+        and not (folder / "skills/e").exists()
+    )
+
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "skills")
+    merged = api.post(f"/api/worktrees/{wid}/merge", json={})
+    assert merged.status_code == 200, merged.text
+    assert seen("main") == {"abc": "", "tone": ""} == seen(wid)
+    assert "Mine." in (paper / "skills/tone.md").read_text()
+
+
+def test_the_text_a_worktree_started_with_cannot_replace_a_newer_one(
+    paper: Path, worktree: tuple[str, Path]
+) -> None:
+    put(paper, "tone.md", "# Tone\nNew.\n")
+    here = SkillsManager.at(paper, worktree[0])
+    opened = skill_files.read(here, "tone.md")["hash"]
+    with pytest.raises(ValueError, match="main has a newer one"):
+        skill_files.write(here, "tone.md", "# Tone\nOld.\n", expected=opened)
 
 
 def test_agents_see_and_save_the_skills_of_their_worktree(

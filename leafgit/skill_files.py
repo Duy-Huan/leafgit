@@ -102,9 +102,14 @@ def tree(mgr: SkillsManager) -> dict[str, Any]:
         for parent in PurePosixPath(str(f["path"])).parents
         if len(parent.parts) > 1
     }
-    for top, dirs, _names in os.walk(mgr.skills_dir):  # the empty ones too
-        dirs[:] = [d for d in dirs if d not in NOT_SKILLS and not d.startswith(".")]
-        folders |= {Path(top, d).relative_to(mgr.repo_path).as_posix() for d in dirs}
+    for root in {mgr.repo_path, mgr.workspace}:  # the empty ones too; a worktree's only then
+        for top, dirs, _names in os.walk(root / SKILLS_DIR_NAME):
+            dirs[:] = [d for d in dirs if d not in NOT_SKILLS and not d.startswith(".")]
+            folders |= {
+                Path(top, d).relative_to(root).as_posix()
+                for d in dirs
+                if root == mgr.repo_path or not any(Path(top, d).iterdir())
+            }
     return {
         "skills": mgr.list_skills(own),
         "shadowed": [{"name": s.id, "path": s.path, "worktree": s.worktree} for s in shadowed],
@@ -174,16 +179,16 @@ def write(
     expected: str = "",
     description: str | None = None,
 ) -> dict[str, Any]:
-    """Save a file, or add one to a skill (`expected` empty). SkillChanged if it moved on."""
+    """Save a file, or add one to a skill (`expected` empty). SkillChanged if it moved on.
+
+    In a worktree it is saved there, also when the version that was opened is main's.
+    """
     rel = safe_rel(rel)
     found = mgr.files().get(rel)
     if found is not None:
-        worktree = found[1]
-    else:
-        owner = _owner(mgr, rel)
-        worktree = owner.worktree if owner else ""
-    path = _place(_root_of(mgr, worktree), rel)
-    now = file_hash(path.read_bytes()) if path.is_file() else ""
+        _place(_root_of(mgr, found[1]), rel)
+    path = _place(mgr.workspace, rel)
+    now = file_hash(found[0].read_bytes()) if found else ""
     if now != expected:
         raise SkillChanged(
             f"{rel} changed since you opened it." if now else f"{rel} no longer exists."
@@ -195,7 +200,14 @@ def write(
     if path.is_dir():
         raise FileExistsError(f"{rel} is a folder.")
     atomic_write_text(path, content)
-    return read(mgr, rel)
+    saved = read(mgr, rel)
+    if saved["hash"] != file_hash(content.encode("utf-8")):
+        # The text the worktree started with: that is no change of the worktree, so main counts.
+        raise ValueError(
+            f"This is the text {rel} had when the worktree was made, and main has a newer one. "
+            "Change it in the main folder."
+        )
+    return saved
 
 
 def _refuse_core_name(rel: str) -> None:
@@ -207,18 +219,15 @@ def _refuse_core_name(rel: str) -> None:
 def _refuse_taken(mgr: SkillsManager, rel: str) -> None:
     """Nothing may lie at `rel`, as a file, a folder or the other form of the same skill."""
     node = rel.removesuffix(".md")
-    files = mgr.files()
     for taken in (node, f"{node}.md"):
-        if (mgr.repo_path / taken).exists() or taken in files:
+        if any((root / taken).exists() for root in (mgr.repo_path, mgr.workspace)):
             raise FileExistsError(f"{taken} exists already.")
-    if any(name.startswith(f"{node}/") for name in files):
-        raise FileExistsError(f"{node} exists already.")
 
 
 def create_skill(
     mgr: SkillsManager, name: str, *, folder: str = "", description: str = "", source: str = ""
 ) -> dict[str, Any]:
-    """A new folder skill in the main folder, empty or a copy of the Core skill `source`."""
+    """A new folder skill in the workspace, empty or a copy of the Core skill `source`."""
     if "/" in name:
         raise ValueError("Give the name alone and choose its folder.")
     node = safe_rel(f"{folder}/{name}" if folder.strip("/ ") else name).removesuffix(".md")
@@ -234,7 +243,7 @@ def create_skill(
         text = with_meta(core.content, name=title, description=description or core.description)
     else:
         text = with_meta(f"# {title}\n\n", name=title, description=description.strip())
-    atomic_write_text(_place(mgr.repo_path, f"{node}/{SKILL_FILE}"), text)
+    atomic_write_text(_place(mgr.workspace, f"{node}/{SKILL_FILE}"), text)
     return read(mgr, f"{node}/{SKILL_FILE}")
 
 
@@ -243,7 +252,7 @@ def create_folder(mgr: SkillsManager, rel: str) -> str:
     _refuse_taken(mgr, rel)
     if _owner(mgr, rel):
         raise ValueError("Files of a skill get their folder when you add the file.")
-    _place(mgr.repo_path, rel).mkdir(parents=True)
+    _place(mgr.workspace, rel).mkdir(parents=True)
     return rel
 
 
@@ -257,6 +266,8 @@ def _entry(mgr: SkillsManager, rel: str) -> tuple[Path, str, list[str]]:
     worktree = next(iter(copies), "")
     if worktree and any((mgr.repo_path / f).exists() for f in held):
         raise ValueError(f"{rel} has a version in the main folder too. Merge the worktree first.")
+    if not held and not (mgr.repo_path / rel).exists() and mgr.worktree:
+        worktree = mgr.worktree.name  # an empty folder that was made there
     path = _place(_root_of(mgr, worktree), rel)
     if not path.exists():
         raise FileNotFoundError(f"{rel} does not exist.")

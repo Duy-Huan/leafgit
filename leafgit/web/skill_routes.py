@@ -37,10 +37,12 @@ class NewSkillRequest(BaseModel):
     folder: str = ""
     description: str = ""
     source: str = ""
+    worktree: str = ""
 
 
 class NewFolderRequest(BaseModel):
     path: str
+    worktree: str = ""
 
 
 class MoveRequest(BaseModel):
@@ -137,7 +139,7 @@ def skills_router(active_project: Callable[[], Any], bus: EventBus) -> APIRouter
     def new_skill(req: NewSkillRequest) -> dict[str, Any]:
         with _errors():
             made = skill_files.create_skill(
-                _manager(),
+                _manager(req.worktree),
                 req.name,
                 folder=req.folder,
                 description=req.description,
@@ -149,7 +151,7 @@ def skills_router(active_project: Callable[[], Any], bus: EventBus) -> APIRouter
     @router.post("/api/skill-files/folder", status_code=201)
     def new_folder(req: NewFolderRequest) -> dict[str, str]:
         with _errors():
-            path = skill_files.create_folder(_manager(), req.path)
+            path = skill_files.create_folder(_manager(req.worktree), req.path)
         _changed(f"Created {path}", path)
         return {"path": path}
 
