@@ -1779,7 +1779,8 @@ def merge_selected(
     `expect_main`), or when the chosen changes are all in `main` already.
     """
     root = repo_path.resolve()
-    with writing(root):
+
+    def load() -> tuple[dict[str, Any], dict[str, set[int] | None], bool]:
         preview = merge_preview(root, worktree_id)
         if (expect_head and expect_head != preview["head"]) or (
             expect_main and expect_main != preview["main_head"]
@@ -1796,16 +1797,23 @@ def merge_selected(
         chosen = _normalise_selection(preview, selection)
         takes_all = len(chosen) == len(preview["files"]) and all(v is None for v in chosen.values())
         untouched_main = not any(f["main_changed"] for f in preview["files"])
+        return preview, chosen, takes_all and untouched_main
+
+    settle = resolutions or {}
+    if not all(isinstance(r, dict) for r in settle.values()):
+        raise WorktreeError("Each resolution must be an object per file.")
+    if compile_check:
+        preview, _, ordinary = load()
+        if not ordinary:  # it takes its time, and the author goes on saving
+            expect_head = preview["head"]
+            wt_path = resolve_workspace_path(root, worktree_id)[0]
+            res = LatexCompiler().compile(wt_path, main_tex=main_tex, engine=engine)
+            if not res.success:
+                raise WorktreeError("LaTeX compile gate failed in worktree.")
+    with writing(root):
+        preview, chosen, ordinary = load()
         by_path = {f["path"]: f for f in preview["files"]}
-        settle = resolutions or {}
-        if not all(isinstance(r, dict) for r in settle.values()):
-            raise WorktreeError("Each resolution must be an object per file.")
-        if not (takes_all and untouched_main):
-            if compile_check:
-                wt_path = resolve_workspace_path(root, worktree_id)[0]
-                res = LatexCompiler().compile(wt_path, main_tex=main_tex, engine=engine)
-                if not res.success:
-                    raise WorktreeError("LaTeX compile gate failed in worktree.")
+        if not ordinary:
             ctx = _selective_context(root, worktree_id)
             plans: dict[str, Plan] = {}
             conflicts: list[str] = []

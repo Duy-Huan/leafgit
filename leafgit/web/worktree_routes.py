@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -101,8 +102,8 @@ def worktree_router(
     async def create_worktree_api(req: CreateWorktreeRequest) -> dict[str, Any]:
         proj = active_project()
         try:
-            record = create_worktree(
-                proj.path, req.name, base_ref=req.base_ref, activate=req.activate
+            record = await asyncio.to_thread(
+                create_worktree, proj.path, req.name, base_ref=req.base_ref, activate=req.activate
             )
         except (WorktreeError, WorktreeRegistryError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -120,7 +121,7 @@ def worktree_router(
     async def activate_worktree_api(worktree_id: str) -> dict[str, Any]:
         proj = active_project()
         try:
-            record = WorktreeRegistry(proj.path).set_active(worktree_id)
+            record = await asyncio.to_thread(WorktreeRegistry(proj.path).set_active, worktree_id)
         except WorktreeRegistryError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         label = record.name if record else "main"
@@ -142,7 +143,9 @@ def worktree_router(
     async def delete_worktree_api(worktree_id: str, force: bool = Query(False)) -> dict[str, Any]:
         proj = active_project()
         try:
-            result = cleanup_worktree(proj.path, worktree_id, pins, force=force)
+            result = await asyncio.to_thread(
+                cleanup_worktree, proj.path, worktree_id, pins, force=force
+            )
         except (WorktreeError, WorktreeRegistryError) as exc:
             status = 409 if "active" in str(exc) else 400
             raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -204,7 +207,7 @@ def worktree_router(
     async def commit_worktree_api(worktree_id: str, req: CommitWorktreeRequest) -> dict[str, Any]:
         proj = active_project()
         try:
-            res = commit_worktree(proj.path, worktree_id, req.message)
+            res = await asyncio.to_thread(commit_worktree, proj.path, worktree_id, req.message)
         except WorktreeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await bus.publish(
@@ -246,7 +249,8 @@ def worktree_router(
     async def merge_worktree_api(worktree_id: str, req: MergeWorktreeRequest) -> dict[str, Any]:
         proj = active_project()
         try:
-            res = merge_to_main(
+            res = await asyncio.to_thread(
+                merge_to_main,
                 proj.path,
                 worktree_id,
                 compile_check=req.compile_check,
@@ -300,7 +304,8 @@ def worktree_router(
     async def merge_selected_api(worktree_id: str, req: MergeSelectedRequest) -> dict[str, Any]:
         proj = active_project()
         try:
-            res = merge_selected(
+            res = await asyncio.to_thread(
+                merge_selected,
                 proj.path,
                 worktree_id,
                 req.selection,
