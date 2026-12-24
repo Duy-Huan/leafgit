@@ -40,6 +40,8 @@ PANELS = [
     "bib",
     "agents",
     "orchestra",
+    "skills",
+    "reviews",
     "notebooklm",
     "issues",
     "memory",

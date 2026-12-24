@@ -2,11 +2,12 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.37.0
+**Version in this tree:** 1.38.0
 **Updated:** 2026-12-24
 
 ## Where things stand
 
+- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). Where it stands is the last entry of `qa/RUNS.md`.
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
@@ -21,7 +22,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
    - Do exported experiment results of a paper belong in `materials/` (which `lgit repo check` calls a loose folder) or in `others/`? The author has not decided.
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
-   - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra and Issues in Firefox, Safari and on a phone.
+   - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra, Skills, Reviews and Issues in Firefox, Safari and on a phone.
 
 ## Set up a new machine
 

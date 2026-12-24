@@ -609,6 +609,7 @@ def create_app(
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.ref_routes import refs_router
     from leafgit.web.scm_routes import scm_router
+    from leafgit.web.skill_routes import skills_router
     from leafgit.web.submission_routes import submission_router
     from leafgit.web.version_routes import version_router
     from leafgit.web.vscode_routes import vscode_router
@@ -690,7 +691,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.37.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.38.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -898,6 +899,7 @@ def create_app(
     fastapi_app.include_router(presentation_router(_active_project, bus))
     fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
+    fastapi_app.include_router(skills_router(_active_project, bus))
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
     vscode_proxy, stop_vscode = vscode_router(_active_project, _websocket_allowed)
     fastapi_app.include_router(vscode_proxy)
@@ -1950,13 +1952,6 @@ def create_app(
         manifest.record(proj, "language")
         return {**_language_state(proj), "problem": problem}
 
-    @fastapi_app.get("/api/skills")
-    def list_skills_api() -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
-
     @fastapi_app.get("/api/agent/skills")
     def agent_skills_api(agent: str = Query("claude")) -> dict[str, Any]:
         """The agent's own skills, for the chat's `/` menu (LeafGit's skills are under `@`)."""
@@ -1970,55 +1965,6 @@ def create_app(
             return {"agent": agent, "skills": list_agent_skills(agent, repo)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @fastapi_app.get("/api/skills/suggest")
-    def suggest_skills_api(worktree: str = Query("")) -> dict[str, Any]:
-        from leafgit.orchestra import PaperOrchestra
-        from leafgit.skills_manager import suggest_skills
-
-        proj = _active_project()
-        stage = PaperOrchestra(proj.path).status().current_stage
-        return {"stage": stage, "worktree": worktree, "skills": suggest_skills(stage, worktree)}
-
-    @fastapi_app.get("/api/skills/{skill_name}")
-    def get_skill_api(skill_name: str) -> dict[str, str]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            content = SkillsManager(proj.path).get_skill(skill_name)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"name": skill_name, "content": content}
-
-    @fastapi_app.put("/api/skills/{skill_name}")
-    def save_skill_api(skill_name: str, payload: dict[str, str]) -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            return SkillsManager(proj.path).save_skill(skill_name, payload.get("content", ""))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @fastapi_app.delete("/api/skills/{skill_name}")
-    def delete_skill_api(skill_name: str) -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            deleted = SkillsManager(proj.path).delete_skill(skill_name)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Repo skill '{skill_name}' not found.")
-        return {"deleted": skill_name}
 
     @fastapi_app.get("/api/reviews")
     def list_reviews_api() -> dict[str, Any]:
@@ -3509,7 +3455,9 @@ def create_app(
         from leafgit.skills_manager import SkillsManager
 
         try:
-            ctx = SkillsManager(proj.path).turn_context([(s.id, s.mode) for s in req.skills])
+            ctx = SkillsManager.at(proj.path, req.worktree_id).turn_context(
+                [(s.id, s.mode) for s in req.skills]
+            )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Unknown skill: {exc}") from exc
         except ValueError as exc:
@@ -3716,7 +3664,13 @@ def create_app(
     ) -> dict[str, Any]:
         proj = _queue_session(session_id)
         _skill_context(
-            proj, RemoteDispatchRequest(provider=req.provider, prompt=req.prompt, skills=req.skills)
+            proj,
+            RemoteDispatchRequest(
+                provider=req.provider,
+                prompt=req.prompt,
+                skills=req.skills,
+                worktree_id=req.worktree_id,
+            ),
         )  # an unknown skill is refused now, not when its turn starts
         _remember_mcp_url(request)
         try:

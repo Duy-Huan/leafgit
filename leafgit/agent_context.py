@@ -125,18 +125,11 @@ def ensure_chat_worktree(
     )
 
 
-def list_project_skills(repo_path: Path) -> list[str]:
-    """Return names of local project skills under ``skills/`` (sorted, up to 20)."""
-    skills_dir = repo_path / "skills"
-    if not skills_dir.is_dir():
-        return []
-    found: list[str] = []
-    for entry in sorted(skills_dir.iterdir()):
-        if entry.is_dir() and (entry / "SKILL.md").is_file():
-            found.append(entry.name)
-        elif entry.is_file() and entry.suffix.lower() == ".md":
-            found.append(entry.stem)
-    return found[:20]
+def list_project_skills(repo_path: Path, worktree_id: str = "main") -> list[str]:
+    """The names of the paper's own skills as the turn sees them (at any depth, up to 20)."""
+    from leafgit.skills_manager import SkillsManager
+
+    return sorted(SkillsManager.at(repo_path, worktree_id).repo_skills())[:20]
 
 
 def build_agent_context(
@@ -182,9 +175,9 @@ def build_agent_context(
     )
     if locked:
         lines.append(file_locks.context_notice(locked))
-    skills = list_project_skills(allowed) or list_project_skills(root)
+    skills = list_project_skills(root, resolution.worktree_id)
     if skills:
-        lines.append(f"- Local paper skills: {', '.join(skills)}")
+        lines.append(f"- This paper's own skills (`get_paper_skill`): {', '.join(skills)}")
     return "\n".join(lines)
 
 

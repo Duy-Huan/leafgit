@@ -75,6 +75,8 @@ def navigation(ui: UI, paths: Paths) -> None:
         "Bib",
         "Agents",
         "Orchestra",
+        "Skills",
+        "Reviews",
         "NotebookLM",
         "Memory",
         "Issues",
@@ -4089,6 +4091,25 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click(ui.on("resetOrchestra()"))
         ui.toast("reset")
 
+
+@flow
+def skills(ui: UI, paths: Paths) -> None:
+    paper = paths["paper"]
+    own = "#skillsPillList"
+    top = paper / "skills"
+
+    def write(rel: str, text: str) -> Path:
+        (top / rel).parent.mkdir(parents=True, exist_ok=True)
+        (top / rel).write_text(text, "utf-8")
+        return top / rel
+
+    def text() -> str:
+        return str(ui.page.locator("#skillEditorText").input_value())
+
+    def in_menu(name: str) -> bool:
+        return bool(ui.page.locator(f'#skillMenu [data-skill-pick="{name}"]').count())
+
+    tab(ui, "Skills")
     with ui.case("Skills", "open the form and Cancel"):
         ui.click("#btnToggleAddSkill")
         ui.shown("#addRepoSkillBox")
@@ -4098,18 +4119,164 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click("#btnToggleAddSkill")
         ui.click("#btnCreateRepoSkill")
         ui.toast("skill name")
-    with ui.case("Skills", "create, save and delete a repository skill"):
-        ui.fill("#newRepoSkillName", "matrix_skill")
-        ui.fill("#newRepoSkillContent", "# Rule\n")
+    with ui.case("Skills", "the name of a Core skill is refused", NO):
+        ui.fill("#newRepoSkillName", "tikz_diagram")
         ui.click("#btnCreateRepoSkill")
-        ui.toast("Created repo custom skill")
-        ui.click('#skillsPillList [onclick*="matrix_skill"]')
-        ui.until(lambda: "Rule" in ui.page.locator("#skillEditorText").input_value(), "content")
-        ui.fill("#skillEditorText", "# Rule 2\n")
+        ui.toast("name of a Core skill")
+    with ui.case("Skills", "create a skill in a folder, with a description"):
+        ui.fill("#newRepoSkillName", "matrix_skill")
+        ui.fill("#newRepoSkillFolder", "writing")
+        ui.fill("#newRepoSkillDescription", "Our rules")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created skills/writing/matrix_skill/SKILL.md")
+        ui.shown(f'{own} [data-skill="matrix_skill"]')
+        assert 'description: "Our rules"' in (top / "writing/matrix_skill/SKILL.md").read_text()
+    with ui.case("Skills", "edit, save and preview it"):
+        ui.fill("#skillEditorText", "---\ndescription: Our rules\n---\n# Rule\n- keep it short\n")
+        ui.shown("#skillDirtyBadge")
+        ui.fill("#skillDescriptionInput", "Short rules")
+        ui.page.locator("#skillDescriptionInput").press("Control+s")
+        ui.toast("Saved skills/writing/matrix_skill/SKILL.md")
+        ui.gone("#skillDirtyBadge")
+        ui.until(lambda: 'description: "Short rules"' in text(), "description in the text")
+        ui.click("#btnSkillPreviewToggle")
+        ui.has("#skillPreview", "keep it short")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillEditorText")
+    with ui.case("Skills", "a file that belongs to a skill"):
+        ui.answer = "references/symbols.md"
+        ui.click("#btnAddSkillFile")
+        ui.answer = ""
+        ui.toast("Created skills/writing/matrix_skill/references/symbols.md")
+        ui.shown(f'{own} [data-skill-file$="symbols.md"]')
+        ui.fill("#skillEditorText", "x is a vector")
         ui.click("#btnSaveRepoSkill")
-        ui.toast("Saved repo skill")
+        ui.toast("Saved")
+    with ui.case("Skills", "Rename / Move takes the skill and its files along"):
+        ui.click(f'{own} [data-skill="matrix_skill"]')
+        ui.click("#btnRenameSkill")
+        ui.click('#skillMoveBox button:has-text("Cancel")')
+        ui.gone("#skillMoveBox")
+        ui.click("#btnRenameSkill")
+        ui.fill("#skillMoveName", "house_rules")
+        ui.fill("#skillMoveFolder", "style/deep")
+        ui.click("#btnMoveSkill")
+        ui.toast("Moved to skills/style/deep/house_rules")
+        ui.shown(f'{own} [data-skill="house_rules"]')
+        assert (top / "style/deep/house_rules/references/symbols.md").is_file()
+    with ui.case("Skills", "+ Folder, and a folder that holds something is not deleted", NO):
+        ui.click("#btnNewSkillFolder")
+        ui.click('#skillFolderBox button:has-text("Cancel")')
+        ui.click("#btnNewSkillFolder")
+        ui.click("#btnCreateSkillFolder")
+        ui.toast("folder name")
+        ui.fill("#newSkillFolderPath", "later")
+        ui.click("#btnCreateSkillFolder")
+        ui.toast("Created skills/later/")
+        ui.has(own, "later/")
+        ui.js("deleteSkillEntry('skills/style')")
+        ui.toast("not empty")
+        ui.page.locator(f'{own} [title="Rename or move skills/later"]').click(force=True)
+        ui.fill("#skillMoveName", "soon")
+        ui.click("#btnMoveSkill")
+        ui.toast("Moved to skills/soon")
+        ui.page.locator(f'{own} [title="New skill in skills/soon"]').click(force=True)
+        ui.until(
+            lambda: ui.page.locator("#newRepoSkillFolder").input_value() == "soon", "the folder"
+        )
+        ui.js("toggleAddRepoSkillForm(false)")
+        ui.page.locator(f'{own} [title="Delete skills/soon"]').click(force=True)
+        ui.toast("Deleted skills/soon")
+    with ui.case("Skills", "delete a skill with all its files"):
+        ui.click(f'{own} [data-skill="house_rules"]')
         ui.click("#btnDeleteRepoSkill")
-        ui.toast("Deleted repo skill")
+        ui.toast("Deleted skills/style/deep/house_rules")
+        ui.gone(f'{own} [data-skill="house_rules"]')
+        assert not (top / "style/deep/house_rules").exists()
+
+    # The case of the author: files come, change and go outside the page.
+    with ui.case("Live skills", "skill.md written by an editor appears without a reload"):
+        path = write("live/abc/skill.md", "---\ndescription: Live one\n---\n# First text\n")
+        ui.has(own, "live/", 8)
+        ui.fill("#skillFilterInput", "abc")
+        ui.click(f'{own} [data-skill="abc"]')
+        ui.fill("#skillFilterInput", "")
+        ui.until(lambda: "First text" in text(), "content")
+    with ui.case("Live skills", "a change on disk shows in the open editor"):
+        path.write_text("---\ndescription: Live one\n---\n# Second text\n", "utf-8")
+        ui.until(lambda: "Second text" in text(), "the new text", 8)
+    with ui.case("Live skills", "text being written is kept when the file changes", NO):
+        ui.fill("#skillEditorText", "mine")
+        path.write_text("# Third text\n", "utf-8")
+        ui.has("#skillDiskText", "changed on disk", 8)
+        assert text() == "mine"
+        ui.click("#btnSaveRepoSkill")
+        ui.toast("changed since you opened it")
+        assert path.read_text("utf-8") == "# Third text\n"
+    with ui.case("Live skills", "Show the new version, or Keep mine and save"):
+        ui.click("#btnSkillTakeDisk")
+        ui.until(lambda: "Third text" in text(), "the version of the disk")
+        ui.fill("#skillEditorText", "# Mine again")
+        path.write_text("# Fourth text\n", "utf-8")
+        ui.has("#skillDiskText", "changed on disk", 8)
+        ui.click("#btnSkillKeepMine")
+        ui.gone("#skillDiskNotice")
+        ui.click("#btnSaveRepoSkill")
+        ui.toast("Saved")
+        assert path.read_text("utf-8") == "# Mine again"
+    with ui.case("Live skills", "the @ menu follows the files while it is open"):
+        tab(ui, "Agents")
+        ui.fill("#chatComposerInput", "@zz-live")
+        ui.page.wait_for_timeout(300)
+        write("zz-live.md", "# Z\n")
+        ui.fill("#chatComposerInput", "")
+        ui.page.wait_for_timeout(2100)
+        ui.fill("#chatComposerInput", "@zz-live")
+        ui.until(lambda: in_menu("zz-live"), "the new skill in the menu", 8)
+        write("zz-live-two.md", "# Z\n")
+        ui.until(lambda: in_menu("zz-live-two"), "a skill written while the menu is open", 8)
+        (top / "zz-live-two.md").unlink()
+        ui.until(lambda: not in_menu("zz-live-two"), "it went", 8)
+        ui.fill("#chatComposerInput", "")
+        (top / "zz-live.md").unlink()
+        tab(ui, "Skills")
+    with ui.case("Live skills", "a skill of the chat's worktree has its name on it"):
+        made = ui.js(
+            "fetch('/api/worktrees', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+            " body: JSON.stringify({name: 'skilltest'})}).then(r => r.json())"
+        )
+        wid = made.get("worktree_id") or made["worktree"]["worktree_id"]
+        folder = paper / ".leafgit" / "worktrees" / "skilltest"
+        ui.js(f"window.skillTestWas = window.v17ActiveWorktree; window.v17ActiveWorktree = '{wid}'")
+        (folder / "skills").mkdir(exist_ok=True)
+        (folder / "skills" / "agent_made.md").write_text("# Agent\n", "utf-8")
+        ui.has(own, "agent_made", 10)
+        ui.has(own, "skilltest")
+        ui.has("#skillWorktreeNote", "skilltest")
+        ui.click(f'{own} [data-skill="agent_made"]')
+        ui.has("#skillLockBadge", "WORKTREE skilltest")
+        ui.js("window.v17ActiveWorktree = 'main'")
+        ui.until(
+            lambda: not ui.page.locator(f'{own} [data-skill="agent_made"]').count(),
+            "main does not have it",
+            8,
+        )
+        ui.js(f"fetch('/api/worktrees/{wid}?force=true', {{method: 'DELETE'}}).then(r => r.status)")
+    with ui.case("Live skills", "a skill deleted on disk leaves the tree"):
+        ui.fill("#skillFilterInput", "abc")
+        ui.click(f'{own} [data-skill="abc"]')
+        path.unlink()
+        ui.gone(f'{own} [data-skill="abc"]')
+        ui.fill("#skillFilterInput", "")
+        ui.has("#skillInspectorName", "No skill selected", 8)
+    with ui.case("Skills", "a file with a Core name says why it is not used", NO):
+        write("acm_sigconf.md", "# Copy\n")
+        ui.has(own, "acm_sigconf", 8)
+        ui.click(f'{own} [data-skill-file$="acm_sigconf.md"]')
+        ui.has("#skillProblem", "Not used")
+        ui.gone("#btnInsertSkillRef")
+        (top / "acm_sigconf.md").unlink()
+
     with ui.case("Skills", "the filter opens matching folders and marks the match"):
         ui.fill("#skillFilterInput", "tikz")
         ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
@@ -4129,7 +4296,7 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.has("#skillBreadcrumb", "core / 03-visuals-tikz")
         ui.shown("#skillPreview")
         ui.has("#skillInspectorName", "ieee-tikz-design-system")
-        ui.has("#skillLockNotice", "ock")
+        ui.has("#skillLockNotice", "cannot be changed")
         ui.true(
             "document.getElementById('skillEditorText').readOnly || document.getElementById('btnSaveRepoSkill').disabled || document.getElementById('btnSaveRepoSkill').classList.contains('hidden')"
         )
@@ -4145,23 +4312,23 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.shown("#tabAgents")
         ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
         ui.js("removeSkillChip('ieee-tikz-design-system')")
-        tab(ui, "Orchestra")
-    with ui.case("Skills", "a repository skill previews and edits"):
-        ui.click("#btnToggleAddSkill")
-        ui.fill("#newRepoSkillName", "preview_skill")
-        ui.fill("#newRepoSkillContent", "# Preview Skill\n- keep it short\n")
+        tab(ui, "Skills")
+    with ui.case("Skills", "a Core skill is copied under a new name"):
+        ui.fill("#skillFilterInput", "")
+        ui.js("openSkill('ieee-tikz-design-system')")
+        ui.click("#btnCopyCoreSkill")
+        ui.fill("#newRepoSkillName", "our-tikz")
         ui.click("#btnCreateRepoSkill")
-        ui.toast("Created repo custom skill")
-        ui.click('#skillsPillList [data-skill="preview_skill"]')
-        ui.shown("#skillEditorText")
-        ui.click("#btnSkillPreviewToggle")
-        ui.shown("#skillPreview")
-        ui.has("#skillPreview", "keep it short")
-        ui.click("#btnSkillPreviewToggle")
-        ui.shown("#skillEditorText")
+        ui.toast("Created skills/our-tikz/SKILL.md")
+        ui.until(lambda: 'name: "our-tikz"' in text(), "the copy")
         ui.click("#btnDeleteRepoSkill")
-        ui.toast("Deleted repo skill")
+        ui.toast("Deleted skills/our-tikz")
 
+
+@flow
+def reviews(ui: UI, paths: Paths) -> None:
+    paper = paths["paper"]
+    tab(ui, "Reviews")
     with ui.case("Reviews", "check without a file is refused", NO):
         ui.click("#btnCheckReview")
         ui.toast("Select or upload")
@@ -4240,7 +4407,7 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
         ui.shown('[onclick^="undoChatChange"]', 40)
     git(paper, "checkout", "-q", "--", "main.tex")
-    tab(ui, "Orchestra")
+    tab(ui, "Reviews")
     row, state = '#revisionMatrixBody [data-review-item="ROUND1-C1"]', "[data-review-state='{}']"
     with ui.case("Reviews", "Resolve ends a comment and Reopen takes it back"):
         ui.has("#reviewProgress", "0 of 2 comments finished")
@@ -5584,7 +5751,7 @@ def v126_features(ui: UI, _paths: Paths) -> None:
         ui.page.locator("#remoteShareLinks button").first.click()
         ui.click('#authModal button[onclick="closeAuthModal()"]')
 
-        tab(ui, "Orchestra")
+        tab(ui, "Reviews")
         ui.mark = len(ui.responses)
         with ui.page.expect_file_chooser() as pdf_chooser:
             ui.click("#btnImportAdvisorPdf")

@@ -354,6 +354,11 @@ def run_matrix(base: Path) -> list[Result]:
     c("skills show", ["ghost"], NO)
     c("skills remove", ["mine"])
     c("skills remove", ["mine"], NO)
+    c("skills add", ["ours", "--folder", "writing", "--content", "# Ours"], says="writing/ours")
+    c("skills add", ["ours", "--folder", "../x", "--content", "x"], NO)
+    (paper / "skills" / "writing" / "ours" / "more.md").write_text("x", "utf-8")
+    c("skills remove", ["ours"], NO, says="more.md")
+    c("skills remove", ["ours", "--whole"])
     review = base / "reviewer1.md"
     review.write_text("# Reviewer 1\n1. Fix the wording of the introduction.\n", encoding="utf-8")
     c("review import", [str(review)])

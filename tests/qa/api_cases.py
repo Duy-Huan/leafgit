@@ -729,6 +729,23 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/skills/ghost", NO)
     g("DELETE", "/api/skills/mine")
     g("DELETE", "/api/skills/mine", NO)
+    files = "/api/skill-files"
+    made = g("POST", f"{files}/skill", json={"name": "abc", "folder": "w", "description": "D"})
+    g("POST", f"{files}/skill", NO, json={"name": "abc", "folder": "w"})
+    g("POST", f"{files}/skill", NO, json={"name": "ieee_conference"})
+    g("POST", f"{files}/folder", json={"path": "later"})
+    g("POST", f"{files}/folder", NO, json={"path": "../later"})
+    g("GET", f"{files}?path=skills/w/abc/SKILL.md")
+    g("GET", f"{files}?path=../refs.bib", NO)
+    edit = {"path": "skills/w/abc/SKILL.md", "content": "# A", "expected": made.get("hash", "")}
+    g("PUT", files, json=edit)
+    g("PUT", files, NO, json=edit)  # the file is no longer the one that was opened
+    g("POST", f"{files}/move", json={"path": "skills/w/abc", "new_path": "skills/w/xyz"})
+    g("POST", f"{files}/move", NO, json={"path": "skills/w/abc", "new_path": "skills/w/x"})
+    g("GET", f"{files}/deletion?path=skills/w", NO)
+    g("GET", f"{files}/deletion?path=skills/w/xyz")
+    g("POST", f"{files}/delete", NO, json={"path": "skills/w/xyz", "files": []})
+    g("POST", f"{files}/delete", json={"path": "skills/w/xyz", "files": ["skills/w/xyz/SKILL.md"]})
     review = "# Reviewer 1\n1. Fix the wording of the introduction.\n"
     g("POST", "/api/reviews", json={"name": "r1.md", "content": review})
     g("POST", "/api/reviews", NO, json={"name": "../r.md", "content": "x"})
@@ -1538,6 +1555,8 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("list_paper_skills", NO, project="ghost")
     tool("save_paper_skill", skill_name="mcp-skill", content="# S")
     tool("save_paper_skill", NO, skill_name="../x", content="x")
+    tool("save_paper_skill", skill_name="mcp-two", content="# T", folder="writing")
+    tool("save_paper_skill", NO, skill_name="mcp-two", content="x", folder="../x")
     tool("get_paper_skill", skill_name="mcp-skill")
     tool("get_paper_skill", NO, skill_name="ghost")
     tool(

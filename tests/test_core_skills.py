@@ -102,7 +102,10 @@ def test_repo_skills_are_found_at_any_depth(tmp_path: Path) -> None:
     saved = manager.save_skill("house", "# New\n")
     assert saved["rel_path"] == "skills/writing/house/SKILL.md"
     assert manager.get_skill("house") == "# New\n"
-    assert manager.delete_skill("house") is True
+    with pytest.raises(ValueError, match="further files: .*extra.md"):
+        manager.delete_skill("house")  # its notes would turn into skills of their own
+    assert manager.delete_skill("house", whole=True) is True
+    assert not (root / "writing" / "house").exists()
     with pytest.raises(FileNotFoundError):
         manager.get_skill("house")
 

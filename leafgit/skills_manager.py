@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from leafgit.compiler import LatexCompiler, with_vietnamese_fontenc
 from leafgit.fsutil import atomic_write_text
 from leafgit.orchestra import PaperOrchestra
+
+if TYPE_CHECKING:
+    from leafgit.worktree_registry import WorktreeRecord
 
 SKILLS_DIR_NAME = "skills"
 IMAGES_DIR_NAME = "images"
@@ -90,6 +95,12 @@ _WORKTREE_WORDS = {
     "revis": "refinement",
 }
 MAX_TURN_SKILLS = 12
+# Folders of tools that may land in skills/ and hold nothing an agent should follow.
+NOT_SKILLS = {".git", ".venv", "__pycache__", "node_modules"}
+
+
+class SkillChanged(Exception):
+    """The file is no longer the one that was opened: saving would lose somebody's change."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +112,18 @@ class Skill:
     category: str
     path: str
     content: str
+    # The rest is for the paper's own skills. `worktree` names the worktree that holds a version
+    # main does not have yet ("" for the paper's main folder).
+    file: Path = Path()
+    worktree: str = ""
+    sha: str = ""
+    problem: str = ""
+
+    @property
+    def node(self) -> str:
+        """The skill in the tree: its folder, or its own file."""
+        path = PurePosixPath(self.path)
+        return path.parent.as_posix() if _is_skill_file(path) else self.path
 
     @property
     def title(self) -> str:
@@ -120,6 +143,31 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     except yaml.YAMLError:
         meta = None
     return (meta if isinstance(meta, dict) else {}), text[match.end() :]
+
+
+def _is_skill_file(path: PurePosixPath) -> bool:
+    """`skills/<folder>/SKILL.md`, in any case: people and agents write `skill.md` as well."""
+    return path.name.lower() == SKILL_FILE.lower() and len(path.parts) > 2
+
+
+def file_hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@lru_cache(maxsize=1024)
+def _read_skill(path: str, _stamp: tuple[int, ...]) -> tuple[str, str, str, str]:
+    """(text, hash, description, problem) of a skill file, read again only when it changed."""
+    data = Path(path).read_bytes()
+    text = data.decode("utf-8", errors="replace")
+    meta, body = _split_frontmatter(text)
+    problem = ""
+    if not text.strip():
+        problem = "The file is empty."
+    elif not meta and re.match(r"---\r?\n\s*[\w-]+\s*:", text):
+        problem = "The lines between --- at the top cannot be read, so its description is lost."
+    elif not body.strip():
+        problem = "There are no instructions below the description."
+    return text, file_hash(data), str(meta.get("description") or ""), problem
 
 
 @lru_cache(maxsize=1)
@@ -176,9 +224,21 @@ def suggest_skills(stage: str | None = None, worktree: str | None = None) -> lis
 class SkillsManager:
     """Manages locked Core MCP skills and per-repository custom skills inside <repo>/skills/."""
 
-    def __init__(self, repo_path: Path) -> None:
+    def __init__(self, repo_path: Path, worktree: WorktreeRecord | None = None) -> None:
         self.repo_path = repo_path.resolve()
         self.skills_dir = self.repo_path / SKILLS_DIR_NAME
+        self.worktree = worktree
+
+    @classmethod
+    def at(cls, repo_path: Path, worktree_id: str | None = None) -> SkillsManager:
+        """The skills as a worktree sees them (None: the active one), else the main folder."""
+        from leafgit.worktree_manager import WorktreeError, resolve_workspace_path
+        from leafgit.worktree_registry import WorktreeRegistryError
+
+        try:
+            return cls(repo_path, resolve_workspace_path(repo_path, worktree_id)[2])
+        except (WorktreeError, WorktreeRegistryError):
+            return cls(repo_path)
 
     def _safe_skill_path(self, skill_name: str) -> Path:
         clean = _clean_name(skill_name)
@@ -207,42 +267,103 @@ class SkillsManager:
                 created.append(name)
         return sorted(created)
 
+    @property
+    def workspace(self) -> Path:
+        """The worktree's folder, or the main one."""
+        if self.worktree is None:
+            return self.repo_path
+        return (self.repo_path / self.worktree.rel_path).resolve()
+
+    def files(self) -> dict[str, tuple[Path, str]]:
+        """`skills/...` -> (file, worktree) of every file, as the agent should see it.
+
+        A worktree starts with a copy of main's skills that soon is an old one. Its version counts
+        only where the worktree itself changed the file and main does not hold the change yet.
+        """
+        found: dict[str, tuple[Path, str]] = {}
+        root = self.skills_dir.resolve()
+        for folder, dirs, names in os.walk(self.skills_dir):
+            dirs[:] = [d for d in dirs if d not in NOT_SKILLS]
+            for name in names:
+                path = Path(folder, name)
+                if name.startswith(".") and not name.lower().endswith(".md"):
+                    continue
+                if path.is_file() and path.resolve().is_relative_to(root):
+                    found[path.relative_to(self.repo_path).as_posix()] = (path, "")
+        if self.worktree is not None:
+            from leafgit.worktree_manager import WorktreeError
+            from leafgit.worktree_merge import unmerged_files
+
+            record, root = self.worktree, (self.workspace / SKILLS_DIR_NAME).resolve()
+            try:
+                changed = unmerged_files(
+                    self.repo_path, record.rel_path, record.branch, SKILLS_DIR_NAME
+                )
+            except (WorktreeError, OSError):
+                changed = []
+            for rel in changed:
+                path = self.workspace / rel
+                if path.resolve().is_relative_to(root) and not NOT_SKILLS & set(Path(rel).parts):
+                    found[rel] = (path, record.name)
+        return dict(sorted(found.items(), key=lambda item: PurePosixPath(item[0])))
+
+    def scan(
+        self, listed: dict[str, tuple[Path, str]] | None = None
+    ) -> tuple[dict[str, Skill], list[Skill]]:
+        """(the paper's own skills, the files that carry the name of a Core skill)."""
+        files = {
+            PurePosixPath(rel): where
+            for rel, where in (self.files() if listed is None else listed).items()
+            if rel.lower().endswith(".md")
+        }
+        # A folder has one skill file; `SKILL.md` wins over another spelling beside it.
+        heads: dict[PurePosixPath, PurePosixPath] = {}
+        for path in files:
+            if _is_skill_file(path) and (path.name == SKILL_FILE or path.parent not in heads):
+                heads[path.parent] = path
+        skills: dict[str, Skill] = {}
+        shadowed: list[Skill] = []
+        for path, (file, worktree) in files.items():
+            owner = next((d for d in path.parents if d in heads), None)
+            if owner is not None and path != heads[owner]:
+                continue  # A reference file of a folder skill, not a skill of its own.
+            node = (owner if owner is not None else path.with_suffix("")).relative_to("skills")
+            try:
+                stat = file.stat()
+                stamp = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+                text, sha, description, problem = _read_skill(str(file), stamp)
+            except OSError:
+                continue  # Deleted or closed to us since it was listed.
+            skill_id = node.name if node.name not in skills else node.as_posix()
+            category = node.parent.as_posix()
+            skill = Skill(
+                id=skill_id,
+                description=description,
+                category="" if category == "." else category,
+                path=path.as_posix(),
+                content=text,
+                file=file,
+                worktree=worktree,
+                sha=sha,
+                problem=problem,
+            )
+            if is_locked_name(skill_id):
+                shadowed.append(skill)
+            else:
+                skills[skill_id] = skill
+        return skills, shadowed
+
     def repo_skills(self) -> dict[str, Skill]:
         """The paper's own skills, at any depth. A folder with SKILL.md is one skill."""
-        if not self.skills_dir.is_dir():
-            return {}
-        root = self.skills_dir.resolve()
-        files = [
-            p
-            for p in sorted(self.skills_dir.rglob("*.md"))
-            if p.is_file() and p.resolve().is_relative_to(root)
-        ]
-        folders = {p.parent for p in files if p.name == SKILL_FILE and p.parent != self.skills_dir}
-        skills: dict[str, Skill] = {}
-        for path in files:
-            owner = next((d for d in (path.parent, *path.parent.parents) if d in folders), None)
-            if owner is not None and path != owner / SKILL_FILE:
-                continue  # A reference file of a folder skill, not a skill of its own.
-            node = path.parent if owner is not None else path.with_suffix("")
-            rel = node.relative_to(self.skills_dir)
-            skill_id = rel.name if rel.name not in skills else rel.as_posix()
-            if is_locked_name(skill_id):
-                continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            parent = rel.parent.as_posix()
-            skills[skill_id] = Skill(
-                id=skill_id,
-                description=str(_split_frontmatter(text)[0].get("description") or ""),
-                category="" if parent == "." else parent,
-                path=path.relative_to(self.repo_path).as_posix(),
-                content=text,
-            )
-        return skills
+        return self.scan()[0]
 
-    def list_skills(self) -> list[dict[str, Any]]:
+    def list_skills(self, own: dict[str, Skill] | None = None) -> list[dict[str, Any]]:
         """List locked Core MCP skills alongside per-repo custom skills in <repo>/skills/."""
         items: list[dict[str, Any]] = []
-        for scope, skills in (("core", load_core_skills()), ("repo", self.repo_skills())):
+        for scope, skills in (
+            ("core", load_core_skills()),
+            ("repo", self.repo_skills() if own is None else own),
+        ):
             for skill in skills.values():
                 locked = scope == "core"
                 items.append(
@@ -261,6 +382,9 @@ class SkillsManager:
                         "scope": scope,
                         "source": scope,
                         "locked": locked,
+                        "worktree": skill.worktree,
+                        "hash": skill.sha,
+                        "problem": skill.problem,
                     }
                 )
         return items
@@ -270,50 +394,98 @@ class SkillsManager:
         core = core_skill(skill_name)
         if core is not None:
             return core
-        clean = _clean_name(skill_name)
-        own = self.repo_skills()
-        if clean in own:
-            return own[clean]
+        own = self._own(skill_name)
+        if own is not None:
+            return own
         self._safe_skill_path(skill_name)
         raise FileNotFoundError(f"Skill not found: {skill_name}")
+
+    def _own(self, skill_name: str) -> Skill | None:
+        """A skill of the paper by its name, or by its path when two have the same name."""
+        clean = _clean_name(skill_name)
+        skills = self.repo_skills()
+        nodes = (f"skills/{clean}", f"skills/{clean}.md")
+        by_path = (s for s in skills.values() if s.node in nodes)
+        return skills.get(clean) or next(by_path, None)
 
     def get_skill(self, skill_name: str) -> str:
         """Read full markdown instructions of a locked Core MCP skill or repo custom skill."""
         return self.find_skill(skill_name).content
 
-    def _repo_file(self, skill_name: str) -> Path:
-        """Where a repo skill is stored: its file if it exists, else skills/<name>.md."""
-        own = self.repo_skills().get(_clean_name(skill_name))
-        if own is not None:
-            return self.repo_path / own.path
-        return self._safe_skill_path(skill_name)
+    def skill_rel_path(self, skill_name: str, folder: str = "") -> str:
+        """Where a skill is stored: its file if it exists, else skills/<name>.md, or
+        skills/<folder>/<name>/SKILL.md when a folder is given."""
+        if folder.strip("/ "):
+            from leafgit.skill_files import safe_rel
 
-    def save_skill(self, skill_name: str, content: str) -> dict[str, Any]:
-        """Create or update a per-repo custom skill (locked Core MCP skills cannot be modified)."""
+            node = safe_rel(f"{folder}/{_clean_name(skill_name)}")
+            own = self._own(node.removeprefix("skills/"))
+            return own.path if own else f"{node}/{SKILL_FILE}"
+        own = self._own(skill_name)
+        if own is not None:
+            return own.path
+        return self._safe_skill_path(skill_name).relative_to(self.repo_path).as_posix()
+
+    def save_skill(
+        self,
+        skill_name: str,
+        content: str,
+        *,
+        folder: str = "",
+        expected: str | None = None,
+        in_worktree: bool = False,
+    ) -> dict[str, Any]:
+        """Create or update a per-repo custom skill (locked Core MCP skills cannot be modified).
+
+        The version in use is changed where it lies and a new skill goes to the main folder;
+        `in_worktree` (an agent at work in a worktree) writes to the worktree in every case.
+        `expected` is the hash of the version that was opened: another one raises SkillChanged.
+        """
         clean = _clean_name(skill_name)
-        if is_locked_name(clean):
+        if is_locked_name(PurePosixPath(clean).name):
             raise PermissionError(
                 f"Core MCP skill '{clean}' is locked. Save a custom repo skill name instead."
             )
-        target = self._repo_file(skill_name)
+        rel = self.skill_rel_path(skill_name, folder)
+        held = self.files().get(rel)
+        current = held[0] if held else self.repo_path / rel
+        if expected is not None:
+            now = file_hash(current.read_bytes()) if current.is_file() else ""
+            if now != expected:
+                raise SkillChanged(f"{rel} changed since you opened it.")
+        target = self.workspace / rel if in_worktree else current
+        top = (self.workspace if in_worktree or (held and held[1]) else self.repo_path) / "skills"
+        if not target.resolve().is_relative_to(top.resolve()):
+            raise ValueError(f"Unsafe skill name: {skill_name}")
         atomic_write_text(target, content)
         return {
             "name": clean,
-            "rel_path": target.relative_to(self.repo_path).as_posix(),
+            "rel_path": rel,
             "bytes": len(content.encode("utf-8")),
             "source": "repo",
             "locked": False,
+            "hash": file_hash(content.encode("utf-8")),
         }
 
-    def delete_skill(self, skill_name: str) -> bool:
-        """Delete a per-repo custom skill by name (locked Core MCP skills cannot be deleted)."""
+    def delete_skill(self, skill_name: str, *, whole: bool = False) -> bool:
+        """Delete a per-repo custom skill by name (locked Core MCP skills cannot be deleted).
+
+        A folder skill with further files goes only with `whole`: without its SKILL.md they
+        would turn into skills of their own.
+        """
+        from leafgit import skill_files
+
         clean = _clean_name(skill_name)
         if is_locked_name(clean):
             raise PermissionError(f"Core MCP skill '{clean}' is locked and cannot be deleted.")
-        target = self._repo_file(skill_name)
-        if not target.is_file():
+        own = self._own(skill_name)
+        if own is None:
+            self._safe_skill_path(skill_name)
             return False
-        target.unlink()
+        files = [f["path"] for f in skill_files.what_goes(self, own.node)]
+        if len(files) > 1 and not whole:
+            raise ValueError(f"Skill '{clean}' has further files: {', '.join(files)}")
+        skill_files.delete(self, own.node, files)
         return True
 
     def turn_context(self, skills: list[tuple[str, str]]) -> dict[str, Any]:

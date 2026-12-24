@@ -145,7 +145,7 @@ When you give work to an agent, name the project (`-p my-paper`) and ask it to r
 
 Open `http://127.0.0.1:8765` while the server runs (`lgit ui` runs it in the foreground instead).
 
-- **Left bar:** **IDE**, **Git & Sync**, **VS Code**, **Research** (References, NotebookLM) and **Agents** (Sessions, Orchestra, Issues, Memory, MCP tools). `Ctrl+\` or the ☰ button hides it.
+- **Left bar:** **IDE**, **Git & Sync**, **VS Code**, **Research** (References, NotebookLM) and **Agents** (Sessions, Orchestra, Skills, Reviews, Issues, Memory, MCP tools). `Ctrl+\` or the ☰ button hides it.
 - **Header:** the project name (switch paper or server), **+ New Project**, **▶ Compile**, **⇄ Sync**, **⚙** Settings. **Accounts**, **?** Help, the command palette (`Ctrl+K`) and the theme switch are there too, behind **⋯** when the window is narrow.
 - **IDE:** file tree (**Files** or `Ctrl+B`), editor, PDF. The **LaTeX | Both | PDF** buttons choose what is shown. Widths and modes are remembered by the browser.
 - **Upload:** the Upload button, or drag files and whole folders from your computer onto the tree or onto one of its folders (the target is outlined). A folder keeps its structure. A name that already exists is replaced only after you confirm. On a public repository an uploaded file becomes public at the next push.
@@ -454,7 +454,17 @@ A paper with memory has `AGENTS.md` and `.agents/` (decisions, handoff, pitfalls
 
 Skills are written rules that agents follow.
 
-**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools, revision after reviews. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
+**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools, revision after reviews. They are locked: nobody can change or delete them. **Paper skills** are your own: Markdown files in the paper's `skills/` folder, in folders as deep as you like. A folder with a `SKILL.md` (or `skill.md`) is one skill, and other files in it, such as `references/symbols.md`, belong to it; a single `.md` file is a skill too. `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others) for agents that work without LeafGit. LeafGit itself uses its Core skills of those names, so the tree marks the copies *not used*.
+
+**Agents → Skills** shows both as a tree:
+
+- **+ Skill** makes a skill in the folder you name, empty or as a copy of a Core skill. Write a description: agents see it in their list and choose by it. **+ File** adds a file to a skill, **+ Folder** makes a folder.
+- **Rename / Move** and **Delete** are at the top right for a skill, and appear on a folder when you point at it. Delete lists every file that goes and says which ones Git cannot bring back. Only an empty folder can be deleted.
+- `Ctrl+S` or **Save** saves. ⚠ marks a skill with a problem, for example a header that cannot be read.
+- **The page follows the files.** A skill that you, an agent or `git pull` writes into `skills/` shows within a few seconds, here and in the `@` menu, and a message always carries the file as it is when its turn starts. If a file changes while you edit it, your text stays and the page asks which version to keep.
+- **Worktrees:** a chat in a worktree also gets the skills that were added or changed there. They carry the worktree's name until you merge them. For everything else the main folder counts, so a skill that you correct there reaches every chat at once. New skills go to the main folder. What an agent saves in a worktree chat stays in its worktree.
+
+In a terminal: `lgit skills list`, `show`, `add NAME --file FILE [--folder writing]` and `remove NAME` (`--whole` when the skill has more files). **Use in chat** attaches the open skill to your message.
 
 **Self-review:** type `@self-review-orchestrator` in the chat. The agent reads the paper like a strict reviewer and writes its report into `.paper_materials/reviews/` without changing the paper (no `.tex` or `.bib` file is edited); its comments then appear under Reviews as review items you can act on.
 
@@ -630,10 +640,10 @@ Agents can list the references with a line on what each is about (`ref_list`), a
 
 ### Review rounds
 
-`lgit review import review.md` stores a review or a whole decision letter in `.paper_materials/reviews/` (Web UI: **Orchestra → Upload .md**). LeafGit cuts it into the comments of each reviewer, word for word; it does not guess what they ask for.
+`lgit review import review.md` stores a review or a whole decision letter in `.paper_materials/reviews/` (Web UI: **Agents → Reviews → Upload .md**). LeafGit cuts it into the comments of each reviewer, word for word; it does not guess what they ask for.
 
 1. **The agent reads.** Type `/leafgit-revise` in the chat, or attach `@leafgit_revise` and name the file. For each comment the agent writes down the worry behind it and what it would do: change the text, change a figure or table, run an experiment, or answer in the letter only. It names comments with the same root and reviewers who want opposite things. Small things (typos, wording) it does at once.
-2. **You decide the direction.** Major comments, experiments and rebuttals wait for you, in the table under **Orchestra** or with `lgit review plan FILE`. Agree with one or with all, choose another way, or add a note for the agent. Agents have no tool for this, and when the plan changes you are asked again.
+2. **You decide the direction.** Major comments, experiments and rebuttals wait for you, in the table under **Reviews** or with `lgit review plan FILE`. Agree with one or with all, choose another way, or add a note for the agent. Agents have no tool for this, and when the plan changes you are asked again.
 3. **The agent revises the paper**, everywhere the change has to be felt, and records the passages that answer each comment. LeafGit checks that they really are new. A comment that needs an experiment waits until you add its log to `.paper_materials/02_experimental_logs/`.
 4. **Check answers** (or `lgit review check`; agents: `review_check`) finds what a reviewer could hold against you: a comment without an answer, a change that the paper does not have, a promise, a number that is neither in the paper nor in the logs, a new sentence that its cited paper does not support or whose words are copied.
 5. **A comment is closed** when it is answered. The table shows where each one stands: *Fixed in the paper*, *Fixed, not merged* (still in a worktree), or *✓ Done, checked* after an agent has read the revised paper against the comment again. An agent can close a comment only with proof: every request of the reviewer in the reviewer's words, each with the sentence of the paper that answers it. LeafGit looks for all of them, and refuses while you have not agreed to a big change, a number has no source, or an experiment has no new log. **What was checked** shows you the pairs. If the passage goes from the paper later, the comment opens again by itself.

@@ -33,6 +33,7 @@ from leafgit.server import app_dir
 if TYPE_CHECKING:
     from leafgit.ref_query import RefQuery
     from leafgit.reviews_manager import ReviewsManager
+    from leafgit.skills_manager import SkillsManager
 
 # A Git hook or agent setting written by a tool call would run code later.
 _OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
@@ -161,6 +162,14 @@ def _workspace_root(proj: ProjectConfig) -> Path:
         return resolve_workspace_path(proj.path, wid or None)[0]
     except WorktreeError:
         return proj.path
+
+
+def _skills(proj: ProjectConfig) -> SkillsManager:
+    """The skills as the worktree of the calling chat (or the active one) sees them."""
+    from leafgit.skills_manager import SkillsManager
+
+    wid = current_mcp_worktree.get() or os.environ.get("LEAFGIT_WORKTREE_ID", "")
+    return SkillsManager.at(proj.path, wid or None)
 
 
 def _safe_project_path(root: Path, rel_path: str) -> Path:
@@ -926,33 +935,35 @@ def ref_commit_pdf(
 @mcp.tool()
 def list_paper_skills(project: str | None = None) -> dict[str, Any]:
     """List the locked Core MCP skills (with category) and the paper's own skills/ files."""
-    from leafgit.skills_manager import SkillsManager
-
     proj = _resolve_project(project)
-    return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
+    return {"project": proj.name, "skills": _skills(proj).list_skills()}
 
 
 @mcp.tool()
 def get_paper_skill(skill_name: str, project: str | None = None) -> dict[str, str]:
     """Read full mandatory instructions for a paper writing or TikZ skill."""
-    from leafgit.skills_manager import SkillsManager
-
     proj = _resolve_project(project)
     return {
         "project": proj.name,
         "skill_name": skill_name,
-        "content": SkillsManager(proj.path).get_skill(skill_name),
+        "content": _skills(proj).get_skill(skill_name),
     }
 
 
 @mcp.tool()
-def save_paper_skill(skill_name: str, content: str, project: str | None = None) -> dict[str, Any]:
-    """Create or update a paper writing skill inside <repo>/skills/."""
-    from leafgit.skills_manager import SkillsManager
+def save_paper_skill(
+    skill_name: str, content: str, project: str | None = None, folder: str = ""
+) -> dict[str, Any]:
+    """Create or update one of the paper's own skills in `skills/` of your workspace.
 
+    With `folder` (such as `writing`) a new skill becomes `skills/<folder>/<name>/SKILL.md`.
+    Start the text with frontmatter that has a one-line `description`: it is what others see.
+    """
     proj = _resolve_project(project)
-    _refuse_locked(proj, f"skills/{skill_name.removesuffix('.md').strip()}.md")
-    return {"project": proj.name, **SkillsManager(proj.path).save_skill(skill_name, content)}
+    skills = _skills(proj)
+    _refuse_locked(proj, skills.skill_rel_path(skill_name, folder))
+    saved = skills.save_skill(skill_name, content, folder=folder, in_worktree=True)
+    return {"project": proj.name, **saved}
 
 
 @mcp.tool()

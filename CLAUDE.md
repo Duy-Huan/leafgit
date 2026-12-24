@@ -116,6 +116,7 @@ The release also has a `.deb`, a macOS package and a Windows (WSL2) installer; `
 
 - `latex_lint.py` (`tests/test_latex_lint.py`) checks the unsaved editor buffer; `ai_suggest.py` (`tests/test_ai_suggest.py`) gives ghost text: Web only, off by default, agent CLI without tools or read-only from an empty directory, rate limited. Keep it that way.
 - `language.py`: the paper's writing language (`en`, `vi`), told to every agent that writes into the paper.
+- Skills of a paper (`skills_manager.py`, `skill_files.py`, `web/skill_routes.py`; `tests/test_skill_files.py`): always read them through `SkillsManager.at(repo, worktree_id)`, never from `proj.path` alone or from a cache. A worktree's file wins only where the worktree changed it. Creating folders, moving and deleting is the author's (Web UI, terminal): no MCP tool. The page never drops text that is being typed.
 - `help.py` (`lgit help`, `/api/help`; `tests/test_help.py` keeps skill names matching) and `guide.py` (`lgit guide`, `/api/guide`; `tests/test_guide.py`). `docs/USER_GUIDE.md` ships in the package: its `## ` headings are the guide's topic names, and it must not use relative or `#anchor` links (the terminal and Help window cannot follow them).
 - `lgit attach` sets `LEAFGIT_PROJECT` (`PROJECT_ENV` in `registry.py`) for a subshell.
 

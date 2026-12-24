@@ -123,7 +123,7 @@ def help_groups(repo: Path | None = None) -> list[dict[str, Any]]:
 
         own = [
             {"name": s["name"], "does": s["title"], "when": s["rel_path"]}
-            for s in SkillsManager(repo).list_skills()
+            for s in SkillsManager.at(repo).list_skills()
             if s["source"] == "repo" and s["name"] not in PAPER_SKILLS
         ]
         if own:

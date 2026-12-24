@@ -84,10 +84,11 @@ def _untracked_file_diff(wt_path: Path, rel: str) -> tuple[int, str]:
     return len(lines), f"{header}@@ -0,0 +1,{len(lines)} @@\n{body}"
 
 
-def _changed_in(wt_path: Path, base_ref: str) -> list[str]:
+def _changed_in(wt_path: Path, base_ref: str, folder: str = ".") -> list[str]:
     """Every path of the worktree that differs from `base_ref`, uncommitted and untracked too."""
-    changed = _git_bytes(wt_path, "diff", "--name-only", "--no-renames", "-z", base_ref)
-    new = _git_bytes(wt_path, "ls-files", "--others", "--exclude-standard", "-z")
+    where = ("--", folder)
+    changed = _git_bytes(wt_path, "diff", "--name-only", "--no-renames", "-z", base_ref, *where)
+    new = _git_bytes(wt_path, "ls-files", "--others", "--exclude-standard", "-z", *where)
     return sorted({*_nul_names(changed), *_nul_names(new)})
 
 
@@ -150,6 +151,20 @@ def merge_state(repo_path: Path, rel_path: str, branch: str) -> str:
     except (WorktreeError, OSError):  # it cannot be told: never claim that it is merged
         return "left"
     return "in_main" if changed else "none"
+
+
+def unmerged_files(repo_path: Path, rel_path: str, branch: str, folder: str) -> list[str]:
+    """The files under `folder` that the worktree added or changed and main does not hold yet."""
+    root = repo_path.resolve()
+    wt_path = root / rel_path
+    base_ref = _merge_base(wt_path, _main_branch(root))
+    waiting = _pending_blobs(root, branch)
+    return [
+        rel
+        for rel in _changed_in(wt_path, base_ref, folder)
+        if (wt_path / rel).is_file()
+        and _left_of_file(root, wt_path, base_ref, waiting, rel) is not False
+    ]
 
 
 def _mark_what_is_left(

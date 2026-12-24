@@ -407,7 +407,9 @@
       #tabIssues > aside { width: 100%; max-height: 40vh; border-right: 0; border-bottom: 1px solid rgb(30 41 59); }
       #tabIssues > section { width: 100%; min-width: 0; flex: none; border-left: 0; }
       /* Worktrees & Merge: list, actions and diff stack too (the detail pane used to be pushed off screen) */
-      #tabWorktrees { flex-direction: column; overflow-y: auto; }
+      #tabWorktrees, #tabSkills { flex-direction: column; overflow-y: auto; }
+      #tabSkills > aside { width: 100% !important; max-height: 50vh; border-right: 0; }
+      #tabSkills > section { flex: none; width: 100%; height: 80vh; }
       #tabWorktrees > aside { width: 100%; max-height: 36vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
       #tabWorktrees > section { flex: none; width: 100%; }
       #tabWorktrees > section > div:last-child { flex-direction: column; overflow: visible; }
@@ -470,6 +472,8 @@
     html[data-ui-mode="simple"] #tabBtnMcp {
       display: none !important;
     }
+      .skill-caret { transition: transform 0.12s; }
+    details[open] > summary > .skill-caret { transform: rotate(90deg); }
   </style>
 </head>
 <body class="flex flex-col h-screen">
@@ -487,10 +491,12 @@
       </div>
     </div>
     <div class="layout-group">
-      <button id="layoutGroup-agents" type="button" onclick="layoutToggleGroup('agents')" class="layout-rail-btn" title="Agents: Sessions, Orchestra, Issues, Memory, MCP" aria-label="Agents: Sessions, Orchestra, Issues, Memory, MCP" aria-haspopup="true"><svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16.5h6"/></svg></button>
+      <button id="layoutGroup-agents" type="button" onclick="layoutToggleGroup('agents')" class="layout-rail-btn" title="Agents: Sessions, Orchestra, Skills, Reviews, Issues, Memory, MCP" aria-label="Agents: Sessions, Orchestra, Skills, Reviews, Issues, Memory, MCP" aria-haspopup="true"><svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16.5h6"/></svg></button>
       <div class="layout-flyout hidden" data-layout-flyout="agents" data-layout-group="agents">
         <button id="tabBtnAgents" type="button" onclick="switchTab('agents')" class="layout-fly-btn">Sessions</button>
         <button id="tabBtnOrchestra" type="button" onclick="switchTab('orchestra')" class="layout-fly-btn">Orchestra</button>
+        <button id="tabBtnSkills" type="button" onclick="switchTab('skills')" class="layout-fly-btn">Skills</button>
+        <button id="tabBtnReviews" type="button" onclick="switchTab('reviews')" class="layout-fly-btn">Reviews</button>
         <button id="tabBtnIssues" type="button" onclick="switchTab('issues')" class="layout-fly-btn">Issues</button>
         <button id="tabBtnMemory" type="button" onclick="switchTab('memory')" class="layout-fly-btn">Memory</button>
         <button id="tabBtnMcp" type="button" onclick="switchTab('mcp')" class="layout-fly-btn">MCP tools</button>
@@ -3027,107 +3033,139 @@
         </div>
       </div>
     </div>
+  </main>
 
-    <!-- Two-Tier Skills Manager (Locked Core MCP vs. Repo Custom skills/) & Deep /leafgit-revise Workbench -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <div id="skillsPanel" class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="text-sm font-semibold text-purple-400">🧩 Core MCP vs. Repo Skills</h3>
-          <div class="flex items-center gap-2">
-            <span id="skillsCountBadge" class="text-xs text-slate-400">0 skills</span>
-            <button id="btnToggleAddSkill" type="button" onclick="toggleAddRepoSkillForm()" class="px-2 py-0.5 rounded bg-purple-700 hover:bg-purple-600 text-[11px] font-semibold text-white">+ Add Repo Skill</button>
-          </div>
-        </div>
-        <!-- Inline Add Repo Skill Form -->
-        <div id="addRepoSkillBox" class="hidden p-2.5 rounded-lg bg-slate-950 border border-purple-700/50 space-y-2 text-xs">
-          <input id="newRepoSkillName" type="text" placeholder="Skill name (e.g. icml_notation, custom_ablation)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100" />
-          <textarea id="newRepoSkillContent" rows="3" placeholder="# Custom Repo Skill&#10;- Rule 1..." class="w-full bg-slate-900 border border-slate-700 rounded p-2 text-xs font-mono text-slate-200"></textarea>
-          <div class="flex justify-end gap-1.5">
-            <button type="button" onclick="toggleAddRepoSkillForm(false)" class="px-2 py-1 rounded bg-slate-800 text-slate-300">Cancel</button>
-            <button id="btnCreateRepoSkill" type="button" onclick="createRepoCustomSkill()" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Create Skill</button>
-          </div>
-        </div>
-        <div class="flex gap-3" style="height: 26rem;">
-          <!-- Left: filter + tree -->
-          <div id="skillTreePane" class="flex flex-col gap-2 min-w-0" style="width: 38%;">
-            <input id="skillFilterInput" type="search" oninput="renderSkillTree()" placeholder="Filter skills..." autocomplete="off" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100" />
-            <div id="skillTree" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-1.5 text-xs space-y-1">
-              <details id="skillRootCore" open>
-                <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">🔒 Core MCP Skills (Locked)</summary>
-                <div id="coreSkillsPillList" class="pl-1"></div>
-              </details>
-              <details id="skillRootRepo" open>
-                <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold uppercase tracking-wider text-purple-300/80">🧩 Repo Custom Skills (skills/)</summary>
-                <div id="skillsPillList" class="pl-1"></div>
-              </details>
-            </div>
-          </div>
-          <!-- Right: inspector -->
-          <div id="skillInspector" class="flex flex-col gap-2 min-w-0 flex-1">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span id="skillInspectorName" class="text-sm font-mono font-semibold text-slate-100 truncate">No skill selected</span>
-                  <span id="skillLockBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold"></span>
-                </div>
-                <div id="skillBreadcrumb" class="text-[11px] text-slate-500 font-mono truncate"></div>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button id="btnSkillPreviewToggle" type="button" onclick="toggleSkillPreview()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">✏️ Edit</button>
-                <button id="btnCopySkillRef" type="button" onclick="copySkillRef()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">📋 Copy @skill</button>
-                <button id="btnInsertSkillRef" type="button" onclick="insertSkillRef()" class="px-2 py-1 rounded bg-purple-800 hover:bg-purple-700 text-[11px] font-semibold text-white">➕ Insert @skill</button>
-              </div>
-            </div>
-            <div id="skillPreview" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 text-sm text-zinc-200"></div>
-            <textarea id="skillEditorText" class="hidden flex-1 w-full bg-slate-950 border border-slate-700 rounded p-2.5 text-xs font-mono text-slate-200" placeholder="Select a Core or Repo skill on the left..."></textarea>
-            <div class="flex items-center justify-between gap-2">
-              <span id="skillLockNotice" class="text-[11px] text-slate-400"></span>
-              <div class="flex items-center gap-1.5">
-                <button id="btnDeleteRepoSkill" type="button" onclick="deleteSelectedSkill()" class="hidden px-2.5 py-1 rounded bg-rose-900/80 hover:bg-rose-800 text-xs text-rose-200">🗑 Delete</button>
-                <button id="btnSaveRepoSkill" type="button" onclick="saveSelectedSkill()" class="px-3 py-1 rounded bg-purple-700 hover:bg-purple-600 text-xs font-semibold text-white">💾 Save Repo Skill</button>
-              </div>
-            </div>
-          </div>
-        </div>
+  <!-- Skills: the paper's own skills/ as a tree, and the locked Core skills -->
+  <main id="tabSkills" class="hidden flex-1 flex min-h-0 overflow-hidden bg-slate-950 text-xs text-slate-200">
+    <aside id="skillTreePane" class="flex flex-col gap-2 min-h-0 p-3 border-r border-slate-800 bg-slate-900" style="width: 22rem;">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-semibold text-purple-400">Skills</h2>
+        <span id="skillsCountBadge" class="text-slate-400">0 skills</span>
       </div>
-
-      <div class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h3 class="text-sm font-semibold text-amber-400">📋 Reviews and revision (/leafgit-revise)</h3>
+      <div id="skillWorktreeNote" class="hidden text-[11px] text-sky-300"></div>
+      <div class="flex items-center gap-1.5">
+        <button id="btnToggleAddSkill" type="button" onclick="toggleAddRepoSkillForm()" class="px-2 py-1 rounded bg-purple-700 hover:bg-purple-600 text-[11px] font-semibold text-white">+ Skill</button>
+        <button id="btnNewSkillFolder" type="button" onclick="toggleSkillFolderForm()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">+ Folder</button>
+      </div>
+      <datalist id="skillFolderOptions"></datalist>
+      <form id="addRepoSkillBox" onsubmit="event.preventDefault(); createRepoCustomSkill()" class="hidden p-2.5 rounded-lg bg-slate-950 border border-purple-700/50 space-y-2">
+        <input id="newRepoSkillName" type="text" aria-label="Skill name" placeholder="Skill name, e.g. icml-notation" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+        <input id="newRepoSkillFolder" type="text" list="skillFolderOptions" autocomplete="off" aria-label="Folder" placeholder="Folder in skills/ (optional)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+        <input id="newRepoSkillDescription" type="text" aria-label="Description" placeholder="When should an agent use it?" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100" />
+        <select id="newRepoSkillSource" aria-label="Start from" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200"></select>
+        <div class="flex justify-end gap-1.5">
+          <button type="button" onclick="toggleAddRepoSkillForm(false)" class="px-2 py-1 rounded bg-slate-800 text-slate-300">Cancel</button>
+          <button id="btnCreateRepoSkill" type="submit" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Create skill</button>
+        </div>
+      </form>
+      <form id="skillFolderBox" onsubmit="event.preventDefault(); createSkillFolder()" class="hidden p-2.5 rounded-lg bg-slate-950 border border-slate-700 space-y-2">
+        <input id="newSkillFolderPath" type="text" list="skillFolderOptions" autocomplete="off" aria-label="Folder path" placeholder="Folder, e.g. writing/figures" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+        <p class="text-[11px] text-slate-400">Git keeps a folder only once a file is in it.</p>
+        <div class="flex justify-end gap-1.5">
+          <button type="button" onclick="toggleSkillFolderForm(false)" class="px-2 py-1 rounded bg-slate-800 text-slate-300">Cancel</button>
+          <button id="btnCreateSkillFolder" type="submit" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Create folder</button>
+        </div>
+      </form>
+      <form id="skillMoveBox" onsubmit="event.preventDefault(); moveSkillEntry()" class="hidden p-2.5 rounded-lg bg-slate-950 border border-sky-800 space-y-2">
+        <div id="skillMoveLabel" class="font-mono text-slate-400 truncate"></div>
+        <input id="skillMoveName" type="text" aria-label="New name" placeholder="Name" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+        <input id="skillMoveFolder" type="text" list="skillFolderOptions" autocomplete="off" aria-label="New folder" placeholder="Folder in skills/ (empty: the top)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 font-mono text-slate-100" />
+        <div class="flex justify-end gap-1.5">
+          <button type="button" onclick="closeSkillMove()" class="px-2 py-1 rounded bg-slate-800 text-slate-300">Cancel</button>
+          <button id="btnMoveSkill" type="submit" class="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-semibold">Rename / Move</button>
+        </div>
+      </form>
+      <input id="skillFilterInput" type="search" oninput="renderSkillTree()" placeholder="Filter skills..." autocomplete="off" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
+      <div id="skillTree" class="flex-1 min-h-0 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-1.5 space-y-1">
+        <details id="skillRootRepo" open>
+          <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold text-purple-300">This paper (skills/)</summary>
+          <div id="skillsPillList" class="pl-1"></div>
+        </details>
+        <details id="skillRootCore" open>
+          <summary class="cursor-pointer select-none px-1 py-1 text-[11px] font-semibold text-zinc-400">🔒 LeafGit Core (locked)</summary>
+          <div id="coreSkillsPillList" class="pl-1"></div>
+        </details>
+      </div>
+    </aside>
+    <section id="skillsPanel" onkeydown="skillKeys(event)" class="flex-1 min-w-0 min-h-0 p-3">
+      <div id="skillInspector" class="flex flex-col gap-2 h-full min-h-0">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span id="skillInspectorName" class="text-sm font-mono font-semibold text-slate-100 truncate">No skill selected</span>
+              <span id="skillLockBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-semibold"></span>
+              <span id="skillDirtyBadge" class="hidden text-amber-300">● Not saved</span>
+            </div>
+            <div id="skillBreadcrumb" class="text-[11px] text-slate-500 font-mono truncate"></div>
+          </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <input id="reviewUploadInput" type="file" accept=".md,.txt" multiple class="hidden" onchange="uploadReviewFiles(event)" />
-            <input id="advisorPdfInput" type="file" accept=".pdf" class="hidden" onchange="importAdvisorPdfComments(event)" />
-            <button id="btnUploadReviews" type="button" onclick="document.getElementById('reviewUploadInput').click()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">📤 Upload .md</button>
-            <button id="btnImportAdvisorPdf" type="button" onclick="document.getElementById('advisorPdfInput').click()" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 border border-indigo-700 text-[11px] font-semibold text-white">📄 Import PDF Comments</button>
-            <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Read comments</button>
-            <button id="btnCheckReview" type="button" onclick="checkReview()" title="Is every comment answered, and is every answer true?" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-[11px] font-semibold text-white">🔎 Check answers</button>
-            <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal &amp; PDF</button>
-            <a id="btnDownloadRebuttalPdf" href="/api/reviews/rebuttal-pdf" target="_blank" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] font-semibold text-white">⬇ Response PDF</a>
-            <button id="btnAdvisorPack" type="button" onclick="buildAdvisorReviewPack()" class="px-2.5 py-1 rounded bg-violet-700 hover:bg-violet-600 text-[11px] font-semibold text-white">📦 Advisor Pack</button>
-            <a id="btnDownloadAdvisorPack" href="/api/reviews/advisor-pack-zip" target="_blank" class="hidden px-2.5 py-1 rounded bg-violet-900 hover:bg-violet-800 border border-violet-700 text-[11px] font-semibold text-violet-100">⬇ Advisor Pack .zip</a>
+            <button id="btnSkillPreviewToggle" type="button" onclick="toggleSkillPreview()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">✏️ Edit</button>
+            <button id="btnCopyCoreSkill" type="button" onclick="copyCoreSkill()" title="Make your own version of this Core skill" class="hidden px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">Copy to this paper</button>
+            <button id="btnAddSkillFile" type="button" onclick="addSkillFile()" title="Add a file that this skill refers to" class="hidden px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">+ File</button>
+            <button id="btnRenameSkill" type="button" onclick="openSkillMove(skillDoc.node)" class="hidden px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">Rename / Move</button>
+            <button id="btnCopySkillRef" type="button" onclick="copySkillRef()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200">📋 Copy @skill</button>
+            <button id="btnInsertSkillRef" type="button" onclick="insertSkillRef()" class="px-2 py-1 rounded bg-purple-800 hover:bg-purple-700 text-[11px] font-semibold text-white">Use in chat</button>
+            <button id="btnDeleteRepoSkill" type="button" onclick="deleteSkillEntry(skillDoc.node)" class="hidden px-2.5 py-1 rounded bg-rose-900/80 hover:bg-rose-800 text-[11px] text-rose-200">🗑 Delete</button>
+            <button id="btnSaveRepoSkill" type="button" onclick="saveSelectedSkill()" class="hidden px-3 py-1 rounded bg-purple-700 hover:bg-purple-600 text-[11px] font-semibold text-white">💾 Save</button>
           </div>
         </div>
-        <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
-        <div id="reviewActions" class="hidden flex items-center gap-2 flex-wrap text-[11px] text-slate-300"></div>
-        <div id="reviewWaiting" class="hidden flex items-center gap-2 flex-wrap text-xs text-amber-200 bg-amber-950/40 border border-amber-800/60 rounded-lg p-2"></div>
-        <div id="reviewProblems" class="hidden text-xs space-y-1 bg-slate-950 border border-slate-800 rounded-lg p-2 max-h-48 overflow-auto"></div>
-        <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-lg">
-          <table class="w-full text-left text-xs">
-            <thead class="bg-slate-900 text-slate-300 border-b border-slate-800">
-              <tr>
-                <th class="p-2">Reviewer Item</th>
-                <th class="p-2">Type / Status</th>
-                <th class="p-2">Target Span</th>
-                <th class="p-2">Plan &amp; Action</th>
-              </tr>
-            </thead>
-            <tbody id="revisionMatrixBody" class="divide-y divide-slate-800 text-slate-200">
-              <tr><td colspan="4" class="p-3 text-slate-500">Upload reviewer .md files or select a review round above.</td></tr>
-            </tbody>
-          </table>
+        <div id="skillDiskNotice" class="hidden flex items-center gap-2 flex-wrap p-2 rounded-lg bg-amber-950/60 border border-amber-700 text-amber-100">
+          <span id="skillDiskText"></span>
+          <button id="btnSkillTakeDisk" type="button" onclick="takeSkillFromDisk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100">Show the new version</button>
+          <button id="btnSkillKeepMine" type="button" onclick="keepMySkillText()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100">Keep mine</button>
         </div>
-        <pre id="rebuttalExportPreview" class="hidden max-h-40 overflow-auto bg-slate-950 border border-emerald-800/60 rounded-lg p-2.5 text-[11px] font-mono text-emerald-200 whitespace-pre-wrap"></pre>
+        <div id="skillProblem" class="hidden p-2 rounded-lg bg-amber-950/40 border border-amber-800/60 text-amber-200"></div>
+        <label id="skillDescriptionRow" class="hidden flex items-center gap-2">
+          <span class="text-slate-400 shrink-0">Description</span>
+          <input id="skillDescriptionInput" type="text" oninput="skillEdited()" placeholder="When should an agent use it? Agents see this line in the list." class="flex-1 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100" />
+        </label>
+        <div id="skillPreview" class="flex-1 min-h-0 overflow-y-auto bg-slate-950 border border-slate-800 rounded-lg p-3 text-sm text-zinc-200"></div>
+        <textarea id="skillEditorText" oninput="skillEdited()" spellcheck="false" class="hidden flex-1 min-h-0 w-full bg-slate-950 border border-slate-700 rounded p-2.5 text-xs font-mono text-slate-200" placeholder="Select a skill on the left..."></textarea>
+        <div class="flex items-center justify-between gap-2">
+          <span id="skillLockNotice" class="text-[11px] text-slate-400 min-w-0"></span>
+        </div>
       </div>
+    </section>
+  </main>
+
+  <!-- Reviews: rounds, comments, answers and the letter -->
+  <main id="tabReviews" class="hidden flex-1 overflow-y-auto p-6 space-y-5 bg-slate-950">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <h3 class="text-sm font-semibold text-amber-400">📋 Reviews and revision (/leafgit-revise)</h3>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <input id="reviewUploadInput" type="file" accept=".md,.txt" multiple class="hidden" onchange="uploadReviewFiles(event)" />
+          <input id="advisorPdfInput" type="file" accept=".pdf" class="hidden" onchange="importAdvisorPdfComments(event)" />
+          <button id="btnUploadReviews" type="button" onclick="document.getElementById('reviewUploadInput').click()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">📤 Upload .md</button>
+          <button id="btnImportAdvisorPdf" type="button" onclick="document.getElementById('advisorPdfInput').click()" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 border border-indigo-700 text-[11px] font-semibold text-white">📄 Import PDF Comments</button>
+          <button id="btnParseActiveReview" type="button" onclick="parseActiveReview()" class="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 text-[11px] font-semibold text-white">⚡ Read comments</button>
+          <button id="btnCheckReview" type="button" onclick="checkReview()" title="Is every comment answered, and is every answer true?" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-[11px] font-semibold text-white">🔎 Check answers</button>
+          <button id="btnExportRebuttal" type="button" onclick="exportRebuttalLetter()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">📝 Export Rebuttal &amp; PDF</button>
+          <a id="btnDownloadRebuttalPdf" href="/api/reviews/rebuttal-pdf" target="_blank" class="hidden px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] font-semibold text-white">⬇ Response PDF</a>
+          <button id="btnAdvisorPack" type="button" onclick="buildAdvisorReviewPack()" class="px-2.5 py-1 rounded bg-violet-700 hover:bg-violet-600 text-[11px] font-semibold text-white">📦 Advisor Pack</button>
+          <a id="btnDownloadAdvisorPack" href="/api/reviews/advisor-pack-zip" target="_blank" class="hidden px-2.5 py-1 rounded bg-violet-900 hover:bg-violet-800 border border-violet-700 text-[11px] font-semibold text-violet-100">⬇ Advisor Pack .zip</a>
+        </div>
+      </div>
+      <div id="reviewRoundList" class="flex flex-wrap gap-1.5 text-xs"></div>
+      <div id="reviewActions" class="hidden flex items-center gap-2 flex-wrap text-[11px] text-slate-300"></div>
+      <div id="reviewWaiting" class="hidden flex items-center gap-2 flex-wrap text-xs text-amber-200 bg-amber-950/40 border border-amber-800/60 rounded-lg p-2"></div>
+      <div id="reviewProblems" class="hidden text-xs space-y-1 bg-slate-950 border border-slate-800 rounded-lg p-2 max-h-48 overflow-auto"></div>
+      <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-lg">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-900 text-slate-300 border-b border-slate-800">
+            <tr>
+              <th class="p-2">Reviewer Item</th>
+              <th class="p-2">Type / Status</th>
+              <th class="p-2">Target Span</th>
+              <th class="p-2">Plan &amp; Action</th>
+            </tr>
+          </thead>
+          <tbody id="revisionMatrixBody" class="divide-y divide-slate-800 text-slate-200">
+            <tr><td colspan="4" class="p-3 text-slate-500">Upload reviewer .md files or select a review round above.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <pre id="rebuttalExportPreview" class="hidden max-h-40 overflow-auto bg-slate-950 border border-emerald-800/60 rounded-lg p-2.5 text-[11px] font-mono text-emerald-200 whitespace-pre-wrap"></pre>
     </div>
   </main>
 
@@ -3678,6 +3716,8 @@
         bib: 'tabBib',
         agents: 'tabAgents',
         orchestra: 'tabOrchestra',
+        skills: 'tabSkills',
+        reviews: 'tabReviews',
         notebooklm: 'tabNotebookLM',
         issues: 'tabIssues',
         memory: 'tabMemory',
@@ -3691,6 +3731,8 @@
         bib: 'tabBtnBib',
         agents: 'tabBtnAgents',
         orchestra: 'tabBtnOrchestra',
+        skills: 'tabBtnSkills',
+        reviews: 'tabBtnReviews',
         notebooklm: 'tabBtnNotebookLM',
         issues: 'tabBtnIssues',
         memory: 'tabBtnMemory',
@@ -3712,10 +3754,9 @@
       if (tab === 'mcp') loadMcpTools();
       if (tab === 'bib') loadBibEntries();
       if (tab === 'agents') loadAgentSessions();
-      if (tab === 'orchestra') {
-        loadOrchestraAndMaterials();
-        loadSkillsAndReviews();
-      }
+      if (tab === 'orchestra') loadOrchestraAndMaterials();
+      if (tab === 'skills') loadSkills();
+      if (tab === 'reviews') loadReviews();
       if (tab === 'notebooklm') loadNotebookLMStatus();
       if (tab === 'memory') loadMemory();
       if (tab === 'issues') {
@@ -3784,7 +3825,9 @@
       { label: 'Switch to LaTeX IDE', group: 'Nav', run: () => switchTab('ide') },
       { label: 'Switch to VS Code', group: 'Nav', run: () => switchTab('vscode') },
       { label: 'Switch to AI Sessions (Claude / Antigravity / Codex)', group: 'Nav', run: () => switchTab('agents') },
-      { label: 'Switch to PaperOrchestra, Skills & Reviews', group: 'Nav', run: () => switchTab('orchestra') },
+      { label: 'Switch to PaperOrchestra', group: 'Nav', run: () => switchTab('orchestra') },
+      { label: 'Switch to Skills', group: 'Nav', run: () => switchTab('skills') },
+      { label: 'Switch to Reviews', group: 'Nav', run: () => switchTab('reviews') },
       { label: 'Switch to Revision Tickets (Issues)', group: 'Nav', run: () => switchTab('issues') },
       { label: 'Switch to Agent Memory', group: 'Nav', run: () => switchTab('memory') },
       { label: 'Switch to Visual Reference Manager', group: 'Nav', run: () => switchTab('bib') },
@@ -9918,11 +9961,35 @@
       renderSkillChips();
     }
 
+    // The list as the chat's worktree sees it. skills/ changes under the page (an editor, an
+    // agent, git), so a list older than two seconds is asked for again.
+    let skillCatalogKey = '';
+    let skillCatalogAt = 0;
+    let skillCatalogText = '';
+    let skillCatalogAsked = null;
+    function skillWorktree() { return window.v17ActiveWorktree || 'main'; }
     async function ensureSkillCatalog(force = false) {
-      if (skillCatalog.length && !force) return skillCatalog;
-      const res = await fetch('/api/skills').catch(() => null);
-      if (res && res.ok) skillCatalog = (await res.json()).skills || [];
-      return skillCatalog;
+      const key = skillWorktree();
+      if (!force && key === skillCatalogKey && Date.now() - skillCatalogAt < 2000) return skillCatalog;
+      if (skillCatalogAsked?.key === key && !force) return skillCatalogAsked.answer;
+      const asked = { key };
+      skillCatalogAsked = asked;
+      asked.answer = (async () => {
+        const res = await fetch(`/api/skills?worktree=${encodeURIComponent(key)}`).catch(() => null);
+        const text = res && res.ok ? await res.text() : null;
+        if (skillCatalogAsked !== asked) return skillCatalogAsked?.answer || skillCatalog;  // a newer one was asked for
+        skillCatalogAsked = null;
+        if (text === null) return skillCatalog;
+        skillCatalogKey = key;
+        skillCatalogAt = Date.now();
+        if (text !== skillCatalogText) {
+          skillCatalogText = text;
+          skillTreeData = JSON.parse(text);
+          skillCatalog = skillTreeData.skills;
+        }
+        return skillCatalog;
+      })();
+      return asked.answer;
     }
     function skillByName(name) {
       return skillCatalog.find(s => s.name === name || (s.aliases || []).includes(name));
@@ -9997,7 +10064,7 @@
           return `<button type="button" role="option" data-skill-pick="${escHtml(sk.name)}" onmousedown="event.preventDefault(); pickSkillMenu(${i})" class="w-full text-left px-2.5 py-1.5 rounded-xl flex items-center gap-2 transition ${i === skillMenuIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/80'}">` +
             `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${core ? 'bg-zinc-700 text-zinc-200' : 'bg-purple-900 text-purple-200'}">${core ? 'CORE' : 'REPO'}</span>` +
             `<span class="font-mono text-xs font-semibold text-amber-300 shrink-0">${escHtml(sk.name)}</span>` +
-            `<span class="text-[10px] text-zinc-500 shrink-0">${escHtml(sk.category || '')}</span>` +
+            `<span class="text-[10px] text-zinc-500 shrink-0">${escHtml([sk.category, sk.worktree && `worktree ${sk.worktree}`].filter(Boolean).join(' · '))}</span>` +
             `<span class="text-[11px] text-zinc-400 truncate">${escHtml(sk.description || '')}</span></button>`;
         }).join('');
       menu.classList.remove('hidden');
@@ -10221,8 +10288,7 @@
 
     function openRefSource(kind) {
       closeRefMenu();
-      switchTab(kind === 'ticket' ? 'issues' : 'orchestra');
-      if (kind === 'review') document.getElementById('reviewRoundList').scrollIntoView({ block: 'center' });
+      switchTab(kind === 'ticket' ? 'issues' : 'reviews');
     }
 
     function refMenuKey(event) {
@@ -11334,10 +11400,10 @@
       loadOrchestraAndMaterials();
     }
 
-    let selectedSkillName = null;
-    let selectedSkillLocked = false;
+    let skillDoc = null;  // what the right side shows: { name, core, node, path, hash, content, ... }
     let activeReviewFile = null;
     let skillCatalog = [];
+    let skillTreeData = { skills: [], shadowed: [], folders: [], files: [], worktree: '' };
     let skillStageFolder = '';
     let skillPreviewMode = true;
     const skillOpenFolders = new Set();
@@ -11367,7 +11433,7 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(s);
       }
-      const item = s => `<button type="button" onclick="openSkill(${jsArg(s.name)}, ${locked})" data-skill="${escHtml(s.name)}" title="${escHtml(s.description || s.title || '')}" class="skill-tree-item w-full text-left px-2 py-1 rounded hover:bg-slate-800 font-mono ${locked ? 'text-zinc-300' : 'text-purple-200'} ${s.name === selectedSkillName ? 'bg-slate-800 ring-1 ring-purple-600/60' : ''}">${locked ? '🔒 ' : ''}${highlightSkillName(s.name, words)}</button>`;
+      const item = s => `<button type="button" onclick="openSkill(${jsArg(s.name)})" data-skill="${escHtml(s.name)}" title="${escHtml(s.description || s.title || '')}" class="skill-tree-item w-full text-left px-2 py-1 rounded hover:bg-slate-800 font-mono ${locked ? 'text-zinc-300' : 'text-purple-200'} ${skillDoc?.core && s.name === skillDoc.name ? 'bg-slate-800 ring-1 ring-purple-600/60' : ''}">${locked ? '🔒 ' : ''}${highlightSkillName(s.name, words)}</button>`;
       let html = '';
       for (const [cat, list] of groups) {
         if (!cat) { html += list.map(item).join(''); continue; }
@@ -11385,111 +11451,255 @@
       if (el.open) skillOpenFolders.add(key); else skillOpenFolders.delete(key);
     }
 
+    const isSkillFile = path => path.split('/').length > 2 && path.toLowerCase().endsWith('/skill.md');
+    const skillNodeOf = path => isSkillFile(path) ? path.slice(0, path.lastIndexOf('/')) : path;
+
+    // The tree of skills/: folders, skills and the files that belong to a skill.
+    function repoSkillNodes() {
+      const top = { path: 'skills', name: 'skills', kids: new Map() };
+      const at = path => {
+        let node = top;
+        const parts = path.split('/').slice(1);
+        parts.forEach((name, i) => {
+          if (!node.kids.has(name)) node.kids.set(name, { path: ['skills', ...parts.slice(0, i + 1)].join('/'), name, kids: new Map() });
+          node = node.kids.get(name);
+        });
+        return node;
+      };
+      for (const folder of skillTreeData.folders) at(folder).folder = true;
+      for (const file of skillTreeData.files) Object.assign(at(file.path), { file: true, worktree: file.worktree });
+      const own = skillTreeData.skills.filter(s => s.source === 'repo');
+      for (const skill of own) Object.assign(at(skillNodeOf(skill.path)), { skill, open: skill.path });
+      for (const s of skillTreeData.shadowed) Object.assign(at(skillNodeOf(s.path)), { shadowed: s, open: s.path });
+      return top;
+    }
+
+    function repoSkillTreeHtml(words) {
+      const hit = node => node.skill ? skillMatches(node.skill, words) : words.every(w => node.path.toLowerCase().includes(w));
+      const small = 'opacity-0 group-hover:opacity-100 focus:opacity-100 px-1 rounded text-slate-400 hover:text-slate-100';
+      const tag = node => {
+        const wt = node.skill?.worktree || node.shadowed?.worktree || (node.file && node.worktree) || '';
+        return (wt ? `<span title="In the worktree ${escHtml(wt)}, not merged yet" class="px-1 rounded bg-sky-950 border border-sky-800 text-[10px] text-sky-300 shrink-0">${escHtml(wt)}</span>` : '')
+          + (node.skill?.problem ? `<span title="${escHtml(node.skill.problem)}" class="text-amber-300 shrink-0">⚠</span>` : '')
+          + (node.skill && !node.skill.description && !node.skill.problem ? '<span title="No description: agents see only its name in the list" class="text-[10px] text-slate-500 shrink-0">no description</span>' : '')
+          + (node.shadowed ? '<span title="LeafGit uses its Core skill of this name" class="px-1 rounded bg-zinc-800 text-[10px] text-zinc-400 shrink-0">not used</span>' : '');
+      };
+      const button = (node, label) => {
+        const shown = skillDoc && !skillDoc.core && skillDoc.path === node.open;
+        return `<button type="button" onclick="event.preventDefault(); openSkillFile(${jsArg(node.open)})" ${node.skill ? `data-skill="${escHtml(node.skill.name)}"` : `data-skill-file="${escHtml(node.open)}"`} title="${escHtml(node.skill?.description || node.open)}" class="flex-1 min-w-0 text-left px-2 py-1 rounded font-mono flex items-center gap-1.5 ${shown ? 'bg-purple-900/60 text-white' : 'hover:bg-slate-800 ' + (node.skill ? 'text-purple-200' : 'text-slate-400')}"><span class="truncate">${label}</span>${tag(node)}</button>`;
+      };
+      const draw = (node, inside) => {
+        const kids = [...node.kids.values()]
+          .filter(kid => !(node.open && kid.path === node.open))
+          .sort((a, b) => (b.kids.size > 0) - (a.kids.size > 0) || a.name.localeCompare(b.name));
+        const held = inside || (words.length > 0 && hit(node));
+        const body = kids.map(kid => draw(kid, held)).join('');
+        if (words.length && !held && !body) return '';
+        if (node.file && !node.open) node.open = node.path;
+        const name = node.skill ? highlightSkillName(node.skill.name.split('/').pop(), words) : escHtml(node.name);
+        if (node.open && !body) return `<div class="flex items-center">${button(node, name)}</div>`;
+        const key = `false:${node.path}`;
+        const open = words.length > 0 || skillOpenFolders.has(key);
+        const label = node.open ? button(node, name)
+          : `<span class="flex-1 min-w-0 truncate text-zinc-300">${escHtml(node.name)}/</span>`
+            + `<button type="button" title="New skill in ${escHtml(node.path)}" onclick="event.preventDefault(); toggleAddRepoSkillForm(true, ${jsArg(node.path)})" class="${small}">+</button>`
+            + `<button type="button" title="Rename or move ${escHtml(node.path)}" onclick="event.preventDefault(); openSkillMove(${jsArg(node.path)})" class="${small}">✎</button>`
+            + `<button type="button" title="Delete ${escHtml(node.path)}" onclick="event.preventDefault(); deleteSkillEntry(${jsArg(node.path)})" class="${small}">🗑</button>`;
+        return `<details data-folder="${escHtml(key)}" ${open ? 'open' : ''} ontoggle="skillFolderToggled(this)">`
+          + `<summary class="group cursor-pointer select-none px-1 py-0.5 flex items-center gap-1"><span class="skill-caret text-zinc-500">▸</span>${label}</summary><div class="pl-3 ml-1.5 border-l border-slate-800">${body || '<div class="px-2 py-1 text-slate-500">Empty folder</div>'}</div></details>`;
+      };
+      const top = repoSkillNodes();
+      return [...top.kids.values()].sort((a, b) => (b.kids.size > 0) - (a.kids.size > 0) || a.name.localeCompare(b.name)).map(kid => draw(kid, false)).join('');
+    }
+
     function renderSkillTree() {
       const words = (document.getElementById('skillFilterInput')?.value || '').toLowerCase().split(/\s+/).filter(Boolean);
-      const shown = skillCatalog.filter(s => skillMatches(s, words));
-      const core = shown.filter(s => s.locked || s.source === 'core');
-      const repo = shown.filter(s => !s.locked && s.source !== 'core');
+      const core = skillCatalog.filter(s => s.source === 'core' && skillMatches(s, words));
+      const box = document.getElementById('skillTree');
+      const top = box.scrollTop;
       document.getElementById('coreSkillsPillList').innerHTML = skillTreeHtml(core, true, words);
-      document.getElementById('skillsPillList').innerHTML = repo.length || words.length
-        ? skillTreeHtml(repo, false, words)
-        : '<span class="text-slate-500 text-[11px] px-2">No custom repo skills yet — click + Add Repo Skill or let AI save one.</span>';
+      document.getElementById('skillsPillList').innerHTML = repoSkillTreeHtml(words)
+        || `<span class="text-slate-500 text-[11px] px-2">${words.length ? 'No matching skills.' : 'No skills of your own yet. Create one with + Skill.'}</span>`;
+      box.scrollTop = top;
+      const coreCount = skillCatalog.filter(s => s.source === 'core').length;
+      document.getElementById('skillsCountBadge').textContent = `${coreCount} core · ${skillCatalog.length - coreCount} repo`;
+      const note = document.getElementById('skillWorktreeNote');
+      note.classList.toggle('hidden', !skillTreeData.worktree);
+      note.textContent = `With what the worktree ${skillTreeData.worktree} added or changed.`;
+      const options = skillTreeData.folders.map(f => f.replace(/^skills\//, '')).filter(f => !skillTreeData.files.some(x => skillNodeOf(x.path) === `skills/${f}`));
+      document.getElementById('skillFolderOptions').innerHTML = options.map(f => `<option value="${escHtml(f)}"></option>`).join('');
     }
 
-    async function loadSkillsAndReviews() {
-      const [sRes, rRes, gRes] = await Promise.all([
-        fetch('/api/skills'), fetch('/api/reviews'),
-        fetch(`/api/skills/suggest?worktree=${encodeURIComponent(window.v17ActiveWorktree || '')}`).catch(() => null),
+    let skillsShownText = null;
+    async function loadSkills() {
+      const [, gRes] = await Promise.all([
+        ensureSkillCatalog(true),
+        fetch(`/api/skills/suggest?worktree=${encodeURIComponent(skillWorktree())}`).catch(() => null),
       ]);
-      if (sRes.ok) {
-        const sd = await sRes.json();
-        skillCatalog = sd.skills || [];
-        const coreCount = skillCatalog.filter(s => s.locked || s.source === 'core').length;
-        document.getElementById('skillsCountBadge').textContent = `${coreCount} core · ${skillCatalog.length - coreCount} repo`;
-        if (gRes && gRes.ok) {
-          const first = ((await gRes.json()).skills || [])[0];
-          const hit = skillCatalog.find(s => s.name === first || (s.aliases || []).includes(first));
-          skillStageFolder = hit ? hit.category : '';
-        }
-        renderSkillTree();
-        if (!selectedSkillName && skillCatalog.length) {
-          const repoFirst = skillCatalog.find(s => !s.locked && s.source !== 'core');
-          const first = repoFirst || skillCatalog[0];
-          openSkill(first.name, Boolean(first.locked));
-        }
+      if (gRes && gRes.ok) {
+        const first = ((await gRes.json()).skills || [])[0];
+        const hit = skillCatalog.find(s => s.name === first || (s.aliases || []).includes(first));
+        skillStageFolder = hit ? hit.category : '';
       }
-      if (rRes.ok) {
-        const rd = await rRes.json();
-        const reviews = rd.reviews || [];
-        document.getElementById('reviewRoundList').innerHTML = reviews.map(r =>
-          `<button onclick="openReviewMatrix(${jsArg(r.name)})" class="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-amber-700/60 text-amber-200 font-mono">${escHtml(r.name)}${r.items ? ` ${r.finished}/${r.items}${r.finished === r.items ? ' ✓' : ''}` : ''}</button>`
-        ).join('') || '<span class="text-slate-500">No reviews imported</span>';
-        if (reviews.length) {
-          openReviewMatrix(activeReviewFile && reviews.some(r => r.name === activeReviewFile) ? activeReviewFile : reviews[0].name);
-        } else {
-          activeReviewFile = '';
-          reviewShown = '';
-          document.getElementById('revisionMatrixBody').innerHTML = '<tr><td colspan="4" class="p-3 text-slate-500">Upload reviewer .md files or select a review round above.</td></tr>';
-          for (const box of ['reviewWaiting', 'reviewProblems', 'reviewActions']) document.getElementById(box).classList.add('hidden');
-        }
+      await showSkillCatalog();
+      if (!skillDoc && skillCatalog.length) {
+        const own = skillCatalog.find(s => s.source === 'repo');
+        if (own) await openSkillFile(own.path); else await openSkill(skillCatalog[0].name);
       }
     }
 
-    function toggleAddRepoSkillForm(forceState = null) {
-      const box = document.getElementById('addRepoSkillBox');
-      if (!box) return;
-      const show = forceState !== null ? forceState : box.classList.contains('hidden');
-      box.classList.toggle('hidden', !show);
-      if (show) document.getElementById('newRepoSkillName').focus();
+    async function showSkillCatalog() {
+      if (skillDoc && skillDoc.project !== skillTreeData.project && !skillIsDirty()) skillDoc = null;  // another paper now
+      renderSkillTree();
+      skillsShownText = skillCatalogText;
+      await checkSkillOnDisk();
     }
 
-    async function createRepoCustomSkill() {
-      const name = (document.getElementById('newRepoSkillName').value || '').trim();
-      const content = document.getElementById('newRepoSkillContent').value || `# ${name}\n`;
-      if (!name) return showToast('Enter a custom skill name', true);
-      const res = await fetch(`/api/skills/${encodeURIComponent(name)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        return showToast(err.detail || 'Could not create repo skill', true);
+    // skills/ changes under the page: an editor, an agent, a merge or `git pull` writes there.
+    let skillsWatching = false;
+    async function watchSkills() {
+      const inTab = Boolean(document.getElementById('tabSkills').offsetParent);
+      const inMenu = !document.getElementById('skillMenu').classList.contains('hidden');
+      if (skillsWatching || document.hidden || !(inTab || inMenu)) return;
+      skillsWatching = true;
+      try {
+        const before = skillCatalogText;
+        await ensureSkillCatalog(true);
+        if (inTab && skillCatalogText !== skillsShownText) await showSkillCatalog();
+        if (inMenu && skillCatalogText !== before) await updateSkillMenu();
+      } catch (_err) { /* the server is away: the next look tells */ }
+      skillsWatching = false;
+    }
+    setInterval(watchSkills, 3000);
+
+    const skillText = text => (text || '').replace(/\r\n/g, '\n');
+    function skillIsDirty() {
+      return Boolean(skillDoc && !skillDoc.core && !skillDoc.readonly
+        && (document.getElementById('skillEditorText').value !== skillText(skillDoc.content)
+          || document.getElementById('skillDescriptionInput').value !== skillDoc.description));
+    }
+    function skillEdited() {
+      document.getElementById('skillDirtyBadge').classList.toggle('hidden', !skillIsDirty());
+    }
+    function leaveSkillDoc() {
+      return !skillIsDirty() || confirm(`Your changes to ${skillDoc.path} are not saved. Leave them?`);
+    }
+
+    function skillKeys(event) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      event.stopPropagation();  // elsewhere Ctrl+S compiles the paper
+      if (skillDoc && !skillDoc.core && !skillDoc.readonly) saveSelectedSkill();
+    }
+
+    const skillFileUrl = path => `/api/skill-files?path=${encodeURIComponent(path)}&worktree=${encodeURIComponent(skillWorktree())}`;
+
+    // The open file, when the list says that something changed: read again unless the author types.
+    async function checkSkillOnDisk() {
+      const doc = skillDoc;
+      if (!doc || doc.core || doc.project !== skillTreeData.project) return;
+      const res = await fetch(skillFileUrl(doc.path)).catch(() => null);
+      if (!res || doc !== skillDoc || (!res.ok && res.status !== 404)) return;
+      const disk = res.ok ? await res.json() : null;
+      if (doc !== skillDoc) return;
+      if (disk && disk.hash === doc.hash) {
+        doc.disk = undefined;
+        document.getElementById('skillDiskNotice').classList.add('hidden');
+        if (disk.worktree !== doc.worktree) { doc.worktree = disk.worktree; showSkillHead(); }  // merged
+        return;
       }
-      document.getElementById('newRepoSkillName').value = '';
-      document.getElementById('newRepoSkillContent').value = '';
-      toggleAddRepoSkillForm(false);
-      selectedSkillName = name;
-      await loadSkillsAndReviews();
-      await openSkill(name, false);
-      showToast(`Created repo custom skill: skills/${name}.md`);
+      if (!skillIsDirty()) {
+        if (disk) return showSkillDoc(disk, { again: true });
+        skillDoc = null;
+        document.getElementById('skillEditorText').value = '';
+        return showSkillHead();
+      }
+      doc.disk = disk;
+      document.getElementById('skillDiskText').textContent = disk
+        ? 'This file changed on disk while you were writing.' : 'This file was deleted or moved on disk while you were writing.';
+      document.getElementById('btnSkillTakeDisk').textContent = disk ? 'Show the new version' : 'Drop my text';
+      document.getElementById('skillDiskNotice').classList.remove('hidden');
+    }
+    function takeSkillFromDisk() {
+      const disk = skillDoc?.disk;
+      if (disk) return showSkillDoc(disk, { again: true });
+      skillDoc = null;
+      document.getElementById('skillEditorText').value = '';
+      showSkillHead();
+    }
+    function keepMySkillText() {
+      skillDoc.hash = skillDoc.disk ? skillDoc.disk.hash : '';  // Save now replaces what is there
+      skillDoc.disk = undefined;
+      document.getElementById('skillDiskNotice').classList.add('hidden');
     }
 
-    async function openSkill(name, isLocked = false) {
-      const res = await fetch(`/api/skills/${encodeURIComponent(name)}`);
-      if (!res.ok) return;
+    async function openSkill(name) {
+      const info = skillByName(name);
+      if (info && info.source === 'repo') return openSkillFile(info.path);
+      if (!leaveSkillDoc()) return;
+      const res = await fetch(`/api/skills/${encodeURIComponent(name)}`).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not open the skill ${name}`, true);
       const d = await res.json();
-      selectedSkillName = name;
-      selectedSkillLocked = Boolean(isLocked);
-      const info = skillCatalog.find(s => s.name === name) || {};
+      showSkillDoc({ ...d, core: true, category: info?.category || '' });
+    }
+
+    async function openSkillFile(path) {
+      if (skillDoc?.path === path && skillIsDirty()) return;
+      if (!leaveSkillDoc()) return;
+      const res = await fetch(skillFileUrl(path)).catch(() => null);
+      if (!res || !res.ok) return showToast((res && (await res.json().catch(() => ({}))).detail) || `Could not open ${path}`, true);
+      showSkillDoc(await res.json());
+    }
+
+    function showSkillDoc(d, { again = false } = {}) {
       const editor = document.getElementById('skillEditorText');
+      const preview = document.getElementById('skillPreview');
+      const [at, pt, caret] = [editor.scrollTop, preview.scrollTop, editor.selectionStart];
+      skillDoc = { ...d, project: skillTreeData.project, node: d.path ? skillNodeOf(d.path) : '' };
+      skillDoc.shadowed = !d.core && skillTreeData.shadowed.some(s => s.path === d.path);
+      if (!again) skillPreviewMode = Boolean(d.core || d.readonly);
       editor.value = d.content;
-      editor.readOnly = selectedSkillLocked;
-      document.getElementById('skillInspectorName').textContent = name;
-      document.getElementById('skillBreadcrumb').textContent = [selectedSkillLocked ? 'core' : 'repo', info.category].filter(Boolean).join(' / ');
-      const badge = document.getElementById('skillLockBadge');
-      badge.classList.remove('hidden');
-      badge.textContent = selectedSkillLocked ? 'LOCKED' : 'EDITABLE';
-      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-semibold ${selectedSkillLocked ? 'bg-zinc-800 text-zinc-300 border border-zinc-600' : 'bg-emerald-950 text-emerald-300 border border-emerald-700'}`;
-      document.getElementById('skillLockNotice').textContent = selectedSkillLocked
-        ? `🔒 Core MCP skill '${name}' is read-only (locked).`
-        : `🧩 Editing repo skill: ${info.path || `skills/${name}.md`}`;
-      document.getElementById('btnSaveRepoSkill').classList.toggle('hidden', selectedSkillLocked);
-      document.getElementById('btnDeleteRepoSkill').classList.toggle('hidden', selectedSkillLocked);
-      document.getElementById('btnSkillPreviewToggle').classList.toggle('hidden', selectedSkillLocked);
-      skillPreviewMode = selectedSkillLocked;
+      editor.readOnly = Boolean(d.core || d.readonly);
+      document.getElementById('skillDescriptionInput').value = d.description || '';
+      document.getElementById('skillDiskNotice').classList.add('hidden');
+      for (let dir = skillDoc.node; dir.includes('/'); ) {  // show where it lies
+        dir = dir.slice(0, dir.lastIndexOf('/'));
+        skillOpenFolders.add(`false:${dir}`);
+      }
+      showSkillHead();
       showSkillBody();
       renderSkillTree();
+      if (again) { editor.setSelectionRange(caret, caret); editor.scrollTop = at; preview.scrollTop = pt; }
+    }
+
+    function showSkillHead() {
+      const d = skillDoc;
+      const own = Boolean(d && !d.core);
+      const isSkill = Boolean(d && (d.core || d.skill));
+      const show = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
+      document.getElementById('skillInspectorName').textContent = !d ? 'No skill selected' : d.core ? d.name : d.skill || d.path.split('/').pop();
+      document.getElementById('skillBreadcrumb').textContent = !d ? '' : d.core ? ['core', d.category].filter(Boolean).join(' / ') : d.path;
+      const badge = document.getElementById('skillLockBadge');
+      badge.textContent = own ? (d.worktree ? `WORKTREE ${d.worktree}` : 'EDITABLE') : 'LOCKED';
+      badge.className = `px-1.5 py-0.5 rounded text-[10px] font-semibold border ${!d ? 'hidden' : !own ? 'bg-zinc-800 text-zinc-300 border-zinc-600' : d.worktree ? 'bg-sky-950 text-sky-300 border-sky-700' : 'bg-emerald-950 text-emerald-300 border-emerald-700'}`;
+      const problem = !own ? '' : d.shadowed
+        ? 'Not used: LeafGit has a Core skill of this name and always uses that one. This file serves agents that work without LeafGit. Rename it to use it as your own skill.'
+        : d.problem || d.readonly;
+      document.getElementById('skillProblem').textContent = problem || '';
+      show('skillProblem', problem);
+      document.getElementById('skillLockNotice').textContent = !d ? '' : !own ? 'A Core skill cannot be changed. Copy it to this paper to make your own version.'
+        : d.worktree ? `Saved in the worktree ${d.worktree}; other chats see it once it is merged.` : '';
+      show('skillDescriptionRow', own && d.skill && !d.readonly);
+      show('btnSaveRepoSkill', own && !d.readonly);
+      show('btnDeleteRepoSkill', own);
+      show('btnRenameSkill', own);
+      show('btnAddSkillFile', own && isSkillFile(d.path));
+      show('btnCopyCoreSkill', d && d.core);
+      show('btnSkillPreviewToggle', own && !d.readonly);
+      show('btnCopySkillRef', isSkill && !d.shadowed);
+      show('btnInsertSkillRef', isSkill && !d.shadowed);
+      if (!d) { skillPreviewMode = true; showSkillBody(); }
+      skillEdited();
     }
 
     function showSkillBody() {
@@ -11507,41 +11717,182 @@
       showSkillBody();
     }
 
+    const skillRefName = () => skillDoc && (skillDoc.core ? skillDoc.name : skillDoc.skill);
     async function copySkillRef() {
-      if (!selectedSkillName) return showToast('Select a skill first', true);
-      const ref = `@${selectedSkillName}`;
+      if (!skillRefName()) return showToast('Select a skill first', true);
+      const ref = `@${skillRefName()}`;
       return copyTextToClipboard(ref, `Copied ${ref}`, `Copy failed — type ${ref} in the chat`);
     }
 
     function insertSkillRef() {
-      if (!selectedSkillName) return showToast('Select a skill first', true);
-      if (typeof attachSkillChip !== 'function') return copySkillRef();
+      if (!skillRefName()) return showToast('Select a skill first', true);
+      if (skillIsDirty()) return showToast('Save the skill first: the chat reads the saved file', true);
       switchTab('agents');
-      attachSkillChip(selectedSkillName, 'once');
+      attachSkillChip(skillRefName(), 'once');
+    }
+
+    async function sendSkillChange(url, body, method = 'POST') {
+      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      return { ok: Boolean(res && res.ok), status: res?.status || 0, data, why: typeof data.detail === 'string' ? data.detail : 'It did not work. Try again.' };
+    }
+
+    function toggleAddRepoSkillForm(forceState = null, folder = '', source = '') {
+      const box = document.getElementById('addRepoSkillBox');
+      const show = forceState !== null ? forceState : box.classList.contains('hidden');
+      toggleSkillFolderForm(false);
+      closeSkillMove();
+      box.classList.toggle('hidden', !show);
+      if (!show) { document.getElementById('newRepoSkillFolder').value = ''; return; }  // the next one starts at the top
+      if (folder) document.getElementById('newRepoSkillFolder').value = folder.replace(/^skills\//, '');
+      const pick = document.getElementById('newRepoSkillSource');
+      pick.innerHTML = '<option value="">Start with an empty skill</option>' + skillCatalog.filter(s => s.source === 'core')
+        .map(s => `<option value="${escHtml(s.name)}">Copy of ${escHtml(s.name)}</option>`).join('');
+      pick.value = source;
+      document.getElementById('newRepoSkillName').focus();
+    }
+    function copyCoreSkill() {
+      toggleAddRepoSkillForm(true, '', skillDoc.name);
+      document.getElementById('newRepoSkillName').value = `my-${skillDoc.name}`;
+      document.getElementById('newRepoSkillName').select();
+    }
+
+    async function createRepoCustomSkill() {
+      const name = document.getElementById('newRepoSkillName').value.trim();
+      if (!name) return showToast('Enter a skill name', true);
+      if (!leaveSkillDoc()) return;
+      const made = await sendSkillChange('/api/skill-files/skill', {
+        name,
+        folder: document.getElementById('newRepoSkillFolder').value.trim(),
+        description: document.getElementById('newRepoSkillDescription').value.trim(),
+        source: document.getElementById('newRepoSkillSource').value,
+      });
+      if (!made.ok) return showToast(made.why, true);
+      for (const id of ['newRepoSkillName', 'newRepoSkillFolder', 'newRepoSkillDescription']) document.getElementById(id).value = '';
+      toggleAddRepoSkillForm(false);
+      skillDoc = null;
+      await ensureSkillCatalog(true);
+      showSkillDoc(made.data);
+      document.getElementById('skillEditorText').focus();
+      showToast(`Created ${made.data.path}`);
+    }
+
+    function toggleSkillFolderForm(forceState = null) {
+      const box = document.getElementById('skillFolderBox');
+      const show = forceState !== null ? forceState : box.classList.contains('hidden');
+      if (show) toggleAddRepoSkillForm(false);
+      box.classList.toggle('hidden', !show);
+      if (show) document.getElementById('newSkillFolderPath').focus();
+    }
+    async function createSkillFolder() {
+      const path = document.getElementById('newSkillFolderPath').value.trim();
+      if (!path) return showToast('Enter a folder name', true);
+      const made = await sendSkillChange('/api/skill-files/folder', { path });
+      if (!made.ok) return showToast(made.why, true);
+      document.getElementById('newSkillFolderPath').value = '';
+      toggleSkillFolderForm(false);
+      showToast(`Created ${made.data.path}/`);
+      await loadSkills();
+    }
+
+    let skillMoving = '';
+    function openSkillMove(path) {
+      toggleAddRepoSkillForm(false);
+      skillMoving = path;
+      const parts = path.split('/').slice(1);
+      document.getElementById('skillMoveLabel').textContent = path;
+      document.getElementById('skillMoveName').value = parts.pop();
+      document.getElementById('skillMoveFolder').value = parts.join('/');
+      document.getElementById('skillMoveBox').classList.remove('hidden');
+      document.getElementById('skillMoveName').focus();
+    }
+    function closeSkillMove() {
+      document.getElementById('skillMoveBox').classList.add('hidden');
+    }
+    async function moveSkillEntry() {
+      const name = document.getElementById('skillMoveName').value.trim();
+      const folder = document.getElementById('skillMoveFolder').value.trim().replace(/^\/+|\/+$/g, '');
+      if (!name) return showToast('Enter a name', true);
+      const held = skillDoc && !skillDoc.core && (skillDoc.path === skillMoving || skillDoc.path.startsWith(`${skillMoving}/`));
+      if (held && skillIsDirty()) return showToast('Save or leave your changes first', true);
+      const moved = await sendSkillChange('/api/skill-files/move', { path: skillMoving, new_path: folder ? `${folder}/${name}` : name, worktree: skillWorktree() });
+      if (!moved.ok) return showToast(moved.why, true);
+      const open = held ? moved.data.path + skillDoc.path.slice(skillMoving.length) : '';
+      closeSkillMove();
+      showToast(`Moved to ${moved.data.path}`);
+      if (held) skillDoc = null;
+      await ensureSkillCatalog(true);
+      if (held) await openSkillFile(open); else renderSkillTree();
+    }
+
+    async function addSkillFile() {
+      const name = (prompt(`New file in ${skillDoc.node}/ (for example references/symbols.md):`, 'references/') || '').trim();
+      if (!name || name.endsWith('/') || !leaveSkillDoc()) return;
+      const made = await sendSkillChange('/api/skill-files', { path: `${skillDoc.node}/${name}`, content: '', worktree: skillWorktree() }, 'PUT');
+      if (!made.ok) return showToast(made.status === 409 ? `${name} exists already` : made.why, true);
+      skillDoc = null;
+      await ensureSkillCatalog(true);
+      showSkillDoc(made.data);
+      showToast(`Created ${made.data.path}`);
     }
 
     async function saveSelectedSkill() {
-      if (!selectedSkillName || selectedSkillLocked) return showToast('Core MCP skills are locked', true);
-      const res = await fetch(`/api/skills/${encodeURIComponent(selectedSkillName)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: document.getElementById('skillEditorText').value }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        return showToast(err.detail || 'Save skill failed', true);
-      }
-      showToast(`Saved repo skill: ${selectedSkillName}`);
-      showSkillBody();
+      const doc = skillDoc;
+      if (!doc || doc.core) return showToast('Core skills are locked', true);
+      if (doc.project !== skillTreeData.project) return showToast(`This text belongs to the paper ${doc.project}. Switch back to it to save.`, true);
+      const editor = document.getElementById('skillEditorText');
+      const description = document.getElementById('skillDescriptionInput').value;
+      const sent = editor.value;
+      const saved = await sendSkillChange('/api/skill-files', {
+        path: doc.path,
+        content: doc.content.includes('\r\n') ? sent.replace(/\n/g, '\r\n') : sent,
+        expected: doc.hash,
+        description: description !== doc.description ? description : null,
+        worktree: skillWorktree(),
+      }, 'PUT');
+      if (doc !== skillDoc) return;
+      if (saved.status === 409) await checkSkillOnDisk();
+      if (!saved.ok) return showToast(saved.why, true);
+      if (editor.value === sent) showSkillDoc(saved.data, { again: true });
+      else { Object.assign(doc, saved.data); skillEdited(); }  // typed on meanwhile: keep it
+      showToast(`Saved ${doc.path}`);
+      await ensureSkillCatalog(true);
+      renderSkillTree();
     }
 
-    async function deleteSelectedSkill() {
-      if (!selectedSkillName || selectedSkillLocked) return;
-      const res = await fetch(`/api/skills/${encodeURIComponent(selectedSkillName)}`, { method: 'DELETE' });
-      if (!res.ok) return showToast('Delete skill failed', true);
-      showToast(`Deleted repo skill: ${selectedSkillName}`);
-      selectedSkillName = null;
-      await loadSkillsAndReviews();
+    async function deleteSkillEntry(path) {
+      const where = `path=${encodeURIComponent(path)}&worktree=${encodeURIComponent(skillWorktree())}`;
+      const res = await fetch(`/api/skill-files/deletion?${where}`).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) return showToast(data.detail || 'It could not be deleted', true);
+      const list = data.files.slice(0, 15).map(f => `${f.path}${f.committed ? '' : '  (not in Git: cannot be brought back)'}`);
+      if (data.files.length > 15) list.push(`and ${data.files.length - 15} more`);
+      if (!confirm(`Delete ${path}?\n\n${list.join('\n') || 'The folder is empty.'}`)) return;
+      const gone = await sendSkillChange('/api/skill-files/delete', { path, files: data.files.map(f => f.path), worktree: skillWorktree() });
+      if (!gone.ok) return showToast(gone.why, true);
+      showToast(`Deleted ${path}`);
+      if (skillDoc && !skillDoc.core && (skillDoc.path === path || skillDoc.path.startsWith(`${path}/`))) skillDoc = null;
+      await loadSkills();
+    }
+
+    async function loadReviews() {
+      const rRes = await fetch('/api/reviews').catch(() => null);
+      if (!rRes) return;
+      if (rRes.ok) {
+        const rd = await rRes.json();
+        const reviews = rd.reviews || [];
+        document.getElementById('reviewRoundList').innerHTML = reviews.map(r =>
+          `<button onclick="openReviewMatrix(${jsArg(r.name)})" class="px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-amber-700/60 text-amber-200 font-mono">${escHtml(r.name)}${r.items ? ` ${r.finished}/${r.items}${r.finished === r.items ? ' ✓' : ''}` : ''}</button>`
+        ).join('') || '<span class="text-slate-500">No reviews imported</span>';
+        if (reviews.length) {
+          openReviewMatrix(activeReviewFile && reviews.some(r => r.name === activeReviewFile) ? activeReviewFile : reviews[0].name);
+        } else {
+          activeReviewFile = '';
+          reviewShown = '';
+          document.getElementById('revisionMatrixBody').innerHTML = '<tr><td colspan="4" class="p-3 text-slate-500">Upload reviewer .md files or select a review round above.</td></tr>';
+          for (const box of ['reviewWaiting', 'reviewProblems', 'reviewActions']) document.getElementById(box).classList.add('hidden');
+        }
+      }
     }
 
     async function uploadReviewFiles(ev) {
@@ -11557,7 +11908,7 @@
         activeReviewFile = data.uploaded[0].name;
       }
       showToast(`Uploaded & parsed ${data.uploaded?.length || 0} reviewer file(s)!`);
-      await loadSkillsAndReviews();
+      await loadReviews();
     }
 
     async function parseActiveReview() {
@@ -11773,7 +12124,7 @@
       }).catch(() => null);
       if (!res || !res.ok) { showToast(await apiError(res), true); return null; }
       const d = await res.json();
-      await loadSkillsAndReviews();
+      await loadReviews();
       return d;
     }
 

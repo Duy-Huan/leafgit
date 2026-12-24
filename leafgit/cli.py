@@ -831,7 +831,7 @@ def skills_list_cmd(
     table.add_column("Name")
     table.add_column("Title")
     table.add_column("Path")
-    for s in SkillsManager(proj.path).list_skills():
+    for s in SkillsManager.at(proj.path).list_skills():
         table.add_row(str(s["name"]), str(s["title"]), str(s["rel_path"]))
     console.print(table)
 
@@ -846,7 +846,7 @@ def skills_show_cmd(
 
     proj = _get_project(project)
     with _cli_errors(FileNotFoundError, ValueError):
-        _say(SkillsManager(proj.path).get_skill(skill_name))
+        _say(SkillsManager.at(proj.path).get_skill(skill_name))
 
 
 @skills_app.command("add")
@@ -856,6 +856,9 @@ def skills_add_cmd(
     ),
     file: Path | None = typer.Option(None, "--file", "-f", help="Path to Markdown skill file."),
     content: str | None = typer.Option(None, "--content", "-c", help="Inline Markdown content."),
+    folder: str = typer.Option(
+        "", "--folder", help="Folder in skills/: saves skills/<folder>/<name>/SKILL.md."
+    ),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Create or update a per-repo custom skill (locked Core MCP skills cannot be overwritten)."""
@@ -868,13 +871,14 @@ def skills_add_cmd(
             if file
             else (content or f"# {skill_name}\n")
         )
-        res = SkillsManager(proj.path).save_skill(skill_name, body)
+        res = SkillsManager.at(proj.path).save_skill(skill_name, body, folder=folder)
     console.print(f"[green]Saved repo skill '{res['name']}'[/green] -> {res['rel_path']}")
 
 
 @skills_app.command("remove")
 def skills_remove_cmd(
     skill_name: str = typer.Argument(..., help="Custom repo skill name to delete."),
+    whole: bool = typer.Option(False, "--whole", help="Also delete the skill's further files."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Delete a per-repo custom skill (locked Core MCP skills cannot be deleted)."""
@@ -882,7 +886,7 @@ def skills_remove_cmd(
 
     proj = _get_project(project)
     with _cli_errors(PermissionError, ValueError):
-        deleted = SkillsManager(proj.path).delete_skill(skill_name)
+        deleted = SkillsManager.at(proj.path).delete_skill(skill_name, whole=whole)
     if not deleted:
         console.print(f"[yellow]Repo skill '{skill_name}' not found.[/yellow]")
         raise typer.Exit(code=1)

@@ -418,6 +418,8 @@ PANEL_IDS = {
     "bib": "tabBib",
     "agents": "tabAgents",
     "orchestra": "tabOrchestra",
+    "skills": "tabSkills",
+    "reviews": "tabReviews",
     "notebooklm": "tabNotebookLM",
     "issues": "tabIssues",
     "memory": "tabMemory",
