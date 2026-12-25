@@ -6,10 +6,11 @@ Importing this module adds them to `ui_flows.FLOWS`; `ui_cases.py` does.
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 from ui_flows import fast, flow, slow
-from ui_kit import UI
+from ui_kit import NO, UI
 
 Paths = dict[str, Path]
 
@@ -22,6 +23,23 @@ def type_at(ui: UI, at: int, text: str) -> None:
         """([at, t]) => window.cmView.dispatch(
           {changes: {from: at, insert: t}, userEvent: 'input.type'})""",
         [at, text],
+    )
+
+
+def slow_answer(ui: UI, method: str, ms: int) -> None:
+    """The server does it at once, and says so late, until `fast`."""
+    ui.js(
+        """([re, ms]) => {
+          const now = window.fetch;
+          window.fastFetch = window.fastFetch || now;
+          window.fetch = async (url, how) => {
+            const answer = await now(url, how);
+            const ours = new RegExp(re).test((how && how.method) || 'GET');
+            if (ours) await new Promise(r => setTimeout(r, ms));
+            return answer;
+          };
+        }""",
+        [method, ms],
     )
 
 
@@ -45,6 +63,22 @@ def compile_and_problems(ui: UI, paths: Paths) -> None:
         assert ui.js(LABEL) == "Ready", ui.js(LABEL)
         assert "Compiled" not in ui.page.inner_text("#diagnosticsPanel")
         ui.page.unroute_all()
+        ui.js("switchProject('matrix')")
+        ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    with ui.case("Editor", "problems, outline and words of the paper that was left come too late"):
+        ui.js("saveAndCompile()")
+        ui.until(lambda: ui.js("lwProblemsReport !== null"), "the problems are listed", 60)
+        slow(ui, "latex/(problems|outline|wordcount|completions)", 100)
+        slow_answer(ui, "GET", 1500)
+        ui.js("() => { lwLoadProblems(); lwLoadOutline(); lwRefreshWords(); lwLoadRefs(); }")
+        ui.page.wait_for_timeout(300)
+        fast(ui)
+        ui.js("switchProject('other')")
+        ui.js("() => { lwOutlineItems = []; }")
+        ui.page.wait_for_timeout(1700)
+        assert ui.js("lwProblemsReport") is None
+        assert "vaswani" not in ui.page.inner_text("#diagnosticsPanel")
         ui.js("switchProject('matrix')")
         ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
         ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
@@ -110,3 +144,71 @@ def live_diff(ui: UI, paths: Paths) -> None:
     ui.js("toggleLiveDiff(false)")
     bib.write_text(refs, "utf-8")
     main.write_text(before, "utf-8")
+
+
+DROPPED = """() => {
+  const file = (name, text) =>
+    ({isFile: true, isDirectory: false, name, file: ok => ok(new File([text], name))});
+  const folder = (name, inside) => ({isFile: false, isDirectory: true, name, createReader: () => {
+    const left = [...inside];
+    return {readEntries: ok => ok(left.splice(0, 2))};
+  }});
+  window.dropped = folder('d\u1eef li\u1ec7u', [file('a.tex', 'A'), file('b c.csv', '1,2'),
+    folder('s\u00e2u', [file('\u00ea.txt', 'x'), file('d.tex', 'D')]), file('z.tex', 'Z')]);
+}"""
+
+
+@flow
+def file_tree_races(ui: UI, paths: Paths) -> None:
+    """BH128 to BH130: the file tree while the server is slow and the author goes on."""
+    paper, other = paths["paper"], paths["other"]
+    folder = "d\u1eef li\u1ec7u"
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.js(DROPPED)
+    with ui.case("File tree", "a dropped folder stays in its paper when another one is opened"):
+        slow(ui, "api/files/upload", 400, "POST")
+        ui.js("() => { uploadEntries([window.dropped], ''); }")
+        ui.page.wait_for_timeout(600)
+        ui.js("switchProject('other')")
+        ui.until(lambda: (paper / folder / "z.tex").exists(), "the last file arrived", 15)
+        fast(ui)
+        assert not (other / folder).exists()
+        assert len([p for p in (paper / folder).rglob("*") if p.is_file()]) == 5
+        ui.js("switchProject('matrix')")
+        shutil.rmtree(paper / folder)
+    with ui.case("File tree", "a file that could not be uploaded is named at the end", NO):
+        count = [0]
+
+        def second(route) -> None:  # type: ignore[no-untyped-def]
+            count[0] += 1
+            if count[0] == 2:
+                route.fulfill(status=500, json={"detail": "disk full"})
+            else:
+                route.continue_()
+
+        ui.page.route(re.compile("files/upload"), second)
+        ui.js("uploadEntries([window.dropped], '')")
+        ui.page.unroute_all()
+        ui.toast("Uploaded 4 file(s), 1 failed: b c.csv")
+        shutil.rmtree(paper / folder)
+    for what, call in (
+        ("moved", "moveEntry('one.tex', 'two.tex')"),
+        ("deleted", "deleteEntry('one.tex')"),
+    ):
+        with ui.case("File tree", f"a save while the file is being {what} does not bring it back"):
+            (paper / "one.tex").write_text("one\n", "utf-8")
+            ui.js("openFile('one.tex')")
+            slow_answer(ui, "PATCH|DELETE", 800)
+            ui.js(f"() => {{ window.job = {call}; }}")
+            ui.page.wait_for_timeout(200)
+            type_at(ui, 4, "typed\n")
+            ui.js("saveOpenFile()")
+            ui.js("window.job")
+            fast(ui)
+            assert not (paper / "one.tex").exists()
+            if what == "moved":
+                assert (paper / "two.tex").read_text("utf-8") == "one\ntyped\n"
+                ui.js("openFile('main.tex')")
+                (paper / "two.tex").unlink()
+    ui.js("loadFiles()")

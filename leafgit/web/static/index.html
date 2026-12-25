@@ -3588,7 +3588,7 @@
       const ours = typeof url === 'string' && url.startsWith('/api/');
       try {
         return await plainFetch(url, shownPaper && ours
-          ? { ...how, headers: { ...how.headers, 'X-LeafGit-Paper': encodeURIComponent(shownPaper) } } : how);
+          ? { ...how, headers: { 'X-LeafGit-Paper': encodeURIComponent(shownPaper), ...how.headers } } : how);
       } catch (err) {
         if (ours && how.method && how.method !== 'GET') err.unanswered = true;
         throw err;
@@ -4791,8 +4791,9 @@
         if (await moveEntry(renamingPath, joinPath(parentOf(renamingPath), name))) hideNewEntry();
         return;
       }
+      const paper = shownPaper;
       const data = await fileRequest('/api/files', jsonRequest('POST', { path: joinPath(selectedFolder, name), kind: newEntryKind }));
-      if (!data) return;
+      if (!data || paper !== shownPaper) return;
       hideNewEntry();
       showToast(`Created ${data.created}`);
       revealFolder(data.kind === 'folder' ? data.created : parentOf(data.created));
@@ -4801,14 +4802,25 @@
       if (data.kind === 'file') await openFile(data.created);
     }
 
+    // A save waits for this: under the old name it would bring the file back there.
+    function betweenSaves(work) {
+      const done = saveRunning.then(work);
+      saveRunning = done.catch(() => {});
+      return done;
+    }
+
     async function moveEntry(path, newPath) {
-      const data = await fileRequest('/api/files', jsonRequest('PATCH', { path, new_path: newPath }));
-      if (!data) return false;
+      const paper = shownPaper;
+      const data = await betweenSaves(async () => {
+        const answer = await fileRequest('/api/files', jsonRequest('PATCH', { path, new_path: newPath }));
+        if (answer && paper === shownPaper && currentFile && isInside(currentFile, answer.path)) {
+          currentFile = answer.new_path + currentFile.slice(answer.path.length);
+          document.getElementById('currentFileLabel').textContent = currentFile;
+        }
+        return answer;
+      });
+      if (!data || paper !== shownPaper) return false;
       const moved = current => data.new_path + current.slice(data.path.length);
-      if (currentFile && isInside(currentFile, data.path)) {
-        currentFile = moved(currentFile);
-        document.getElementById('currentFileLabel').textContent = currentFile;
-      }
       if (currentAssetPath && isInside(currentAssetPath, data.path)) openAssetPreview(moved(currentAssetPath), assetPreviewKind);
       if (isInside(selectedFolder, data.path)) selectedFolder = moved(selectedFolder);
       for (const folder of [...openFolders].filter(f => isInside(f, data.path))) {
@@ -4822,9 +4834,13 @@
     }
 
     async function deleteEntry(path) {
-      const data = await fileRequest(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
-      if (!data) return;
-      if (currentFile && isInside(currentFile, data.deleted)) currentFile = null;
+      const paper = shownPaper;
+      const data = await betweenSaves(async () => {
+        const answer = await fileRequest(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+        if (answer && paper === shownPaper && currentFile && isInside(currentFile, answer.deleted)) currentFile = null;
+        return answer;
+      });
+      if (!data || paper !== shownPaper) return;
       if (currentAssetPath && isInside(currentAssetPath, data.deleted)) closeAssetPreview();
       if (isInside(selectedFolder, data.deleted)) selectedFolder = parentOf(data.deleted);
       showToast(`Deleted ${data.deleted}`);
@@ -4839,12 +4855,16 @@
     }
 
     // One file; an existing name is only replaced after the author agrees.
-    async function uploadOne(file, folder) {
+    // It goes to the paper it was dropped on, also when another one is opened meanwhile.
+    let uploadFailed = [];
+    async function uploadOne(file, folder, paper) {
       const send = overwrite => {
         const body = new FormData();
         body.append('file', file);
         const flag = overwrite ? '&overwrite=true' : '';
-        return fetch(`/api/files/upload?folder=${encodeURIComponent(folder)}${flag}`, { method: 'POST', body });
+        return fetch(`/api/files/upload?folder=${encodeURIComponent(folder)}${flag}`, {
+          method: 'POST', headers: { 'X-LeafGit-Paper': encodeURIComponent(paper) }, body,
+        });
       };
       let res = await send(false);
       if (res.status === 409) {
@@ -4855,18 +4875,27 @@
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         showToast(typeof data.detail === 'string' ? data.detail : 'Upload failed', true);
+        uploadFailed.push(file.name);
         return false;
       }
       return true;
     }
 
     async function uploadFiles(files, folder = uploadFolder) {
+      const paper = shownPaper;
+      uploadFailed = [];
       let count = 0;
-      for (const file of [...files]) if (await uploadOne(file, folder)) count++;
+      for (const file of [...files]) if (await uploadOne(file, folder, paper)) count++;
       document.getElementById('uploadInput').value = '';
+      await uploadDone(count, folder, paper);
+    }
+
+    async function uploadDone(count, folder, paper) {
       if (!count) return;
+      const failed = uploadFailed.length;  // the last file's success must not hide it
+      showToast(`Uploaded ${count} file(s)${failed ? `, ${failed} failed: ${uploadFailed.join(', ')}` : ''}`, failed > 0);
+      if (paper !== shownPaper) return;
       revealFolder(folder);
-      showToast(`Uploaded ${count} file(s)`);
       await loadFiles();
       if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
     }
@@ -4883,21 +4912,19 @@
     }
 
     async function uploadEntries(entries, folder) {
+      const paper = shownPaper;
+      uploadFailed = [];
       let count = 0;
       const walk = async (entry, into) => {
         if (entry.isFile) {
           const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
-          if (await uploadOne(file, into)) count++;
+          if (await uploadOne(file, into, paper)) count++;
         } else if (entry.isDirectory) {
           for (const child of await readAllEntries(entry)) await walk(child, joinPath(into, entry.name));
         }
       };
       for (const entry of entries) await walk(entry, folder);
-      if (!count) return;
-      revealFolder(folder);
-      showToast(`Uploaded ${count} file(s)`);
-      await loadFiles();
-      if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
+      await uploadDone(count, folder, paper);
     }
 
     function closeAssetPreview() {
@@ -16855,9 +16882,12 @@
 
     async function lwLoadOutline() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/outline');
         if (!res.ok) return;
-        lwOutlineItems = (await res.json()).outline || [];
+        const { outline } = await res.json();
+        if (paper !== shownPaper) return;
+        lwOutlineItems = outline || [];
       } catch (_) { return; }
       lwRenderOutline();
     }
@@ -16893,9 +16923,11 @@
     // ---- Word count ----------------------------------------------------
     async function lwRefreshWords() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/wordcount');
         if (!res.ok) return null;
         const data = await res.json();
+        if (paper !== shownPaper) return null;
         const btn = document.getElementById('lwWordBtn');
         btn.textContent = `Words: ${data.words}`;
         btn.title = Object.entries(data.files).map(([f, n]) => `${f}: ${n}`).join('\n');
@@ -16918,9 +16950,12 @@
 
     async function lwLoadProblems() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/problems');
         if (!res.ok) return false;
-        lwProblemsReport = await res.json();
+        const report = await res.json();
+        if (paper !== shownPaper) return false;
+        lwProblemsReport = report;
       } catch (_) { return false; }
       lwRenderProblems();
       return true;
@@ -17357,8 +17392,10 @@
 
     async function lwLoadRefs() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/completions');
-        if (res.ok) lwRefs = await res.json();
+        const refs = res.ok && await res.json();
+        if (refs && paper === shownPaper) lwRefs = refs;
       } catch (_) { /* completion keeps working with commands only */ }
     }
 
