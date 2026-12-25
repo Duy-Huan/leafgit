@@ -21,6 +21,7 @@ depends:
   - python3-mcp < 2
   - python3-httpx
   - python3-pypdf
+  - python3-qrcode
   # needed by the bundled notebooklm
   - python3-click
   - python3-filelock
@@ -31,6 +32,7 @@ depends:
   - git-lfs
   - gh
   - ripgrep
+  - iproute
   - openssh-clients
   - zenity
   # web terminals live in it, so jobs survive a server restart

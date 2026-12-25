@@ -1699,11 +1699,12 @@ def cited_key_counts(repo_path: Path) -> dict[str, int]:
     return dict(Counter(key for key, *_ in citations(repo_path) if key != "*"))
 
 
-def verify_citations(repo_path: Path, bib_path: Path) -> dict[str, Any]:
-    """Scan all .tex files and verify every \\cite{...} key against .bib and knowledge sidecar."""
+def verify_citations(repo_path: Path, bib_path: Path, state: Path | None = None) -> dict[str, Any]:
+    """Scan all .tex files and verify every \\cite{...} key against .bib and knowledge sidecar
+    (of the folder `state`, when the text is a worktree's and the sidecar is main's)."""
     root = repo_path.resolve()
     bib_entries = {e.cite_key for e in BibManager().list_entries(bib_path)}
-    knowledge = PaperReader(root).load_knowledge()
+    knowledge = PaperReader(state or root).load_knowledge()
     places: dict[str, list[dict[str, Any]]] = {}
     for key, file, line in citations(root):
         places.setdefault(key, []).append({"file": file, "line": line})

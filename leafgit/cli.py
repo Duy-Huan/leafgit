@@ -2201,7 +2201,7 @@ def serve_on_cmd() -> None:
 
     with _remote_errors():
         port = server.serve_on()
-    _say(f"Server mode is on, port {port}, localhost only.")
+    _say(f"Server mode is on, port {port}.")
     _say(f"Web UI, API and MCP over HTTP now need the token in {server.token_file()}")
     _say("On this PC, open the Web UI with `lgit serve open`.")
     _say("Check this PC with `lgit serve status`.")
@@ -2218,19 +2218,41 @@ def serve_off_cmd() -> None:
 
 
 @serve_app.command("share")
-def serve_share_cmd() -> None:
-    """Show direct Tailscale / ZeroTier / LAN browser links (no SSH required)."""
+def serve_share_cmd(
+    lan: str = typer.Argument("", metavar="[on|off]", help="Share with the Wi-Fi or LAN, or stop."),
+    qr: bool = typer.Option(True, "--qr/--no-qr", help="Print the QR codes too."),
+) -> None:
+    """Links and QR codes for a phone or laptop (no SSH). Tailscale and ZeroTier are always open;
+    the Wi-Fi or LAN needs `on`, which also ends the earlier links of that network."""
     from leafgit import server
-    from leafgit.mesh_share import build_share_status
+    from leafgit.mesh_share import build_share_status, qr_text, set_sharing
 
+    if lan not in ("", "on", "off"):
+        _say("Use `lgit serve share`, `lgit serve share on` or `lgit serve share off`.")
+        raise typer.Exit(code=2)
+    if lan:
+        if not sys.stdin.isatty():
+            _say("Opening LeafGit to a network is yours to decide: run this in a terminal.")
+            raise typer.Exit(code=1)
+        set_sharing(lan == "on")
+    if lan == "on":
+        with _remote_errors():
+            server.up()  # over SSH, one command is enough
     state = server.running()
     port = int(state["port"]) if state else server.DEFAULT_PORT
-    status = build_share_status(port)
+    status = build_share_status(port, server_token=server.auth_token())
     if not status["links"]:
         _say("No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.")
         return
     for item in status["links"]:
-        _say(f"  [{item['label']}] ({item['interface']}) {item['url']}")
+        closed = "closed; `lgit serve share on` opens it"
+        _say(f"  [{item['label']}] ({item['interface']}) {item['url'] or closed}")
+        if qr and item["url"]:
+            _say(qr_text(item["url"]))
+    if not state:
+        _say("LeafGit is not running: start it with `lgit up`.")
+    if status["lan_shared"]:
+        _say("Who has a link with a token can use the Web IDE and its terminal: keep it private.")
 
 
 @serve_app.command("open")

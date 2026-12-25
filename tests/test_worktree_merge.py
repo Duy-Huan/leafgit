@@ -130,6 +130,10 @@ def test_worktree_diff_sync_ai_resolve_validate_and_merge(
     assert not any("Main repository" in e for e in dirty_val["errors"])
     (wt / "scratch.txt").unlink()
     (repo / "extra.tex").write_text(orig_extra, encoding="utf-8")
+    before = (repo / "main.tex").read_bytes()
+    with pytest.raises(WorktreeError, match="(?i)compil"):
+        merge_to_main(repo, rec.worktree_id, compile_check=True)
+    assert (repo / "main.tex").read_bytes() == before
 
     # Passing compile gate + exclusive merge into main (worktree NOT auto-deleted)
     monkeypatch.setattr(

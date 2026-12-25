@@ -133,7 +133,7 @@ The stdio form does not need `lgit up`; the HTTP form does.
 ## 2. Use
 
 ```bash
-lgit up              # Web UI http://127.0.0.1:8765 and MCP /mcp, in the background, localhost only
+lgit up              # Web UI http://127.0.0.1:8765 and MCP /mcp, in the background; open to this computer and your private networks
 lgit info            # versions (TeX Live, plugins, tools, agents) and server state; also in Settings → Info
 lgit logs -f
 lgit down
@@ -146,6 +146,8 @@ lgit unregister      # forget it; files are untouched
 ```
 
 There is no autostart: run `lgit up` again after a reboot. The toolbox sees the same paths as the host (`/home`, `/mnt`, `/run/media`), so nothing needs mounting.
+
+> LeafGit opens on this computer and on your Tailscale and ZeroTier devices. A Wi-Fi or LAN is closed until you share it: **Settings → Remote** or `lgit serve share on` gives a link and a QR code for a phone or iPad.
 
 > A toolbox is **not** a sandbox. The Web IDE, its terminal and LaTeX compiles can access everything your user can.
 

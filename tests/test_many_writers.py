@@ -177,6 +177,9 @@ def test_a_worktree_shares_the_lock_of_its_paper(sample_git_repo: Path, tmp_path
     plain = tmp_path / "config"
     plain.mkdir()
     assert _writers_folder(plain / "projects.yaml") == plain.resolve()
+    (sample_git_repo / "sections").mkdir()
+    inside = _writers_folder(sample_git_repo / "sections" / "a.tex")
+    assert inside == sample_git_repo.resolve() == _writers_folder(sample_git_repo / "main.tex")
     with writing(sample_git_repo), writing(sample_git_repo / "refs.bib"):
         pass
 

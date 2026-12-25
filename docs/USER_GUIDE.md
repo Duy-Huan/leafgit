@@ -915,11 +915,29 @@ Open **Settings → Appearance → Workspace Mode** to switch between **Simple M
 
 ## Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH)
 
-Open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without SSH or token setup**:
+Open the full Web IDE on an iPhone, iPad or another laptop. Nothing has to be installed there.
 
-1. Open **Settings → Remote → Direct Browser Links (Tailscale / ZeroTier / LAN)** — or run `lgit serve share` in a terminal.
-2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses and displays ready-to-copy links (`http://<ip>:8765`).
-3. Paste the link into any browser on another device in the same mesh network for full Web IDE access.
+1. Open **Settings → Remote → Direct Browser Links** on the computer that runs LeafGit.
+2. Scan the QR code with the camera of the phone or iPad, or copy the link next to it.
+
+| Where the device is | What it needs |
+|---|---|
+| This computer | Nothing |
+| Your Tailscale or ZeroTier network | Nothing: the link opens at once |
+| The same Wi-Fi or LAN | Press **Share on this Wi-Fi / LAN** first. The link and its QR code then hold a token |
+
+The browser remembers the token, so later the address alone is enough. **Stop sharing** closes the Wi-Fi or LAN again; **New link** ends all earlier links of that network. Whoever has a link with a token can use the Web IDE and its terminal, so keep it private. Links on a Wi-Fi are not encrypted (`http`); Tailscale and ZeroTier encrypt.
+
+From a terminal, also when you are signed in over SSH:
+
+```bash
+lgit serve share           # links and QR codes; says which network is closed
+lgit serve share on        # start LeafGit if needed, share with the Wi-Fi or LAN, print link and QR code
+lgit serve share off       # close it again; its links end
+lgit serve share --no-qr   # links only
+```
+
+In one line from another computer: `ssh -t <user>@<pc> toolbox run -c <toolbox> lgit serve share on` (`-t` gives the command a terminal, which it needs). With `lgit serve on` every device needs the token, and the links hold it.
 
 ## Advisor Collaboration (PDF Comments & Review Pack)
 
@@ -946,7 +964,7 @@ All Web IDE libraries (CodeMirror 6 + LaTeX syntax highlighting, PDF.js viewer, 
 
 - **Live Reasoning & Tool Stream**: Chat sessions stream thinking, tool calls, and text deltas in real time from Claude, Codex, Antigravity, Gemini, and local Ollama (`stream: true`, `think: true`).
 - **Idle Timeout & Stop (`■`)**: While an AI turn runs a separate `■` button appears next to `↑` (which then queues messages) — click `■` (or press `Esc`) to stop the CLI process group immediately and keep partial output. Configure **Idle timeout** (default `600s` of silence) and **Max runtime** (default `4h`) in **Settings → Agents**.
-- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. When the turn ends, anything the agent changed in the main folder anyway is put back; what you saved in the IDE meanwhile, a merge or sync into main, and ticket and review files are kept. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
+- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. When the turn ends, anything the agent changed in the main folder anyway is put back (the warning names the folder in `.leafgit/put-back/` that keeps a copy, in case it was yours); what you saved in the IDE meanwhile, a merge or sync into main, and ticket and review files are kept. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
 - **Merging while main has uncommitted work**: main does not have to be committed before a merge. Edited files, staged changes and files an agent wrote into `others/data/` stay exactly as they are; LeafGit never commits, stashes or discards them. The merge only touches the files the worktree also changes. If you edited one of those, your edit and the incoming change are merged and your result stays uncommitted. If both changed the same place (or you deleted a file the worktree changed, or the worktree deleted a file you edited, or it is binary), a window titled **Your uncommitted changes in main vs the worktree** opens. For each file it shows your main edit (*main (uncommitted)*) and the *worktree* version side by side: choose **Keep my main edit**, **Take worktree**, both, or write the text yourself, per region; a deleted or binary file takes a whole side. **Apply & merge** stays off until every file is settled; **Cancel** writes nothing. The Merge Center says how many uncommitted files in main are kept as they are, and marks a file you edited with *main edited*. A file you edited and the merge rewrote becomes an unstaged change if you had staged it. Whatever the merge replaces on disk is first copied to `.git/leafgit/merge-backup/<time>/` (inside `.git`, never tracked or synced); the message after the merge names that folder. Main is refused (nothing written) while it is in the middle of a merge, rebase or cherry-pick, or when a folder or link of yours sits where an incoming file goes. The Merge button in the worktrees list and the Merge into main button in the Worktrees tab work the same way.
 - **A merge does not commit**: every merge (Merge Center, selected hunks, the Worktrees tab, the Git tab) only writes the worktree's changes into main's files. Main's history changes only when you commit: the Git tab ticks the merged files and offers the message "Merge worktree <name> into main". When that commit leaves none of the merged files uncommitted, LeafGit adds the worktree branch as a second parent, so Git knows the worktree is merged; a selection of hunks is an ordinary commit. You can merge again or merge several worktrees before one commit; newer work of a worktree lands on top of what main's files already took. Until the commit the worktrees list marks the worktree *merged · not committed*. A commit made in a terminal is an ordinary one; the next commit you make in LeafGit records the merge. If you put the merged files back instead, the merge is dropped. **Sync** still commits everything uncommitted ("auto-backup") before it syncs, merged files included, and records the merge there. The worktree's own **Auto-commit** before a merge is unchanged.
 - **What is left to merge**: the Worktrees tab and the Merge Center follow the files while they are open (about every three seconds), whoever changes them. The diff shows only what main does not have yet. Once main's files hold everything, by a merge or because you copied it, the merge buttons go away and the page says **✓ Merged**, with the number of files that wait for your commit. A new edit in the worktree, or a merge you drop in main, brings them back.

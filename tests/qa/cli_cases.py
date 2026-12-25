@@ -692,6 +692,8 @@ def run_matrix(base: Path) -> list[Result]:
     c("up", ["--port", str(port)], name="lgit up before serve on")
     c("serve on", [])
     c("serve share", [])
+    c("serve share", ["on"], NO, says="yours to decide")
+    c("serve share", ["maybe"], NO, says="lgit serve share on")
     c("serve token", [])
     c("serve projects", [], says="matrix")
     c("serve open", [], name="lgit serve open (no display: prints the link)")
