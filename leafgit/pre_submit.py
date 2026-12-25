@@ -232,6 +232,7 @@ def run_pre_submit_check(
         )
 
     # 2. Unresolved References & Citations
+    built = bool(log_text) or pdf_path.is_file()
     unresolved: list[str] = []
     for line in _log_lines(log_text):
         if _UNDEFINED_RE.search(line) or _NOT_IN_BIB in line:
@@ -245,11 +246,13 @@ def run_pre_submit_check(
         PreSubmitCheckItem(
             id="unresolved_refs",
             title="Citations & Cross-References",
-            status="fail" if unresolved else "pass",
+            status="fail" if unresolved else ("pass" if built else "warn"),
             detail=(
                 f"{len(unresolved)} unresolved citation/reference marker(s)"
                 if unresolved
                 else "All citations and \\ref targets resolved"
+                if built
+                else "Not checked: the paper is not compiled yet"
             ),
             locations=unresolved[:10],
         )
@@ -301,15 +304,18 @@ def run_pre_submit_check(
         limit_issues.append(f"PDF has {pages_val} pages (limit: {eff_max_pages})")
     if eff_max_words is not None and total_words > eff_max_words:
         limit_issues.append(f"Manuscript has {total_words} words (limit: {eff_max_words})")
+    no_pages = eff_max_pages is not None and pages_val is None
     pages_desc = f"{pages_val} pages" if pages_val is not None else "PDF not compiled"
     items.append(
         PreSubmitCheckItem(
             id="page_word_limits",
             title="Page & Word Limits",
-            status="fail" if limit_issues else "pass",
+            status="fail" if limit_issues else ("warn" if no_pages else "pass"),
             detail=(
                 "; ".join(limit_issues)
                 if limit_issues
+                else f"The limit of {eff_max_pages} pages was not checked: {pages_desc}"
+                if no_pages
                 else f"{pages_desc}, ~{total_words} words (within limits)"
             ),
             locations=limit_issues,

@@ -267,6 +267,9 @@ def test_reviews_that_differ_in_the_ending_have_tables_of_their_own(paper: Path)
     manager.parse_review_markdown("decision.txt")
     assert _answers(manager, "decision.md")["R1-C2"][1] == "kept"
     assert len(_answers(manager, "decision.txt")) == 2
+    (manager.reviews_dir / "decision_matrix.json").write_text("{broken")
+    manager._matrix_path("decision.txt").unlink()
+    assert manager._matrix_path("decision.txt").name == "decision_matrix.json"
 
 
 def test_a_reviewer_who_starts_on_the_line_of_the_name(paper: Path) -> None:
@@ -590,6 +593,20 @@ def test_an_undefined_citation_is_seen_in_every_log(tmp_path: Path, warning: str
     status, places = _item(tmp_path, "unresolved_refs")
     assert status == "fail"
     assert places == [warning]
+
+
+def test_what_was_never_compiled_has_not_passed(tmp_path: Path) -> None:
+    (tmp_path / "main.tex").write_text(TEX)
+    report = run_pre_submit_check(tmp_path, "main.tex", max_pages=8)
+    found = {i.id: (i.status, i.detail) for i in report.items}
+    assert found["unresolved_refs"] == (
+        "warn",
+        "Not checked: the paper is not compiled yet",
+    )
+    assert found["page_word_limits"] == (
+        "warn",
+        "The limit of 8 pages was not checked: PDF not compiled",
+    )
 
 
 # -- slides and new papers ------------------------------------------------------------------
