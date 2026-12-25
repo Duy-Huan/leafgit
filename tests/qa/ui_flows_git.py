@@ -385,6 +385,7 @@ def projects_hunt(ui: UI, paths: Paths) -> None:
               const real = window.fetch;
               window.fetch = (...args) => args[0] === '/api/projects'
                 ? Promise.resolve(new Response('{"projects": [], "active_project": null}'))
+                : args[0] === '/api/files' ? Promise.resolve(new Response('{}', {status: 404}))
                 : real(...args);
               try { await loadProjects(); } finally { window.fetch = real; }
             }"""
