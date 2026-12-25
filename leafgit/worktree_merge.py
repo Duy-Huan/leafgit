@@ -246,6 +246,8 @@ def worktree_diff(repo_path: Path, worktree_id: str) -> dict[str, Any]:
         "deleted": sum(f["deleted"] for f in left),
         "dirty": wt_stats["dirty"],
         "dirty_files": wt_stats["dirty_files"],
+        "merging": _is_merging(wt_path),
+        "conflicts": _unmerged_paths(wt_path),
         "diff": "\n".join(patch_chunks),
     }
 
@@ -257,15 +259,62 @@ def _stage(wt_path: Path, n: int, rel: str) -> bytes | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def _is_merging(wt_path: Path) -> bool:
+    return _git(wt_path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0
+
+
+def _unmerged_paths(wt_path: Path) -> list[str]:
+    listed = _git(wt_path, "diff", "--name-only", "--diff-filter=U", "-z", check=False).stdout
+    return [rel for rel in listed.split("\0") if rel]
+
+
+_MARK_LINE_RE = re.compile(rb"^([<|>])\1{6}(?: [^\r\n]*)?(?=\r?$)", re.MULTILINE)
+
+
+def _left_by_git(wt_path: Path, rel: str) -> bytes | None:
+    """A conflicted text file as the merge wrote it, before anybody edited it; None: unknown."""
+    git_dir = _git(wt_path, "rev-parse", "--absolute-git-dir").stdout.strip()
+    with tempfile.TemporaryDirectory(prefix="lgit-conflict-") as tmp:
+        index, tree = Path(tmp) / "index", Path(tmp) / "tree"
+        tree.mkdir()
+        index.write_bytes((Path(git_dir) / "index").read_bytes())
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        where = (f"--git-dir={git_dir}", f"--work-tree={tree}", "--literal-pathspecs")
+        try:
+            _git_bytes(tree, *where, "checkout", "--merge", "--", rel, env=env)
+            return (tree / rel).read_bytes()
+        except (WorktreeError, OSError):  # one side deleted it: there are no marks to look for
+            return None
+
+
+def _with_edits_since(wt_path: Path, rel: str, settled: bytes) -> bytes:
+    """`settled` with what was changed in the file, beside its conflicts, since the merge."""
+    target = wt_path / rel
+    if target.is_symlink() or not target.is_file():
+        return settled
+    left, disk = _left_by_git(wt_path, rel), target.read_bytes()
+    if left is None or not _is_text(left, disk, settled):
+        return settled
+    left, disk = (_MARK_LINE_RE.sub(rb"\1" * 7, data) for data in (left, disk))
+    if disk in (left, settled):
+        return settled
+    segs = conflict_segments(disk, left, settled)
+    if _has_conflict(segs):
+        raise WorktreeError(
+            f"{rel} was edited at a conflict since Update from main. "
+            "Settle its marks in the editor and commit, or abort the update."
+        )
+    return b"".join(seg["text"] for seg in segs)
+
+
 def _unmerged_conflicts(wt_path: Path) -> list[dict[str, Any]]:
     """Files left conflicted by Update from main; ours = the worktree, theirs = main.
 
     `regions` lists each conflict inside a text file so it can be settled on its own; it is
     empty when one side deleted the file or it is binary (then only a whole side can win).
     """
-    listed = _git(wt_path, "diff", "--name-only", "--diff-filter=U", "-z", check=False).stdout
     items: list[dict[str, Any]] = []
-    for rel in filter(None, listed.split("\0")):
+    for rel in _unmerged_paths(wt_path):
         base, ours, theirs = (_stage(wt_path, n, rel) for n in (1, 2, 3))
         regions: list[dict[str, Any]] = []
         if ours is not None and theirs is not None and _is_text(base, ours, theirs):
@@ -290,10 +339,9 @@ def list_conflicts(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     wt_path, is_main, rec = resolve_workspace_path(root, worktree_id)
     if is_main or rec is None:
         raise WorktreeError("Listing conflicts requires a worktree ID.")
-    merging = _git(wt_path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)
     return {
         "worktree_id": rec.worktree_id,
-        "merging": merging.returncode == 0,
+        "merging": _is_merging(wt_path),
         "ours_label": rec.name,
         "theirs_label": _main_branch(root),
         "conflicts": _unmerged_conflicts(wt_path),
@@ -334,7 +382,7 @@ def resolve_conflict_regions(
         if data is None:
             removed.append(rel)
         else:
-            contents[rel] = data
+            contents[rel] = _with_edits_since(wt_path, rel, data)
     for rel in removed:
         _git(wt_path, "--literal-pathspecs", "rm", "-q", "--", rel)
     for rel, data in contents.items():
@@ -441,14 +489,25 @@ def apply_conflict_resolutions(
     wt_path, is_main, rec = resolve_workspace_path(root, worktree_id)
     if is_main or rec is None:
         raise WorktreeError("Applying resolutions requires a worktree ID.")
+    in_conflict = set(_unmerged_paths(wt_path))
     for rel, content in resolutions.items():
         if _MARKER_RE.search(content):
             raise WorktreeError(f"Resolution for {rel} still contains conflict markers.")
-        target = (wt_path / rel).resolve()
-        if not target.is_relative_to(wt_path):
+        if not (wt_path / rel).resolve().is_relative_to(wt_path):
             raise WorktreeError(f"Invalid path outside worktree: {rel}")
-        save_source(target, content)
-        _git(wt_path, "add", rel)
+        if rel not in in_conflict:  # settled meanwhile, or made for another worktree
+            raise WorktreeError(f"{rel} has no conflict to resolve.")
+    for rel, content in resolutions.items():
+        target = (wt_path / rel).resolve()
+        disk = target.read_bytes() if target.is_file() else b""
+        if b"\r\n" in disk and b"\n" not in disk.replace(b"\r\n", b""):
+            content = re.sub(r"\r?\n", "\r\n", content)
+        settled = content.encode()
+        if (merged := _with_edits_since(wt_path, rel, settled)) == settled:
+            save_source(target, content)
+        else:
+            atomic_write_bytes(target, merged)
+        _git(wt_path, "--literal-pathspecs", "add", "--", rel)
     if commit:
         _git(
             wt_path,

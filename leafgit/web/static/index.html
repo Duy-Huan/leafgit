@@ -15121,6 +15121,7 @@
       document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
       if (window.v17ActiveWorktree !== wid) {
         await switchActiveWorktree(wid);
+        if (window.v17ActiveWorktree !== wid) return;  // refused, and said: never merge another one instead
       }
       await openMergeCenter();
     }
@@ -15281,7 +15282,21 @@
 
     async function loadWorktreeTabDiff(wid) {
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/diff`).catch(() => null);
-      if (!res || !res.ok) return;
+      if (!res || !res.ok) {
+        const why = await apiError(res);
+        if (wid !== window.wtTabSelectedId || window.wtTabDiffData?.worktree_id === wid) return;
+        wtDiffShown = '';  // never the changes of the worktree before, under this one's buttons
+        window.wtTabDiffData = null;
+        showWtMergeState({});
+        document.getElementById('wtTabTitle').textContent = wid.replace(/^wt-/, '');
+        document.getElementById('wtTabBranchPill')?.classList.add('hidden');
+        document.getElementById('wtTabDirtyBar')?.classList.add('hidden');
+        document.getElementById('wtTabSummary').textContent = '';
+        document.getElementById('wtTabFileCount').textContent = '0';
+        document.getElementById('wtTabFileList').innerHTML = '';
+        document.getElementById('wtTabDiffViewer').innerHTML = `<div class="text-center text-rose-300 py-16">${escHtml(why)}</div>`;
+        return;
+      }
       const text = await res.text();
       if (wid !== window.wtTabSelectedId) return;  // another worktree was picked meanwhile
       const d = JSON.parse(text);
@@ -15314,7 +15329,21 @@
     let wtWatching = false;
 
     // What main already holds is not offered again: the merge buttons go, and the page says why.
+    let wtMergingShown = '';
     function showWtMergeState(d) {
+      const wid = window.wtTabSelectedId;
+      if (wtProposalsOf !== wid) {  // proposals belong to the worktree they were made for
+        window.wtTabConflictProposals = [];
+        document.getElementById('wtTabConflictBox')?.classList.add('hidden');
+      }
+      // An Update from main that stopped at conflicts stays open, also after a reload.
+      const unsettled = Boolean((d.conflicts || []).length);
+      const merging = JSON.stringify([wid, Boolean(d.merging), unsettled]);
+      if (merging !== wtMergingShown) {
+        wtMergingShown = merging;
+        for (const id of ['btnWtTabAiResolve', 'btnWtTabPickConflicts']) document.getElementById(id).classList.toggle('hidden', !unsettled);
+        document.getElementById('btnWtTabAbortMerge').classList.toggle('hidden', !d.merging);
+      }
       const nothing = d.merge_state !== 'left';
       for (const id of ['btnWtTabMerge', 'btnWtTabMergePick', 'btnWtTabValidate']) document.getElementById(id).classList.toggle('hidden', nothing);
       for (const id of ['chkWtTabAutoCommit', 'chkWtTabCompileGate']) document.getElementById(id).closest('label').classList.toggle('hidden', nothing);
@@ -15380,10 +15409,12 @@
 
     function parseUnifiedPatchLines(patch) {
       const rows = [];
-      let oldLn = 0, newLn = 0;
+      let oldLn = 0, newLn = 0, head = true;  // above the first hunk `---` and `+++` name files
       for (const raw of String(patch || '').split('\n')) {
-        if (raw.startsWith('diff --git ') || raw.startsWith('index ') || raw.startsWith('--- ') || raw.startsWith('+++ ')) continue;
+        if (raw.startsWith('diff --git ')) head = true;
+        if (raw.startsWith('diff --git ') || raw.startsWith('index ') || (head && (raw.startsWith('--- ') || raw.startsWith('+++ ')))) continue;
         if (raw.startsWith('@@')) {
+          head = false;
           const m = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
           if (m) { oldLn = Number(m[1]); newLn = Number(m[2]); }
           rows.push({ kind: 'hunk', text: raw });
@@ -15488,7 +15519,7 @@
 
     async function openWorktreeInIde(wid) {
       await switchActiveWorktree(wid);
-      switchTab('ide');
+      if (window.v17ActiveWorktree === wid) switchTab('ide');
     }
 
     async function openSelectedWorktreeInIde() {
@@ -15497,11 +15528,13 @@
 
     async function openFileInWorktreeIde(wid, path) {
       if (wid && window.v17ActiveWorktree !== wid) await switchActiveWorktree(wid);
+      if (wid && window.v17ActiveWorktree !== wid) return;
       switchTab('ide');
       if (path && typeof openFile === 'function') await openFile(path);
     }
 
     window.wtTabConflictProposals = [];
+    let wtProposalsOf = null;
 
     async function wtTabCommitChanges() {
       if (!window.wtTabSelectedId) return;
@@ -15533,12 +15566,10 @@
         return showToast(d.detail || 'Sync from main failed', true);
       }
       const hasConflicts = d.status === 'conflicts';
-      document.getElementById('btnWtTabAiResolve')?.classList.toggle('hidden', !hasConflicts);
-      document.getElementById('btnWtTabPickConflicts')?.classList.toggle('hidden', !hasConflicts);
-      document.getElementById('btnWtTabAbortMerge')?.classList.toggle('hidden', !hasConflicts);
       setWtTabStatus(`Update from main: ${d.status}`, hasConflicts);
       await loadWorktreeTabDiff(window.wtTabSelectedId);
       showToast(`Update from main: ${d.status}`, hasConflicts);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabAbortMerge() {
@@ -15553,21 +15584,25 @@
       setWtTabStatus(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
       showToast(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
       await loadWorktreesTab(window.wtTabSelectedId);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabAiResolve() {
       if (!window.wtTabSelectedId) return;
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/resolve-conflicts`, {
+      const wid = window.wtTabSelectedId;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/resolve-conflicts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: document.getElementById('activeChatAgentSelect')?.value || 'claude' }),
       });
       const d = await res.json().catch(() => ({}));
+      if (wid !== window.wtTabSelectedId) return;  // another worktree was picked meanwhile
       if (!res.ok) {
         setWtTabStatus(d.detail || 'AI conflict resolution failed', true);
         return showToast(d.detail || 'AI conflict resolution failed', true);
       }
       window.wtTabConflictProposals = d.proposals || [];
+      wtProposalsOf = wid;
       const box = document.getElementById('wtTabConflictBox');
       const pre = document.getElementById('wtTabConflictPreview');
       if (box && pre) {
@@ -15601,6 +15636,7 @@
       setWtTabStatus(`Applied ${(d.applied || []).length} resolution(s)`);
       showToast(`Applied ${(d.applied || []).length} resolution(s)`);
       await loadWorktreesTab(window.wtTabSelectedId);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabValidate() {
@@ -15829,7 +15865,7 @@
     function _mergePickTakeForKey(key) {
       const mp = window.mergePick;
       if (!mp) return;
-      const [, path, part] = key.split('|');
+      const path = key.slice(2, key.lastIndexOf('|')), part = key.slice(key.lastIndexOf('|') + 1);
       const f = (mp.preview.files || []).find(x => x.path === path);
       if (!f) return;
       if (f.whole_file) { mp.sel[path] = true; return; }
@@ -16182,6 +16218,7 @@
     }
 
     window.syncConflicts = null;
+    let syncConflictsOf = {};  // path -> the conflict that its choices were made for
 
     async function loadSyncConflicts() {
       const wid = window.v17ActiveWorktree;
@@ -16189,7 +16226,14 @@
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/conflicts`);
       const d = await res.json().catch(() => ({}));
       window.syncConflicts = res.ok ? d : null;
-      for (const k of Object.keys(window.regionChoices)) if (k.startsWith('s|') && !(d.conflicts || []).some(c => k === `s|${c.path}`)) delete window.regionChoices[k];
+      // A choice stands for the conflict it was made for, not for a later one or another worktree's.
+      const now = Object.fromEntries((d.conflicts || []).map(c => [c.path, JSON.stringify([wid, c])]));
+      for (const picks of [window.regionChoices, window.sideChoices]) for (const k of Object.keys(picks)) {
+        const path = k.slice(2).replace(/\|side$/, '');
+        if (k.startsWith('s|') && (!now[path] || now[path] !== syncConflictsOf[path])) delete picks[k];
+      }
+      syncConflictsOf = now;
+      document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', !(d.conflicts || []).length);
       box?.classList.toggle('hidden', !(res.ok && d.merging && (d.conflicts || []).length));
       renderSyncConflicts();
     }
@@ -16255,6 +16299,7 @@
       for (const k of Object.keys(window.sideChoices)) if (k.startsWith('s|')) delete window.sideChoices[k];
       await Promise.all([loadSyncConflicts(), loadMergePicker()]);
       if (typeof loadFiles === 'function') loadFiles();
+      await _reloadOpenFileAfterMerge();
     }
 
     async function abortMergeCenterSync() {
@@ -16264,6 +16309,7 @@
       if (!res.ok) return showToast(d.detail || 'Abort failed', true);
       showToast('Update from main aborted');
       await Promise.all([loadSyncConflicts(), loadMergePicker()]);
+      await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabChooseParts() {
@@ -16279,10 +16325,10 @@
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/sync-from-main`, { method: 'POST' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Sync from main failed', true);
-      document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', d.status !== 'conflicts');
       await Promise.all([loadMergePicker(), loadSyncConflicts()]);
       document.getElementById('mergeCenterStatus').textContent = `Sync status: ${d.status}`;
       showToast(`Update from main: ${d.status}`);
+      await _reloadOpenFileAfterMerge();
     }
 
     async function resolveMergeCenterConflicts() {
