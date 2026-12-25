@@ -12790,7 +12790,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: document.getElementById('paperLanguage').value, add_packages: addPackages }),
       });
-      if (!data) return;
+      if (!data) return loadLanguage();  // the list must not show what was not saved
       showLanguage(data);
       if (data.problem) return showToast(data.problem, true);
       showToast(addPackages ? `Added to ${data.main_tex}` : 'Writing language saved');
@@ -14168,6 +14168,7 @@
       if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = refreshLabel; }
       if (!res || !res.ok) {
         if (!window.v17ScannerData) scheduleScannerPoll();
+        if (refresh) showToast(`Could not refresh the models: ${await apiError(res)}`, true);
         return;
       }
       const answer = await res.json();
@@ -14365,7 +14366,7 @@
           : (current.status === 'no_models'
             ? 'No local models. Run: ollama pull qwen2.5-coder:7b'
             : `Ollama unavailable${ollamaDiagReason}. Install from ollama.com or set URL in Settings → Agents`))
-        : `No models (${current.status})`;
+        : q ? 'No model with this name' : `No models (${current.status})`;
       modBox.innerHTML = models.length
         ? models.map(m => {
             const limited = m.status === 'rate_limited';

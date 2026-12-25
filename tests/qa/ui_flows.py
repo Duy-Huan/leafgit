@@ -7213,6 +7213,33 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.toast("greater than")
         ui.fill("#daemonInterval", "300")
         ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Settings failures", "a refused language is not shown as chosen", NO):
+        settings(ui, "paper")
+        ui.page.route(
+            "**/api/project/language*",
+            lambda route: (
+                route.continue_()
+                if route.request.method == "GET"
+                else route.fulfill(
+                    status=409, content_type="application/json", body='{"detail": "No."}'
+                )
+            ),
+        )
+        ui.page.locator("#paperLanguage").select_option("vi")
+        ui.toast("No.")
+        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
+        tab(ui, "Agents")
+        ui.js("toggleModelPicker()")
+        ui.fill("#modelPickerSearch", "no such model")
+        ui.true("document.body.innerText.includes('No model with this name')")
+        ui.page.route("**/api/agent/scanner*", lambda route: route.abort())
+        ui.js("scanAgentModels(true)")
+        ui.toast("Could not refresh the models")
+        ui.page.unroute_all()
+        ui.home()
     with ui.case("MCP page", "wrong arguments and a silent server are told", NO):
         tab(ui, "Mcp")
         ui.click("#mcpToolList button")
