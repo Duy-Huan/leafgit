@@ -3594,6 +3594,15 @@
         throw err;
       }
     };
+    // Images, frames, downloads and new tabs send no header: their address names the paper.
+    const paperUrl = url => shownPaper && url.startsWith('/api/')
+      ? `${url.replace(/[?&]paper=[^&]*$/, '')}${/\?(?!paper=)/.test(url) ? '&' : '?'}paper=${encodeURIComponent(shownPaper)}` : url;
+    for (const type of ['pointerdown', 'click', 'contextmenu']) {
+      document.addEventListener(type, event => {
+        const link = event.target.closest?.('a[href^="/api/"]');
+        if (link) link.setAttribute('href', paperUrl(link.getAttribute('href')));
+      }, true);
+    }
     // A button whose request got no answer, and whose code does not say so itself.
     window.addEventListener('unhandledrejection', event => {
       if (!event.reason?.unanswered) return;
@@ -4728,7 +4737,7 @@
         item('New folder', () => { close(); showNewEntry('folder', path); });
         item('Upload', () => { close(); pickUpload(path); });
       } else {
-        item('Download', () => { close(); window.open(`/api/files/download?path=${encodeURIComponent(path)}`, '_blank'); });
+        item('Download', () => { close(); window.open(paperUrl(`/api/files/download?path=${encodeURIComponent(path)}`), '_blank'); });
       }
       item('Rename', () => { close(); showRename(path); });
       item('Delete', button => {
@@ -5079,7 +5088,7 @@
       if (meta) meta.textContent = 'Loading preview…';
       if (dl) dl.href = `/api/files/download?path=${encodeURIComponent(path)}`;
       setAssetPreviewBg(kind === 'pdf' ? 'dark' : assetPreviewBg);
-      const rawUrl = `/api/files/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`;
+      const rawUrl = paperUrl(`/api/files/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`);
 
       if (kind === 'pdf') {
         try {
@@ -5182,7 +5191,7 @@
       }
       // Other non-previewable binaries still download cleanly.
       if (BINARY_FILE_RE.test(path)) {
-        window.open(`/api/files/download?path=${encodeURIComponent(path)}`, '_blank');
+        window.open(paperUrl(`/api/files/download?path=${encodeURIComponent(path)}`), '_blank');
         return;
       }
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`);
@@ -5437,7 +5446,7 @@
       pdfDoc = null;
       container.innerHTML = '';
       frame.classList.remove('hidden');
-      frame.src = _pdfUrl(true);
+      frame.src = paperUrl(_pdfUrl(true));
     }
 
     // Draw every page at the current zoom; the scroll position follows the same spot of the document.
@@ -9254,7 +9263,7 @@
         }
         if (a.change_id) return renderChangeCard(a);
         if (a.is_image && a.url) {
-          return `<img src="${escHtml(a.url)}" alt="${escHtml(a.original_name || a.filename)}" onclick="openImageLightbox(${jsArg(a.url)})" class="h-24 max-w-[200px] object-cover rounded-xl border border-zinc-700/80 cursor-zoom-in hover:opacity-90 transition" />`;
+          return `<img src="${escHtml(paperUrl(a.url))}" alt="${escHtml(a.original_name || a.filename)}" onclick="openImageLightbox(${jsArg(paperUrl(a.url))})" class="h-24 max-w-[200px] object-cover rounded-xl border border-zinc-700/80 cursor-zoom-in hover:opacity-90 transition" />`;
         }
         return `<a href="${escHtml(a.url || '#')}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#18181c] border border-zinc-700/80 text-[11px] text-zinc-200 hover:border-zinc-500">
           <span>📄</span><span class="max-w-[160px] truncate">${escHtml(a.original_name || a.filename)}</span>
@@ -9864,7 +9873,7 @@
       strip.innerHTML = pendingAttachments.map((a, idx) => {
         if (a.is_image) {
           return `<div class="relative group">
-            <img src="${escHtml(a.url)}" alt="${escHtml(a.original_name)}" class="h-16 w-16 object-cover rounded-xl border border-zinc-700" />
+            <img src="${escHtml(paperUrl(a.url))}" alt="${escHtml(a.original_name)}" class="h-16 w-16 object-cover rounded-xl border border-zinc-700" />
             <button onclick="removePendingAttachment(${idx})" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900 border border-zinc-600 text-[10px] text-zinc-200 hover:bg-rose-700">✕</button>
           </div>`;
         }

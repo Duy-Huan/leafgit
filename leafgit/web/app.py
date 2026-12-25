@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import hmac
+import inspect
 import ipaddress
 import logging
 import mimetypes
@@ -820,7 +821,9 @@ def create_app(
             )
             if not valid:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-        _page_paper.set(unquote(request.headers.get("x-leafgit-paper", "")))
+        # An image, a frame or a download cannot send a header; its address says it.
+        paper = unquote(request.headers.get("x-leafgit-paper", ""))
+        _page_paper.set(paper or request.query_params.get("paper", ""))
         return await call_next(request)
 
     from leafgit.mesh_share import Gate
@@ -2581,8 +2584,12 @@ def create_app(
     @fastapi_app.post("/api/mcp/call")
     def mcp_call(req: McpCallRequest) -> dict[str, Any]:
         from leafgit.agent_sessions import current_agent_source
-        from leafgit.mcp_server import invoke_mcp_tool
+        from leafgit.mcp_server import MCP_TOOL_FUNCTIONS, invoke_mcp_tool
 
+        # Without a paper in the arguments, the tool works on the one that the page shows.
+        paper, tool = _page_paper.get(), MCP_TOOL_FUNCTIONS.get(req.tool)
+        if paper and tool and "project" in inspect.signature(tool).parameters:
+            req.arguments["project"] = req.arguments.get("project") or paper
         prev_cfg = os.environ.get("LEAFGIT_CONFIG_DIR")
         if config_dir is not None:
             os.environ["LEAFGIT_CONFIG_DIR"] = str(config_dir)

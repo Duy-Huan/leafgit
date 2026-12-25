@@ -74,3 +74,29 @@ def test_places_are_counted_as_the_editor_does(sample_git_repo: Path) -> None:
     assert [(item["title"], item["line"]) for item in outline(sample_git_repo, "main.tex")] == [
         ("One", 2)
     ]
+
+
+def test_links_and_tools_belong_to_the_paper_on_screen(
+    client: TestClient, config_dir: Path, sample_git_repo: Path, tmp_path: Path
+) -> None:
+    """BH137: with two papers in two tabs, a link without a header took the other paper."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "main.tex").write_text("other paper\n", "utf-8")
+    registry = ProjectRegistry(config_dir)
+    registry.add_project("ô b", other, "")
+    registry.set_active("p")
+    link = "/api/files/download?path=main.tex"
+    assert client.get(link).content == (sample_git_repo / "main.tex").read_bytes()
+    assert client.get(f"{link}&paper=%C3%B4%20b").text == "other paper\n"
+    assert client.get(f"{link}&paper=gone").status_code == 404
+
+    def read(arguments: dict[str, str | None], paper: str = "%C3%B4%20b") -> str:
+        body = {"tool": "read_latex_file", "arguments": {"rel_path": "main.tex", **arguments}}
+        answer = client.post("/api/mcp/call", json=body, headers={"X-LeafGit-Paper": paper})
+        return str(answer.json()["result"])
+
+    assert "other paper" in read({})
+    assert "other paper" in read({"project": None})
+    assert "other paper" not in read({"project": "p"})
+    assert "other paper" not in read({}, paper="")

@@ -398,3 +398,57 @@ def places_in_the_text(ui: UI, paths: Paths) -> None:
         assert ui.js("window.getEditorValue()") == changed
     ui.js("t => window.setEditorValue(t)", before)
     ui.js("saveOpenFile()")
+
+
+@flow
+def links_of_two_papers(ui: UI, paths: Paths) -> None:
+    """BH137: pictures, downloads and tools of the paper on screen, not of the one opened last."""
+    paper, other = paths["paper"], paths["other"]
+    sizes = {paper: 11, other: 22}
+    for where, size in sizes.items():
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"/>'
+        (where / "plot.svg").write_text(svg, "utf-8")
+        (where / "note.md").write_text(f"{size}\n", "utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    side = second_tab(ui)
+    side.js("switchProject('other')")
+    side.until(lambda: side.js("shownPaper") == "other", "the other paper", 30)
+    with ui.case("Two papers", "a picture is the one of this paper"):
+        ui.js("openFile('plot.svg')")
+        ui.until(
+            lambda: ui.js("document.getElementById('assetPreviewImg').naturalWidth") == 11,
+            "this paper's picture",
+        )
+        ui.js("openFile('main.tex')")
+    with ui.case("Two papers", "a link downloads from this paper"):
+        got = ui.js(
+            """() => {
+              const link = document.createElement('a');
+              link.href = '/api/files/download?path=note.md';
+              document.body.append(link);
+              link.addEventListener('click', event => event.preventDefault());
+              link.click();
+              link.click();
+              link.remove();
+              return new Promise(done => {
+                const ask = new XMLHttpRequest();
+                ask.onload = () => done(ask.responseText);
+                ask.open('GET', link.href);
+                ask.send();
+              });
+            }"""
+        )
+        assert got == "11\n", got
+    with ui.case("Two papers", "a tool of the MCP page works on this paper"):
+        ui.js("switchTab('mcp')")
+        ui.js("() => { selectedMcpTool = {name: 'read_latex_file'}; }")
+        ui.js("document.getElementById('mcpArgsInput').value = '{\"rel_path\": \"note.md\"}'")
+        ui.js("runSelectedMcpTool()")
+        ui.has("#mcpToolOutput", "11")
+    side.page.context.close()
+    ui.js("switchTab('ide')")
+    ui.js("switchProject('matrix')")
+    for where in sizes:
+        (where / "plot.svg").unlink()
+        (where / "note.md").unlink()
