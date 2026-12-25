@@ -7319,6 +7319,12 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         color = "getComputedStyle(document.getElementById('btnSubmitLock')).color"
         assert ui.js(color) == "rgb(255, 255, 255)"
         ui.js("toggleThemeMode()")
+    with ui.case("Appearance", "the terminal's status line can be read in the light theme"):
+        ui.js("toggleThemeMode()")
+        for part in ("terminalStatus", "ptyFallbackInput"):
+            back = f"getComputedStyle(document.getElementById('{part}')).backgroundColor"
+            assert ui.js(back) == "rgb(255, 255, 255)", (part, ui.js(back))
+        ui.js("toggleThemeMode()")
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
         ui.js("toggleModelPicker()")
