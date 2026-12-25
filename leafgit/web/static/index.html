@@ -5569,6 +5569,8 @@
     // ------------------------------------------------------------------
     let activeInlineSelection = null; // { file_path, start_line, end_line, exact_latex }
     let activeScopedEditId = null;
+    let inlineAiTarget = null;  // the lines the open popup is about; selecting others does not change it
+    const inlineAiAsked = new Set();  // proposals this page asked for: closing it rejects only those
 
     function hideInlineFloatTrigger() {
       const btn = document.getElementById('inlineAiFloatTrigger');
@@ -5651,6 +5653,7 @@
       hideInlineFloatTrigger();
       dropInlineProposal();
       activeInlineSelection = sel;
+      inlineAiTarget = sel;
       document.getElementById('inlineAiScopeBadge').textContent =
         `${sel.file_path} L${sel.start_line}-L${sel.end_line}`;
       document.getElementById('inlineAiOriginalPreview').textContent = sel.exact_latex || '';
@@ -5742,18 +5745,38 @@
     }
 
     // A proposal nobody approved must not stay waiting to be applied.
-    function dropInlineProposal() {
+    function dropInlineProposal(rejected = false) {
       const id = activeScopedEditId;
+      inlineAiTarget = null;
       activeScopedEditId = null;
       inlineAiShown = '';
       setInlineAiBusy(false);
-      if (id) fetch(`/api/ide/scoped-edit/${id}/reject`, { method: 'POST' }).catch(() => {});
+      if (id && (rejected || inlineAiAsked.has(id))) fetch(`/api/ide/scoped-edit/${id}/reject`, { method: 'POST' }).catch(() => {});
     }
 
-    function closeInlineAiPopup() {
+    function closeInlineAiPopup(rejected = false) {
       document.getElementById('inlineAiPopup').classList.add('hidden');
       hideInlineFloatTrigger();
-      dropInlineProposal();
+      dropInlineProposal(rejected);
+    }
+
+    // Approved or rejected in another tab.
+    function inlineAiSettled(task) {
+      if (task.edit_id !== activeScopedEditId || inlineAiAsked.has(task.edit_id)) return;
+      activeScopedEditId = null;
+      closeInlineAiPopup();
+      if (task.status === 'accepted') reloadChangedFile([task.file_path]);
+    }
+
+    // The same lines where they are now: typing above them moves them. Null when they are gone.
+    function inlineAiWhereNow(sel) {
+      if (sel.file_path !== currentFile) return sel;
+      const wanted = (sel.exact_latex || '').split('\n');
+      const lines = getEditorValue().split('\n');
+      const at = first => wanted.every((line, i) => lines[first + i] === line);
+      if (at(sel.start_line - 1)) return sel;
+      const found = lines.map((_, i) => i).filter(at);
+      return found.length === 1 ? { ...sel, start_line: found[0] + 1, end_line: found[0] + wanted.length } : null;
     }
 
     function openInlineAiFromPending() {
@@ -5790,27 +5813,34 @@
     }
 
     async function submitInlineAiEdit() {
-      if (!activeInlineSelection || document.getElementById('btnSendInlineAi').disabled) return;
+      const popup = inlineAiTarget;
+      if (!popup || document.getElementById('btnSendInlineAi').disabled) return;
       const input = document.getElementById('inlineAiPromptInput');
       const instruction = input.value.trim();
       if (!instruction) return showToast('Enter an edit instruction first', true);
       const [provider, model = ''] = (document.getElementById('inlineAiModel').value || 'claude|').split('|');
       const previous = activeScopedEditId || '';
       setInlineAiBusy(true);
-      if (!await saveBeforeScopedEdit(activeInlineSelection.file_path)) return setInlineAiBusy(false);
-      if (currentFile === activeInlineSelection.file_path && await changedOnDisk(currentFile).catch(() => false)) {
+      if (!await saveBeforeScopedEdit(popup.file_path)) return setInlineAiBusy(false);
+      if (currentFile === popup.file_path && await changedOnDisk(currentFile).catch(() => false)) {
         await openFile(currentFile);
         setInlineAiBusy(false);
         return showToast('The file changed on disk and was read again. Select the lines once more.', true);
       }
+      const target = inlineAiWhereNow(popup);
+      if (!target) {
+        setInlineAiBusy(false);
+        return showToast('These lines were changed. Select them once more.', true);
+      }
 
+      const paper = shownPaper;
       const res = await fetch('/api/ide/scoped-edit/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          file_path: activeInlineSelection.file_path,
-          start_line: activeInlineSelection.start_line,
-          end_line: activeInlineSelection.end_line,
+          file_path: target.file_path,
+          start_line: target.start_line,
+          end_line: target.end_line,
           instruction,
           provider,
           model,
@@ -5825,6 +5855,13 @@
         return showToast(res ? await apiError(res) : 'Could not reach LeafGit.', true);
       }
       const data = await res.json();
+      inlineAiAsked.add(data.task.edit_id);
+      if (inlineAiTarget !== popup) {  // closed before the server answered
+        fetch(`/api/ide/scoped-edit/${data.task.edit_id}/reject`, {
+          method: 'POST', headers: { 'X-LeafGit-Paper': encodeURIComponent(paper) },
+        }).catch(() => {});
+        return;
+      }
       activeScopedEditId = data.task.edit_id;
       input.value = '';
       input.placeholder = 'Ask for another change…';
@@ -5905,7 +5942,7 @@
       inlineAiShown = state;
       activeScopedEditId = task.edit_id;
       if (hidden) {  // a proposal an agent sent over MCP
-        activeInlineSelection = { ...task, exact_latex: task.original_latex };
+        activeInlineSelection = inlineAiTarget = { ...task, exact_latex: task.original_latex };
         document.getElementById('inlineAiLog').innerHTML = '';
         popup.classList.remove('hidden');
         placeInlineAiPopup(activeInlineSelection);
@@ -5947,7 +5984,7 @@
     async function acceptScopedEdit(recompile = true) {
       if (!activeScopedEditId) return;
       // Typing done while the agent worked is kept; a change to these lines is refused.
-      if (!await saveBeforeScopedEdit(activeInlineSelection?.file_path)) return;
+      if (!await saveBeforeScopedEdit(inlineAiTarget?.file_path)) return;
       const res = await fetch(`/api/ide/scoped-edit/${activeScopedEditId}/accept`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5966,7 +6003,7 @@
     }
 
     function rejectScopedEdit() {
-      closeInlineAiPopup();
+      closeInlineAiPopup(true);
       showToast('Rejected — file unchanged');
     }
 
@@ -16520,6 +16557,8 @@
           handleChatQueueEvent(ev.payload);
         } else if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
           if (here) renderInlineAiDiff(ev.payload);
+        } else if (['scoped_edit_accepted', 'scoped_edit_rejected'].includes(ev.event_type) && ev.payload) {
+          if (here) inlineAiSettled(ev.payload);
           loadAgentProcesses();
         } else if (
           ev.event_type === 'remote_sync_turn' ||

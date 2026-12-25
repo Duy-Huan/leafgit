@@ -218,12 +218,17 @@ class ScopedEditStore:
         raw_text = target.read_text(encoding="utf-8")
         had_trailing_nl = raw_text.endswith("\n")
         lines = lines_of(raw_text)
-        current_slice = "\n".join(lines[task.start_line - 1 : task.end_line])
-        if current_slice != task.original_latex:
-            raise ValueError(
-                f"File '{task.file_path}' changed outside locked span "
-                f"L{task.start_line}-L{task.end_line}."
-            )
+        original = task.original_latex.split("\n")
+        if lines[task.start_line - 1 : task.end_line] != original:
+            # Lines added or removed above moved it; it is applied only where there is no doubt.
+            size = len(original)
+            found = [i for i in range(len(lines)) if lines[i : i + size] == original]
+            if len(found) != 1:
+                raise ValueError(
+                    f"File '{task.file_path}' changed outside locked span "
+                    f"L{task.start_line}-L{task.end_line}."
+                )
+            task.start_line, task.end_line = found[0] + 1, found[0] + size
         replacement_lines = lines_of(task.proposed_latex)
         new_lines = lines[: task.start_line - 1] + replacement_lines + lines[task.end_line :]
         new_text = "\n".join(new_lines) + ("\n" if had_trailing_nl else "")

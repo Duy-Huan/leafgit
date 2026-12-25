@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leafgit.registry import ProjectRegistry
+from leafgit.scoped_edit import ScopedEditStore
 from leafgit.web.app import create_app
 
 
@@ -39,3 +40,23 @@ def test_replace_changes_what_find_lists(
     body = {"query": query, "replacement": replacement, "regex": True, "file_path": "part.tex"}
     assert client.post("/api/search/replace", json=body).status_code == 200
     assert file.read_bytes() == after
+
+
+def test_an_ai_edit_follows_its_lines(sample_git_repo: Path) -> None:
+    """BH131: lines typed above the selection made Approve impossible."""
+    file = sample_git_repo / "main.tex"
+    store = ScopedEditStore(sample_git_repo)
+    file.write_text("one\ntwo\nthree\n", "utf-8")
+    task = store.create_task("p", "main.tex", 2, 2, "x")
+    store.submit_proposal(task.edit_id, "TWO")
+    file.write_text("above\none\ntwo\nthree\n", "utf-8")
+    done = store.accept_task(task.edit_id)
+    assert file.read_text("utf-8") == "above\none\nTWO\nthree\n"
+    assert (done.start_line, done.end_line) == (3, 3)
+    # Two places with the same text: which one was meant is not known, so nothing is written.
+    task = store.create_task("p", "main.tex", 2, 2, "x")
+    store.submit_proposal(task.edit_id, "ONE")
+    file.write_text("above\nnew\none\none\n", "utf-8")
+    with pytest.raises(ValueError, match="changed outside locked span"):
+        store.accept_task(task.edit_id)
+    assert file.read_text("utf-8") == "above\nnew\none\none\n"

@@ -9,7 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
-from ui_flows import fast, flow, slow
+from ui_flows import fast, flow, second_tab, select_text, slow
 from ui_kit import NO, UI
 
 Paths = dict[str, Path]
@@ -212,3 +212,90 @@ def file_tree_races(ui: UI, paths: Paths) -> None:
                 ui.js("openFile('main.tex')")
                 (paper / "two.tex").unlink()
     ui.js("loadFiles()")
+
+
+@flow
+def ai_edit(ui: UI, paths: Paths) -> None:
+    """BH131 to BH133: the mini chat about selected lines while the author goes on."""
+    paper = paths["paper"]
+    main = paper / "main.tex"
+    before = main.read_text("utf-8")
+    study, attention = "We study it here.", "Attention is useful"
+    popup = "#inlineAiPopup"
+    ui.home()
+    ui.js("switchTab('ide')")
+
+    def ask(text: str) -> None:
+        ui.fill("#inlineAiPromptInput", text)
+        ui.js("submitInlineAiEdit()")
+
+    def start() -> None:
+        ui.js("closeInlineAiPopup()")
+        main.write_text(before, "utf-8")
+        ui.js("openFile('main.tex')")
+        select_text(ui, study)
+        ui.js("openInlineAiFromEditorSelection()")
+        ask("tighten")
+        ui.shown("#inlineAiDiffSection", 30)
+
+    with ui.case("AI edit", "Approve works after lines were added above"):
+        start()
+        type_at(ui, 0, "% one\n% two\n")
+        ui.js("acceptScopedEdit(false)")
+        expected = "% one\n% two\n" + before.replace(study, f"{study} Revised.")
+        assert main.read_text("utf-8") == expected
+        assert ui.js("window.getEditorValue()") == expected
+    with ui.case("AI edit", "a follow-up is about the same lines, moved or with others selected"):
+        start()
+        type_at(ui, 0, "% one\n")
+        select_text(ui, attention)
+        ui.js(
+            """() => document.getElementById('editorHost').dispatchEvent(
+              new MouseEvent('mouseup', {bubbles: true, clientX: 500, clientY: 300}))"""
+        )
+        first = ui.js("activeScopedEditId")
+        ask("again")
+        ui.until(
+            lambda: ui.js("activeScopedEditId") != first and ui.page.is_visible("#inlineAiDiffBox"),
+            "the second proposal",
+            30,
+        )
+        ui.js("acceptScopedEdit(false)")
+        assert main.read_text("utf-8") == "% one\n" + before.replace(study, f"{study} Revised.")
+    side = second_tab(ui)
+    with ui.case("AI edit", "closing it in another tab does not reject it here"):
+        start()
+        side.shown(popup, 10)
+        side.js("closeInlineAiPopup()")
+        side.page.wait_for_timeout(400)
+        ui.js("acceptScopedEdit(false)")
+        assert f"{study} Revised." in main.read_text("utf-8")
+    with ui.case("AI edit", "approved here, it is settled in the other tab too"):
+        start()
+        side.shown(popup, 10)
+        ui.js("acceptScopedEdit(false)")
+        side.until(lambda: not side.page.is_visible(popup), "closed there", 5)
+        side.until(lambda: "Revised." in side.js("window.getEditorValue()"), "read again", 5)
+    with ui.case("AI edit", "Reject in another tab still rejects"):
+        start()
+        side.shown(popup, 10)
+        side.js("rejectScopedEdit()")
+        ui.page.wait_for_timeout(500)
+        ui.js("() => { acceptScopedEdit(false); }")
+        ui.toast("already rejected")
+        assert main.read_text("utf-8") == before
+    side.page.context.close()
+    with ui.case("AI edit", "closed before the server answered, it stays closed"):
+        ui.js("closeInlineAiPopup()")
+        select_text(ui, study)
+        ui.js("openInlineAiFromEditorSelection()")
+        ui.fill("#inlineAiPromptInput", "tighten")
+        slow_answer(ui, "POST", 500)
+        ui.js("() => { submitInlineAiEdit(); }")
+        ui.page.wait_for_timeout(300)
+        ui.js("closeInlineAiPopup()")
+        fast(ui)
+        ui.page.wait_for_timeout(3000)
+        assert not ui.page.is_visible(popup)
+        assert ui.js("activeScopedEditId") is None
+    main.write_text(before, "utf-8")
