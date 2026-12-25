@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sandbox import git, make_paper
-from ui_flows import Paths, flow, tab
+from ui_flows import OTHER_ID, Paths, flow, tab
 from ui_kit import NO, UI
 
 BODY = "".join(f"line {i}\n" for i in range(60))
@@ -392,5 +392,114 @@ def projects_hunt(ui: UI, paths: Paths) -> None:
         )
         ui.has("#currentFileLabel", "No file selected")
         ui.true("currentFile === null && window.getEditorValue() === ''")
+    call(ui, "POST", "/api/projects/matrix/activate")
+    ui.home()
+
+
+@flow
+def sync_hunt(ui: UI, paths: Paths) -> None:
+    """BH251 to BH256."""
+    paper = own_paper(ui, paths, "hunt-sync")
+    git(paper, "branch", "nhánh")
+    with ui.case("Git & Sync", "a sync without an answer says so (BH251)", NO):
+        ui.click("#tabBtnSync")
+        ui.page.route("**/api/sync/3way", lambda route: route.abort())
+        ui.js("run3WaySync(false)")
+        ui.has("#sync3WayOutput", "did not answer")
+        ui.page.unroute("**/api/sync/3way")
+        ui.page.route("**/api/overleaf/pull", lambda route: route.fulfill(status=404, body="no"))
+        ui.js("overleafPull()")
+        ui.toast("Overleaf pull failed: HTTP 404")
+        ui.page.unroute("**/api/overleaf/pull")
+    with ui.case("Header", "text typed while a branch opens stays (BH252)"):
+        typed(ui, TEXT, "")
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              window.fetch = async (...args) => {
+                const answer = await real(...args);
+                if (String(args[0]).endsWith('/branches/switch')) window.setEditorValue('typed meanwhile');
+                return answer;
+              };
+              try { await switchHeaderBranch('nhánh'); } finally { window.fetch = real; }
+            }"""
+        )
+        ui.true(f"currentFile === {json.dumps(TEXT)}")
+        ui.true("window.getEditorValue() === 'typed meanwhile'")
+        assert git(paper, "branch", "--show-current") == "nhánh"
+        ui.js("saveOpenFile()")
+        assert (paper / TEXT).read_text("utf-8") == "typed meanwhile"
+        git(paper, "checkout", "-q", "--", TEXT)
+        ui.js("switchHeaderBranch('main')")
+        ui.home()
+    with ui.case("Header", "a new branch made from a worktree opens in the page (BH253)"):
+        wid, _ = worktree(ui, paper, "side", {"body.tex": "in side\n"})
+        ui.js(f"switchActiveWorktree({json.dumps(wid)})")
+        ui.js("document.getElementById('headerNewBranchInput').value = 'fresh'")
+        ui.js("createBranchFromHeader()")
+        ui.true("window.v17ActiveWorktree === 'main'")
+        assert git(paper, "branch", "--show-current") == "fresh"
+        ui.js("openFile('body.tex')")
+        ui.true("window.getEditorValue() === '-- old\\nHi.\\n'")
+    with ui.case("Project links", "a late answer is not shown for another paper (BH254)"):
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              let late;
+              window.fetch = (...args) => String(args[0]).includes('links/overleaf?project=hunt-sync')
+                ? new Promise(done => { late = () => done(real(...args)); }) : real(...args);
+              try {
+                await loadProjectLinks('hunt-sync');
+                await loadProjectLinks('matrix');
+                late();
+              } finally { window.fetch = real; }
+            }"""
+        )
+        ui.page.wait_for_timeout(800)
+        ui.true("document.getElementById('linksProject').textContent === 'matrix'")
+    remote = paths["base"] / "overleaf" / OTHER_ID
+    there = {path.name: path.read_bytes() for path in remote.iterdir() if path.is_file()}
+    clash = make_paper(paths["papers"] / "hunt-clash", {"main.tex": "one\n", "b.tex": "two\n"})
+    for name in ("main.tex", "b.tex"):
+        (remote / name).write_bytes((clash / name).read_bytes())
+    linked = {"name": "hunt-clash", "local_path": str(clash), "overleaf_id": OTHER_ID}
+    call(ui, "POST", "/api/projects", linked)
+    call(ui, "POST", "/api/projects/hunt-clash/activate")
+    call(ui, "POST", "/api/sync/3way", {"push_github": False})
+    (clash / "main.tex").write_text("mine\n", "utf-8")
+    (remote / "main.tex").write_text("theirs\n", "utf-8")
+    (clash / "b.tex").unlink()
+    (remote / "b.tex").write_text("two, edited\n", "utf-8")
+    ui.home()
+    ui.click("#tabBtnSync")
+    ui.js("run3WaySync(false)")
+    ui.js("openConflicts()")
+    ui.shown("#cfMain article")
+    with ui.case("Conflicts", "the note of a deleted file never becomes its text (BH255)"):
+        ui.has("#cfMain h3", "b.tex")
+        ui.click('#cfMain [data-take="local"]')
+        box = ui.page.locator("#cfMain textarea")
+        assert box.get_attribute("placeholder") == "(the file will be deleted)"
+        box.press_sequentially("mine again")
+        ui.true("Object.values(cfChoices)[0].text === 'mine again'")
+    with ui.case("Conflicts", "choices and written text outlive a reload (BH256)"):
+        ui.home()
+        ui.js("openConflicts()")
+        ui.has("#cfProgress", "1/2 resolved")
+        ui.true("document.querySelector('#cfMain textarea').value === 'mine again'")
+        ui.click('[onclick="cfSelectFile(1)"]')
+        ui.click('#cfMain [data-take="local-remote"]')
+        ui.click("#cfReview")
+        ui.click("#cfApply")
+        ui.toast("Conflicts resolved", 60)
+        assert (clash / "b.tex").read_text("utf-8") == "mine again\n"
+        assert (clash / "main.tex").read_text("utf-8") == "mine\ntheirs\n"
+        ui.until(lambda: (remote / "b.tex").read_text("utf-8") == "mine again\n", "sent")
+        ui.true("sessionStorage.getItem('leafgit-conflicts:hunt-clash') === null")
+    for path in remote.iterdir():
+        if path.is_file() and path.name not in there:
+            path.unlink()
+    for name, data in there.items():
+        (remote / name).write_bytes(data)
     call(ui, "POST", "/api/projects/matrix/activate")
     ui.home()

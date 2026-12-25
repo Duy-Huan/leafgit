@@ -6094,10 +6094,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ auto_backup: true }),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Overleaf pull failed', true);
-      }
+      if (!res.ok) return showToast(`Overleaf pull failed: ${await apiError(res)}`, true);
       const data = await res.json();
       showToast(`Pulled ${data.files.length} file(s) from Overleaf`);
       await loadFiles();
@@ -6109,10 +6106,7 @@
       if (!await saveOpenFile()) return;
       showToast('Pushing to Overleaf...');
       const res = await fetch('/api/overleaf/push', { method: 'POST' });
-      if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Overleaf push failed', true);
-      }
+      if (!res.ok) return showToast(`Overleaf push failed: ${await apiError(res)}`, true);
       const data = await res.json();
       const notes = [
         [data.changed_on_overleaf, 'changed on Overleaf, not overwritten (use Sync)'],
@@ -6233,10 +6227,13 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dry_run: dryRun, push_github: false }),
-      });
+      }).catch(() => null);
+      if (!res?.ok) {
+        out.textContent = await apiError(res);
+        return showToast(`3-way sync failed: ${out.textContent}`, true);
+      }
       const data = await res.json();
       out.textContent = JSON.stringify(data, null, 2);
-      if (!res.ok) return showToast(data.detail || '3-way sync failed', true);
       if (data.status === 'conflict') {
         showToast(`Merge conflict in: ${(data.conflicts || []).join(', ')}`, true);
         cfCheck();
@@ -12734,8 +12731,10 @@
 
     async function changeLink(service, url, options) {
       renderLinkRow(service, null);
+      const project = settingsProject;
       const res = await fetch(forSettings(url), options).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : {};
+      if (project !== settingsProject) return;  // another paper was picked: this row is not its row
       if (res && res.ok) return renderLinkRow(service, body);
       const detail = typeof body.detail === 'string' ? body.detail : 'Request failed';
       renderLinkRow(service, null, detail);
@@ -14713,7 +14712,10 @@
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
         const prevFile = currentFile;
         closeAssetPreview();
-        currentFile = null;
+        // Typed while the server answered: it stays, and saving asks first when the files differ.
+        const unsaved = currentFile && window.getEditorValue() !== window.ideBaseline;
+        if (unsaved) showToast(`Now on branch ${d.current || name}. Your unsaved text stays in the editor.`, true);
+        else currentFile = null;
         await loadNativeWorktrees();
         if (typeof loadFiles === 'function') await loadFiles();
         if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
@@ -14736,6 +14738,7 @@
         return;
       }
       try {
+        if (!await saveOpenFile()) return;
         const res = await fetch('/api/scm/branches', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -14751,6 +14754,7 @@
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(`Created & switched to branch ${d.current || name}`, 'success');
+        await loadNativeWorktrees();  // from a worktree it leads back to the paper's main folder
         if (typeof refreshAll === 'function') await refreshAll();
         else {
           if (typeof loadFiles === 'function') loadFiles();
@@ -17656,7 +17660,7 @@
       }
       cfData = data;
       const ids = new Set(cfAll().map(h => h.id));
-      cfChoices = Object.fromEntries(Object.entries(cfChoices).filter(([id]) => ids.has(id)));
+      cfChoices = Object.fromEntries(Object.entries({ ...cfDraft(), ...cfChoices }).filter(([id]) => ids.has(id)));
       cfFile = Math.min(cfFile, data.files.length - 1);
       cfReviewing = false;
       cfEl('conflictModal').classList.remove('hidden');
@@ -17776,8 +17780,16 @@
         chip.className = `px-2 py-0.5 rounded-full text-[10px] ${choice ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'}`;
         const area = card.querySelector('textarea');
         if (area && area !== typing) area.value = cfResultText(unit);
-        if (area && choice && unit.whole && choice.take !== 'edit' && unit[`${choice.take}_deleted`]) area.value = '(the file will be deleted)';
+        // Only a hint: as text in the box it would become part of the file once the author types.
+        if (area) area.placeholder = choice && unit.whole && choice.take !== 'edit' && unit[`${choice.take}_deleted`] ? '(the file will be deleted)' : 'Pick a side, or write the result here';
       });
+      try { sessionStorage.setItem(cfKept(), JSON.stringify(cfChoices)); } catch (_) {}
+    }
+
+    // What is chosen and written so far outlives a reload of the page.
+    const cfKept = () => `leafgit-conflicts:${shownPaper}`;
+    function cfDraft() {
+      try { return JSON.parse(sessionStorage.getItem(cfKept())) || {}; } catch (_) { return {}; }
     }
 
     function cfSetCurrent(id) { cfCurrent = id; cfRefresh(document.activeElement); }
@@ -17871,6 +17883,7 @@
       });
       if (!data) return;
       cfChoices = {};
+      try { sessionStorage.removeItem(cfKept()); } catch (_) {}
       closeConflicts();
       await loadFiles();
       if (currentFile) await openFile(currentFile);

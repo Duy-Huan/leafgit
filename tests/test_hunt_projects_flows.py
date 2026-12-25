@@ -9,10 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from leafgit import project_lifecycle as pl
 from leafgit import remote
 from leafgit.registry import ProjectRegistry
+from leafgit.web.app import create_app
+from leafgit.worktree_registry import WorktreeRegistry
 
 
 @pytest.fixture
@@ -153,3 +156,18 @@ def test_servers_added_and_removed_at_once_all_count(
     found = remote.list_remotes(config_dir)
     assert [r.name for r in found] == ["pc1", "pc2", "pc3"]
     assert len({r.port for r in found}) == 3
+
+
+def test_a_branch_made_from_a_worktree_leads_to_the_main_folder(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    """BH253: the branch was made in the main folder, the page stayed in the worktree."""
+    ProjectRegistry(config_dir).add_project("paper", sample_git_repo, "local_only")
+    client = TestClient(create_app(config_dir=config_dir))
+    assert client.post("/api/scm/branches", json={"name": "first"}).status_code == 201
+    made = client.post("/api/worktrees", json={"name": "side", "activate": True}).json()
+    assert WorktreeRegistry(sample_git_repo).active() is not None
+    assert client.post("/api/scm/branches", json={"name": "mới"}).json() == {"current": "mới"}
+    assert WorktreeRegistry(sample_git_repo).active() is None
+    assert client.post("/api/scm/branches", json={"name": "again"}).status_code == 201
+    assert made["worktree"]["worktree_id"]
