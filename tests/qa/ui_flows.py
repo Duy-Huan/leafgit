@@ -7259,6 +7259,11 @@ def papers_round5(ui: UI, paths: Paths) -> None:
           body: JSON.stringify({raw_bibtex: bibtex, bib_file: 'round5.bib'})}).then(r => r.status)"""
         assert ui.js(add, "@misc{fromtab, title={From Another Tab}, year={2020}}") == 200
         ui.has("#bibCardList", "fromtab")
+        gone = (
+            "fetch('/api/bib/fromtab?bib_file=round5.bib', {method: 'DELETE'}).then(r => r.status)"
+        )
+        assert ui.js(gone) == 200
+        ui.true("!document.getElementById('bibCardList').innerText.includes('fromtab')")
     with ui.case("Language", "the box shows the saved language when the server is silent", NO):
         settings(ui, "paper")
         ui.until(

@@ -2523,6 +2523,14 @@ def create_app(
         target = _safe_path(ws, bib_file)
         if not BibManager().delete_entry(target, cite_key):
             raise HTTPException(status_code=404, detail=f"Reference '{cite_key}' not found.")
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=f"Deleted reference '{cite_key}' from {bib_file}",
+                payload={"cite_key": cite_key, "bib_file": bib_file},
+            )
+        )
         return {"deleted": cite_key}
 
     @fastapi_app.get("/api/mcp/tools")
