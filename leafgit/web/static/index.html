@@ -4520,7 +4520,7 @@
     }
 
     function removeHost(name) {
-      if (confirm(`Remove server ${name}? Nothing on it is deleted.`)) dropHost(name, '', 'DELETE');
+      if (confirm(`Remove server ${name}? Nothing on it is deleted.`)) once('remove server', () => dropHost(name, '', 'DELETE'));
     }
 
     function openRemoteSettings() {
@@ -4575,13 +4575,17 @@
       if (found.ssh === 'needs key') showToast(`Copy your key first, in a terminal: ssh-copy-id <user>@${found.address}`, true);
     }
 
-    async function addHost(event) {
+    function addHost(event) {
       event.preventDefault();
+      return once('add server', () => addHostNow(event.target));
+    }
+
+    async function addHostNow(form) {
       const value = id => document.getElementById(id).value.trim();
       const body = { name: value('hostName'), address: value('hostAddress'), user: value('hostUser'), network: value('hostNetwork'), toolbox: value('hostToolbox') };
       const data = await hostRequest('/api/hosts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!data) return;
-      event.target.reset();
+      form.reset();
       showToast(`Added ${body.name}`);
       await loadHosts();
     }
@@ -6631,7 +6635,8 @@
       if (project === document.getElementById('projectPickerName').textContent) loadGitStatus();
     }
 
-    async function gitPull() {
+    const gitPull = () => once('pull', gitPullNow);
+    async function gitPullNow() {
       if (!await saveOpenFile()) return;
       const res = await fetch('/api/git/pull', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
@@ -6643,7 +6648,8 @@
       loadGitStatus();
     }
 
-    async function gitPush() {
+    const gitPush = () => once('push', gitPushNow);
+    async function gitPushNow() {
       const res = await fetch('/api/git/push', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(gitError(data.detail), true);

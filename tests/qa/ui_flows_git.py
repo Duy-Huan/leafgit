@@ -582,3 +582,17 @@ def accounts_hunt(ui: UI, paths: Paths) -> None:
         ui.until(lambda: ui.page.locator("#btnLoginGithub").is_disabled(), "disabled")
         ui.page.unroute(address)
         ui.home()
+    with ui.case("Remote", "a second press on Add and Remove reports no error (BH268)"):
+        settings(ui, "remote")
+        for field, value in (("Name", "twice"), ("Address", "100.64.0.9"), ("User", "me")):
+            ui.fill(f"#host{field}", value)
+        ui.js(
+            """() => { const form = document.getElementById('hostName').form;
+            form.requestSubmit(); form.requestSubmit(); }"""
+        )
+        ui.has("#remoteList", "me@100.64.0.9")
+        ui.js("removeHost('twice'); removeHost('twice')")
+        ui.has("#remoteList", "No servers yet")
+        ui.page.wait_for_timeout(700)
+        said = " ".join(ui.toasts())
+        assert "already exists" not in said and "No server named" not in said, said
