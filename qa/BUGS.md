@@ -357,3 +357,25 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH77 | B | Found by: the pre-submit check missed undefined citations (lines cut at 79 characters) and author names, called figures of `\graphicspath` missing, and passed without a compile | Fixed in 1.38.0: read as TeX writes them; "not checked" without a compile (test_knowledge_and_submission.py) |
 | BH78 | B | Found by: all templates. Slides and posters of papers with formulas did not compile | Fixed in 1.38.0: formulas are kept whole, tables and displays left out (test_knowledge_and_submission.py) |
 | BH79 | C | Found by: a ZIP with `fig.tex` and `paper.tex` opened the figure as the paper | Fixed in 1.38.0: a standalone figure comes last (test_knowledge_and_submission.py) |
+| BH80 | A | Found by: links in a paper. The second sync removed links to folders and broken links: read as deleted on Overleaf | Fixed in 1.38.0: they stay (test_git_and_sync_hunt.py) |
+| BH81 | A | Found by: the same. A co-author's edit of a linked file was ignored, then overwritten | Fixed in 1.38.0: reported and never replaced (test_git_and_sync_hunt.py) |
+| BH82 | A | Found by: the same. `mirror_pull` wrote through links, also outside the paper | Fixed in 1.38.0: it writes through no link (test_git_and_sync_hunt.py) |
+| BH83 | A | Found by: submodules. A pull overwrote work in them; one not checked out here was deleted on Overleaf | Fixed in 1.38.0: left alone (test_git_and_sync_hunt.py) |
+| BH84 | A | Found by: a half-done merge. The auto-backup committed the conflict marks and sent them to Overleaf | Fixed in 1.38.0: refused with the reason (test_git_and_sync_hunt.py) |
+| BH85 | B | Found by: a file that became a folder, or back: every later sync failed | Fixed in 1.38.0: both ways work (test_git_and_sync_hunt.py) |
+| BH86 | A | Found by: linking another Overleaf project while a sync ran: the next sync read files as deleted | Fixed in 1.38.0: the old state is not written any more (test_git_and_sync_hunt.py) |
+| BH87 | B | Found by: a merge held the paper's lock while compiling: nobody could save | Fixed in 1.38.0: compiled without the lock (test_git_and_sync_hunt.py) |
+| BH88 | B | Found by: worktree routes waited for the lock on the event loop: the page froze | Fixed in 1.38.0: they wait in a thread (test_git_and_sync_hunt.py) |
+| BH89 | B | Found by: no save possible where a folder cannot be locked (simulated) | Fixed in 1.38.0: saved without the lock (test_git_and_sync_hunt.py) |
+| BH90 | B | Found by: a refused branch switch left the work in the stash | Fixed in 1.38.0: given back (test_git_and_sync_hunt.py) |
+| BH91 | B | Found by: the delete dialog said 0 unpushed commits for a branch without upstream | Fixed in 1.38.0: counted (test_git_and_sync_hunt.py) |
+| BH92 | B | Found by: a paper whose folder could not be removed lost its locks and settings | Fixed in 1.38.0: kept (test_git_and_sync_hunt.py) |
+| BH93 | B | Found by: two `lgit up` at once: `lgit down` could not stop the one that ran | Fixed in 1.38.0: one start at a time (test_git_and_sync_hunt.py) |
+| BH94 | C | Found by: `lgit down` ended in a traceback when the server ended by itself | Fixed in 1.38.0: quiet (test_git_and_sync_hunt.py) |
+| BH95 | B | Found by: a broken-off update left the server down, a truncated download gave a traceback | Fixed in 1.38.0: the server is back, the reason in one line (test_git_and_sync_hunt.py) |
+| BH96 | C | Found by: `lgit bib --proxy` with a bad address: traceback; the whole event log was read each time | Fixed in 1.38.0: the reason in one line; only its end is read (test_git_and_sync_hunt.py) |
+| BH97 | B | Found by: one path behind a link made ignored files count as not ignored | Fixed in 1.38.0: asked path by path (test_git_and_sync_hunt.py) |
+| BH98 | B | Found by: a folder here became a file, Overleaf edited in it: the paper stayed half merged although the report said otherwise | Fixed in 1.38.0: the merge is undone (test_git_and_sync_hunt.py) |
+| BH99 | B | Found by: the resolver could not settle that conflict, and renamed the file to `part~<sha>` | Fixed in 1.38.0: settled, with its own name (test_git_and_sync_hunt.py) |
+| BH120 | B | Found by: a worktree commit made during the compile check was merged uncompiled | Fixed in 1.38.0: refused: check and merge again (test_git_and_sync_hunt.py) |
+| BH121 | A | Found by: committing after a conflicting Update from main took the conflict marks into main | Fixed in 1.38.0: refused while marks are left (test_git_and_sync_hunt.py) |
