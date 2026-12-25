@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leafgit import project_lifecycle as pl
-from leafgit import remote
+from leafgit import remote, scaffold
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 from leafgit.worktree_registry import WorktreeRegistry
@@ -171,3 +171,25 @@ def test_a_branch_made_from_a_worktree_leads_to_the_main_folder(
     assert WorktreeRegistry(sample_git_repo).active() is None
     assert client.post("/api/scm/branches", json={"name": "again"}).status_code == 201
     assert made["worktree"]["worktree_id"]
+
+
+def test_one_folder_takes_one_new_paper_at_a_time(
+    tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BH259: two requests for one empty folder undid each other, and neither made the paper."""
+    folder = tmp_path / "papers" / "new"
+    folder.mkdir(parents=True)
+    fill = scaffold._fill
+    refused: list[str] = []
+
+    def filled(*args: Any) -> dict[str, str]:
+        with pytest.raises(scaffold.ScaffoldError) as second:
+            scaffold.create_project("new", folder.parent, config_dir)
+        refused.append(str(second.value))
+        return fill(*args)
+
+    monkeypatch.setattr(scaffold, "_fill", filled)
+    scaffold.create_project("new", folder.parent, config_dir)
+    assert "already being created" in refused[0]
+    assert (folder / "main.tex").is_file()
+    assert not scaffold._creating

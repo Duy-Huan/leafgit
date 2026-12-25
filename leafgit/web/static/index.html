@@ -4278,7 +4278,7 @@
       const kept = `leafgit-remotes:${project}`;
       try { sessionStorage.setItem(kept, JSON.stringify(wishes)); } catch (_) {}
       for (const step of run.steps) await npRunStep(run, step);
-      try { sessionStorage.removeItem(kept); } catch (_) {}
+      if (run.steps.every(step => step.status === 'done')) try { sessionStorage.removeItem(kept); } catch (_) {}
       await npAfterSteps(project);
     }
 
