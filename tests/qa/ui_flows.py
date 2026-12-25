@@ -7330,6 +7330,31 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.js("() => { runStudioPreset('faq', 'FAQ', 'attention?'); }")
         ui.toast("Could not save Studio Note", 30)
         ui.page.unroute("**/api/notebooklm/notes**")
+    with ui.case("Papers", "a late answer of the paper left does not show in the next one", NO):
+        ui.home()
+        ui.js(
+            """paper => { const now = window.fetch; window.fetch = async (url, how) => {
+              const [mine, res] = [shownPaper === paper, await now(url, how)];
+              const read = /^.api.(bib|reviews|materials|orchestra|notebooklm.status)/.test(url);
+              if (mine && read) await new Promise(r => setTimeout(r, 2500));
+              return res; }; }""",
+            paths["paper"].name,
+        )
+        ui.js(
+            """() => { loadBibEntries(); loadReviews(); loadOrchestraAndMaterials();
+            loadNotebookLMStatus(); switchProject('other'); }"""
+        )
+        ui.true("shownPaper === 'other'", 15)
+        for load in ("loadBibEntries", "loadReviews", "loadOrchestraAndMaterials"):
+            ui.js(f"{load}()")
+        shown = """['bibCardList', 'reviewRoundList', 'materialsList', 'nlmQaHistory']
+          .map(id => document.getElementById(id).innerHTML).join('|')"""
+        before = ui.js(shown)
+        ui.page.wait_for_timeout(3500)
+        assert ui.js(shown) == before
+        ui.home()
+        ui.js(f"switchProject('{paths['paper'].name}')")
+        ui.true(f"shownPaper === '{paths['paper'].name}'", 15)
     # --- small screens ---
     with ui.case(
         "Layout", "on a phone and a tablet the chat has room, and its list opens and closes"

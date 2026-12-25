@@ -7125,9 +7125,11 @@
     }
 
     async function loadNotebookLMStatus() {
+      const paper = shownPaper;
       const res = await fetch('/api/notebooklm/status').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
+      if (paper !== shownPaper) return;  // the author went on to another paper
 
       const cliEl = document.getElementById('nlmCliBadge');
       const boundEl = document.getElementById('nlmBoundBadge');
@@ -7456,8 +7458,10 @@
     let bibEntriesCache = [];
     let selectedBibEntry = null;
 
+    let bibLoadSeq = 0;
     async function loadBibEntries() {
       const since = loadStart();
+      const seq = ++bibLoadSeq, paper = shownPaper;
       const sel = document.getElementById('bibFileSelect');
       if (bibShown && sel.value !== bibShown.file && !leaveBib()) sel.value = bibShown.file;
       const bibFile = sel.value || 'refs.bib';
@@ -7465,6 +7469,7 @@
       if (!res.ok) return;
       const data = await res.json();
       if ((sel.value || 'refs.bib') !== bibFile) return;  // another file was chosen meanwhile
+      if (seq !== bibLoadSeq || paper !== shownPaper) return;  // or another paper or worktree
       bibEntriesCache = data.entries || [];
       const wsBadge = document.getElementById('bibWorkspaceBadge');
       if (wsBadge) {
@@ -8734,8 +8739,9 @@
     }
 
     async function loadIssues() {
+      const paper = shownPaper;
       const data = await issueApi('');
-      if (!data) return;
+      if (!data || paper !== shownPaper) return;
       issuesData = data.issues;
       const filter = document.getElementById('issueSourceFilter');
       const chosen = filter.value;
@@ -11612,7 +11618,9 @@
 
     async function loadOrchestraAndMaterials() {
       const since = loadStart();
+      const paper = shownPaper;
       const [mRes, oRes] = await Promise.all([fetch('/api/materials'), fetch('/api/orchestra/status')]);
+      if (paper !== shownPaper) return;  // the author went on to another paper
       if (mRes.ok) {
         const md = await mRes.json();
         const mats = md.materials || [];
@@ -12268,8 +12276,9 @@
     }
 
     async function loadReviews() {
+      const paper = shownPaper;
       const rRes = await fetch('/api/reviews').catch(() => null);
-      if (!rRes) return;
+      if (!rRes || paper !== shownPaper) return;
       if (rRes.ok) {
         const rd = await rRes.json();
         const reviews = rd.reviews || [];
@@ -12575,8 +12584,9 @@
         reviewShownOf = reviewFile;
       }
       activeReviewFile = reviewFile;
+      const paper = shownPaper;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
-      if (!res.ok || activeReviewFile !== reviewFile) return;
+      if (!res.ok || activeReviewFile !== reviewFile || paper !== shownPaper) return;
       const d = await res.json();
       const now = JSON.stringify(d);
       if (now === reviewShown) return;
