@@ -339,7 +339,7 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 
 - **Installed RPM (`/usr/bin/lgit` `leafgit-1.26.1-1.noarch` via `lgit update --no-plugins`)**:
   - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.26.1`)**: **50 PASSED, 0 FAILED (50) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
-  - Verified live `lgit serve share` detects Tailscale (`100.92.51.103:8765`), ZeroTier (`10.112.71.36:8765`), and Local LAN (`192.168.80.183:8765`) with zero token and zero server restart.
+  - Verified live `lgit serve share` detects Tailscale (`100.x.y.z:8765`), ZeroTier (`10.x.y.z:8765`), and Local LAN (`192.168.x.y:8765`) with zero token and zero server restart.
   - Verified `[V26-04]` (`no_token=True, http=200`), `[V26-05]` (direct Tailscale IP `Host` access to `/api/projects` returns HTTP `200`, zero `401`/`403`), `[V26-01]` (`has_cdn=False, vendor_ok=True`, Web IDE load **`635ms`**), `[V26-02]` (Simple/Pro Mode), `[V26-03]` (Advisor Pack ZIP), scoped-edit WebSocket race fix (`55b111d`), and Zero Errors Gate (`0`/`0`/`0`).
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.26.1-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.26.1`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.26.1`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.26.1`)**: published live on npmjs.org.
