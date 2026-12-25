@@ -2238,9 +2238,12 @@
       document.getElementById('vscodeFrame').classList.add('hidden');
     }
 
+    let vscodeAsked = 0;  // an answer about the paper that was left must not open it
     async function openVscodeTab() {
+      const asked = ++vscodeAsked;
       releaseIdeFile();
       const status = await fetch('/api/vscode/server').then(r => r.ok ? r.json() : null).catch(() => null);
+      if (asked !== vscodeAsked) return;
       if (!status) return vscodeNotice('The LeafGit server cannot be reached.');
       if (!status.installed) {
         const onServer = hostsData && hostsData.here !== 'local';
@@ -2250,6 +2253,7 @@
       }
       const res = await fetch('/api/vscode/start', { method: 'POST' }).catch(() => null);
       const data = res ? await res.json().catch(() => ({})) : {};
+      if (asked !== vscodeAsked) return;
       if (!res || !res.ok) return vscodeNotice(data.detail || 'VS Code did not start.');
       document.getElementById('vscodeFolder').textContent = data.folder;
       document.getElementById('vscodeNotice').classList.add('hidden');
@@ -2273,9 +2277,11 @@
       if (!document.getElementById('tabVscode').classList.contains('hidden')) openVscodeTab();
     }
 
+    // Null: the file is gone. Undefined: the server did not say.
     async function diskText(path) {
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`).catch(() => null);
-      return res && res.ok ? (await res.json()).content : null;
+      if (res && res.ok) return (await res.json()).content;
+      return res && res.status === 404 ? null : undefined;
     }
 
     const vscodeShown = () => !document.getElementById('tabVscode').classList.contains('hidden');
@@ -2298,8 +2304,9 @@
       if (left && !currentFile) {
         const disk = await diskText(left.file);
         if (disk !== null && !currentFile) {
-          // Unchanged text stays in place, with its cursor and undo history.
-          if (sameLines(disk, window.getEditorValue())) currentFile = left.file;
+          // Unchanged text stays in place, with its cursor and undo history. So does the text when
+          // the server does not answer: typing belongs to its file, and a save compares it first.
+          if (disk === undefined || sameLines(disk, window.getEditorValue())) currentFile = left.file;
           else await openFile(left.file);
         }
       }

@@ -9,6 +9,7 @@ import re
 import shutil
 from pathlib import Path
 
+import fake_code_server
 from ui_flows import fast, flow, second_tab, select_text, slow
 from ui_kit import NO, UI
 
@@ -492,3 +493,52 @@ def compile_of_a_worktree(ui: UI, paths: Paths) -> None:
         ui.js("localStorage.removeItem('lgitDiagHeight')")
         ui.page.set_viewport_size({"width": 1600, "height": 950})
         ui.home()
+
+
+@flow
+def vscode_races(ui: UI, paths: Paths) -> None:
+    """BH139: the VS Code tab while the server is slow or away."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    fake_code_server.plant(paths["base"] / "app")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    with ui.case("VS Code tab", "text typed after a lost answer still has its file", NO):
+        ui.js("switchTab('vscode')")
+        ui.shown("#vscodeFrame", 20)
+        ui.page.route("**/api/files**", lambda route: route.abort())
+        ui.js("switchTab('ide')")
+        ui.page.wait_for_timeout(600)
+        ui.page.unroute_all()
+        type_at(ui, 0, "% typed\n")
+        ui.js("saveOpenFile()")
+        assert main.read_text("utf-8") == "% typed\n" + before
+        main.write_text(before, "utf-8")
+        ui.js("openFile('main.tex')")
+    with ui.case("VS Code tab", "a paper opened while VS Code starts is the one it shows"):
+        ui.js("delete document.getElementById('vscodeFrame').dataset.folder")
+        ui.js(
+            """() => {
+              const now = window.fetch;
+              let first = true;
+              window.fastFetch = now;
+              window.fetch = async (url, how) => {
+                const answer = await now(url, how);
+                if (String(url).includes('vscode/start') && first) {
+                  first = false;
+                  await new Promise(r => setTimeout(r, 2500));
+                }
+                return answer;
+              };
+            }"""
+        )
+        ui.js("switchTab('vscode')")
+        ui.page.wait_for_timeout(300)
+        ui.js("switchProject('other')")
+        ui.page.wait_for_timeout(3500)
+        fast(ui)
+        assert ui.page.inner_text("#vscodeFolder").endswith("/other")
+        ui.js("switchTab('ide')")
+        ui.js("switchProject('matrix')")
+        ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
