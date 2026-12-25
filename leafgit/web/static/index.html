@@ -3972,6 +3972,9 @@
       window.v17ActiveWorktree = 'main';
       window.v17ChatAutoWorktree = null;
       closeMaterial();
+      outlineShown = null;
+      bibShown = null;
+      selectedBibEntry = null;
       activeReviewFile = null;
       clearRefChips();
       startNewAgentChat(false);
@@ -4012,6 +4015,8 @@
     async function switchProject(name) {
       if (!await saveOpenFile()) return;
       if (materialIsDirty() && !await saveMaterialText()) return;
+      if (outlineIsDirty() && !await saveOrchestraOutline()) return;
+      if (!leaveBib()) return;
       const res = await fetch(`/api/projects/${encodeURIComponent(name)}/activate`, { method: 'POST' });
       if (!res.ok) return showToast(`Could not open ${name}`, true);
       if (!await saveOpenFile()) return;  // typed while the server answered
@@ -5129,7 +5134,7 @@
 
     // Closing or reloading the tab would drop it; the browser asks in its own words.
     window.addEventListener('beforeunload', event => {
-      if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty() || materialIsDirty()) event.preventDefault();
+      if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty() || materialIsDirty() || bibIsDirty() || outlineIsDirty()) event.preventDefault();
     });
 
     let openAsked = 0;
@@ -7432,6 +7437,7 @@
     async function loadBibEntries() {
       const since = loadStart();
       const sel = document.getElementById('bibFileSelect');
+      if (bibShown && sel.value !== bibShown.file && !leaveBib()) sel.value = bibShown.file;
       const bibFile = sel.value || 'refs.bib';
       const res = await fetch(`/api/bib?bib_file=${encodeURIComponent(bibFile)}`);
       if (!res.ok) return;
@@ -7452,6 +7458,7 @@
       renderBibCards();
       if (bibEntriesCache.length) {
         const keep = selectedBibEntry && bibEntriesCache.find(e => e.cite_key === selectedBibEntry.cite_key);
+        if (keep && bibIsDirty() && bibShown.file === data.bib_file) return;  // the author is working on it
         selectBibEntry(keep || bibEntriesCache[0], since);
       } else {
         // An empty file has nothing to act on; do not keep the last file's entry selected.
@@ -7461,6 +7468,7 @@
         document.getElementById('bibDetailMeta').textContent = '';
         document.getElementById('bibDetailLinks').innerHTML = '';
         document.getElementById('bibRawEditor').value = '';
+        bibShown = null;
         const rbox = document.getElementById('bibReaderBox');
         if (rbox) { rbox.classList.add('hidden'); rbox.innerHTML = ''; }
       }
@@ -7506,7 +7514,7 @@
       const html = !filtered.length ? '<div class="text-xs text-slate-500 p-4 text-center">No references found.</div>' : filtered.map(({ e, no }) => {
         const active = selectedBibEntry && selectedBibEntry.cite_key === e.cite_key;
         const cleanTitle = (e.title || e.cite_key).replace(/[{}]/g, '');
-        return `<div data-bib-key="${escHtml(e.cite_key)}" onclick="selectBibByKey(${jsArg(e.cite_key)})" class="p-3 rounded-lg border cursor-pointer transition ${
+        return `<div data-bib-key="${escHtml(e.cite_key)}" onclick="selectBibByKey(${jsArg(e.cite_key)}, true)" class="p-3 rounded-lg border cursor-pointer transition ${
           active
             ? 'bg-slate-800/90 border-emerald-500/70'
             : 'bg-slate-950 border-slate-800 hover:border-slate-700'
@@ -7535,12 +7543,17 @@
       if (box.cardsHtml !== html) box.innerHTML = box.cardsHtml = html;
     }
 
-    function selectBibByKey(key) {
+    function selectBibByKey(key, asked = false) {
+      if (asked && !leaveBib()) return;
       const found = bibEntriesCache.find(e => e.cite_key === key);
       if (found) selectBibEntry(found);
     }
 
     let bibEditorFromSearch = false;
+    let bibShown = null;  // { file, key, text } as last read; null: nothing of the author is in the editor
+    const bibIsDirty = () => Boolean(bibShown) && document.getElementById('bibRawEditor').value !== bibShown.text;
+    const leaveBib = () => !bibIsDirty()
+      || confirm(`Your changes to the BibTeX of ${bibShown.key} are not saved. Leave them?`);
 
     function selectBibEntry(entry, since = Infinity) {
       const prevKey = selectedBibEntry ? selectedBibEntry.cite_key : null;
@@ -7555,6 +7568,7 @@
       document.getElementById('bibDetailMeta').textContent = `${entry.author || 'Unknown author'} (${entry.year || 'n.d.'}) • ${entry.venue || entry.entry_type}`;
       renderBibLinks(entry);
       loadField('bibRawEditor', entry.raw_bibtex || '', since);
+      bibShown = { file: document.getElementById('bibFileSelect').value, key: entry.cite_key, text: (entry.raw_bibtex || '').replace(/\r\n?/g, '\n') };
       renderBibCards();
       if (refPreview.key && refPreview.key !== entry.cite_key) openRefPreview(entry.cite_key);
     }
@@ -7632,6 +7646,7 @@
         const pdata = await pres.json();
         if (!pres.ok) return showToast(pdata.detail || 'Invalid BibTeX', true);
         bibEditorFromSearch = false;
+        bibShown = null;
         const ren = Object.entries(pdata.renamed_keys || {});
         const hits = Object.values(pdata.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
         const keys = Object.values(pdata.replaced || {}).concat(pdata.added || []);
@@ -7649,6 +7664,7 @@
       const data = await res.json();
       if (!res.ok) return showToast(data.detail || 'Invalid BibTeX', true);
       bibEditorFromSearch = false;
+      bibShown = null;
       const renEntries = Object.entries(data.renamed_keys || {});
       const texFiles = Object.keys(data.tex_updates || {});
       const texHits = Object.values(data.tex_updates || {}).reduce((a, b) => a + Number(b || 0), 0);
@@ -11483,6 +11499,9 @@
 
     // --- TAB 6: PaperOrchestra & .paper_materials/ ---
     let activeMaterial = null;
+    let outlineShown = null;  // as last read; null: nothing of the author is in the editor
+    const outlineText = () => document.getElementById('orchestraOutlineEditor').value;
+    const outlineIsDirty = () => outlineShown !== null && outlineText() !== outlineShown;
     let materialBaseline = '';
     let materialAsked = 0;
     const materialText = () => document.getElementById('materialEditorText').value;
@@ -11530,7 +11549,11 @@
             active ? 'bg-emerald-950 border-emerald-500 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-400'
           }">${s.label}</div>`;
         }).join('');
-        loadField('orchestraOutlineEditor', JSON.stringify(st.outline_json || {}, null, 2), since);
+        if (!outlineIsDirty()) {
+          const outline = JSON.stringify(st.outline_json || {}, null, 2);
+          loadField('orchestraOutlineEditor', outline, since);
+          outlineShown = outline;
+        }
         const revBox = document.getElementById('orchestraReviewList');
         const reviews = st.review_history || [];
         revBox.innerHTML = reviews.length ? reviews.map(r => {
@@ -11605,13 +11628,16 @@
         body: JSON.stringify(parsed),
       });
       if (!res.ok) return showToast('Failed to save outline', true);
+      outlineShown = null;
       showToast('Saved PaperOrchestra JSON outline');
       loadOrchestraAndMaterials();
+      return true;
     }
 
     async function resetOrchestra() {
       const res = await fetch('/api/orchestra/reset', { method: 'POST' });
       if (!res.ok) return showToast(`Could not reset the pipeline: ${await apiError(res)}`, true);
+      outlineShown = null;
       showToast('PaperOrchestra pipeline reset');
       loadOrchestraAndMaterials();
     }

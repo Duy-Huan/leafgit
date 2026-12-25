@@ -6656,12 +6656,40 @@ def typed_text_stays(ui: UI, paths: Paths) -> None:
         ui.js(put, [*idea, "an idea"])
         ui.js(put, [*venue, "a venue"])
         tab(ui, "Orchestra")
+        ui.true("document.getElementById('orchestraOutlineEditor').value.startsWith('{')")
+        ui.fill("#orchestraOutlineEditor", '{"typed": "outline"}')
+        ui.js("switchTab('ide'); switchTab('orchestra')")
+        ui.page.wait_for_timeout(700)
+        kept = ui.js("document.getElementById('orchestraOutlineEditor').value")
+        assert "typed" in kept, kept
+        ui.js("resetOrchestra()")
+        ui.toast("pipeline reset")
         ui.js("m => openMaterial(...m)", list(idea))
         ui.has("#materialEditorLabel", idea[1])
         ui.fill("#materialEditorText", "typed material")
         ui.js("m => openMaterial(...m)", list(venue))
         ui.has("#materialEditorLabel", venue[1])
-        assert (paper / ".paper_materials" / idea[1]).read_text("utf-8") == "typed material"
+        text = (paper / ".paper_materials" / idea[1]).read_text("utf-8")
+        assert text == "typed material", text
+
+    with ui.case("Typed text", "BibTeX that is not saved stays, and another reference asks"):
+        bib = paper / "refs.bib"
+        bib.write_text(bib.read_text("utf-8") + "@misc{two, title={Two}}\n", "utf-8")
+        tab(ui, "Bib")
+        raw = "document.getElementById('bibRawEditor').value"
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.true(f"{raw}.includes('vaswani2017')")
+        ui.fill("#bibRawEditor", "@misc{vaswani2017, title={Typed}}")
+        ui.js("switchTab('ide'); switchTab('bib')")
+        ui.page.wait_for_timeout(700)
+        assert "Typed" in ui.js(raw)
+        ui.accept_dialogs = False
+        ui.click('[data-bib-key="two"]')
+        assert "Typed" in ui.js(raw)
+        ui.accept_dialogs = True
+        ui.click('[data-bib-key="two"]')
+        ui.true(f"{raw}.includes('Two')")
+    git(paper, "checkout", "-q", "--", "refs.bib")
 
 
 @flow
