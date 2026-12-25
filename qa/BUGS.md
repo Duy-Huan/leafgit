@@ -379,3 +379,6 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH99 | B | Found by: the resolver could not settle that conflict, and renamed the file to `part~<sha>` | Fixed in 1.38.0: settled, with its own name (test_git_and_sync_hunt.py) |
 | BH120 | B | Found by: a worktree commit made during the compile check was merged uncompiled | Fixed in 1.38.0: refused: check and merge again (test_git_and_sync_hunt.py) |
 | BH121 | A | Found by: committing after a conflicting Update from main took the conflict marks into main | Fixed in 1.38.0: refused while marks are left (test_git_and_sync_hunt.py) |
+| BH122 | A | Found by: worker C of the bug hunt. Deleting a worktree dropped its unmerged commits and unsaved changes for good | Fixed in 1.38.0: its last state is kept in Git under `refs/leafgit/deleted/`, and the terminal says how to bring it back (test_hunt_leftovers.py) |
+| BH123 | B | Found by: worker B. A PDF figure with a dot in its name (`{{plot.v1}.pdf}`, `plot.v1`) was not sent to Overleaf | Fixed in 1.38.0 (test_hunt_leftovers.py) |
+| BH124 | B | Found by: worker B. Files pulled in with `\input s/a`, `\import` and `\subimport` were left out of outline, word count and checks | Fixed in 1.38.0 (test_hunt_leftovers.py) |

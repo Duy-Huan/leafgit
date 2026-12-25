@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from leafgit.worktree_manager import WorktreeError, remove_worktree
+from leafgit.worktree_manager import WorktreeError, keep_work, remove_worktree
 
 
 class WorkspacePinRegistry:
@@ -55,6 +55,7 @@ def cleanup_worktree(
         raise WorktreeError(
             f"Cannot delete worktree '{worktree_id}' while {len(active)} agent run(s) are active."
         )
+    kept = keep_work(repo_path, worktree_id)
     removed = remove_worktree(repo_path, worktree_id, force=force)
     tdir = transcripts_dir(repo_path, worktree_id)
     removed_transcripts = False
@@ -64,4 +65,5 @@ def cleanup_worktree(
     return {
         "removed": removed.model_dump(mode="json"),
         "removed_transcripts": removed_transcripts,
+        "kept": kept,
     }

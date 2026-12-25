@@ -97,7 +97,8 @@ def _is_private(parts: tuple[str, ...]) -> bool:
     return bool(parts) and (parts[0] == DATA_DIR or any(part in IGNORED_DIRS for part in parts))
 
 
-_GRAPHICS_RE = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+_GRAPHICS_RE = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})+)\}")
+_PICTURES = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
 _GRAPHICSPATH_RE = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^}]*\})+)\s*\}")
 _COMMENT_RE = re.compile(r"(?<!\\)%.*")
 
@@ -147,7 +148,9 @@ def referenced_pdfs(root: Path) -> set[str]:
     found: set[str] = set()
     for source, text in sources:
         for name in _GRAPHICS_RE.findall(text):
-            wanted = name.strip() if Path(name.strip()).suffix else f"{name.strip()}.pdf"
+            wanted = re.sub(r"[{}]", "", name).strip()  # `{{plot.v1}.pdf}`
+            if not wanted.lower().endswith(_PICTURES):
+                wanted += ".pdf"
             if not wanted.lower().endswith(".pdf"):
                 continue
             for base in (root, source.parent):
