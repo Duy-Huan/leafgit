@@ -2238,9 +2238,12 @@
       document.getElementById('vscodeFrame').classList.add('hidden');
     }
 
+    let vscodeAsked = 0;  // an answer about the paper that was left must not open it
     async function openVscodeTab() {
+      const asked = ++vscodeAsked;
       releaseIdeFile();
       const status = await fetch('/api/vscode/server').then(r => r.ok ? r.json() : null).catch(() => null);
+      if (asked !== vscodeAsked) return;
       if (!status) return vscodeNotice('The LeafGit server cannot be reached.');
       if (!status.installed) {
         const onServer = hostsData && hostsData.here !== 'local';
@@ -2250,6 +2253,7 @@
       }
       const res = await fetch('/api/vscode/start', { method: 'POST' }).catch(() => null);
       const data = res ? await res.json().catch(() => ({})) : {};
+      if (asked !== vscodeAsked) return;
       if (!res || !res.ok) return vscodeNotice(data.detail || 'VS Code did not start.');
       document.getElementById('vscodeFolder').textContent = data.folder;
       document.getElementById('vscodeNotice').classList.add('hidden');
@@ -2273,9 +2277,11 @@
       if (!document.getElementById('tabVscode').classList.contains('hidden')) openVscodeTab();
     }
 
+    // Null: the file is gone. Undefined: the server did not say.
     async function diskText(path) {
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`).catch(() => null);
-      return res && res.ok ? (await res.json()).content : null;
+      if (res && res.ok) return (await res.json()).content;
+      return res && res.status === 404 ? null : undefined;
     }
 
     const vscodeShown = () => !document.getElementById('tabVscode').classList.contains('hidden');
@@ -2298,8 +2304,9 @@
       if (left && !currentFile) {
         const disk = await diskText(left.file);
         if (disk !== null && !currentFile) {
-          // Unchanged text stays in place, with its cursor and undo history.
-          if (sameLines(disk, window.getEditorValue())) currentFile = left.file;
+          // Unchanged text stays in place, with its cursor and undo history. So does the text when
+          // the server does not answer: typing belongs to its file, and a save compares it first.
+          if (disk === undefined || sameLines(disk, window.getEditorValue())) currentFile = left.file;
           else await openFile(left.file);
         }
       }
@@ -3592,12 +3599,21 @@
       const ours = typeof url === 'string' && url.startsWith('/api/');
       try {
         return await plainFetch(url, shownPaper && ours
-          ? { ...how, headers: { ...how.headers, 'X-LeafGit-Paper': encodeURIComponent(shownPaper) } } : how);
+          ? { ...how, headers: { 'X-LeafGit-Paper': encodeURIComponent(shownPaper), ...how.headers } } : how);
       } catch (err) {
         if (ours && how.method && how.method !== 'GET') err.unanswered = true;
         throw err;
       }
     };
+    // Images, frames, downloads and new tabs send no header: their address names the paper.
+    const paperUrl = url => shownPaper && url.startsWith('/api/')
+      ? `${url.replace(/[?&]paper=[^&]*$/, '')}${/\?(?!paper=)/.test(url) ? '&' : '?'}paper=${encodeURIComponent(shownPaper)}` : url;
+    for (const type of ['pointerdown', 'click', 'contextmenu']) {
+      document.addEventListener(type, event => {
+        const link = event.target.closest?.('a[href^="/api/"]');
+        if (link) link.setAttribute('href', paperUrl(link.getAttribute('href')));
+      }, true);
+    }
     // A button whose request got no answer, and whose code does not say so itself.
     window.addEventListener('unhandledrejection', event => {
       if (!event.reason?.unanswered) return;
@@ -3974,6 +3990,7 @@
     // Nothing of the paper that is left may stay: it would be saved, deleted or sent in the next one.
     function leavePaper(next) {
       openAsked++;  // a file still being read belongs to it too
+      openingFile = null;
       closeInlineAiPopup();
       shownPaper = next;
       closeAssetPreview();
@@ -3983,8 +4000,7 @@
       hideNewEntry();
       resetIssues();
       document.getElementById('grepResultsBox').classList.add('hidden');
-      lwProblemsReport = null;
-      lwSummary = '';
+      forgetCompile();
       ideWorkspace = null;
       window.v17ActiveWorktree = 'main';
       window.v17ChatAutoWorktree = null;
@@ -3996,6 +4012,15 @@
       document.getElementById('subRoundInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
+    }
+
+    // The last compile was of another paper or worktree.
+    function forgetCompile() {
+      lwProblemsReport = null;
+      lwSummary = '';
+      lwRenderProblems();
+      document.getElementById('compileStatusLabel').textContent = 'Ready';
+      document.getElementById('compileStatusLabel').className = 'ml-auto text-slate-400 whitespace-nowrap';
     }
 
     async function showPaper() {
@@ -4762,7 +4787,7 @@
         item('New folder', () => { close(); showNewEntry('folder', path); });
         item('Upload', () => { close(); pickUpload(path); });
       } else {
-        item('Download', () => { close(); window.open(`/api/files/download?path=${encodeURIComponent(path)}`, '_blank'); });
+        item('Download', () => { close(); window.open(paperUrl(`/api/files/download?path=${encodeURIComponent(path)}`), '_blank'); });
       }
       item('Rename', () => { close(); showRename(path); });
       item('Delete', button => {
@@ -4825,8 +4850,9 @@
         if (await moveEntry(renamingPath, joinPath(parentOf(renamingPath), name))) hideNewEntry();
         return;
       }
+      const paper = shownPaper;
       const data = await fileRequest('/api/files', jsonRequest('POST', { path: joinPath(selectedFolder, name), kind: newEntryKind }));
-      if (!data) return;
+      if (!data || paper !== shownPaper) return;
       hideNewEntry();
       showToast(`Created ${data.created}`);
       revealFolder(data.kind === 'folder' ? data.created : parentOf(data.created));
@@ -4835,14 +4861,25 @@
       if (data.kind === 'file') await openFile(data.created);
     }
 
+    // A save waits for this: under the old name it would bring the file back there.
+    function betweenSaves(work) {
+      const done = saveRunning.then(work);
+      saveRunning = done.catch(() => {});
+      return done;
+    }
+
     async function moveEntry(path, newPath) {
-      const data = await fileRequest('/api/files', jsonRequest('PATCH', { path, new_path: newPath }));
-      if (!data) return false;
+      const paper = shownPaper;
+      const data = await betweenSaves(async () => {
+        const answer = await fileRequest('/api/files', jsonRequest('PATCH', { path, new_path: newPath }));
+        if (answer && paper === shownPaper && currentFile && isInside(currentFile, answer.path)) {
+          currentFile = answer.new_path + currentFile.slice(answer.path.length);
+          document.getElementById('currentFileLabel').textContent = currentFile;
+        }
+        return answer;
+      });
+      if (!data || paper !== shownPaper) return false;
       const moved = current => data.new_path + current.slice(data.path.length);
-      if (currentFile && isInside(currentFile, data.path)) {
-        currentFile = moved(currentFile);
-        document.getElementById('currentFileLabel').textContent = currentFile;
-      }
       if (currentAssetPath && isInside(currentAssetPath, data.path)) openAssetPreview(moved(currentAssetPath), assetPreviewKind);
       if (isInside(selectedFolder, data.path)) selectedFolder = moved(selectedFolder);
       for (const folder of [...openFolders].filter(f => isInside(f, data.path))) {
@@ -4856,9 +4893,13 @@
     }
 
     async function deleteEntry(path) {
-      const data = await fileRequest(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
-      if (!data) return;
-      if (currentFile && isInside(currentFile, data.deleted)) currentFile = null;
+      const paper = shownPaper;
+      const data = await betweenSaves(async () => {
+        const answer = await fileRequest(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+        if (answer && paper === shownPaper && currentFile && isInside(currentFile, answer.deleted)) currentFile = null;
+        return answer;
+      });
+      if (!data || paper !== shownPaper) return;
       if (currentAssetPath && isInside(currentAssetPath, data.deleted)) closeAssetPreview();
       if (isInside(selectedFolder, data.deleted)) selectedFolder = parentOf(data.deleted);
       showToast(`Deleted ${data.deleted}`);
@@ -4873,12 +4914,16 @@
     }
 
     // One file; an existing name is only replaced after the author agrees.
-    async function uploadOne(file, folder) {
+    // It goes to the paper it was dropped on, also when another one is opened meanwhile.
+    let uploadFailed = [];
+    async function uploadOne(file, folder, paper) {
       const send = overwrite => {
         const body = new FormData();
         body.append('file', file);
         const flag = overwrite ? '&overwrite=true' : '';
-        return fetch(`/api/files/upload?folder=${encodeURIComponent(folder)}${flag}`, { method: 'POST', body });
+        return fetch(`/api/files/upload?folder=${encodeURIComponent(folder)}${flag}`, {
+          method: 'POST', headers: { 'X-LeafGit-Paper': encodeURIComponent(paper) }, body,
+        });
       };
       let res = await send(false);
       if (res.status === 409) {
@@ -4889,18 +4934,27 @@
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         showToast(typeof data.detail === 'string' ? data.detail : 'Upload failed', true);
+        uploadFailed.push(file.name);
         return false;
       }
       return true;
     }
 
     async function uploadFiles(files, folder = uploadFolder) {
+      const paper = shownPaper;
+      uploadFailed = [];
       let count = 0;
-      for (const file of [...files]) if (await uploadOne(file, folder)) count++;
+      for (const file of [...files]) if (await uploadOne(file, folder, paper)) count++;
       document.getElementById('uploadInput').value = '';
+      await uploadDone(count, folder, paper);
+    }
+
+    async function uploadDone(count, folder, paper) {
       if (!count) return;
+      const failed = uploadFailed.length;  // the last file's success must not hide it
+      showToast(`Uploaded ${count} file(s)${failed ? `, ${failed} failed: ${uploadFailed.join(', ')}` : ''}`, failed > 0);
+      if (paper !== shownPaper) return;
       revealFolder(folder);
-      showToast(`Uploaded ${count} file(s)`);
       await loadFiles();
       if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
     }
@@ -4917,21 +4971,19 @@
     }
 
     async function uploadEntries(entries, folder) {
+      const paper = shownPaper;
+      uploadFailed = [];
       let count = 0;
       const walk = async (entry, into) => {
         if (entry.isFile) {
           const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
-          if (await uploadOne(file, into)) count++;
+          if (await uploadOne(file, into, paper)) count++;
         } else if (entry.isDirectory) {
           for (const child of await readAllEntries(entry)) await walk(child, joinPath(into, entry.name));
         }
       };
       for (const entry of entries) await walk(entry, folder);
-      if (!count) return;
-      revealFolder(folder);
-      showToast(`Uploaded ${count} file(s)`);
-      await loadFiles();
-      if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
+      await uploadDone(count, folder, paper);
     }
 
     function closeAssetPreview() {
@@ -5086,7 +5138,7 @@
       if (meta) meta.textContent = 'Loading preview…';
       if (dl) dl.href = `/api/files/download?path=${encodeURIComponent(path)}`;
       setAssetPreviewBg(kind === 'pdf' ? 'dark' : assetPreviewBg);
-      const rawUrl = `/api/files/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`;
+      const rawUrl = paperUrl(`/api/files/raw?path=${encodeURIComponent(path)}&t=${Date.now()}`);
 
       if (kind === 'pdf') {
         try {
@@ -5174,11 +5226,24 @@
       if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty() || materialIsDirty() || bibIsDirty() || outlineIsDirty()) event.preventDefault();
     });
 
+    // The file on screen changed on disk. Another file that the author is opening goes first.
+    let openingFile = null;
+    function rereadOpenFile() {
+      if (currentFile && (!openingFile || openingFile === currentFile)) return openFile(currentFile);
+    }
+
     let openAsked = 0;
     async function openFile(path) {
+      openingFile = path;
+      const asked = openAsked + 1;
+      try { await openFileNow(path); } finally { if (asked === openAsked) openingFile = null; }
+    }
+
+    async function openFileNow(path) {
       const asked = ++openAsked;
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
-      const typed = window.getEditorValue();
+      if (asked !== openAsked) return;
+      const typed = window.getEditorValue(), base = window.ideBaseline;
       revealFolder(parentOf(path));
       // Overleaf-style inline preview for images & PDFs (never load binary into CodeMirror).
       if (PREVIEW_IMAGE_RE.test(path) || PREVIEW_PDF_RE.test(path)) {
@@ -5189,7 +5254,7 @@
       }
       // Other non-previewable binaries still download cleanly.
       if (BINARY_FILE_RE.test(path)) {
-        window.open(`/api/files/download?path=${encodeURIComponent(path)}`, '_blank');
+        window.open(paperUrl(`/api/files/download?path=${encodeURIComponent(path)}`), '_blank');
         return;
       }
       const res = await fetch(`/api/files/content?path=${encodeURIComponent(path)}`);
@@ -5198,13 +5263,14 @@
       if (asked !== openAsked) return;  // another file was opened meanwhile
       if (path === currentFile) {
         const text = window.getEditorValue();
-        if (text !== typed) return;  // typed on meanwhile
+        if (text !== typed || window.ideBaseline !== base) return;  // typed on, or saved, meanwhile
         if (text !== window.ideBaseline && text !== data.content) {  // unsaved text is never dropped
           if (data.content !== window.ideBaseline) showToast(`${path} changed on disk. Your unsaved text stays in the editor.`, true);
           return;
         }
       }
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
+      if (asked !== openAsked) return;  // the paper was left, or another file opened, during that save
       currentFile = path;
       document.getElementById('currentFileLabel').textContent = path;
       window.ideBaseline = data.content;
@@ -5233,11 +5299,13 @@
     }
 
     async function saveAndCompileNow(fromScratch, explicitMode) {
+      const paper = shownPaper, workspace = ideWorkspace;
       if (currentFile) {
         if (await changedOnDisk(currentFile).catch(() => false)) await openFile(currentFile);
         if (!await saveOpenFile()) return;
         loadIdeLiveDiff();
       }
+      if (paper !== shownPaper) return;
       const mode = explicitMode || (submissionState?.revise?.enabled ? (pdfPreviewMode === 'clean' ? 'clean' : 'revise') : 'auto');
       document.getElementById('compileStatusLabel').textContent = fromScratch
         ? 'Compiling from scratch...'
@@ -5247,6 +5315,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clean: fromScratch === true, mode }),
       }).catch(() => null);
+      // Another paper or worktree was opened: it must not show this result.
+      if (paper !== shownPaper || (workspace && workspace !== ideWorkspace)) return;
       if (!res || !res.ok) {
         const why = await apiError(res);
         document.getElementById('compileStatusLabel').textContent = 'Compile failed';
@@ -5441,7 +5511,7 @@
       pdfDoc = null;
       container.innerHTML = '';
       frame.classList.remove('hidden');
-      frame.src = _pdfUrl(true);
+      frame.src = paperUrl(_pdfUrl(true));
     }
 
     // Draw every page at the current zoom; the scroll position follows the same spot of the document.
@@ -5573,6 +5643,8 @@
     // ------------------------------------------------------------------
     let activeInlineSelection = null; // { file_path, start_line, end_line, exact_latex }
     let activeScopedEditId = null;
+    let inlineAiTarget = null;  // the lines the open popup is about; selecting others does not change it
+    const inlineAiAsked = new Set();  // proposals this page asked for: closing it rejects only those
 
     function hideInlineFloatTrigger() {
       const btn = document.getElementById('inlineAiFloatTrigger');
@@ -5627,8 +5699,8 @@
         let anchor = lineInfo.from;
         let head = doc.line(e).to;
         if (col !== null && col !== undefined && e === s) {
-          anchor = lineInfo.from + Math.min(Math.max(0, col), lineInfo.length);
-          head = lineInfo.from + Math.min(Math.max(col, endCol ?? col), lineInfo.length);
+          anchor = lineInfo.from + lwColumn(lineInfo.text, col);
+          head = lineInfo.from + lwColumn(lineInfo.text, Math.max(col, endCol ?? col));
         }
         window.cmView.dispatch({
           selection: { anchor, head },
@@ -5655,6 +5727,7 @@
       hideInlineFloatTrigger();
       dropInlineProposal();
       activeInlineSelection = sel;
+      inlineAiTarget = sel;
       document.getElementById('inlineAiScopeBadge').textContent =
         `${sel.file_path} L${sel.start_line}-L${sel.end_line}`;
       document.getElementById('inlineAiOriginalPreview').textContent = sel.exact_latex || '';
@@ -5746,18 +5819,38 @@
     }
 
     // A proposal nobody approved must not stay waiting to be applied.
-    function dropInlineProposal() {
+    function dropInlineProposal(rejected = false) {
       const id = activeScopedEditId;
+      inlineAiTarget = null;
       activeScopedEditId = null;
       inlineAiShown = '';
       setInlineAiBusy(false);
-      if (id) fetch(`/api/ide/scoped-edit/${id}/reject`, { method: 'POST' }).catch(() => {});
+      if (id && (rejected || inlineAiAsked.has(id))) fetch(`/api/ide/scoped-edit/${id}/reject`, { method: 'POST' }).catch(() => {});
     }
 
-    function closeInlineAiPopup() {
+    function closeInlineAiPopup(rejected = false) {
       document.getElementById('inlineAiPopup').classList.add('hidden');
       hideInlineFloatTrigger();
-      dropInlineProposal();
+      dropInlineProposal(rejected);
+    }
+
+    // Approved or rejected in another tab.
+    function inlineAiSettled(task) {
+      if (task.edit_id !== activeScopedEditId || inlineAiAsked.has(task.edit_id)) return;
+      activeScopedEditId = null;
+      closeInlineAiPopup();
+      if (task.status === 'accepted') reloadChangedFile([task.file_path]);
+    }
+
+    // The same lines where they are now: typing above them moves them. Null when they are gone.
+    function inlineAiWhereNow(sel) {
+      if (sel.file_path !== currentFile) return sel;
+      const wanted = (sel.exact_latex || '').split('\n');
+      const lines = getEditorValue().split('\n');
+      const at = first => wanted.every((line, i) => lines[first + i] === line);
+      if (at(sel.start_line - 1)) return sel;
+      const found = lines.map((_, i) => i).filter(at);
+      return found.length === 1 ? { ...sel, start_line: found[0] + 1, end_line: found[0] + wanted.length } : null;
     }
 
     function openInlineAiFromPending() {
@@ -5794,27 +5887,34 @@
     }
 
     async function submitInlineAiEdit() {
-      if (!activeInlineSelection || document.getElementById('btnSendInlineAi').disabled) return;
+      const popup = inlineAiTarget;
+      if (!popup || document.getElementById('btnSendInlineAi').disabled) return;
       const input = document.getElementById('inlineAiPromptInput');
       const instruction = input.value.trim();
       if (!instruction) return showToast('Enter an edit instruction first', true);
       const [provider, model = ''] = (document.getElementById('inlineAiModel').value || 'claude|').split('|');
       const previous = activeScopedEditId || '';
       setInlineAiBusy(true);
-      if (!await saveBeforeScopedEdit(activeInlineSelection.file_path)) return setInlineAiBusy(false);
-      if (currentFile === activeInlineSelection.file_path && await changedOnDisk(currentFile).catch(() => false)) {
+      if (!await saveBeforeScopedEdit(popup.file_path)) return setInlineAiBusy(false);
+      if (currentFile === popup.file_path && await changedOnDisk(currentFile).catch(() => false)) {
         await openFile(currentFile);
         setInlineAiBusy(false);
         return showToast('The file changed on disk and was read again. Select the lines once more.', true);
       }
+      const target = inlineAiWhereNow(popup);
+      if (!target) {
+        setInlineAiBusy(false);
+        return showToast('These lines were changed. Select them once more.', true);
+      }
 
+      const paper = shownPaper;
       const res = await fetch('/api/ide/scoped-edit/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          file_path: activeInlineSelection.file_path,
-          start_line: activeInlineSelection.start_line,
-          end_line: activeInlineSelection.end_line,
+          file_path: target.file_path,
+          start_line: target.start_line,
+          end_line: target.end_line,
           instruction,
           provider,
           model,
@@ -5829,6 +5929,13 @@
         return showToast(res ? await apiError(res) : 'Could not reach LeafGit.', true);
       }
       const data = await res.json();
+      inlineAiAsked.add(data.task.edit_id);
+      if (inlineAiTarget !== popup) {  // closed before the server answered
+        fetch(`/api/ide/scoped-edit/${data.task.edit_id}/reject`, {
+          method: 'POST', headers: { 'X-LeafGit-Paper': encodeURIComponent(paper) },
+        }).catch(() => {});
+        return;
+      }
       activeScopedEditId = data.task.edit_id;
       input.value = '';
       input.placeholder = 'Ask for another change…';
@@ -5909,7 +6016,7 @@
       inlineAiShown = state;
       activeScopedEditId = task.edit_id;
       if (hidden) {  // a proposal an agent sent over MCP
-        activeInlineSelection = { ...task, exact_latex: task.original_latex };
+        activeInlineSelection = inlineAiTarget = { ...task, exact_latex: task.original_latex };
         document.getElementById('inlineAiLog').innerHTML = '';
         popup.classList.remove('hidden');
         placeInlineAiPopup(activeInlineSelection);
@@ -5951,7 +6058,7 @@
     async function acceptScopedEdit(recompile = true) {
       if (!activeScopedEditId) return;
       // Typing done while the agent worked is kept; a change to these lines is refused.
-      if (!await saveBeforeScopedEdit(activeInlineSelection?.file_path)) return;
+      if (!await saveBeforeScopedEdit(inlineAiTarget?.file_path)) return;
       const res = await fetch(`/api/ide/scoped-edit/${activeScopedEditId}/accept`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5970,7 +6077,7 @@
     }
 
     function rejectScopedEdit() {
-      closeInlineAiPopup();
+      closeInlineAiPopup(true);
       showToast('Rejected — file unchanged');
     }
 
@@ -6022,9 +6129,12 @@
         };
         const _pdfPreviewIsRevise = () => (typeof pdfPreviewMode !== 'undefined')
           && (pdfPreviewMode === 'revise' || (pdfPreviewMode === 'auto' && Boolean(submissionState?.revise?.enabled)));
+        let jumpAsked = 0;
         window._leafPdfJump = async (clientX, clientY, wrap, selText = '') => {
           const { page, x_pt, y_pt } = _pdfClickPt(wrap, clientX, clientY);
           const word = _pdfWordAt(clientX, clientY) || _singleWord(selText);
+          const asked = ++jumpAsked, paper = shownPaper;
+          await saveOpenFile();  // the server finds the line in the file on disk
           const inv = await fetch('/api/latex/synctex-inverse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6036,7 +6146,7 @@
           });
           if (!inv.ok) return null;
           const d = await inv.json();
-          if (!d.file) return null;
+          if (!d.file || asked !== jumpAsked || paper !== shownPaper) return null;
           await selectLinesInEditor(d.file, d.line || 1, d.end_line || d.line || 1, d.column, d.end_column);
           showToast(`Jumped to ${d.file}:L${d.line || 1}${d.column != null ? ':' + (d.column + 1) : ''}`
             + (d.stale ? ' (compile again: the source changed)' : ''));
@@ -6051,6 +6161,8 @@
           const wrap = e.target.closest?.('.pdf-page-wrap');
           if (!wrap) return;
           const { page, x_pt, y_pt } = _pdfClickPt(wrap, e.clientX, e.clientY);
+          const paper = shownPaper;
+          await saveOpenFile();
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6058,6 +6170,7 @@
           });
           if (!res.ok) return;
           const resolved = await res.json();
+          if (paper !== shownPaper) return;
           activeInlineSelection = resolved;
           await selectLinesInEditor(resolved.file_path, resolved.start_line, resolved.end_line, resolved.column, resolved.end_column);
           showInlineFloatTrigger(e.clientX, e.clientY);
@@ -7076,6 +7189,7 @@
       li.className = 'p-1.5 rounded bg-slate-950 border border-slate-800';
       li.innerHTML = `<span class="text-emerald-400">[${escHtml(ev.event_type)}]</span> <span class="text-slate-400">${escHtml(ev.project) || '-'}</span> ${escHtml(ev.message)}`;
       ul.prepend(li);
+      while (ul.children.length > 200) ul.lastElementChild.remove();  // a page stays open for days
     }
 
     let mcpToolsCache = [];
@@ -9244,7 +9358,7 @@
     // The editor must not keep, and later save, the text from before a change on disk.
     async function reloadChangedFile(paths) {
       await loadFiles();
-      if (currentFile && paths.includes(currentFile)) await openFile(currentFile);
+      if (currentFile && paths.includes(currentFile)) await rereadOpenFile();
     }
 
     function renderAttachmentChips(attachments) {
@@ -9261,7 +9375,7 @@
         }
         if (a.change_id) return renderChangeCard(a);
         if (a.is_image && a.url) {
-          return `<img src="${escHtml(a.url)}" alt="${escHtml(a.original_name || a.filename)}" onclick="openImageLightbox(${jsArg(a.url)})" class="h-24 max-w-[200px] object-cover rounded-xl border border-zinc-700/80 cursor-zoom-in hover:opacity-90 transition" />`;
+          return `<img src="${escHtml(paperUrl(a.url))}" alt="${escHtml(a.original_name || a.filename)}" onclick="openImageLightbox(${jsArg(paperUrl(a.url))})" class="h-24 max-w-[200px] object-cover rounded-xl border border-zinc-700/80 cursor-zoom-in hover:opacity-90 transition" />`;
         }
         return `<a href="${escHtml(a.url || '#')}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#18181c] border border-zinc-700/80 text-[11px] text-zinc-200 hover:border-zinc-500">
           <span>📄</span><span class="max-w-[160px] truncate">${escHtml(a.original_name || a.filename)}</span>
@@ -9885,7 +9999,7 @@
       strip.innerHTML = pendingAttachments.map((a, idx) => {
         if (a.is_image) {
           return `<div class="relative group">
-            <img src="${escHtml(a.url)}" alt="${escHtml(a.original_name)}" class="h-16 w-16 object-cover rounded-xl border border-zinc-700" />
+            <img src="${escHtml(paperUrl(a.url))}" alt="${escHtml(a.original_name)}" class="h-16 w-16 object-cover rounded-xl border border-zinc-700" />
             <button onclick="removePendingAttachment(${idx})" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900 border border-zinc-600 text-[10px] text-zinc-200 hover:bg-rose-700">✕</button>
           </div>`;
         }
@@ -11390,7 +11504,7 @@
             step.diffs = meta.diffs;
             // an edit landed: the editor must show it, unless the author has typed something there
             if (currentFile && meta.diffs.some(d => d.path === currentFile) && window.getEditorValue() === window.ideBaseline) {
-              openFile(currentFile);
+              rereadOpenFile();
             }
           }
           st.tools.push(`✓ ${payload.text}`);
@@ -12757,11 +12871,15 @@
       if (show) loadIdeLiveDiff();
     }
 
+    let ideLiveHunks = [];
     async function loadIdeLiveDiff() {
-      if (!currentFile) return;
-      const res = await fetch(`/api/ide/diff?path=${encodeURIComponent(currentFile)}`);
+      const file = currentFile;
+      if (!file) return;
+      const res = await fetch(`/api/ide/diff?path=${encodeURIComponent(file)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (file !== currentFile) return;
+      ideLiveHunks = data.hunks || [];
       const countEl = document.getElementById('liveDiffCount');
       if (countEl) countEl.textContent = String(data.hunk_count || 0);
       const badge = document.getElementById('ideLiveDiffHeadBadge');
@@ -12795,15 +12913,23 @@
     }
 
     async function revertSingleDiffHunk(hunkId) {
-      if (!currentFile) return;
+      const file = currentFile;
+      if (!file) return;
+      if (window.getEditorValue() !== window.ideBaseline) {
+        // What was typed is saved first; it may have moved the change, which then has another ID.
+        const shown = ideLiveHunks.find(h => h.hunk_id === hunkId);
+        if (!await saveOpenFile()) return;
+        await loadIdeLiveDiff();
+        const same = h => h.op === shown?.op && h.old_start === shown.old_start && h.new_lines.join('\n') === shown.new_lines.join('\n');
+        hunkId = ideLiveHunks.find(same)?.hunk_id || hunkId;
+      }
       const res = await fetch('/api/ide/diff/revert-hunk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: currentFile, hunk_id: hunkId }),
+        body: JSON.stringify({ path: file, hunk_id: hunkId }),
       });
       if (!res.ok) return showToast('Failed to revert hunk', true);
-      const data = await res.json();
-      setEditorValue(data.content || '');
+      if (file === currentFile) await openFile(file);
       await loadIdeLiveDiff();
       showToast('Reverted selected minor hunk back to Git HEAD!');
     }
@@ -15457,6 +15583,7 @@
     // The editor shows the files of the workspace that is active now.
     async function showWorkspaceFiles(wid) {
       ideWorkspace = wid;
+      forgetCompile();
       const prevFile = currentFile;
       const unsaved = currentFile && window.getEditorValue() !== window.ideBaseline;
       if (unsaved) {  // it can only be saved where the author is now, and saving asks first when the files differ
@@ -15464,6 +15591,7 @@
         await loadFiles();
       } else {
         openAsked++;
+        openingFile = null;
         closeAssetPreview();
         currentFile = null;
         await loadFiles();
@@ -16824,19 +16952,19 @@
         if (ev.event_type === 'bib_updated' && ev.payload) {
           const touched = new Set([ev.payload.bib_file, ...Object.keys(ev.payload.tex_updates || {})]);
           if (currentFile && touched.has(currentFile) && window.getEditorValue() === window.ideBaseline) {
-            openFile(currentFile);
+            rereadOpenFile();
           }
           if (typeof lwRefresh === 'function') lwRefresh();
         }
         if (ev.event_type === 'worktree_merged') {
           loadNativeWorktrees();
-          if (currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+          if (currentFile && window.getEditorValue() === window.ideBaseline) rereadOpenFile();
           if (typeof loadGitStatus === 'function') loadGitStatus();
         }
         if (ev.event_type === 'refs_updated' && document.getElementById('tabBib').offsetParent) refsChanged();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) {
           cfCheck();
-          if (here && currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+          if (here && currentFile && window.getEditorValue() === window.ideBaseline) rereadOpenFile();
         }
         if (ev.event_type === 'agent_context') {
           if (ev.payload.session_id === selectedAgentSessionId) refreshUsageRing(ev.payload);
@@ -16846,6 +16974,8 @@
           handleChatQueueEvent(ev.payload);
         } else if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
           if (here) renderInlineAiDiff(ev.payload);
+        } else if (['scoped_edit_accepted', 'scoped_edit_rejected'].includes(ev.event_type) && ev.payload) {
+          if (here) inlineAiSettled(ev.payload);
           loadAgentProcesses();
         } else if (
           ev.event_type === 'remote_sync_turn' ||
@@ -16967,6 +17097,7 @@
       if (!query) return showToast('Enter a search pattern', true);
       if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
+      const paper = shownPaper;
       const res = await fetch('/api/search/grep', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16977,7 +17108,8 @@
           file_path: currentFileOnly ? currentFile : null,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (paper !== shownPaper) return;
       if (!res.ok) return showToast(data.detail || 'Search failed', true);
       document.getElementById('findCountLabel').textContent = `${data.total_matches} match${data.total_matches === 1 ? '' : 'es'}`;
       const box = document.getElementById('grepResultsBox');
@@ -16995,12 +17127,21 @@
       jumpToMatch(data.matches[0].path, data.matches[0].line);
     }
 
+    // A second press while one runs would replace in what was just replaced.
+    let replaceRunning = false;
     async function runReplace(currentFileOnly) {
+      if (replaceRunning) return;
+      replaceRunning = true;
+      try { await runReplaceNow(currentFileOnly); } finally { replaceRunning = false; }
+    }
+
+    async function runReplaceNow(currentFileOnly) {
       const query = document.getElementById('findQueryInput').value;
       const replacement = document.getElementById('replaceValueInput').value;
       if (!query) return showToast('Enter a search pattern', true);
       if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
+      const paper = shownPaper;
       const res = await fetch('/api/search/replace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -17012,9 +17153,10 @@
           file_path: currentFileOnly ? currentFile : null,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(data.detail || 'Replace failed', true);
       showToast(`Replaced ${data.total_replacements} occurrence(s) in ${data.files_modified.length} file(s)`);
+      if (paper !== shownPaper) return;
       if (currentFile) await openFile(currentFile);
       await runSearch(currentFileOnly);
     }
@@ -17177,7 +17319,7 @@
       if (window.cmView) {
         const doc = window.cmView.state.doc;
         const info = doc.line(Math.min(target, doc.lines));
-        const at = Math.min(info.from + col, info.to);
+        const at = info.from + lwColumn(info.text, col);
         window.cmView.dispatch({ selection: { anchor: at }, scrollIntoView: true });
         window.cmView.focus();
       } else {
@@ -17209,9 +17351,12 @@
 
     async function lwLoadOutline() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/outline');
         if (!res.ok) return;
-        lwOutlineItems = (await res.json()).outline || [];
+        const { outline } = await res.json();
+        if (paper !== shownPaper) return;
+        lwOutlineItems = outline || [];
       } catch (_) { return; }
       lwRenderOutline();
     }
@@ -17236,7 +17381,7 @@
         const pad = item.kind === 'section' ? Math.max(0, item.level - top) * 12 : 12;
         const title = item.title || `(${item.kind})`;
         return `<button type="button" class="lw-outline-row" style="padding-left:${8 + pad}px"
-          onclick="lwJumpTo(${escHtml(JSON.stringify(item.file))}, ${item.line})"
+          onclick="lwJumpToOutline(${escHtml(JSON.stringify(item.file))}, ${item.line})"
           title="${escHtml(item.file)}:${item.line}">
           <span class="lw-outline-icon">${LW_ICONS[item.kind] || '·'}</span>
           <span class="truncate">${escHtml(title)}</span>
@@ -17247,9 +17392,11 @@
     // ---- Word count ----------------------------------------------------
     async function lwRefreshWords() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/wordcount');
         if (!res.ok) return null;
         const data = await res.json();
+        if (paper !== shownPaper) return null;
         const btn = document.getElementById('lwWordBtn');
         btn.textContent = `Words: ${data.words}`;
         btn.title = Object.entries(data.files).map(([f, n]) => `${f}: ${n}`).join('\n');
@@ -17272,9 +17419,12 @@
 
     async function lwLoadProblems() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/problems');
         if (!res.ok) return false;
-        lwProblemsReport = await res.json();
+        const report = await res.json();
+        if (paper !== shownPaper) return false;
+        lwProblemsReport = report;
       } catch (_) { return false; }
       lwRenderProblems();
       return true;
@@ -17319,7 +17469,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file: currentFile, line: lwCursorLine(), column: 0 }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.available) return showToast(data.reason || 'SyncTeX is not available', true);
       const wrap = document.querySelector(`#pdfCanvasContainer .pdf-page-wrap[data-page-num="${data.page}"]`);
       if (!wrap) return showToast(`PDF page ${data.page} (the preview is not rendered)`);
@@ -17352,28 +17502,59 @@
 
     function lwOffset(doc, line, column) {
       const info = doc.line(Math.min(Math.max(1, line), doc.lines));
-      return Math.min(info.from + Math.max(0, column - 1), info.to);
+      return info.from + lwColumn(info.text, column - 1);
+    }
+
+    // The server counts characters; the editor counts an emoji or a letter like 𝔸 as two.
+    function lwColumn(text, column) {
+      return [...text].slice(0, Math.max(0, column)).join('').length;
+    }
+
+    // Where a line of the saved text is now, while more is being typed: the nearest one like it.
+    function lwLineNow(line) {
+      const wanted = (window.ideBaseline || '').split('\n')[line - 1];
+      let best = line, far = Infinity;
+      getEditorValue().split('\n').forEach((text, i) => {
+        if (text !== wanted || Math.abs(i + 1 - line) >= far) return;
+        best = i + 1;
+        far = Math.abs(i + 1 - line);
+      });
+      return best;
+    }
+
+    async function lwJumpToOutline(file, line) {
+      if (file !== currentFile) await openFile(file);
+      return lwJumpTo(file, file === currentFile ? lwLineNow(line) : line);
     }
 
     async function lwFetchLint() {
       const file = currentFile;
+      const text = getEditorValue();
       if (!file || !/\.(tex|sty|cls)$/.test(file)) {
         lwLive = { file: file || '', problems: [] };
       } else {
         const res = await fetch('/api/latex/lint', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ file, text: getEditorValue() }),
+          body: JSON.stringify({ file, text }),
         }).catch(() => null);
         if (!res || !res.ok || file !== currentFile) return lwLive.file === file ? lwLive.problems : [];
-        lwLive = { file, problems: (await res.json()).problems };
+        lwLive = { file, problems: (await res.json()).problems.map(p => ({ ...p, text })) };
       }
       lwRenderProblems();
       return lwLive.problems;
     }
 
-    function lwApplyFix(problem) {
-      const fix = problem.fix;
+    // The same problem where it is now: lines typed since the check moved it. Null when it is gone.
+    async function lwWhereNow(problem) {
+      if (!problem.text || problem.text === getEditorValue()) return problem;
+      const same = (await lwFetchLint()).filter(p => p.message === problem.message && p.text === getEditorValue());
+      return same.sort((a, b) => Math.abs(a.line - problem.line) - Math.abs(b.line - problem.line))[0] || null;
+    }
+
+    async function lwApplyFix(shown) {
+      const problem = await lwWhereNow(shown);
+      const fix = problem?.fix;
       if (!fix) return;
       if (window.cmView) {
         const doc = window.cmView.state.doc;
@@ -17390,7 +17571,9 @@
     }
 
     // The AI proposes a change to the lines of the problem; the author reads and accepts it.
-    function lwAskAi(problem) {
+    async function lwAskAi(shown) {
+      const problem = await lwWhereNow(shown);
+      if (!problem) return;
       const lines = getEditorValue().split('\n');
       const start = Math.min(Math.max(1, problem.line || 1), lines.length);
       const end = Math.min(Math.max(start, problem.end_line || start), lines.length);
@@ -17462,6 +17645,7 @@
       let saved = 0;
       try { saved = Number(localStorage.getItem('lgitDiagHeight')) || 0; } catch (_) {}
       if (saved) panel.style.height = saved + 'px';
+      panel.style.maxHeight = '75%';  // a height kept from a larger screen
       handle.addEventListener('pointerdown', (event) => {
         event.preventDefault();
         const from = event.clientY, start = panel.getBoundingClientRect().height;
@@ -17700,8 +17884,10 @@
 
     async function lwLoadRefs() {
       try {
+        const paper = shownPaper;
         const res = await fetch('/api/latex/completions');
-        if (res.ok) lwRefs = await res.json();
+        const refs = res.ok && await res.json();
+        if (refs && paper === shownPaper) lwRefs = refs;
       } catch (_) { /* completion keeps working with commands only */ }
     }
 

@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import hmac
+import inspect
 import ipaddress
 import logging
 import mimetypes
@@ -588,6 +589,19 @@ def _compile_search_pattern(query: str, regex: bool, case_sensitive: bool) -> An
         raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}") from exc
 
 
+def _replace_in_lines(pattern: Any, replacement: Any, text: str) -> tuple[str, int]:
+    """Replace what Find lists: Find looks at one line at a time, so `^` and `$` mean a line and
+    `\\s+$` leaves the line ends. Only a search that names a line break itself goes across lines."""
+    if "\n" in pattern.pattern or "\\n" in pattern.pattern:
+        return pattern.subn(replacement, text)  # type: ignore[no-any-return]
+    parts = re.split(r"(\r\n|\r|\n)", text)
+    total = 0
+    for i in range(0, len(parts), 2):
+        parts[i], count = pattern.subn(replacement, parts[i])
+        total += count
+    return "".join(parts), total
+
+
 def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     from leafgit.overleaf_wrapper import TEXT_SUFFIXES
 
@@ -814,7 +828,9 @@ def create_app(
             )
             if not valid:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-        _page_paper.set(unquote(request.headers.get("x-leafgit-paper", "")))
+        # An image, a frame or a download cannot send a header; its address says it.
+        paper = unquote(request.headers.get("x-leafgit-paper", ""))
+        _page_paper.set(paper or request.query_params.get("paper", ""))
         return await call_next(request)
 
     from leafgit.mesh_share import Gate
@@ -1280,7 +1296,7 @@ def create_app(
             except UnicodeDecodeError:
                 continue  # rewriting a non-UTF-8 file would destroy its characters
             try:
-                updated, count = pattern.subn(replacement, original)
+                updated, count = _replace_in_lines(pattern, replacement, original)
             except (re.error, IndexError) as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid replacement: {exc}") from exc
             if count > 0:
@@ -2613,8 +2629,12 @@ def create_app(
     @fastapi_app.post("/api/mcp/call")
     def mcp_call(req: McpCallRequest) -> dict[str, Any]:
         from leafgit.agent_sessions import current_agent_source
-        from leafgit.mcp_server import invoke_mcp_tool
+        from leafgit.mcp_server import MCP_TOOL_FUNCTIONS, invoke_mcp_tool
 
+        # Without a paper in the arguments, the tool works on the one that the page shows.
+        paper, tool = _page_paper.get(), MCP_TOOL_FUNCTIONS.get(req.tool)
+        if paper and tool and "project" in inspect.signature(tool).parameters:
+            req.arguments["project"] = req.arguments.get("project") or paper
         prev_cfg = os.environ.get("LEAFGIT_CONFIG_DIR")
         if config_dir is not None:
             os.environ["LEAFGIT_CONFIG_DIR"] = str(config_dir)

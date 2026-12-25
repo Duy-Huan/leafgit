@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.bib_manager import parse_bibtex
+from leafgit.fsutil import lines_of
 from leafgit.overleaf_wrapper import IGNORED_DIRS, is_ignored_path
 
 SECTION_LEVELS = {
@@ -102,7 +103,7 @@ def outline(root: Path, main_tex: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     files = source_files(root, main_tex)
     for rel in files:
-        lines = [_COMMENT_RE.sub("", ln) for ln in _read(root / rel).splitlines()]
+        lines = [_COMMENT_RE.sub("", ln) for ln in lines_of(_read(root / rel))]
         text = "\n".join(lines)
         offsets = [0]
         for ln in lines:
