@@ -6904,7 +6904,9 @@ def chat_draft(ui: UI, _paths: Paths) -> None:
     """BH145, BH146, BH148, BH149: what the author has written, attached or changed is not lost."""
     tab(ui, "Agents")
     quick = "Polish the abstract."
-    with ui.case("Chat draft", "a quick prompt goes behind what is typed; the next one replaces it"):
+    with ui.case(
+        "Chat draft", "a quick prompt goes behind what is typed; the next one replaces it"
+    ):
         ui.click("#btnNewAgentChat")
         ui.fill(COMPOSER, "my own words")
         ui.js("t => fillQuickPrompt(t)", quick)
