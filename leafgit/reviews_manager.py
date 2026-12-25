@@ -645,9 +645,11 @@ class ReviewsManager:
         note: str = "",
         action_type: str | None = None,
         undo: bool = False,
+        seen: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """The author agrees with the direction of these comments (default: of all that were read),
-        or changes it. Only a person calls this: the Web UI or a terminal, never MCP."""
+        or changes it. Only a person calls this: the Web UI or a terminal, never MCP.
+        `seen`: the directions that were on the screen; what changed since is not agreed to."""
         if action_type is not None and action_type not in ACTION_TYPES:
             raise ValueError(f"Invalid action_type '{action_type}': {', '.join(ACTION_TYPES)}.")
         payload = self.load(review_file)
@@ -655,6 +657,12 @@ class ReviewsManager:
         chosen = [_find(rows, ident, review_file) for ident in item_ids or []]
         if not item_ids:
             chosen = [r for r in rows if needs_approval(r)]
+        for row in chosen:
+            now = direction_of(row)
+            if not undo and (seen or {}).get(str(row.get("item_id")), now) != now:
+                raise ValueError(
+                    f"How {row['item_id']} is to be answered changed while you read. Read it again."
+                )
         for row in chosen:
             if undo:
                 row.pop("approved", None)

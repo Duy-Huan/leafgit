@@ -12126,10 +12126,23 @@
       document.getElementById('newRepoSkillName').select();
     }
 
+    // A new file opens, unless the author typed into the open one while it was made.
+    async function openMadeSkill(made, left) {
+      if (skillIsDirty() && document.getElementById('skillEditorText').value !== left) {
+        await ensureSkillCatalog(true);
+        return renderSkillTree();
+      }
+      skillDoc = null;
+      await ensureSkillCatalog(true);
+      showSkillDoc(made);
+      document.getElementById('skillEditorText').focus();
+    }
+
     async function createRepoCustomSkill() {
       const name = document.getElementById('newRepoSkillName').value.trim();
       if (!name) return showToast('Enter a skill name', true);
       if (!leaveSkillDoc()) return;
+      const left = document.getElementById('skillEditorText').value;
       const made = await sendSkillChange('/api/skill-files/skill', {
         name,
         folder: document.getElementById('newRepoSkillFolder').value.trim(),
@@ -12140,10 +12153,7 @@
       if (!made.ok) return showToast(made.why, true);
       for (const id of ['newRepoSkillName', 'newRepoSkillFolder', 'newRepoSkillDescription']) document.getElementById(id).value = '';
       toggleAddRepoSkillForm(false);
-      skillDoc = null;
-      await ensureSkillCatalog(true);
-      showSkillDoc(made.data);
-      document.getElementById('skillEditorText').focus();
+      await openMadeSkill(made.data, left);
       showToast(`Created ${made.data.path}`);
     }
 
@@ -12185,24 +12195,32 @@
       if (!name) return showToast('Enter a name', true);
       const held = skillDoc && !skillDoc.core && (skillDoc.path === skillMoving || skillDoc.path.startsWith(`${skillMoving}/`));
       if (held && skillIsDirty()) return showToast('Save or leave your changes first', true);
-      const moved = await sendSkillChange('/api/skill-files/move', { path: skillMoving, new_path: folder ? `${folder}/${name}` : name, worktree: skillWorktree() });
+      const [from, doc] = [skillMoving, skillDoc];
+      const moved = await sendSkillChange('/api/skill-files/move', { path: from, new_path: folder ? `${folder}/${name}` : name, worktree: skillWorktree() });
       if (!moved.ok) return showToast(moved.why, true);
-      const open = held ? moved.data.path + skillDoc.path.slice(skillMoving.length) : '';
       closeSkillMove();
       showToast(`Moved to ${moved.data.path}`);
-      if (held) skillDoc = null;
+      const here = held && doc === skillDoc;  // another file may be open by now
+      const open = here ? moved.data.path + doc.path.slice(from.length) : '';
+      const typed = here && skillIsDirty() ? document.getElementById('skillEditorText').value : null;
+      if (here) skillDoc = null;
       await ensureSkillCatalog(true);
-      if (held) await openSkillFile(open); else renderSkillTree();
+      if (here) await openSkillFile(open); else renderSkillTree();
+      if (typed !== null && skillDoc?.path === open) {  // typed while it moved
+        document.getElementById('skillEditorText').value = typed;
+        skillPreviewMode = false;
+        showSkillBody();
+        skillEdited();
+      }
     }
 
     async function addSkillFile() {
       const name = (prompt(`New file in ${skillDoc.node}/ (for example references/symbols.md):`, 'references/') || '').trim();
       if (!name || name.endsWith('/') || !leaveSkillDoc()) return;
+      const left = document.getElementById('skillEditorText').value;
       const made = await sendSkillChange('/api/skill-files', { path: `${skillDoc.node}/${name}`, content: '', worktree: skillWorktree() }, 'PUT');
       if (!made.ok) return showToast(made.status === 409 ? `${name} exists already` : made.why, true);
-      skillDoc = null;
-      await ensureSkillCatalog(true);
-      showSkillDoc(made.data);
+      await openMadeSkill(made.data, left);
       showToast(`Created ${made.data.path}`);
     }
 
@@ -12314,6 +12332,7 @@
     }
 
     async function exportRebuttalLetter() {
+      const paper = shownPaper;
       const res = await fetch('/api/reviews/export-rebuttal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -12322,10 +12341,12 @@
       if (!res.ok) return showToast('Failed to export rebuttal letter', true);
       const d = await res.json();
       const box = document.getElementById('rebuttalExportPreview');
-      box.textContent = d.markdown || '';
-      box.classList.remove('hidden');
       const dl = document.getElementById('btnDownloadRebuttalPdf');
-      if (dl) dl.classList.toggle('hidden', !d.compile_success);
+      if (paper === shownPaper) {  // the letter of another paper must not stand here
+        box.textContent = d.markdown || '';
+        box.classList.remove('hidden');
+        if (dl) dl.classList.toggle('hidden', !d.compile_success);
+      }
       showToast(
         d.compile_success
           ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}${d.not_shown ? ` The PDF shows [?] for: ${d.not_shown}` : ''}`
@@ -12347,6 +12368,7 @@
     }
 
     async function runPreSubmitCheck() {
+      const paper = shownPaper;
       const preset = document.getElementById('precheckPreset')?.value || 'custom';
       const blind = document.getElementById('precheckDoubleBlind')?.checked || false;
       const res = await fetch('/api/submissions/precheck', {
@@ -12357,7 +12379,7 @@
       if (!res.ok) return showToast('Pre-submit check failed', true);
       const d = await res.json();
       const box = document.getElementById('precheckResults');
-      if (!box) return;
+      if (!box || paper !== shownPaper) return;
       box.innerHTML = (d.items || []).map(it => {
         const cls = it.status === 'fail' ? 'text-rose-300' : (it.status === 'warn' ? 'text-amber-300' : 'text-emerald-300');
         const icon = it.status === 'fail' ? '✕' : (it.status === 'warn' ? '⚠' : '✓');
@@ -12418,6 +12440,7 @@
       document.getElementById('presentationModal')?.classList.add('hidden');
     }
     async function generatePresentationNow() {
+      const paper = shownPaper;
       const kind = document.getElementById('presKind')?.value || 'slides';
       const theme = document.getElementById('presTheme')?.value || 'Madrid';
       const st = document.getElementById('presentationStatus');
@@ -12428,6 +12451,7 @@
         body: JSON.stringify({ kind, theme, compile_pdf: true }),
       });
       const d = await res.json().catch(() => ({}));
+      if (res.ok && paper !== shownPaper) return showToast(`${paper}: generated ${d.tex_path}`, 'success');
       if (!res.ok) {
         if (st) st.textContent = '';
         return showToast(d.detail || 'Generation failed', true);
@@ -12563,7 +12587,8 @@
       // The table is drawn again while the author types: a note that is not sent yet stays.
       const spans = [...tbody.querySelectorAll('[data-span-input]')].filter(el => el.value).map(el => [el.dataset.spanInput, el.value, el === document.activeElement]);
       const unfolded = [...tbody.querySelectorAll('details[open]')].map(el => [el.closest('tr').dataset.reviewItem, el.querySelector('summary').textContent]);
-      const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement)]);
+      const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement), wayChosen(el)]);
+      reviewRows = rows;
       const typeBadges = {
         experiment_needed: '<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[10px]">🧪 Needs Exp</span>',
         figure_table: '<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700 text-[10px]">📊 Fig/Table</span>',
@@ -12598,10 +12623,10 @@
           </td>
         </tr>`;
       }).join('') : '<tr><td colspan="4" class="p-3 text-slate-500">Click ⚡ Read comments, then ask an agent in the chat with /leafgit-revise.</td></tr>';
-      for (const [cid, way, note, focused] of typed) {
+      for (const [cid, way, note, focused, chosen] of typed) {
         const el = tbody.querySelector(`[data-approve="${CSS.escape(cid)}"]`);
-        if (!el || !(note || focused)) continue;
-        el.querySelector('select').value = way;
+        if (!el || !(note || focused || chosen)) continue;
+        if (chosen) el.querySelector('select').value = way;
         el.querySelector('input').value = note;
         if (focused) el.querySelector('input').focus();
       }
@@ -12619,6 +12644,9 @@
       box.innerHTML = waiting.length ? `<span class="flex-1">${waiting.length} comment${waiting.length === 1 ? ' waits' : 's wait'} for you: do you agree with how ${waiting.length === 1 ? 'it is' : 'they are'} to be answered?</span>
         <button type="button" onclick="approveReview()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">✓ Agree with all</button>` : '';
     }
+
+    let reviewRows = [];  // as drawn: the author agrees to these, not to what came since
+    const wayChosen = box => ![...box.querySelector('select').options].find((o, i, all) => o.defaultSelected || !all.some(x => x.defaultSelected))?.selected;
 
     // The author's word on a comment: agree, choose another way, or take it back.
     function approveControls(cid, r) {
@@ -12641,13 +12669,20 @@
     }
 
     async function approveReview(cid = null, more = {}) {
+      const waiting = reviewRows.filter(r => r.needs_approval).map(r => r.item_id);
+      if (!cid && !waiting.length) return;
+      const own = cid ? null : [...document.querySelectorAll('[data-approve]')].find(el => waiting.includes(el.dataset.approve) && (wayChosen(el) || el.querySelector('input').value));
+      if (own) return showToast(`You chose or wrote something for ${own.dataset.approve}: press its own Agree first`, true);
       const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item_ids: cid ? [cid] : null, ...more }),
+        body: JSON.stringify({ item_ids: cid ? [cid] : waiting, seen: Object.fromEntries(reviewRows.map(r => [r.item_id, r.direction])), ...more }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(typeof d.detail === 'string' ? d.detail : 'Could not save this', true);
+      if (!res.ok) {
+        showToast(typeof d.detail === 'string' ? d.detail : 'Could not save this', true);
+        return openReviewMatrix(activeReviewFile);
+      }
       await openReviewMatrix(activeReviewFile);
       showToast(more.undo ? `${cid} is open again` : `Agreed: ${d.items.join(', ')}`, 'success');
     }
@@ -13061,11 +13096,12 @@
       const btn = document.getElementById('btnAdvisorPack');
       const dl = document.getElementById('btnDownloadAdvisorPack');
       if (btn) btn.disabled = true;
+      const paper = shownPaper;
       try {
         const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' }).catch(() => null);
         if (!res?.ok) throw new Error(await apiError(res));
         const data = await res.json();
-        if (dl) dl.classList.remove('hidden');
+        if (dl && paper === shownPaper) dl.classList.remove('hidden');
         showToast(`Advisor Review Pack ready (${(data.files || []).length} files)`, 'ok');
       } catch (err) {
         showToast(err.message || 'Could not build Advisor Pack', true);

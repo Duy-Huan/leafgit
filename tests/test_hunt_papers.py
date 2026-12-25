@@ -24,6 +24,7 @@ from leafgit.mcp_server import notebooklm_sync_sources
 from leafgit.notebooklm_bridge import NotebookLMBridge
 from leafgit.ref_query import RefQuery
 from leafgit.registry import ProjectRegistry
+from leafgit.reviews_manager import ReviewsManager
 from leafgit.web.app import create_app
 
 SLASH = "DBLP:conf/nips/X17"
@@ -331,3 +332,26 @@ def test_bh201_template_added_twice_at_once(tmp_path: Path, monkeypatch) -> None
     monkeypatch.setattr(template_store, "_new_template", lambda *_a: target)
     with pytest.raises(ScaffoldError, match="already have a template 'mine'"):
         template_store.add_template(tmp_path, "mine", data)
+
+
+def test_bh209_only_what_was_on_the_screen_is_agreed_to(paper: Path, client) -> None:
+    reviews = ReviewsManager(paper)
+    reviews.save_review(
+        "r.md", "# Reviewer 1\n\n1. The novelty is unclear.\n\n2. Table 2 lacks the deviation.\n"
+    )
+    reviews.parse_review_markdown("r.md")
+    rows = client.get("/api/reviews/r.md/matrix").json()["rows"]
+    ids = [row["item_id"] for row in rows]
+    for ident in ids:
+        reviews.update_item(
+            "r.md", ident, concern="c", action_type="rebuttal_only", response_plan="Plan A"
+        )
+    rows = client.get("/api/reviews/r.md/matrix").json()["rows"]
+    seen = {row["item_id"]: row["direction"] for row in rows}
+    reviews.update_item("r.md", ids[1], response_plan="Plan B")
+    res = client.post("/api/reviews/r.md/approve", json={"item_ids": ids, "seen": seen})
+    assert res.status_code == 400 and "Read it again" in res.json()["detail"]
+    assert not any(row.get("approved") for row in reviews.get_matrix("r.md"))
+    assert client.post("/api/reviews/r.md/approve", json={"item_ids": ids}).json()["items"] == ids
+    undo = {"item_ids": ids, "seen": seen, "undo": True}
+    assert client.post("/api/reviews/r.md/approve", json=undo).status_code == 200

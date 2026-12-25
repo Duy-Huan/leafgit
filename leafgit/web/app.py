@@ -404,6 +404,7 @@ class ReviewApproveRequest(BaseModel):
     action_type: str | None = None
     note: str = Field(default="", max_length=1000)
     undo: bool = False
+    seen: dict[str, str] | None = None  # the directions that the page showed
 
 
 class ReviewCloseRequest(BaseModel):
@@ -2168,7 +2169,7 @@ def create_app(
         proj = _active_project()
         try:
             done = ReviewsManager(proj.path).approve(
-                review_file, req.item_ids, req.note, req.action_type, req.undo
+                review_file, req.item_ids, req.note, req.action_type, req.undo, req.seen
             )
         except (FileNotFoundError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
@@ -2314,7 +2315,7 @@ def create_app(
 
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
-        from leafgit.review_check import needs_approval
+        from leafgit.review_check import direction_of, needs_approval
         from leafgit.reviews_manager import ReviewsManager
         from leafgit.revision_guard import autofix_state
 
@@ -2333,6 +2334,7 @@ def create_app(
                 **r,
                 "autofix": autofix_state(proj.path, r, root),
                 "needs_approval": needs_approval(r),
+                "direction": direction_of(r),
                 **states[str(r.get("item_id", ""))],
             }
             for r in rows

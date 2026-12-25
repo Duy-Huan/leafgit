@@ -7059,6 +7059,46 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         assert "AE-C1" not in ui.page.locator("#revisionMatrixBody").inner_text()
         ui.has("#revisionMatrixBody", "R8-C1")
         fast(ui)
+    with ui.case(
+        "Reviews", "Agree saves the way that was chosen, and nothing that changed since", NO
+    ):
+        manager = ReviewsManager(paper)
+        body = "".join(f"{n}. Please explain point {n}.\n\n" for n in (1, 2))
+        manager.save_review("r5c.md", "# Reviewer 7\n\n" + body)
+        manager.parse_review_markdown("r5c.md")
+        one, two = (row["item_id"] for row in manager.get_matrix("r5c.md"))
+        for ident in (one, two):
+            manager.update_item(
+                "r5c.md",
+                ident,
+                concern="c",
+                severity="Major",
+                action_type="text_edit",
+                response_plan="Plan A",
+            )
+        ui.js("loadReviews()")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan A")
+        box = f'[data-approve="{one}"]'
+        ui.page.locator(f"{box} select").select_option("rebuttal_only")
+        ui.page.locator(f'[data-approve="{two}"] select').focus()
+        manager.update_item("r5c.md", two, response_plan="Plan B")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan B")
+        assert ui.page.locator(f"{box} select").input_value() == "rebuttal_only"
+        ui.click("#reviewWaiting button")
+        ui.toast("press its own Agree first")
+        ui.click(f"{box} button")
+        ui.toast(f"Agreed: {one}")
+        manager.update_item("r5c.md", two, response_plan="Plan C")
+        ui.click("#reviewWaiting button")
+        ui.toast("changed while you read")
+        ui.has("#revisionMatrixBody", "Plan C")
+        done = {row["item_id"]: row for row in manager.get_matrix("r5c.md")}
+        assert done[one]["action_type"] == "rebuttal_only" and not done[two].get("approved")
+        manager.delete_review("r5c.md")
+        ui.js("openReviewMatrix('r5b.md')")
+        ui.has("#revisionMatrixBody", "R8-C1")
     with ui.case("Reviews", "comments of an advisor's PDF show at once; a wrong file says so"):
         annotated = paths["base"] / "advisor r5.pdf"
         writer = PdfWriter()
@@ -7223,6 +7263,43 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.true("document.getElementById('paperLanguage').value === 'en'")
         ui.page.unroute(away)
         ui.js("closeAuthModal()")
+    with ui.case("Skills", "text typed while a skill moves or another is made stays", NO):
+        for name in ("r5-one", "r5-two"):
+            (paper / "skills" / name).mkdir(parents=True)
+            (paper / "skills" / name / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: d\n---\nBody\n", "utf-8"
+            )
+        ui.home()
+        tab(ui, "Skills")
+        ui.until(
+            lambda: ui.js("skillTreeData.files.some(f => f.path === 'skills/r5-one/SKILL.md')"),
+            "listed",
+        )
+        ui.js("openSkillFile('skills/r5-one/SKILL.md')")
+        ui.has("#skillBreadcrumb", "r5-one")
+        ui.js("() => { skillPreviewMode = false; showSkillBody(); }")
+        value = "document.getElementById('skillEditorText').value"
+        slow(ui, "/api/skill-files/", 900, "POST")
+        ui.js("openSkillMove('skills/r5-one')")
+        ui.fill("#skillMoveName", "r5-new")
+        ui.js("() => { moveSkillEntry(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed on")
+        ui.has("#skillBreadcrumb", "r5-new")
+        ui.true(f"{value}.includes('typed on')")
+        ui.js("saveSelectedSkill()")
+        assert "typed on" in (paper / "skills" / "r5-new" / "SKILL.md").read_text("utf-8")
+        ui.js("toggleAddRepoSkillForm(true)")
+        ui.fill("#newRepoSkillName", "r5-made")
+        ui.js("() => { createRepoCustomSkill(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed more")
+        ui.toast("Created skills/r5-made")
+        ui.true(f"{value}.includes('typed more')")
+        fast(ui)
+        for name in ("r5-new", "r5-two", "r5-made"):
+            shutil.rmtree(paper / "skills" / name)
+        ui.home()
     with ui.case("Links", "a late answer of the paper picked before does not show", NO):
         settings(ui, "paper")
         ui.has("#linkRow-notebooklm", "Link & lock", 20)
