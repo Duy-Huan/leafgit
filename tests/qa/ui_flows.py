@@ -7146,6 +7146,14 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.click("#btnSaveMaterial")
         ui.toast("shown read only")
         assert (logs / "r5c.pdf").read_bytes() == before
+    with ui.case("PaperOrchestra", "a log with Windows line ends keeps them"):
+        (logs / "r5d.csv").write_bytes(b"step,loss\r\n1,2\r\n")
+        ui.js("openMaterial('experiment', 'r5d.csv')")
+        ui.has("#materialEditorLabel", "r5d.csv")
+        ui.js("() => { document.getElementById('materialEditorText').value += '2,1\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5d.csv").read_bytes() == b"step,loss\r\n1,2\r\n2,1\r\n", "saved")
+        (logs / "r5d.csv").unlink()
     with ui.case("PaperOrchestra", "a material and an outline that an agent changed: asks", NO):
         ui.js("openMaterial('experiment', 'r5b.csv')")
         ui.has("#materialEditorLabel", "r5b.csv")

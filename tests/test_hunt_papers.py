@@ -355,3 +355,8 @@ def test_bh209_only_what_was_on_the_screen_is_agreed_to(paper: Path, client) -> 
     assert client.post("/api/reviews/r.md/approve", json={"item_ids": ids}).json()["items"] == ids
     undo = {"item_ids": ids, "seen": seen, "undo": True}
     assert client.post("/api/reviews/r.md/approve", json=undo).status_code == 200
+
+
+def test_bh212_a_template_without_a_name_is_told_so(client: TestClient) -> None:
+    res = client.post("/api/templates", data={"name": "", "overleaf_id": "a" * 24})
+    assert res.status_code == 400 and "name" in res.json()["detail"]

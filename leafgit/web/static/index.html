@@ -11677,7 +11677,7 @@
       if (!res.ok) return;
       const d = await res.json();
       if (asked !== materialAsked || materialIsDirty()) return;
-      activeMaterial = { kind, name, hash: d.hash, editable: d.editable };
+      activeMaterial = { kind, name, hash: d.hash, editable: d.editable, crlf: d.content.includes('\r\n') };
       document.getElementById('materialEditorLabel').textContent = `${kind}/${name}${d.editable ? '' : ' (read only)'}`;
       document.getElementById('materialEditorText').value = d.content;
       document.getElementById('materialEditorText').readOnly = !d.editable;
@@ -11697,7 +11697,7 @@
       const put = base => fetch('/api/materials/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, name, content, ...base }),
+        body: JSON.stringify({ kind, name, content: material.crlf ? content.replace(/\n/g, '\r\n') : content, ...base }),
       }).catch(() => null);
       let res = await put({ base: material.hash });
       if (res?.status === 409) {
