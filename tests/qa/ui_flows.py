@@ -6880,7 +6880,8 @@ def server_says_no(ui: UI, paths: Paths) -> None:
 
 
 COMPOSER = "#chatComposerInput"
-IDLE = "selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)"
+IDLE = """selectedAgentSessionId && !chatSending.size
+  && !chatWaiting.has(selectedAgentSessionId)"""
 SAID = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages)"
 PROTECT = """on => fetch('/api/projects/matrix/protect-main', {method: 'POST',
   headers: {'Content-Type': 'application/json'}, body: JSON.stringify({protect_main_branch: on})})"""
@@ -7185,6 +7186,27 @@ def direct_mode(ui: UI, paths: Paths) -> None:
         ui.page.locator("#chkProtectMainBranch").check()
         ui.toast("main branch protected")
         assert ui.js("window.v17ProtectMain") is False  # the open paper is another one
+    with ui.case("Revise Mode", "the settings of another paper change that paper only"):
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.page.wait_for_timeout(500)
+        ui.js("document.querySelectorAll('#settingsReviseSwatches button')[1].click()")
+        ui.toast("Revise color set to")
+        color = ui.js("document.getElementById('settingsReviseColor').value")
+        saved = {
+            name: ui.js(
+                """async name => (await (await plainFetch('/api/submissions',
+                  {headers: {'X-LeafGit-Paper': name}})).json()).revise.color_hex""",
+                name,
+            )
+            for name in ("other", "matrix")
+        }
+        assert saved["other"] == color != saved["matrix"], (saved, color)
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
+        ui.page.locator("#settingsProject").select_option("matrix")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{saved['matrix']}'")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{color}'")
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
     with ui.case("Direct Mode", "a refused change puts the box back", NO):
         stub(ui, "**/protect-main", {"detail": "Not now."}, 409)
         ui.page.locator("#chkProtectMainBranch").click()

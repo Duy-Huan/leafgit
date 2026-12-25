@@ -1188,11 +1188,11 @@
         </div>
         <div class="flex items-center gap-2">
           <div id="settingsReviseSwatches" class="flex items-center gap-1.5"></div>
-          <input id="settingsReviseColor" type="color" value="#1d4ed8" onchange="setReviseColor(this.value)" title="Pick custom revise highlight color" class="w-7 h-7 rounded border border-zinc-700 bg-transparent cursor-pointer ml-auto" />
+          <input id="settingsReviseColor" type="color" value="#1d4ed8" onchange="setReviseColor(this.value, settingsProject)" title="Pick custom revise highlight color" class="w-7 h-7 rounded border border-zinc-700 bg-transparent cursor-pointer ml-auto" />
         </div>
         <label class="flex items-center justify-between gap-3 cursor-pointer pt-1">
           <span class="text-[11px] text-zinc-300">Show deleted text as red strikethrough (<code class="font-mono">\sout</code>)</span>
-          <input id="chkSettingsReviseDeletions" type="checkbox" onchange="updateReviseConfig({ show_deletions: this.checked })" class="accent-rose-500 w-4 h-4 shrink-0" />
+          <input id="chkSettingsReviseDeletions" type="checkbox" onchange="updateReviseConfig({ show_deletions: this.checked }, settingsProject)" class="accent-rose-500 w-4 h-4 shrink-0" />
         </label>
       </div>
 
@@ -12813,7 +12813,7 @@
       const shown = (list?.projects || []).find(p => p.name === settingsProject);
       document.getElementById('chkProtectMainBranch').checked = shown?.protect_main_branch !== false;
       loadLanguage();
-      loadSubmissionState();
+      loadReviseSettings();
       for (const service of Object.keys(LINK_LABELS)) changeLink(service, `/api/links/${service}`);
     }
 
@@ -14860,9 +14860,10 @@
       const el = document.getElementById(containerId);
       if (!el) return;
       const cur = (currentColor || '#1d4ed8').toLowerCase();
+      const paper = containerId === 'settingsReviseSwatches' ? ', settingsProject' : '';
       el.innerHTML = presets.map(c => {
         const active = c.hex.toLowerCase() === cur;
-        return `<button type="button" onclick="setReviseColor('${escHtml(c.hex)}')" title="${escHtml(c.label)} (${escHtml(c.hex)})" class="w-5 h-5 rounded-full border-2 transition ${active ? 'border-white scale-110' : 'border-zinc-700 hover:scale-105'}" style="background-color:${escHtml(c.hex)}"></button>`;
+        return `<button type="button" onclick="setReviseColor('${escHtml(c.hex)}'${paper})" title="${escHtml(c.label)} (${escHtml(c.hex)})" class="w-5 h-5 rounded-full border-2 transition ${active ? 'border-white scale-110' : 'border-zinc-700 hover:scale-105'}" style="background-color:${escHtml(c.hex)}"></button>`;
       }).join('');
     }
 
@@ -14886,6 +14887,26 @@
       }
       const openLink = document.getElementById('pdfDownloadLink');
       if (openLink) openLink.href = reviseOn ? `/api/pdf?mode=${activeMode}` : '/api/pdf';
+    }
+
+    // Settings > Paper: of the paper picked there, which need not be the open one.
+    function showReviseSettings(state) {
+      const revise = state.revise || {};
+      const colorHex = (revise.color_hex || '#1d4ed8').toLowerCase();
+      document.getElementById('settingsReviseColor').value = colorHex;
+      document.getElementById('settingsReviseColorHex').textContent = colorHex;
+      _renderColorSwatches('settingsReviseSwatches', colorHex, state.preset_colors || []);
+      document.getElementById('chkSettingsReviseDeletions').checked = Boolean(revise.show_deletions);
+    }
+
+    const forPaper = paper => ({ 'X-LeafGit-Paper': encodeURIComponent(paper) });
+
+    async function loadReviseSettings() {
+      const paper = settingsProject;
+      if (!paper || paper === shownPaper) return loadSubmissionState();
+      const res = await plainFetch('/api/submissions', { headers: forPaper(paper) }).catch(() => null);
+      const data = res && res.ok ? await res.json() : null;
+      if (data && paper === settingsProject) showReviseSettings(data);
     }
 
     function renderSubmissionState(data) {
@@ -14968,21 +14989,11 @@
       }
 
       const colorHex = (revise.color_hex || '#1d4ed8').toLowerCase();
-      for (const id of ['subReviseColor', 'settingsReviseColor']) {
-        const el = document.getElementById(id);
-        if (el) el.value = colorHex;
-      }
-      for (const id of ['subReviseColorHex', 'settingsReviseColorHex']) {
-        const el = document.getElementById(id);
-        if (el) el.textContent = colorHex;
-      }
+      document.getElementById('subReviseColor').value = colorHex;
+      document.getElementById('subReviseColorHex').textContent = colorHex;
       _renderColorSwatches('subColorSwatches', colorHex, presets);
-      _renderColorSwatches('settingsReviseSwatches', colorHex, presets);
-
-      for (const id of ['chkReviseDeletions', 'chkSettingsReviseDeletions']) {
-        const el = document.getElementById(id);
-        if (el) el.checked = Boolean(revise.show_deletions);
-      }
+      document.getElementById('chkReviseDeletions').checked = Boolean(revise.show_deletions);
+      if (!settingsProject || settingsProject === shownPaper) showReviseSettings(st);
 
       // Decision controls & timeline
       const decControls = document.getElementById('subDecisionControls');
@@ -15055,20 +15066,23 @@
       showToast(`Locked ${data.record.tag}${warn}`);
     }
 
-    async function updateReviseConfig(patch) {
-      const seq = ++submissionStateSeq;
-      const res = await fetch('/api/submissions/revise-mode', {
+    async function updateReviseConfig(patch, paper = '') {
+      const other = Boolean(paper) && paper !== shownPaper;
+      const seq = other ? 0 : ++submissionStateSeq;
+      const res = await (other ? plainFetch : fetch)('/api/submissions/revise-mode', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(other ? forPaper(paper) : {}) },
         body: JSON.stringify(patch),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.detail || 'Could not update Revise Mode', true);
-        await loadSubmissionState();
+        await (other ? loadReviseSettings() : loadSubmissionState());
         return null;
       }
-      if (seq === submissionStateSeq) renderSubmissionState(data.state);
+      if (other) {
+        if (paper === settingsProject) showReviseSettings(data.state);
+      } else if (seq === submissionStateSeq) renderSubmissionState(data.state);
       return data.state;
     }
 
@@ -15080,8 +15094,8 @@
       showToast(enabled ? 'Revise Mode enabled — compile to view colored diff PDF' : 'Revise Mode disabled');
     }
 
-    async function setReviseColor(hex) {
-      const state = await updateReviseConfig({ color_hex: hex });
+    async function setReviseColor(hex, paper = '') {
+      const state = await updateReviseConfig({ color_hex: hex }, paper);
       if (state) showToast(`Revise color set to ${state.revise.color_hex}`);
     }
 
