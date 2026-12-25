@@ -959,13 +959,13 @@ The judges found two faults that the new text had caused: the thesis argued with
 |---|---|
 | ruff check, ruff format --check, mypy | clean |
 | pytest (four parts) | 5,125 passed, 0 failed; 100% of lines and branches |
-| Matrix | 5,076 cases, 0 failed, 0 gaps (CLI 434, API+MCP 915, UI 820, combo 2,613, audit 4, minor 290) |
+| Matrix | 5,077 cases, 0 failed, 0 gaps (CLI 434, API+MCP 915, UI 821, combo 2,613, audit 4, minor 290) |
 | E2E | 24 steps passed |
 | Stress | 8 of 8 passed |
 | 1.37.0's tests on the new code | 4,705 ran, 13 fail and one module does not import: all from intended changes (internal names, the thesis skills, the Skill auto setting, three fixed behaviours) |
 | 1.37.0's CLI and API cases on the new code | 1 fail (web shell terminals are named per paper now); the gaps are the new commands and routes |
 
-Bug hunt: 232 bugs found and fixed (83 A, 106 B, 43 C), BH series in `BUGS.md`. Joining the four branches of the last round, the matrix found three more (BH270 to BH272) and several cases that leaned on what earlier flows left behind; those cases now set up their own state.
+Bug hunt: 233 bugs found and fixed (83 A, 107 B, 43 C), BH series in `BUGS.md`. Joining the four branches of the last round, the matrix found four more (BH270 to BH273, the last one in the first CI run, which also showed a missing type annotation that only CI's mypy asks for) and several cases that leaned on what earlier flows left behind; those cases now set up their own state.
 
 Not run: the installed package (after the release), Firefox or Safari for the whole matrix, a real phone for the small screens, real NotebookLM, Overleaf and GitHub.
 
