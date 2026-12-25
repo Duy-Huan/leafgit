@@ -445,7 +445,8 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
     with ui.case("Header", "another branch can be made while the page still reloads (BH270)"):
         ui.js(  # the status never answers: the reload after the first branch does not end
             """() => { const real = window.fetch; window.fetch = (...args) =>
-              String(args[0]).includes('/api/git/status') ? new Promise(() => {}) : real(...args); }"""
+              String(args[0]).includes('/api/git/status')
+                ? new Promise(() => {}) : real(...args); }"""
         )
         for name in ("slow-one", "slow-two"):
             ui.js(f"document.getElementById('headerNewBranchInput').value = '{name}'")
