@@ -14,7 +14,8 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
@@ -668,6 +669,8 @@ def create_app(
     turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
     # Steers at the front of the queue that wait for the turn they stopped to end
     queue_locks: dict[int, asyncio.Lock] = {}
+    # Chats whose next queued message is on its way: idle for nobody who asks meanwhile
+    starting: Counter[int] = Counter()
     restarting: dict[int, int] = {}
     mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
 
@@ -3703,11 +3706,20 @@ def create_app(
         _launch_turn(
             proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
         )
-        await asyncio.to_thread(chat_queue.remove, sid, item["id"])
+        # Not in a thread: nothing may see, or stop, a turn whose message still waits to run.
+        chat_queue.remove(sid, item["id"])
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
         await _announce_refs(proj, _queued_refs(proj, item))
         return True
+
+    @contextlib.contextmanager
+    def _starting(sid: int) -> Iterator[None]:
+        starting[sid] += 1
+        try:
+            yield
+        finally:
+            starting[sid] -= 1
 
     def _queue_turn(sid: int) -> asyncio.Lock:
         """One change of a chat's queue at a time, in the order asked: the file is written in a
@@ -3716,14 +3728,15 @@ def create_app(
 
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
         """After a turn: a Steer that stopped it goes first, else the next queued message."""
-        async with _queue_turn(sid):
-            if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
-                return
-            if not (restarting.pop(sid, 0) or ended_well):
-                return
-            item = await asyncio.to_thread(chat_queue.first, sid)
-            if item is not None:
-                await _start_queued(proj, sid, item)
+        with _starting(sid):
+            async with _queue_turn(sid):
+                if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
+                    return
+                if not (restarting.pop(sid, 0) or ended_well):
+                    return
+                item = await asyncio.to_thread(chat_queue.first, sid)
+                if item is not None:
+                    await _start_queued(proj, sid, item)
 
     def _queue_session(session_id: int) -> ProjectConfig:
         if session_store.get_session_detail(session_id) is None:
@@ -3734,7 +3747,10 @@ def create_app(
     @fastapi_app.get("/api/agent/sessions/{session_id}/queue")
     def list_chat_queue(session_id: int) -> dict[str, Any]:
         _queue_session(session_id)
-        return {"queue": chat_queue.list(session_id), "running": _turn_active(session_id)}
+        return {
+            "queue": chat_queue.list(session_id),
+            "running": _turn_active(session_id) or starting[session_id] > 0,
+        }
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/queue", status_code=201)
     async def add_chat_queue(
@@ -3759,7 +3775,8 @@ def create_app(
             started = False
             if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
                 first = await asyncio.to_thread(chat_queue.first, session_id) or item
-                started = await _start_queued(proj, session_id, first)
+                with _starting(session_id):
+                    started = await _start_queued(proj, session_id, first)
             else:
                 await _publish_queue(proj, session_id)
             return {
@@ -3813,7 +3830,8 @@ def create_app(
                 else "restart"
             )
             if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
-                started = await _start_queued(proj, session_id, item)
+                with _starting(session_id):
+                    started = await _start_queued(proj, session_id, item)
                 return {"status": "started" if started else "queued", "mode": mode}
             if is_compact(str(item["provider"] or "claude"), item["prompt"]):
                 return {"status": "queued", "mode": mode}  # a command of its own, after this turn
@@ -3833,7 +3851,7 @@ def create_app(
                 await _publish_queue(proj, session_id, steered=item_id)
                 return {"status": "steered", "mode": "restart"}
             if outcome == "live":
-                await asyncio.to_thread(chat_queue.remove, session_id, item_id)
+                chat_queue.remove(session_id, item_id)  # at once, as in `_start_queued`
                 msg = await asyncio.to_thread(
                     session_store.add_message,
                     session_id,

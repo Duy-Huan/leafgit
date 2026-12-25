@@ -40,6 +40,12 @@ def worktree(client: TestClient, sample_git_repo: Path) -> Path:
     return root
 
 
+def _chat(client: TestClient) -> int:
+    body = {"agent_name": "claude", "session_title": "t", "user_intent": ""}
+    body["agent_response_summary"] = ""
+    return int(client.post("/api/agent/sessions", json=body).json()["id"])
+
+
 def _row(client: TestClient) -> dict[str, Any]:
     client.post("/api/reviews", json={"name": "r.md", "content": REVIEW})
     client.post("/api/reviews/r.md/parse")
@@ -94,15 +100,7 @@ def test_a_paper_that_is_busy_does_not_stop_the_server(
     task = ScopedEditStore(sample_git_repo).create_task(
         project="paper", file_path="main.tex", start_line=1, end_line=1, instruction="x"
     )
-    chat = client.post(
-        "/api/agent/sessions",
-        json={
-            "agent_name": "claude",
-            "session_title": "t",
-            "user_intent": "",
-            "agent_response_summary": "",
-        },
-    ).json()["id"]
+    chat = _chat(client)
     file = ("new.md", b"text")
     calls: dict[str, tuple[str, str, dict[str, Any]]] = {
         "upload": ("POST", "/api/files/upload", {"files": {"file": file}}),
@@ -131,3 +129,40 @@ def test_a_paper_that_is_busy_does_not_stop_the_server(
     look.join(30)
     assert answered, "the server stood still"
     assert done and done[0] < 500
+
+
+def test_a_message_waits_when_another_tab_was_faster(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import leafgit.web.chat_terminal_routes as terminal
+    from leafgit import agent_runner
+
+    chat = _chat(client)
+    go_on = threading.Event()
+    asked: list[str] = []
+
+    def agent(_provider: str, prompt: str, _cwd: Path, **_more: Any) -> str:
+        asked.append(prompt)
+        go_on.wait(30)
+        return "done"
+
+    def other_tab(*_a: Any, **_k: Any) -> str:
+        """While the queued message is on its way, another tab sends one of its own."""
+        monkeypatch.setattr(terminal, "holds_session", lambda *_a, **_k: "")
+        assert client.get(f"{url}/queue").json()["running"]
+        body = {"provider": "codex", "prompt": "faster", "run": True, "session_id": chat}
+        assert client.post("/api/remote-sync/dispatch", json=body).status_code == 200
+        return ""
+
+    url = f"/api/agent/sessions/{chat}"
+    monkeypatch.setattr(agent_runner, "run_agent", agent)
+    monkeypatch.setattr(terminal, "holds_session", other_tab)
+    answer = client.post(f"{url}/queue", json={"prompt": "slower", "provider": "codex"}).json()
+    assert answer["started"] is False
+    assert [item["prompt"] for item in answer["queue"]] == ["slower"]
+    go_on.set()
+    end = time.monotonic() + 30
+    while client.get(f"{url}/queue").json() != {"queue": [], "running": False}:
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    assert ["faster" in asked[0], "slower" in asked[1], len(asked)] == [True, True, 2]
