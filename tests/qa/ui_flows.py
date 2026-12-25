@@ -7010,3 +7010,77 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         sources.write_text(before, "utf-8")
     else:
         sources.unlink()
+    # --- reviews ---
+    from pypdf import PdfWriter
+    from pypdf.annotations import Text
+
+    from leafgit.reviews_manager import ReviewsManager
+
+    kept = paper / ".paper_materials" / "reviews"
+    aside = paper.with_name("round5-reviews")
+    if kept.exists():
+        kept.rename(aside)
+    reviews = ReviewsManager(paper)
+    reviews.save_review(
+        "r5a.md",
+        "# Associate Editor\n\n1. Shorten the paper 🙂.\n\n# Reviewer 1\n\n1. 请解释方法 of the paper.\n",
+    )
+    reviews.parse_review_markdown("r5a.md")
+    reviews.save_review(
+        "r5b.md", "# Reviewer 8\n\n1. Add a figure.\n\n# Reviewer 9\n\n1. Add it.\n"
+    )
+    reviews.parse_review_markdown("r5b.md")
+    for ident in ("AE-C1", "R1-C1"):
+        reviews.update_item(
+            "r5a.md",
+            ident,
+            concern="Worry",
+            severity="Minor",
+            action_type="text_edit",
+            rebuttal_response="An answer",
+        )
+    tab(ui, "Reviews")
+    ui.has("#revisionMatrixBody", "AE-C1")
+    with ui.case(
+        "Reviews", "a typed place and an open answer stay when an agent changes the table"
+    ):
+        ui.fill('[data-span-input="AE-C1"]', "main.tex:L1-L2")
+        unfolded = "document.querySelector('[data-review-item=\"R1-C1\"] details').open"
+        ui.js(f"() => {{ {unfolded} = true; }}")
+        reviews.update_item("r5a.md", "R1-C1", concern="Another worry")
+        ui.js("openReviewMatrix(activeReviewFile)")
+        ui.has("#revisionMatrixBody", "Another worry")
+        assert ui.page.locator('[data-span-input="AE-C1"]').input_value() == "main.tex:L1-L2"
+        assert ui.js(unfolded)
+    with ui.case("Reviews", "while another review is read no button of the last one is left", NO):
+        slow(ui, "/api/reviews/r5b.md/matrix", 700)
+        ui.js("() => { openReviewMatrix('r5b.md'); }")
+        ui.gone("#btnResolveReview")
+        assert "AE-C1" not in ui.page.locator("#revisionMatrixBody").inner_text()
+        ui.has("#revisionMatrixBody", "R8-C1")
+        fast(ui)
+    with ui.case("Reviews", "comments of an advisor's PDF show at once; a wrong file says so"):
+        annotated = paths["base"] / "advisor r5.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(600, 800)
+        writer.add_annotation(0, Text(rect=(50, 50, 70, 70), text="Làm rõ câu này"))
+        writer.write(annotated)
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.has("#revisionMatrixBody", "Làm rõ câu này")
+        annotated.write_bytes(b"no pdf")
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.until(
+            lambda: "bg-rose-950" in ui.js("document.getElementById('toast').className"), "red"
+        )
+    with ui.case("Reviews", "a letter with emoji and Chinese has a PDF, and says what it lacks"):
+        ui.click("#btnExportRebuttal")
+        ui.until(lambda: any("[?] for: " in t and "🙂" in t for t in ui.toasts()), "toast", 40)
+        ui.shown("#btnDownloadRebuttalPdf")
+    with ui.case("Reviews", "another paper shows no letter of this one", NO):
+        ui.js("switchProject('other')")
+        ui.gone("#rebuttalExportPreview")
+        ui.gone("#btnDownloadRebuttalPdf")
+        ui.js("switchProject('paper')")
+    shutil.rmtree(kept, ignore_errors=True)
+    if aside.exists():
+        aside.rename(kept)

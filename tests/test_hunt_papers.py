@@ -219,3 +219,22 @@ def test_no_agent_syncs_into_a_locked_bib(paper: Path, config_dir: Path) -> None
         notebooklm_sync_sources(pull_to_bib=True, project="paper")
     done = CliRunner().invoke(cli, ["nlm", "sync", "--pull-to-bib", "-p", "paper"])
     assert done.exit_code == 1 and "locked by the author" in done.output
+
+
+def test_bh194_letter_with_characters_that_latex_lacks(paper: Path) -> None:
+    from leafgit.reviews_manager import ReviewsManager, _not_shown
+
+    reviews = ReviewsManager(paper)
+    reviews.save_review("a.md", "1. Unclear 🙂.\n")
+    reviews.parse_review_markdown("a.md")
+    reviews.export_rebuttal_letter()
+    letter = (paper / ".paper_materials/reviews/Response_to_Reviewers.tex").read_text("utf-8")
+    assert "UTFviii@undefined@err" in letter and "🙂" in letter
+    log = paper / "x.log"
+    assert _not_shown(log) == ""
+    log.write_text(
+        "LeafGit has no character for \\u8:🙂\nLeafGit has no character for u8:请\n"
+        "LeafGit has no character for \\u8:🙂\n",
+        "utf-8",
+    )
+    assert _not_shown(log).startswith("🙂")

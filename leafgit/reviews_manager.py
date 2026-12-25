@@ -93,6 +93,20 @@ _OLD_PLANS = (
     "Locate exact LaTeX span and apply hard-locked scoped edit.",
 )
 _NO_RESPONSE = "[Response not written yet]"
+# A reviewer may write emoji or Chinese, which stop pdfLaTeX: the PDF shows [?] and the log says for
+# what.
+_NO_CHARACTER = "LeafGit has no character for "
+_ANY_CHARACTER = (
+    "\\makeatletter\\def\\UTFviii@undefined@err#1{[?]\\typeout{"
+    f"{_NO_CHARACTER}\\detokenize{{#1}}}}}}\\makeatother\n"
+)
+
+
+def _not_shown(log: Path) -> str:
+    """The characters that the PDF of the letter shows as [?]."""
+    text = log.read_text("utf-8", errors="replace") if log.is_file() else ""
+    found = re.findall(re.escape(_NO_CHARACTER) + r"\\*(?:u8:)?(\S+)", text)
+    return "".join(dict.fromkeys(found))
 
 
 _WHO = {"R": "Reviewer"}
@@ -986,6 +1000,7 @@ class ReviewsManager:
             "\\documentclass[11pt]{article}\n"
             "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}\n"
             "\\usepackage[utf8]{inputenc}\n"
+            f"{_ANY_CHARACTER}"
             "\\usepackage[margin=2.2cm]{geometry}\n"
             "\\usepackage{xcolor}\n"
             "\\usepackage{amsmath,amssymb}\n"
@@ -1003,6 +1018,7 @@ class ReviewsManager:
 
         pdf_rel = ""
         compile_ok = False
+        not_shown = ""
         compile_errors: list[str] = []
         if compile_pdf:
             res = LatexCompiler().compile(
@@ -1010,6 +1026,7 @@ class ReviewsManager:
             )
             compile_ok = res.success
             compile_errors = [e.message for e in res.errors]
+            not_shown = _not_shown(self.rebuttal_pdf_path().with_suffix(".log"))
             if res.success and res.pdf_path:
                 pdf_rel = Path(res.pdf_path).resolve().relative_to(self.repo_path).as_posix()
 
@@ -1020,6 +1037,7 @@ class ReviewsManager:
             "pdf_path": pdf_rel,
             "compile_success": compile_ok,
             "compile_errors": compile_errors,
+            "not_shown": not_shown,
             "markdown": md_text,
             "latex": tex_fragment,
             "open": sum(map(len, open_ones.values())),

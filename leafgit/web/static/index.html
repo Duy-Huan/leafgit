@@ -3976,6 +3976,8 @@
       bibShown = null;
       selectedBibEntry = null;
       activeReviewFile = null;
+      reviewShownOf = '';
+      for (const id of ['reviewProblems', 'rebuttalExportPreview', 'btnDownloadRebuttalPdf', 'btnDownloadAdvisorPack']) document.getElementById(id).classList.add('hidden');
       document.getElementById('nlmNotebookIdInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
@@ -7448,6 +7450,7 @@
       const res = await fetch(`/api/bib?bib_file=${encodeURIComponent(bibFile)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if ((sel.value || 'refs.bib') !== bibFile) return;  // another file was chosen meanwhile
       bibEntriesCache = data.entries || [];
       const wsBadge = document.getElementById('bibWorkspaceBadge');
       if (wsBadge) {
@@ -12242,9 +12245,9 @@
       if (dl) dl.classList.toggle('hidden', !d.compile_success);
       showToast(
         d.compile_success
-          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}`
-          : `Exported ${d.markdown_path} & ${d.latex_path}!`,
-        'success'
+          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}${d.not_shown ? ` The PDF shows [?] for: ${d.not_shown}` : ''}`
+          : `Exported ${d.markdown_path} & ${d.latex_path}!${d.compile_errors?.length ? ` The PDF could not be made: ${d.compile_errors[0]}` : ''}`,
+        !d.compile_errors?.length ? 'success' : true
       );
     }
 
@@ -12379,6 +12382,7 @@
       if (document.getElementById('revisionMatrixBody').offsetParent) openReviewMatrix(activeReviewFile);
     }, 8000);
 
+    let reviewShownOf = '';  // whose comments the table shows
     let reviewShown = '';  // what the table shows: it is drawn again only when that changed
 
     const REVIEW_STATES = {
@@ -12454,6 +12458,12 @@
 
     async function openReviewMatrix(reviewFile) {
       if (activeReviewFile !== reviewFile) document.getElementById('reviewProblems').classList.add('hidden');
+      if (reviewShownOf !== reviewFile) {  // no button of the last review may act on this one
+        document.getElementById('revisionMatrixBody').innerHTML = '';
+        for (const box of ['reviewWaiting', 'reviewActions']) document.getElementById(box).classList.add('hidden');
+        reviewShown = '';
+        reviewShownOf = reviewFile;
+      }
       activeReviewFile = reviewFile;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
       if (!res.ok || activeReviewFile !== reviewFile) return;
@@ -12465,6 +12475,8 @@
       drawReviewActions(rows, d.deleted || []);
       const tbody = document.getElementById('revisionMatrixBody');
       // The table is drawn again while the author types: a note that is not sent yet stays.
+      const spans = [...tbody.querySelectorAll('[data-span-input]')].filter(el => el.value).map(el => [el.dataset.spanInput, el.value, el === document.activeElement]);
+      const unfolded = [...tbody.querySelectorAll('details[open]')].map(el => [el.closest('tr').dataset.reviewItem, el.querySelector('summary').textContent]);
       const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement)]);
       const typeBadges = {
         experiment_needed: '<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[10px]">🧪 Needs Exp</span>',
@@ -12506,6 +12518,15 @@
         el.querySelector('select').value = way;
         el.querySelector('input').value = note;
         if (focused) el.querySelector('input').focus();
+      }
+      for (const [cid, value, focused] of spans) {
+        const el = tbody.querySelector(`[data-span-input="${CSS.escape(cid)}"]`);
+        if (!el) continue;
+        el.value = value;
+        if (focused) el.focus();
+      }
+      for (const [cid, title] of unfolded) {
+        for (const el of tbody.querySelectorAll(`tr[data-review-item="${CSS.escape(cid)}"] details`)) if (el.querySelector('summary').textContent === title) el.open = true;
       }
       const waiting = rows.filter(r => r.needs_approval), box = document.getElementById('reviewWaiting');
       box.classList.toggle('hidden', !waiting.length);
@@ -12932,9 +12953,10 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Import failed');
         showToast(`Imported ${data.comment_count || 0} PDF comment(s) from ${file.name}`, 'ok');
-        if (typeof loadReviewRounds === 'function') await loadReviewRounds();
+        activeReviewFile = data.review_file;
+        await loadReviews();
       } catch (err) {
-        showToast(err.message || 'Could not import PDF comments', 'err');
+        showToast(err.message || 'Could not import PDF comments', true);
       } finally {
         if (ev?.target) ev.target.value = '';
       }
@@ -12951,7 +12973,7 @@
         if (dl) dl.classList.remove('hidden');
         showToast(`Advisor Review Pack ready (${(data.files || []).length} files)`, 'ok');
       } catch (err) {
-        showToast(err.message || 'Could not build Advisor Pack', 'err');
+        showToast(err.message || 'Could not build Advisor Pack', true);
       } finally {
         if (btn) btn.disabled = false;
       }
