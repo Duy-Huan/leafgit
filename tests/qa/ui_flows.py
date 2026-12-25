@@ -6893,3 +6893,484 @@ def server_says_no(ui: UI, paths: Paths) -> None:
         ui.js("openFile('main.tex')")
     for name in ("one.pdf", "two.pdf"):
         (paper / name).unlink()
+
+
+COMPOSER = "#chatComposerInput"
+IDLE = """selectedAgentSessionId && !chatSending.size
+  && !chatWaiting.has(selectedAgentSessionId)"""
+SAID = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages)"
+PROTECT = """on => fetch('/api/projects/matrix/protect-main', {method: 'POST',
+  headers: {'Content-Type': 'application/json'}, body: JSON.stringify({protect_main_branch: on})})"""
+PINNED = "composerSkills.map(c => c.id + ':' + c.mode)"
+
+
+def typed(ui: UI) -> str:
+    return str(ui.js("document.getElementById('chatComposerInput').value"))
+
+
+def new_chat(ui: UI, text: str) -> int:
+    ui.click("#btnNewAgentChat")
+    ui.fill(COMPOSER, text)
+    ui.click("#btnSendChatMessage")
+    ui.true("selectedAgentSessionId", 20)
+    return int(ui.js("selectedAgentSessionId"))
+
+
+@flow
+def chat_draft(ui: UI, _paths: Paths) -> None:
+    """BH145, BH146, BH148, BH149: what the author has written, attached or changed is not lost."""
+    tab(ui, "Agents")
+    quick = "Polish the abstract."
+    with ui.case(
+        "Chat draft", "a quick prompt goes behind what is typed; the next one replaces it"
+    ):
+        ui.click("#btnNewAgentChat")
+        ui.fill(COMPOSER, "my own words")
+        ui.js("t => fillQuickPrompt(t)", quick)
+        assert typed(ui) == f"my own words\n\n{quick}"
+        ui.js("fillQuickPrompt('Another.')")
+        assert typed(ui) == "my own words\n\nAnother."
+    with ui.case("Chat draft", "the / button opens the menu in front of what is typed"):
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.fill(COMPOSER, "why is this so")
+        ui.js("openSlashPalette()")
+        ui.shown("#slashCommandMenu")
+        ui.click('[data-slash-cmd="/leafgit-ask"]')
+        assert typed(ui) == "/leafgit-ask why is this so"
+    with ui.case("Chat draft", "a terminal command that does not open gives the text back", NO):
+        stub(ui, "**/api/chat-terminal/run", {"detail": "The chat is still working."}, 409)
+        ui.fill(COMPOSER, "keep these words")
+        ui.js("openSlashPalette()")
+        ui.click('[data-slash-cmd="/model"]')
+        ui.toast("still working")
+        assert typed(ui) == "keep these words"
+        ui.fill(COMPOSER, "/model opus")
+        ui.js("hideSlashMenu()")
+        ui.js("sendChatMessage()")
+        assert typed(ui) == "/model opus"
+        ui.page.unroute_all()
+    upload = """name => { const d = new DataTransfer(); d.items.add(new File(['x'], name));
+      const i = document.getElementById('chatFileInput'); i.files = d.files;
+      i.dispatchEvent(new Event('change')); }"""
+    with ui.case("Chat draft", "Send waits for a file that is still on its way"):
+        ui.click("#btnNewAgentChat")
+        slow(ui, "/attachments$", 700, "POST")
+        ui.fill(COMPOSER, "see the file")
+        ui.js(upload, "late.txt")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        fast(ui)
+        first = ui.js(SAID, ui.js("selectedAgentSessionId"))[0]
+        assert [a["original_name"] for a in first["attachments"]] == ["late.txt"]
+        assert ui.js("pendingAttachments.length") == 0
+    with ui.case("Chat draft", "a file that does not arrive keeps the message in the box", NO):
+        stub(ui, "**/api/agent/attachments", {"detail": "The disk is full."}, 507)
+        ui.fill(COMPOSER, "without it")
+        ui.js(f"() => {{ ({upload})('no.txt'); sendChatMessage(); }}")
+        ui.toast("The disk is full.")
+        ui.page.wait_for_timeout(300)
+        assert typed(ui) == "without it"
+        ui.page.unroute_all()
+    with ui.case("Chat draft", "New Chat and Retry leave the attached file in the draft"):
+        ui.js(upload, "draft.txt")
+        ui.true("pendingAttachments.length === 1")
+        ui.click("#btnNewAgentChat")
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("retryWithFullAccess('the old question')")
+        ui.true(IDLE, 40)
+        assert not ui.js(SAID, ui.js("selectedAgentSessionId"))[0]["attachments"]
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("removePendingAttachment(0)")
+    with ui.case("Chat draft", "a change to a queued message is kept when the message is sent"):
+        one = new_chat(ui, "HOLDTURN")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.fill(COMPOSER, "first wording")
+        ui.click("#btnSendChatMessage")
+        ui.click('[data-queue-act="edit"]')
+        ui.fill("textarea[data-queue-edit]", "better wording")
+        ui.js("i => selectAgentSession(i)", one - 1)
+        ui.gone("textarea[data-queue-edit]")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true("document.querySelector('textarea[data-queue-edit]')?.value === 'better wording'")
+        ui.js("chatQueueSteer(chatQueues.get(selectedAgentSessionId)[0].id)")
+        ui.toast("left the queue before")
+        assert typed(ui) == "better wording"
+        ui.fill(COMPOSER, "")
+        ui.true(IDLE, 40)
+
+
+@flow
+def chat_reading(ui: UI, paths: Paths) -> None:
+    """BH147, BH150, BH152, BH153: the page shows the chat as it is and tells what failed."""
+    tab(ui, "Agents")
+    sid = new_chat(ui, "first turn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a skill pinned before the first turn is still pinned after it"):
+        ui.home()
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        skill = ui.js("ensureSkillCatalog(true).then(c => c[0].id)")
+        ui.js(
+            "id => { composerSkills = [{ id, mode: 'pinned' }]; savePinnedSkills(); renderSkillChips(); }",
+            skill,
+        )
+        ui.fill(COMPOSER, "with a skill")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        ui.page.wait_for_timeout(1500)
+        assert ui.js(PINNED) == [f"{skill}:pinned"]
+    with ui.case("Chat page", "another chat never has the skills of the one before"):
+        assert ui.js("i => { selectAgentSession(i); return composerSkills.length; }", sid) == 0
+        assert ui.js("() => { startNewAgentChat(); return composerSkills.length; }") == 0
+    with ui.case("Chat page", "a new chat does not show the context of the one before"):
+        ui.js("i => selectAgentSession(i)", sid)
+        ui.true("/\\d/.test(document.getElementById('usageRingPct').textContent)")
+        ui.click("#btnNewAgentChat")
+        ui.has("#usageRingPct", "—", 2)
+    with ui.case("Chat page", "reading older messages is not interrupted by the running turn"):
+        ui.js(
+            """i => fetch(`/api/agent/sessions/${i}/messages`, {method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({role: 'assistant', content: 'line\\n\\n'.repeat(400)})})""",
+            sid,
+        )
+        ui.js("i => selectAgentSession(i)", sid)
+        area = "document.getElementById('agentChatScrollArea')"
+        ui.true(f"{area}.scrollTop > 1000")
+        ui.fill(COMPOSER, "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.true("chatAtEnd()")
+        ui.js(f"{area}.scrollTop = 100")
+        ui.js(
+            "i => handleAgentStreamEvent({session_id: i, kind: 'text', text: 'more', provider: 'claude'})",
+            sid,
+        )
+        assert ui.js(f"{area}.scrollTop") == 100
+        ui.js("i => selectAgentSession(i)", sid)
+        assert ui.js(f"{area}.scrollTop") == 100
+    with ui.case("Chat page", "a Stop that fails says so", NO):
+        stub(ui, "**/stop", {"detail": "Not now."}, 500)
+        ui.errors.clear()
+        ui.click("#btnStopChatTurn")
+        ui.toast("Could not stop it: Not now.")
+        assert "Stopping" not in ui.js("chatStreamState.get(selectedAgentSessionId).status")
+        ui.page.unroute_all()
+        ui.errors.clear()  # the answer 500 above was made here
+    ui.click("#btnStopChatTurn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a late rename does not change the title of another chat"):
+        slow(ui, "/title$", 600, "PATCH")
+        ui.js(
+            """i => { startRenameActiveSession();
+              document.getElementById('agentDetailTitleInput').value = 'Renamed late';
+              commitRenameActiveSession(); selectAgentSession(i); }""",
+            sid + 1,
+        )
+        ui.toast("Session renamed")
+        fast(ui)
+        ui.has("#agentDetailTitle", "with a skill")
+        ui.has(f'[data-session-id="{sid}"]', "Renamed late")
+    with ui.case("Chat page", "a refused web address is not called connected", NO):
+        ui.js("openRemoteConnectModal('claude')")
+        ui.fill("#remoteUrlInput", "javascript:alert(1)")
+        ui.js("saveRemoteSessionUrl()")
+        ui.toast("Could not connect it")
+        assert not any("connected!" in t for t in ui.toasts())
+        ui.js("closeRemoteConnectModal()")
+    with ui.case("Chat page", "a message is given back when the terminal keeps the chat", NO):
+        stub(ui, "**/api/remote-sync/dispatch", {"detail": "open in the CLI Terminal"}, 409)
+        ui.accept_dialogs = False
+        ui.fill(COMPOSER, "not lost")
+        ui.click("#btnSendChatMessage")
+        ui.toast("open in the CLI Terminal")
+        ui.accept_dialogs = True
+        ui.page.unroute_all()
+        assert typed(ui) == "not lost"
+        ui.fill(COMPOSER, "")
+    with ui.case("Chat page", "more than fifty chats are listed"):
+        ui.js(
+            """async () => { for (let n = 0; n < 55; n++) await fetch('/api/agent/sessions', {method: 'POST',
+              headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent_name: 'claude',
+              session_title: `many ${n}`, user_intent: '', agent_response_summary: ''})});
+              await loadAgentSessions(false); }"""
+        )
+        assert ui.js("document.querySelectorAll('#agentSessionList [data-session-id]').length") > 55
+    main = paths["paper"] / "main.tex"
+    ui.js("switchTab('ide')")
+    open_file(ui, "main.tex")
+    with ui.case("Popup chat", "the editor's text is saved before the agent reads it"):
+        ui.js("togglePopupChat()")
+        add_text(ui, "% typed before asking\n")
+        ui.fill("#popupChatInput", "what is new?")
+        ui.js("sendPopupChatMessage()")
+        assert "typed before asking" in main.read_text("utf-8")
+        ui.has("#popupChatTimeline", "what is new?", 40)
+        git(paths["paper"], "checkout", "-q", "--", "main.tex")
+        ui.js("openFile('main.tex')")
+    with ui.case("Popup chat", "question and answer show, and /leafgit-ask changes nothing"):
+        ui.home()
+        ui.js("switchTab('ide')")
+        open_file(ui, "main.tex")
+        ui.js("togglePopupChat()")
+        ui.fill("#popupChatInput", "asked in the popup")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "Reply from the fake agent", 40)
+        ui.has("#popupChatTimeline", "asked in the popup")
+        folder = paths["paper"] / ".leafgit" / "worktrees"
+        there = len(list(folder.iterdir()))
+        ui.fill("#popupChatInput", "/leafgit-ask please add a comment?")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "please add a comment?", 40)
+        assert len(list(folder.iterdir())) == there  # an answer needs no worktree
+    with ui.case("Popup chat", "a question that is not sent stays in the box", NO):
+        ui.page.route("**/api/agent/sessions", lambda route: route.abort())
+        ui.fill("#popupChatInput", "do not lose me")
+        ui.js("sendPopupChatMessage()")
+        ui.toast("did not answer")
+        assert ui.js("document.getElementById('popupChatInput').value") == "do not lose me"
+        ui.page.unroute_all()
+    with ui.case("Popup chat", "a failed answer is told when the popup is closed", NO):
+        ui.fill("#popupChatInput", "boom")
+        ui.js("sendPopupChatMessage()")
+        ui.js("togglePopupChat()")
+        ui.toast("fake agent failure", 40)
+
+
+@flow
+def chat_worktrees(ui: UI, paths: Paths) -> None:
+    """BH155: every chat works in its own worktree, also when several are used in one visit."""
+    tab(ui, "Agents")
+    folder = paths["paper"] / ".leafgit" / "worktrees"
+    with ui.case("Chat worktrees", "a second chat does not write into the worktree of the first"):
+        one = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        two = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        for chat in (one, two):
+            text = (folder / f"chat-{chat}" / "main.tex").read_text("utf-8")
+            assert text.count("fixed by") == 1, chat
+    with ui.case("Chat worktrees", "going back to a chat shows its worktree again"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{one}'")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{two}'")
+    with ui.case("Chat worktrees", "a message on its way keeps the worktree of its chat"):
+        slow(ui, "/messages$", 500, "POST")
+        ui.fill(COMPOSER, "please add a comment")
+        ui.js("() => { sendChatMessage(); }")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.until(lambda: len(ui.js(SAID, two)) == 4, "the answer", 40)
+        fast(ui)
+        text = (folder / f"chat-{one}" / "main.tex").read_text("utf-8")
+        assert text.count("fixed by") == 1
+    with ui.case("Chat worktrees", "a chat whose worktree was deleted shows main"):
+        ui.js("i => selectAgentSession(i)", two)
+        ui.js(f"fetch('/api/worktrees/wt-chat-{one}?force=true', {{method: 'DELETE'}})")
+        ui.js("loadNativeWorktrees()")
+        ui.js("i => selectAgentSession(i)", one)
+        assert ui.js("document.getElementById('worktreeSelect').value") == "main"
+    with ui.case("Chat worktrees", "what was undone still says so after a reload"):
+        ui.js("i => selectAgentSession(i)", two)
+        cards = ui.page.locator("#agentChatTimeline [data-undo]")
+        ui.until(lambda: cards.count() == 2, "both changes")
+        cards.last.click()
+        ui.has("#agentChatTimeline", "Undone.")
+        ui.home()
+        tab(ui, "Agents")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.has("#agentChatTimeline", "Undone.")
+        assert cards.count() == 1
+
+
+@flow
+def direct_mode(ui: UI, paths: Paths) -> None:
+    """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
+    main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"
+    before, intro_before = main.read_text("utf-8"), intro.read_text("utf-8")
+    box = "document.getElementById('chkProtectMainBranch').checked"
+    with ui.case("Direct Mode", "the page shows the protection the paper has"):
+        ui.js(PROTECT, False)
+        ui.home()
+        ui.true("window.v17ProtectMain === false")
+        settings(ui, "paper")
+        ui.true(f"!{box}")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(box)
+        ui.page.locator("#chkProtectMainBranch").uncheck()
+        ui.toast("Direct AI Edit enabled")
+        ui.page.locator("#chkProtectMainBranch").check()
+        ui.toast("main branch protected")
+        assert ui.js("window.v17ProtectMain") is False  # the open paper is another one
+    with ui.case("Revise Mode", "the settings of another paper change that paper only"):
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.page.wait_for_timeout(500)
+        ui.js("document.querySelectorAll('#settingsReviseSwatches button')[1].click()")
+        ui.toast("Revise color set to")
+        color = ui.js("document.getElementById('settingsReviseColor').value")
+        saved = {
+            name: ui.js(
+                """async name => (await (await plainFetch('/api/submissions',
+                  {headers: {'X-LeafGit-Paper': name}})).json()).revise.color_hex""",
+                name,
+            )
+            for name in ("other", "matrix")
+        }
+        assert saved["other"] == color != saved["matrix"], (saved, color)
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
+        ui.page.locator("#settingsProject").select_option("matrix")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{saved['matrix']}'")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{color}'")
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
+    with ui.case("Direct Mode", "a refused change puts the box back", NO):
+        stub(ui, "**/protect-main", {"detail": "Not now."}, 409)
+        ui.page.locator("#chkProtectMainBranch").click()
+        ui.toast("Not now.")
+        ui.true(box)
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Direct Mode", "Undo Run without a run leaves the author's work"):
+        tab(ui, "Agents")
+        main.write_text(before + "% not committed\n", "utf-8")
+        ui.click("#btnNewAgentChat")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("No agent run to undo")
+        assert "% not committed" in main.read_text("utf-8")
+    with ui.case("Direct Mode", "Undo Run leaves what was typed in another file since"):
+        new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        assert main.read_text("utf-8") != before + "% not committed\n"
+        intro.write_text(intro_before + "typed after the run\n", "utf-8")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("Restored main")
+        assert main.read_text("utf-8") == before + "% not committed\n"
+        assert "typed after the run" in intro.read_text("utf-8")
+    main.write_text(before, "utf-8")
+    intro.write_text(intro_before, "utf-8")
+    ui.js(PROTECT, True)
+    ui.home()
+
+
+@flow
+def settings_failures(ui: UI, paths: Paths) -> None:
+    """BH154: Settings, the MCP page and Memory say what went wrong."""
+    with ui.case("Settings failures", "a refused AI setting gives its reason", NO):
+        settings(ui, "agents")
+        ui.true("document.getElementById('aiIdleTimeoutInput').value")
+        ui.fill("#aiOllamaUrlInput", "ftp://x")
+        ui.js("saveAiSettings()")
+        ui.toast("must look like")
+        ui.fill("#aiOllamaUrlInput", "")
+    with ui.case("Settings failures", "an update check without an answer ends", NO):
+        settings(ui, "updates")
+        ui.page.route("**/api/system/**", lambda route: route.abort())
+        ui.js("checkForUpdate()")
+        ui.has("#updMessage", "Could not check")
+        settings(ui, "info")
+        ui.has("#systemInfo", "Could not read")
+        ui.page.unroute_all()
+    with ui.case("Settings failures", "a refused interval says which values are fine", NO):
+        settings(ui, "sync")
+        ui.fill("#daemonInterval", "0")
+        ui.click("#btnToggleDaemon")
+        ui.toast("greater than")
+        ui.fill("#daemonInterval", "300")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Settings failures", "a refused language is not shown as chosen", NO):
+        settings(ui, "paper")
+        ui.page.route(
+            "**/api/project/language*",
+            lambda route: (
+                route.continue_()
+                if route.request.method == "GET"
+                else route.fulfill(
+                    status=409, content_type="application/json", body='{"detail": "No."}'
+                )
+            ),
+        )
+        ui.page.wait_for_timeout(800)  # the section has read the language by then
+        ui.page.locator("#paperLanguage").select_option("vi")
+        ui.toast("No.")
+        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Accounts", "a sign-in begun before a reload shows its code again", STUB):
+        settings(ui, "accounts")
+        code = {"state": "waiting", "message": "Type this code", "user_code": "AB12-CD34"}
+        stub(ui, "**/api/auth/browser-login/github", code)
+        stub(ui, "**/api/auth/browser-login", {"detail": "This is already in progress."}, 503)
+        ui.errors.clear()
+        ui.click("#btnLoginGithub")
+        ui.has("#loginStatusGithub", "AB12-CD34")
+        ui.page.unroute_all()
+        ui.js("stopBrowserLoginPoll('github')")
+        ui.errors.clear()  # the answer 503 above was made here
+    with ui.case("Accounts", "a refused cookie gives its reason", NO):
+        ui.fill("#authOlCookieInput", "wrong")
+        ui.click("#btnSaveOverleafAuth")
+        ui.toast("Overleaf rejected this cookie")
+        ui.fill("#authOlCookieInput", "")
+    with ui.case("Accounts", "the connection test names the account"):
+        ui.click("#btnTestAuth")
+        ui.has("#authTestResult", "GitHub: ✓ (matrix)", 20)
+    with ui.case("Accounts", "after signing out, the last sign-in is not shown as valid"):
+        ui.js("renderBrowserLoginStatus('github', 'success', 'Signed in as matrix.', null)")
+        ui.shown("#loginStatusGithub")
+        ui.click(ui.on("disconnectGithubAuth()"))
+        ui.toast("Signed out of GitHub")
+        ui.gone("#loginStatusGithub")
+    with ui.case("Templates", "a template without a name is refused in words", NO):
+        settings(ui, "templates")
+        ui.click("#btnTemplateAdd")
+        ui.toast("Enter a name")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Appearance", "the compile menu keeps its text inside"):
+        ui.click("#btnCompileMenu")
+        menu = "document.getElementById('compileDropdownMenu')"
+        assert ui.js(f"{menu}.scrollWidth <= {menu}.clientWidth")
+        ui.click("#btnCompileMenu")
+    with ui.case("Appearance", "a blue button keeps white text in the light theme"):
+        ui.js("toggleThemeMode()")
+        color = "getComputedStyle(document.getElementById('btnSubmitLock')).color"
+        assert ui.js(color) == "rgb(255, 255, 255)"
+        ui.js("toggleThemeMode()")
+    with ui.case("Appearance", "the terminal's status line can be read in the light theme"):
+        ui.js("toggleThemeMode()")
+        for part in ("terminalStatus", "ptyFallbackInput"):
+            back = f"getComputedStyle(document.getElementById('{part}')).backgroundColor"
+            assert ui.js(back) == "rgb(255, 255, 255)", (part, ui.js(back))
+        ui.js("toggleThemeMode()")
+    with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
+        tab(ui, "Agents")
+        ui.js("toggleModelPicker()")
+        ui.fill("#modelPickerSearch", "no such model")
+        ui.true("document.body.innerText.includes('No model with this name')")
+        ui.page.route("**/api/agent/scanner*", lambda route: route.abort())
+        ui.js("scanAgentModels(true)")
+        ui.toast("Could not refresh the models")
+        ui.page.unroute_all()
+        ui.home()
+    with ui.case("MCP page", "wrong arguments and a silent server are told", NO):
+        tab(ui, "Mcp")
+        ui.click("#mcpToolList button")
+        ui.fill("#mcpArgsInput", "[]")
+        ui.click("#btnRunMcpTool")
+        ui.toast("MCP tool call failed")
+        assert not any("[object" in t for t in ui.toasts())
+        ui.fill("#mcpArgsInput", "{}")
+        ui.page.route("**/api/mcp/call", lambda route: route.abort())
+        ui.click("#btnRunMcpTool")
+        ui.has("#mcpToolOutput", "did not answer")
+        ui.page.unroute_all()
+    note = paths["paper"] / ".agents" / "memory" / "windows.md"
+    with ui.case("Memory", "a file from a Windows editor shows its entries"):
+        note.write_bytes(b"\xef\xbb\xbf## 2026-01-02 Kept\r\ntext\r\n")
+        tab(ui, "Memory")
+        ui.has("#memoryFiles", "2026-01-02 Kept")
+        note.unlink()
+    with ui.case("Memory", "a server that does not answer is not an empty memory", NO):
+        ui.page.route("**/api/memory", lambda route: route.abort())
+        ui.js("loadMemory()")
+        ui.has("#memoryFiles", "Could not read the memory")
+        ui.page.unroute_all()

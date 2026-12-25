@@ -22,7 +22,8 @@ def _read(repo: Path, path: Path) -> str | None:
     if not path.is_file() or not path.resolve().is_relative_to(repo.resolve()):
         return None
     with path.open("rb") as fp:
-        return fp.read(_MAX_BYTES).decode("utf-8", errors="replace")
+        text = fp.read(_MAX_BYTES).decode("utf-8", errors="replace")
+    return text.removeprefix("\ufeff")  # Windows editors begin a file with a mark
 
 
 def parse_entries(text: str) -> list[dict[str, str]]:

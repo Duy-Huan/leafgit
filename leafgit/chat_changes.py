@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import difflib
 import json
 import re
@@ -266,6 +267,14 @@ def load(repo: Path, change_id: str) -> dict[str, Any]:
         raise KeyError(f"Unknown change: {change_id}")
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return data
+
+
+def is_undone(roots: Collection[Path], change_id: str) -> bool | None:
+    """Whether a change was undone; None when no folder has it any more."""
+    for root in roots:
+        with contextlib.suppress(KeyError, OSError, ValueError):
+            return bool(load(root, change_id)["undone"])
+    return None
 
 
 def undo(repo: Path, change_id: str) -> dict[str, Any]:

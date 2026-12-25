@@ -495,6 +495,7 @@ def _writable_path(root: Path, rel_path: str) -> Path:
 _page_paper: ContextVar[str] = ContextVar("page_paper", default="")
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+ATTACHMENTS_DIR = ".paper_materials/chat_attachments"  # files attached to a chat message
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".ts.net")
 
 
@@ -765,7 +766,9 @@ def create_app(
         from leafgit import agent_context
 
         path = request.url.path
-        mains = agent_context.watched_mains()
+        # A turn's own workspace too, but only around a quick write: the agent works there.
+        quick = path.startswith("/api/files") or path == "/api/search/replace"
+        mains = agent_context.watched_mains(turns=quick)
         if (
             not mains
             or request.method in _SAFE_METHODS
@@ -857,6 +860,26 @@ def create_app(
     def _shown_project() -> Any:
         """Like `_active_project`, or None without any paper."""
         return _active_project() if _page_paper.get() else _registry().get_active()
+
+    def _change_roots(proj: Any) -> list[Path]:
+        """The folders that may hold a change of a chat turn."""
+        from leafgit.worktree_registry import WorktreeRegistry
+
+        records = WorktreeRegistry(proj.path).list_records()
+        return [proj.path, *(proj.path / rec.rel_path for rec in records)]
+
+    def _tell_undone(proj: Any, messages: list[dict[str, Any]]) -> None:
+        """A message keeps its change as the turn left it: say what was undone since, and offer
+        no Undo for a change that went with its worktree."""
+        from leafgit import chat_changes
+
+        cards = [a for m in messages for a in m["attachments"] if a.get("change_id")]
+        roots = _change_roots(proj) if cards else []
+        for card in cards:
+            undone = chat_changes.is_undone(roots, card["change_id"])
+            card["undone"] = bool(undone)
+            if undone is None:
+                card["files"] = [{**f, "undoable": False} for f in card["files"]]
 
     def _locked_409(proj: Any, rel: str) -> None:
         """The author locked this file against AI agents: refuse (409) to change it."""
@@ -1156,12 +1179,16 @@ def create_app(
             or mimetypes.guess_type(target.name)[0]
             or "application/octet-stream"
         )
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if mime != "application/pdf":  # (its viewer does not open in a sandbox)
+            # An HTML or SVG file of the paper must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
         return FileResponse(
             path=target,
             filename=target.name,
             media_type=mime,
             content_disposition_type="inline",
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            headers=headers,
         )
 
     @fastapi_app.get("/api/files/content")
@@ -2523,11 +2550,12 @@ def create_app(
         return {"deleted": cite_key}
 
     @fastapi_app.get("/api/mcp/tools")
-    def mcp_tools() -> dict[str, Any]:
+    def mcp_tools(request: Request) -> dict[str, Any]:
         import json
 
         from leafgit.mcp_server import get_mcp_tools_manifest
 
+        base = f"http://127.0.0.1:{request.url.port or 8765}/mcp"
         local_cfg = {
             "mcpServers": {
                 "leafgit": {
@@ -2540,7 +2568,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=claude",
+                    "url": f"{base}?agent=claude",
                 }
             }
         }
@@ -2548,7 +2576,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=agy",
+                    "url": f"{base}?agent=agy",
                 }
             }
         }
@@ -2556,7 +2584,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=codex",
+                    "url": f"{base}?agent=codex",
                 }
             }
         }
@@ -2644,6 +2672,7 @@ def create_app(
     chat_queue = ChatQueue(effective_cfg_dir)
     context_meter = ContextMeter(effective_cfg_dir)
     direct_checkpoints: dict[int, str] = {}  # chat -> commit to go back to (Direct Mode)
+    direct_runs: dict[str, str] = {}  # paper -> what its last Direct Mode turn changed
     dirty_buffers: dict[str, list[str]] = {}
 
     @fastapi_app.get("/api/ide/dirty-files")
@@ -2754,14 +2783,20 @@ def create_app(
 
     @fastapi_app.post("/api/worktrees/undo-checkpoint")
     def undo_direct_checkpoint(req: UndoCheckpointRequest) -> dict[str, Any]:
-        from leafgit import permissions
+        """Undo what the last Direct Mode turn changed, and nothing the author did since."""
+        from leafgit import chat_changes
 
         proj = _active_project()
+        if not re.fullmatch(r"(?:[0-9a-f]{7,40})?", req.checkpoint_sha.strip()):
+            raise HTTPException(status_code=400, detail="Invalid checkpoint SHA.")
+        change_id = direct_runs.get(proj.name)
+        if change_id is None:
+            return {"project": proj.name, "restored": False, "files": []}
         try:
-            res = permissions.undo_checkpoint(proj.path, req.checkpoint_sha)
-        except permissions.PermissionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, **res}
+            change = chat_changes.undo(proj.path, change_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc.args[0])) from exc
+        return {"project": proj.name, "restored": True, "files": change["files"]}
 
     @fastapi_app.get("/api/agent/usage")
     async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -2859,6 +2894,8 @@ def create_app(
         detail = session_store.get_session_detail(session_id)
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        with contextlib.suppress(RegistryError, WorktreeRegistryError):  # a paper removed
+            _tell_undone(_registry().get_project(detail["session"]["project"]), detail["messages"])
         return detail
 
     @fastapi_app.get("/api/agent/sessions/{session_id}/handoff")
@@ -2989,10 +3026,13 @@ def create_app(
         import uuid
 
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         att_dir.mkdir(parents=True, exist_ok=True)
         raw_name = Path(file.filename or "paste.png").name
         safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_name)
+        while len(safe_name.encode()) > 200:  # a file name holds 255 bytes, with the prefix
+            stem, dot, ext = safe_name.rpartition(".")
+            safe_name = f"{stem[:-1]}{dot}{ext}" if stem else safe_name[:-1]
         unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
         target = att_dir / unique_name
         data = await file.read()
@@ -3008,7 +3048,7 @@ def create_app(
         return {
             "filename": unique_name,
             "original_name": raw_name,
-            "rel_path": f".paper_materials/chat_attachments/{unique_name}",
+            "rel_path": f"{ATTACHMENTS_DIR}/{unique_name}",
             "url": f"/api/agent/attachments/{unique_name}",
             "content_type": ctype,
             "size": len(data),
@@ -3018,11 +3058,15 @@ def create_app(
     @fastapi_app.get("/api/agent/attachments/{filename}")
     def get_agent_attachment(filename: str) -> FileResponse:
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         target = _safe_path(att_dir, filename)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"Attachment not found: {filename}")
-        return FileResponse(path=target)
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if target.suffix.lower() != ".pdf":  # (its viewer does not open in a sandbox)
+            # An attached HTML or SVG file must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
+        return FileResponse(path=target, headers=headers)
 
     @fastapi_app.get("/api/agent/actions")
     def list_agent_actions(
@@ -3196,6 +3240,7 @@ def create_app(
         leaked_main: list[str] = []
         put_back = f".leafgit/put-back/{sid}-{int(time.time())}"
         main_watch: agent_context.MainWatch | None = None
+        turn_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
@@ -3215,7 +3260,14 @@ def create_app(
         workspace_path = resolution.workspace_path
         is_main = resolution.is_main
         wid = resolution.worktree_id
+        # The popup shows the history of the workspace it was asked in, wherever the turn works.
+        log_wid = (req.worktree_id or "main") if req.popup else wid
         run_id = f"run-{sid}-{int(time.time() * 1000)}"
+        turn_dirs = [workspace_path]
+        if not is_main:  # the files attached to a chat stay in the main folder
+            attached = proj.path.resolve() / ATTACHMENTS_DIR
+            attached.mkdir(parents=True, exist_ok=True)
+            turn_dirs.append(attached)
         workspace_pins.pin(run_id, wid)
         if resolution.auto_created:
             await bus.publish(
@@ -3245,6 +3297,8 @@ def create_app(
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt, provider)
+                    if not is_main:
+                        prompt = _absolute_attachments(proj, prompt)
                     if compacting:
                         if switched or not conversation_exists(session_id_of(req.session_uid)):
                             raise AgentError(
@@ -3253,7 +3307,7 @@ def create_app(
                             )
                     elif req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
-                            proj.path, workspace_path, wid, popup=req.popup
+                            proj.path, workspace_path, log_wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
                     # Read at the start: unlocking during the turn does not help the agent.
@@ -3301,7 +3355,9 @@ def create_app(
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
                                 before = chat_changes.snapshot(workspace_path)
+                                turn_watch = agent_context.watch_turn(workspace_path, before)
                             if is_main and not proj.protect_main_branch:
+                                direct_runs.pop(proj.name, None)
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
                             with contextlib.suppress(ValueError):
@@ -3312,7 +3368,7 @@ def create_app(
                         history = [
                             {"role": str(t["role"]), "content": str(t["content"])}
                             for t in handoff_compiler.read_transcript(
-                                proj.path, wid, popup=req.popup, limit=12
+                                proj.path, log_wid, popup=req.popup, limit=12
                             )
                         ]
 
@@ -3398,7 +3454,7 @@ def create_app(
                                 timeout=int(ai_cfg["idle_timeout_seconds"]),
                                 max_wall=float(ai_cfg["max_wall_seconds"]),
                                 system_prompt=ctx_rules,
-                                add_dirs=[workspace_path],
+                                add_dirs=turn_dirs,
                                 mcp_url=turn_mcp_url,
                                 worktree_id=wid,
                                 ollama_url=str(ai_cfg["ollama_url"]),
@@ -3421,6 +3477,8 @@ def create_app(
                                 done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
+                                if is_main and not proj.protect_main_branch:
+                                    direct_runs[proj.name] = str(done["change_id"])
                             if main_watch is not None:
                                 agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
@@ -3440,6 +3498,7 @@ def create_app(
                     reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
             agent_context.unwatch_main(main_watch)
+            agent_context.unwatch_main(turn_watch)
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         if not turn_failed and not str(reply or "").strip():
@@ -3449,7 +3508,7 @@ def create_app(
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="user",
                     content=req.prompt,
                     provider=req.provider,
@@ -3458,7 +3517,7 @@ def create_app(
                 for steered in active_run.steered:
                     handoff_compiler.append_turn(
                         proj.path,
-                        wid,
+                        log_wid,
                         role="user",
                         content=steered,
                         provider=req.provider,
@@ -3466,7 +3525,7 @@ def create_app(
                     )
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="assistant",
                     content=reply,
                     provider=req.provider,
@@ -3660,6 +3719,15 @@ def create_app(
         label = "  ".join(f"{icons[r['kind']]} {r['id']}" for r in item["refs"])
         return f"{label}\n" if label else ""
 
+    def _absolute_attachments(proj: ProjectConfig, text: str) -> str:
+        """The attached files named by their full path: a turn in a worktree has no copy."""
+
+        def full(match: re.Match[str]) -> str:
+            path = str(proj.path.resolve() / match[1])
+            return f'@"{path}"' if " " in path else f"@{path}"
+
+        return re.sub(rf"@({re.escape(ATTACHMENTS_DIR)}/[\w.-]+)", full, text)
+
     def _queued_text(item: dict[str, Any]) -> str:
         """What the agent is told for a queued message: its text and the attached files."""
         refs = [f"@{a['rel_path']}" for a in item["attachments"] if a.get("rel_path")]
@@ -3850,17 +3918,24 @@ def create_app(
                 if str(item["provider"] or "claude").strip().lower() == "claude"
                 else "restart"
             )
+            if not _turn_active(session_id) and restarting.get(session_id):
+                # The turn an earlier Steer stopped has just ended: that Steer goes first.
+                await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, position=restarting[session_id]
+                )
+                restarting[session_id] += 1
+                await _publish_queue(proj, session_id, steered=item_id)
+                return {"status": "steered", "mode": "restart"}
             if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
                 with _starting(session_id):
                     started = await _start_queued(proj, session_id, item)
                 return {"status": "started" if started else "queued", "mode": mode}
             if is_compact(str(item["provider"] or "claude"), item["prompt"]):
                 return {"status": "queued", "mode": mode}  # a command of its own, after this turn
+            text = _absolute_attachments(proj, _queued_text(item))
             outcome = run_registry.steer(
                 session_id,
-                "\n\n".join(
-                    b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b
-                ),
+                "\n\n".join(b for b in (_queued_refs(proj, item)["block"], text) if b),
             )
             if outcome == "restart":
                 # Behind the Steers before it: each becomes a turn, in their order.
@@ -4024,12 +4099,8 @@ def create_app(
     @fastapi_app.post("/api/chat/changes/{change_id}/undo")
     def undo_chat_change(change_id: str) -> dict[str, Any]:
         from leafgit import chat_changes
-        from leafgit.worktree_registry import WorktreeRegistry
 
-        proj = _active_project()
-        roots = [proj.path] + [
-            proj.path / rec.rel_path for rec in WorktreeRegistry(proj.path).list_records()
-        ]
+        roots = _change_roots(_active_project())
         last_missing: KeyError | None = None
         for root in roots:
             try:
