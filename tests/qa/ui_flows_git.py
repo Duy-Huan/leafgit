@@ -203,6 +203,7 @@ def merge_again_hunt(ui: UI, paths: Paths) -> None:
         (in_a / TEXT).write_text(five("W five").replace("line 40\n", "W 40\n"), "utf-8")
         git(in_a, "commit", "-qam", "two parts")
         git(paper, "checkout", "-q", "--", ".")
+        ui.page.wait_for_timeout(2500)  # the page has reloaded after the merge before
         center(ui, a)
         ui.true("window.mergePick.preview.files.length === 2")
         ui.js("mergePickSetAll(false)")

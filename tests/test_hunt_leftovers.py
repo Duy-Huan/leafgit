@@ -91,7 +91,13 @@ def test_every_way_to_pull_in_a_file_is_followed(tmp_path: Path) -> None:
     assert found == ["main.tex", "s/a.tex", "s/b.tex", "s/c.tex", "d.tex", "e.tex"]
 
 
-def test_the_conflict_resolver_refuses_a_half_done_rebase() -> None:
+@pytest.mark.parametrize(
+    ("half_done", "said"),
+    [("A rebase is half done here.", "rebase is half done"), (None, "merge is half done")],
+)
+def test_the_conflict_resolver_refuses_a_half_done_command(
+    half_done: str | None, said: str
+) -> None:
     from unittest.mock import MagicMock
 
     from leafgit import conflicts
@@ -99,6 +105,8 @@ def test_the_conflict_resolver_refuses_a_half_done_rebase() -> None:
 
     engine = MagicMock()
     engine.git.current_branch.return_value = "main"
-    engine.git.refuse_half_merge.side_effect = GitError("A rebase is half done here.")
-    with pytest.raises(conflicts.ConflictError, match="rebase is half done"):
+    if half_done:
+        engine.git.refuse_half_merge.side_effect = GitError(half_done)
+    engine.git.run_raw.return_value = MagicMock(returncode=0, stdout="abc\n")
+    with pytest.raises(conflicts.ConflictError, match=said):
         conflicts._check_repo(engine)

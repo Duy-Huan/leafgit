@@ -9,7 +9,7 @@ route, MCP tool or page handler has no case.
 | --- | --- | --- | --- | --- | --- |
 | CLI (`lgit`) | 161 commands | 434 | 434 | 0 | 0 |
 | HTTP, WebSocket and MCP | 316 route, 73 MCP tool | 916 | 916 | 0 | 0 |
-| Web IDE (Playwright) | 635 `on*` handlers and the listeners attached from JS | 819 | 799 | 20 | 4 |
+| Web IDE (Playwright) | 635 `on*` handlers and the listeners attached from JS | 813 | 807 | 6 | 0 |
 | Combinations (spec criteria x their inputs) | 17 spec criteria | 2613 | 2613 | 0 | 0 |
 | UI audit: overlap, errors, dead buttons at 4 screen sizes | screen sizes 1920x1080, 1366x768, 1024x768, 390x844 | 4 | 4 | 0 | 0 |
 | Minor errors: right menu, late answers, raw text, degraded states | 4 classes of minor error (qa/MINOR.md) | 290 | 290 | 0 | 0 |
@@ -436,7 +436,7 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 52819` | ok | passed |
+| up | `lgit up --port 43939` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
@@ -470,8 +470,8 @@ not every possible input. Branch column: `ok` is the success path,
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/f0c1e3cf6951 -> 200` | ok | passed |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/f0c1e3cf6951 -> 404` | refused | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/1d2b6f542f0b -> 200` | ok | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/1d2b6f542f0b -> 404` | refused | passed |
 | DELETE /api/auth/github | `DELETE /api/auth/github -> 200` | ok | passed |
 | DELETE /api/bib/{cite_key:path} | `DELETE /api/bib/doe2020 -> 200` | ok | passed |
 | DELETE /api/bib/{cite_key:path} | `DELETE /api/bib/doe2020 -> 404` | refused | passed |
@@ -479,14 +479,14 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/files | `DELETE /api/files -> 404` | refused | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/pc -> 200` | ok | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/ghost -> 400` | refused | passed |
-| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
+| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/982e661867a1 -> 200` | ok | passed |
 | DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/missing -> 404` | refused | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/overleaf/lock -> 200` | ok | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/dropbox/lock -> 422` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_ec68526f -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_219eb38c -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
@@ -497,7 +497,7 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/gh-imp -> 200` | ok | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_c57952ad947b4dbb828a5d261e38d134 -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_b8a78d5d4cbb4f8ca4efd65a5163e17d -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/pty/sessions/{session_id} | `clean launched terminal` | ok | passed |
@@ -517,7 +517,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ac30ed3f_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/25c9d234_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/context/{session_id} | `GET /api/agent/context/999 -> 200` | ok | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
@@ -573,6 +573,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/bib/{cite_key}/read | `read without network: says why` | refused | passed |
 | GET /api/bib/{cite_key}/read | `read an unknown key: says why` | refused | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
+| GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `the fake claude's Remote Control link is stored on the chat` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 404` | refused | passed |
 | GET /api/compile/options | `GET /api/compile/options -> 200` | ok | passed |
@@ -593,7 +594,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/raw | `GET /api/files/raw -> 404` | refused | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 200` | ok | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 400` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/890e08ea48775e6b51d5ecfd77cab8cd35b7d80b/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/8f662883f0129f9e599cd3d36d8a8e30637c2ea0/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -633,9 +634,8 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: follow-up` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: question only` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: agent failure` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/982e661867a1 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/982e661867a1 -> 200` | ok | passed |
 | GET /api/import-jobs/{job_id} | `GET /api/import-jobs/missing -> 404` | refused | passed |
 | GET /api/issues | `GET /api/issues -> 200` | ok | passed |
 | GET /api/issues | `GET /api/issues -> 400` | refused | passed |
@@ -757,8 +757,8 @@ not every possible input. Branch column: `ok` is the success path,
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/999999/model -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 400` | refused | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/f0c1e3cf6951 -> 200` | ok | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/f0c1e3cf6951 -> 400` | refused | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/1d2b6f542f0b -> 200` | ok | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/1d2b6f542f0b -> 400` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/ghost -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 400` | refused | passed |
@@ -807,10 +807,10 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/agent/sessions/{session_id}/queue | `POST /api/agent/sessions/6/queue -> 201` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/ghost/steer -> 404` | refused | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/999999/queue/x/steer -> 404` | refused | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/61469daa1950/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/96adc235d19a/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `Claude takes the message into the running turn (mode live)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `the steered message is in the same turn's answer` | ok | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/30112e8e4484/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/5e8b1f778129/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `codex cannot take live input: the turn stops and the message goes next (restart)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `queue: steer on an idle chat starts it` | ok | passed |
 | POST /api/agent/sessions/{session_id}/stop | `POST /api/agent/sessions/6/stop -> 200` | ok | passed |
@@ -847,8 +847,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/08b59e2f419d/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/08b59e2f419d/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/51d3e4da9595/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/51d3e4da9595/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
@@ -919,14 +919,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_59b11ff410/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_ece17f5952/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_dd89dfe746/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_98ad64bf99/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_11d07e9f4c/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_696fd06cb4/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_ece17f5952/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_96f118e606/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_11d07e9f4c/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_98ad64bf99/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_53d1405e8b/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_696fd06cb4/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -1213,7 +1213,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_2a1b850e05', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_c6e8bc8c75', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -1244,7 +1244,7 @@ not every possible input. Branch column: `ok` is the success path,
 | generate_paper_presentation | `generate_paper_presentation(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_2a1b850e05')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_c6e8bc8c75')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -1274,8 +1274,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='525c3fe7ba6a7b745087', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='525c3fe7ba6a7b745087', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='2d7d966356da59888cab', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='2d7d966356da59888cab', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='r1.md', item_id='R1-C1')` | ok | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='ghost.md', item_id='C1')` | refused | passed |
@@ -1299,7 +1299,7 @@ not every possible input. Branch column: `ok` is the success path,
 | notebooklm_delete_source | `notebooklm_delete_source(source_key='ghost')` | refused | passed |
 | notebooklm_query | `notebooklm_query()` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='Is it fair?', cite_keys="['vaswani2017']")` | ok | passed |
-| notebooklm_query | `notebooklm_query(question='Why?', after='a0c9fb')` | ok | passed |
+| notebooklm_query | `notebooklm_query(question='Why?', after='fe68e4')` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='Why?', after='gone')` | refused | passed |
 | notebooklm_query | `notebooklm_query(question='Why?', cite_keys="['ghost']")` | refused | passed |
 | notebooklm_query | `notebooklm_query(question='what is attention')` | ok | passed |
@@ -1326,8 +1326,8 @@ not every possible input. Branch column: `ok` is the success path,
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
 | pre_submit_check | `pre_submit_check(venue_preset='custom')` | ok | passed |
 | pre_submit_check | `pre_submit_check(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='ce56c4b27efc4d0383be', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='ce56c4b27efc4d0383be', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='ba86ecea38804f77ac02', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='ba86ecea38804f77ac02', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
@@ -1405,12 +1405,12 @@ not every possible input. Branch column: `ok` is the success path,
 | AI edit | `Enter sends; Approve writes the change` | ok | passed |
 | AI edit | `unsaved typing is saved first and survives Approve` | ok | passed |
 | AI edit | `if the file cannot be saved, nothing is sent` | refused | passed |
-| AI edit | `Approve works after lines were added above` | ok | **FAILED** |
-| AI edit | `a follow-up is about the same lines, moved or with others selected` | ok | **FAILED** |
-| AI edit | `closing it in another tab does not reject it here` | ok | **FAILED** |
-| AI edit | `approved here, it is settled in the other tab too` | ok | **FAILED** |
-| AI edit | `Reject in another tab still rejects` | ok | **FAILED** |
-| AI edit | `closed before the server answered, it stays closed` | ok | **FAILED** |
+| AI edit | `Approve works after lines were added above` | ok | passed |
+| AI edit | `a follow-up is about the same lines, moved or with others selected` | ok | passed |
+| AI edit | `closing it in another tab does not reject it here` | ok | passed |
+| AI edit | `approved here, it is settled in the other tab too` | ok | passed |
+| AI edit | `Reject in another tab still rejects` | ok | passed |
+| AI edit | `closed before the server answered, it stays closed` | ok | passed |
 | AI suggest | `off by default: typing sends nothing` | refused | passed |
 | AI suggest | `on: the bar says what is sent and to which model` | ok | passed |
 | AI suggest | `a pause shows grey text, Tab accepts it` | ok | passed |
@@ -1445,7 +1445,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Appearance | `switch the theme twice` | ok | passed |
 | Appearance | `the compile menu keeps its text inside` | ok | passed |
 | Appearance | `a blue button keeps white text in the light theme` | ok | passed |
-| Appearance | `the terminal's status line can be read in the light theme` | ok | **FAILED** |
+| Appearance | `the terminal's status line can be read in the light theme` | ok | passed |
 | Attachments | `attach a file and remove it` | ok | passed |
 | Attachments | `attach an image and remove it` | ok | passed |
 | Attachments | `paste an image into the composer` | ok | passed |
@@ -1520,12 +1520,8 @@ not every possible input. Branch column: `ok` is the success path,
 | Chat page | `a skill pinned before the first turn is still pinned after it` | ok | passed |
 | Chat page | `another chat never has the skills of the one before` | ok | passed |
 | Chat page | `a new chat does not show the context of the one before` | ok | passed |
-| Chat page | `reading older messages is not interrupted by the running turn` | ok | passed |
-| Chat page | `a Stop that fails says so` | refused | passed |
-| Chat page | `a late rename does not change the title of another chat` | ok | passed |
-| Chat page | `a refused web address is not called connected` | refused | passed |
-| Chat page | `a message is given back when the terminal keeps the chat` | refused | passed |
-| Chat page | `more than fifty chats are listed` | ok | passed |
+| Chat page | `reading older messages is not interrupted by the running turn` | ok | **FAILED** |
+| Chat page | `a Stop that fails says so` | refused | **FAILED** |
 | Chat queue | `while a turn runs, Enter adds the message to a card above the composer` | ok | passed |
 | Chat queue | `a queued message can be edited and the edit saved` | ok | passed |
 | Chat queue | `editing can be cancelled and a refused edit says why` | refused | passed |
@@ -1630,9 +1626,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Diff popup | `Tab stays inside; Esc closes and returns the focus` | ok | passed |
 | Diff popup | `the close button and a click outside close it` | ok | passed |
 | Direct Mode | `the page shows the protection the paper has` | ok | passed |
-| Direct Mode | `a refused change puts the box back` | refused | **FAILED** |
-| Direct Mode | `Undo Run without a run leaves the author's work` | ok | **FAILED** |
-| Direct Mode | `Undo Run leaves what was typed in another file since` | ok | **FAILED** |
+| Direct Mode | `a refused change puts the box back` | refused | passed |
+| Direct Mode | `Undo Run without a run leaves the author's work` | ok | passed |
+| Direct Mode | `Undo Run leaves what was typed in another file since` | ok | passed |
 | Editor | `undo and redo keep to the file on screen` | ok | passed |
 | Editor | `a misspelt word is underlined, fixed and added to the dictionary` | ok | passed |
 | Editor | `spell checking can be switched off and on` | ok | passed |
@@ -1708,7 +1704,8 @@ not every possible input. Branch column: `ok` is the success path,
 | Git & Sync | `a sync without an answer says so (BH251)` | refused | passed |
 | Header | `text typed while a branch opens stays (BH252)` | ok | passed |
 | Header | `a new branch made from a worktree opens in the page (BH253)` | ok | passed |
-| Header Branch Switcher & Account Clone | `create/switch branches from header dropdown and clone from leafgit-config` | ok | **FAILED** |
+| Header | `another branch can be made while the page still reloads (BH270)` | ok | passed |
+| Header Branch Switcher & Account Clone | `create/switch branches from header dropdown and clone from leafgit-config` | ok | passed |
 | Header Worktree Switcher | `refresh, create, switch, merge, and delete worktrees from top header bar` | ok | passed |
 | Help | `the ? button explains commands and skills` | ok | passed |
 | Help | `the user guide has a table of contents` | ok | passed |
@@ -1734,7 +1731,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Issues | `with a compiled PDF the frame shows it` | ok | passed |
 | Language | `choosing Vietnamese is saved and offers the packages` | ok | passed |
 | Language | `the button adds the packages to the main file` | ok | passed |
-| Language | `the box shows the saved language when the server is silent` | refused | **FAILED** |
+| Language | `the box shows the saved language when the server is silent` | refused | passed |
 | Layout | `drag the divider` | ok | passed |
 | Layout | `the split is remembered after a reload` | ok | passed |
 | Layout | `drag the file tree splitter` | ok | passed |
@@ -1748,7 +1745,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Layout | `storage blocked: the layout still works` | ok | passed |
 | Layout | `Simple mode hides the developer controls, Pro mode brings them back` | ok | passed |
 | Layout | `on a phone every tab fits the width, the titles and Git buttons stay on one line` | ok | passed |
-| Layout | `on a phone and a tablet the chat has room, and its list opens and closes` | ok | **FAILED** |
+| Layout | `on a phone and a tablet the chat has room, and its list opens and closes` | ok | passed |
 | Layout | `Fit width shows the whole width of a page on a phone` | ok | passed |
 | Layout | `a tall problems panel leaves room for the PDF on a small screen` | ok | passed |
 | Links | `link without choosing is refused` | refused | passed |
@@ -1759,9 +1756,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Live diff | `open, refresh, close` | ok | passed |
 | Live diff | `show the lines of a hunk in the editor` | ok | passed |
 | Live diff | `revert one hunk` | ok | passed |
-| Live diff | `Revert keeps text that is not saved yet` | ok | **FAILED** |
-| Live diff | `a file opened while a hunk is reverted keeps its own text` | ok | **FAILED** |
-| Live diff | `a late answer about another file is not shown` | ok | **FAILED** |
+| Live diff | `Revert keeps text that is not saved yet` | ok | passed |
+| Live diff | `a file opened while a hunk is reverted keeps its own text` | ok | passed |
+| Live diff | `a late answer about another file is not shown` | ok | passed |
 | Live skills | `skill.md written by an editor appears without a reload` | ok | passed |
 | Live skills | `a change on disk shows in the open editor` | ok | passed |
 | Live skills | `text being written is kept when the file changes` | refused | passed |
@@ -1790,7 +1787,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Merge Center | `the button works again when the server did not answer (BH168)` | refused | passed |
 | Merge Center | `settled files keep their answer when another one changes (BH168)` | ok | passed |
 | Merge Center | `a second press does not merge again (BH168)` | ok | passed |
-| Merge Center | `nothing is said to be left after the rest is merged too (BH168)` | ok | passed |
+| Merge Center | `nothing is said to be left after the rest is merged too (BH168)` | ok | **FAILED** |
 | Merge Center conflicts | `settle each conflict region when merging into main and after Update from main` | ok | passed |
 | Merge with uncommitted work in main | `kept as it is; the conflicting file is settled in a popup, then merged` | ok | passed |
 | Merge with uncommitted work in main | `the Git tab ticks only the merged files, offers the message, and the commit records it` | ok | passed |
@@ -1883,10 +1880,6 @@ not every possible input. Branch column: `ok` is the success path,
 | Papers | `a late answer of the paper left does not show in the next one` | refused | passed |
 | Permissions | `protect_main_branch toggle, Direct Mode badge and Undo Run` | ok | passed |
 | Popup Chat | `open floating IDE Popup Chat, pick model/effort, and send a message` | ok | passed |
-| Popup chat | `the editor's text is saved before the agent reads it` | ok | passed |
-| Popup chat | `question and answer show, and /leafgit-ask changes nothing` | ok | passed |
-| Popup chat | `a question that is not sent stays in the box` | refused | passed |
-| Popup chat | `a failed answer is told when the popup is closed` | refused | passed |
 | Problems | `a clean compile lists no errors` | ok | passed |
 | Problems | `an error is listed and a click jumps to its line` | refused | passed |
 | Problems | `the filters and the reload button` | ok | passed |
@@ -2011,7 +2004,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Reviews | `comments of an advisor's PDF show at once; a wrong file says so` | ok | passed |
 | Reviews | `a letter with emoji and Chinese has a PDF, and says what it lacks` | ok | passed |
 | Reviews | `another paper shows no letter of this one` | refused | passed |
-| Revise Mode | `the settings of another paper change that paper only` | ok | **FAILED** |
+| Revise Mode | `the settings of another paper change that paper only` | ok | passed |
 | Search | `a regular expression with ^ replaces the lines that Find lists` | ok | passed |
 | Search | `Replace pressed twice replaces once` | ok | passed |
 | Search | `an error without a message is still told` | refused | passed |
@@ -2064,7 +2057,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Settings failures | `a refused AI setting gives its reason` | refused | passed |
 | Settings failures | `an update check without an answer ends` | refused | passed |
 | Settings failures | `a refused interval says which values are fine` | refused | passed |
-| Settings failures | `a refused language is not shown as chosen` | refused | **FAILED** |
+| Settings failures | `a refused language is not shown as chosen` | refused | passed |
 | Settings projects | `add without name and folder is refused` | refused | passed |
 | Settings projects | `add a folder that is not there is refused` | refused | passed |
 | Settings projects | `add a repository` | ok | passed |
@@ -2161,8 +2154,8 @@ not every possible input. Branch column: `ok` is the success path,
 | Typed text | `a worktree deleted elsewhere: the editor goes back to main` | ok | passed |
 | Typed text | `deleting a worktree tells how to bring its work back` | ok | passed |
 | Typed text | `a sync in another tab shows the new text of the open file` | ok | passed |
-| Typed text | `a pull from GitHub shows the new text of the open file` | ok | **FAILED** |
-| Typed text | `another PaperOrchestra material does not take its place` | ok | passed |
+| Typed text | `a pull from GitHub shows the new text of the open file` | ok | passed |
+| Typed text | `another PaperOrchestra material does not take its place` | ok | **FAILED** |
 | Typed text | `BibTeX that is not saved stays, and another reference asks` | ok | passed |
 | Typed text | `an answer from before a save does not take the typed text away` | ok | passed |
 | Unsaved text | `opening another file saves what was typed` | ok | passed |
@@ -2206,17 +2199,11 @@ not every possible input. Branch column: `ok` is the success path,
 | Worktrees tab | `a worktree without its folder shows no other's changes (BH167)` | refused | passed |
 | Worktrees tab | `a second press on Create reports no error (BH262)` | ok | passed |
 | Worktrees tab | `one whose folder is gone is left for main (BH260)` | ok | passed |
+| matrix | `chat_reading ran to the end` | ok | **FAILED** |
 | server | `no traceback in the server log` | ok | passed |
 | v1.26.0 Features | `Simple/Pro mode, Direct Tailscale/ZeroTier share links, and Advisor PDF/Pack` | ok | passed |
 | v1.27.0 AI Chat & Terminal Overhaul | `AI runtime settings, Ollama test connection, live Thinking, Send/Stop button, pre-terminal launcher, and sharp` | ok | passed |
 | v1.27.0 Project Lifecycle | `Import Local (plain -> init git), Import GitHub (browse/search/clone/cancel), Remove & Delete Local` | ok | passed |
-
-No case yet:
-
-- `line 13698: onclick=togglePathBrowser('accountCloneBrowser', document.getElementById('accountCloneParent').val`
-- `line 13714: onclick=cloneAccountProject(${jsArg(p.name)}, ${jsArg(p.github)}, this)`
-- `line 14211: onclick=chooseParent(${jsArg(f.path)}, '${boxId}')`
-- `line 15212: onclick=switchHeaderBranch(${jsArg(b)})`
 
 ## Combinations (spec criteria x their inputs)
 
@@ -2270,10 +2257,10 @@ No case yet:
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
-| run | `1920x1080: 98 clicks` | ok | passed |
-| run | `1366x768: 91 clicks` | ok | passed |
+| run | `1920x1080: 97 clicks` | ok | passed |
+| run | `1366x768: 92 clicks` | ok | passed |
 | run | `1024x768: 89 clicks` | ok | passed |
-| run | `390x844: 81 clicks` | ok | passed |
+| run | `390x844: 83 clicks` | ok | passed |
 
 ## Minor errors: right menu, late answers, raw text, degraded states
 

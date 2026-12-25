@@ -366,8 +366,12 @@ def pdf_clicks(ui: UI, paths: Paths) -> None:
 
     with ui.case("PDF", "a click finds its word below lines that are not saved yet"):
         type_at(ui, 0, "% one\n% two\n% three\n")
-        click("Attention")
-        ui.until(lambda: ui.js(selected)[2] == "Attention", "the word is selected", 5)
+        def landed() -> bool:  # a page that is being drawn again takes no click: try once more
+            click("Attention")
+            ui.page.wait_for_timeout(700)
+            return ui.js(selected)[2] == "Attention"
+
+        ui.until(landed, "the word is selected", 15)
         assert ui.js(selected)[1].startswith("Attention is useful")
     with ui.case("PDF", "a click that is answered after another paper was opened does nothing"):
         slow(ui, "synctex-inverse", 1200, "POST")

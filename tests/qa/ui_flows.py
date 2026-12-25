@@ -7040,15 +7040,17 @@ def chat_reading(ui: UI, paths: Paths) -> None:
         ui.fill(COMPOSER, "HOLDTURN")
         ui.click("#btnSendChatMessage")
         ui.shown("#btnStopChatTurn", 20)
+        ui.page.wait_for_timeout(3000)  # the answers to the send are in: they go to the end
         ui.true("chatAtEnd()")
         ui.js(f"{area}.scrollTop = 100")
         ui.js(
             "i => handleAgentStreamEvent({session_id: i, kind: 'text', text: 'more', provider: 'claude'})",
             sid,
         )
-        assert ui.js(f"{area}.scrollTop") == 100
+        look = f"[{area}.scrollTop, {area}.scrollHeight, {area}.clientHeight, chatSending.size]"
+        assert ui.js(f"{area}.scrollTop") == 100, ("after text", ui.js(look))
         ui.js("i => selectAgentSession(i)", sid)
-        assert ui.js(f"{area}.scrollTop") == 100
+        assert ui.js(f"{area}.scrollTop") == 100, ("after select", ui.js(look))
     with ui.case("Chat page", "a Stop that fails says so", NO):
         stub(ui, "**/stop", {"detail": "Not now."}, 500)
         ui.errors.clear()

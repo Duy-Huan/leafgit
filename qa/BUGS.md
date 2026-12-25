@@ -533,3 +533,5 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH268 | C | Found by: round 5, Git, merge, sync and projects. A second press on Push, Pull or a server's Add and Remove reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH269 | B | Found by: round 5, Git, merge, sync and projects. The npm package did not upgrade its Python packages | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH270 | B | Found by: the matrix on the merged tree. While the page still reloaded after one branch or worktree was made, or a version restored, asking for another did nothing and said nothing (from BH176) | Fixed in 1.38.0: the guard is per name (flow sync_hunt) |
+| BH271 | B | Found by: the matrix on a busy machine. Outline text typed before the first read had answered was replaced after a tab switch | Fixed in 1.38.0 (flow typed_text_stays) |
+| BH272 | C | Found by: the matrix on a busy machine. While the page reloaded after "Merge selected", a press for the parts left did nothing | Fixed in 1.38.0 (flow merge_again_hunt) |

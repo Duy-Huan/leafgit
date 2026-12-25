@@ -4017,7 +4017,7 @@
       window.v17ActiveWorktree = 'main';
       window.v17ChatAutoWorktree = null;
       closeMaterial();
-      outlineShown = null;
+      forgetOutline();
       bibShown = null;
       selectedBibEntry = null;
       activeReviewFile = null;
@@ -11938,7 +11938,15 @@
     let activeMaterial = null;
     let outlineShown = null;  // as last read; null: nothing of the author is in the editor
     const outlineText = () => document.getElementById('orchestraOutlineEditor').value;
-    const outlineIsDirty = () => outlineShown !== null && outlineText() !== outlineShown;
+    // Before the first read has answered, what was typed counts too: a later read may answer first.
+    const outlineIsDirty = () => outlineShown === null
+      ? fieldTouchedAt.has(document.getElementById('orchestraOutlineEditor'))
+      : outlineText() !== outlineShown;
+    // The box holds nothing of the author any more: the next read may fill it.
+    function forgetOutline() {
+      outlineShown = null;
+      fieldTouchedAt.delete(document.getElementById('orchestraOutlineEditor'));
+    }
     let materialBaseline = '';
     let materialAsked = 0;
     const materialText = () => document.getElementById('materialEditorText').value;
@@ -12090,7 +12098,7 @@
         body: JSON.stringify(parsed),
       });
       if (!res.ok) return showToast('Failed to save outline', true);
-      outlineShown = null;
+      forgetOutline();
       showToast('Saved PaperOrchestra JSON outline');
       loadOrchestraAndMaterials();
       return true;
@@ -12100,7 +12108,7 @@
       if (!confirm('Reset the pipeline? The outline, the list of figures and the review rounds are deleted.')) return;
       const res = await fetch('/api/orchestra/reset', { method: 'POST' });
       if (!res.ok) return showToast(`Could not reset the pipeline: ${await apiError(res)}`, true);
-      outlineShown = null;
+      forgetOutline();
       showToast('PaperOrchestra pipeline reset');
       loadOrchestraAndMaterials();
     }
@@ -16856,11 +16864,13 @@
       await loadMergePicker();
       const st = document.getElementById('mergeCenterStatus');
       if (st) st.textContent = `✓ ${_mergedWhat(d)}${left}${_mergeNote(d)}`;
-      await loadNativeWorktrees();
-      if (typeof loadGitStatus === 'function') loadGitStatus();
-      if (typeof loadFiles === 'function') loadFiles();
-      if (typeof refreshPdf === 'function') refreshPdf();
-      await _reloadOpenFileAfterMerge();
+      // Not waited for: the parts that are left can be merged while the rest of the page reloads.
+      loadNativeWorktrees().then(() => {
+        if (typeof loadGitStatus === 'function') loadGitStatus();
+        if (typeof loadFiles === 'function') loadFiles();
+        if (typeof refreshPdf === 'function') refreshPdf();
+        return _reloadOpenFileAfterMerge();
+      });
     }
 
     window.syncConflicts = null;
