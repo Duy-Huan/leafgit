@@ -858,6 +858,26 @@ def create_app(
         """Like `_active_project`, or None without any paper."""
         return _active_project() if _page_paper.get() else _registry().get_active()
 
+    def _change_roots(proj: Any) -> list[Path]:
+        """The folders that may hold a change of a chat turn."""
+        from leafgit.worktree_registry import WorktreeRegistry
+
+        records = WorktreeRegistry(proj.path).list_records()
+        return [proj.path, *(proj.path / rec.rel_path for rec in records)]
+
+    def _tell_undone(proj: Any, messages: list[dict[str, Any]]) -> None:
+        """A message keeps its change as the turn left it: say what was undone since, and offer
+        no Undo for a change that went with its worktree."""
+        from leafgit import chat_changes
+
+        cards = [a for m in messages for a in m["attachments"] if a.get("change_id")]
+        roots = _change_roots(proj) if cards else []
+        for card in cards:
+            undone = chat_changes.is_undone(roots, card["change_id"])
+            card["undone"] = bool(undone)
+            if undone is None:
+                card["files"] = [{**f, "undoable": False} for f in card["files"]]
+
     def _locked_409(proj: Any, rel: str) -> None:
         """The author locked this file against AI agents: refuse (409) to change it."""
         try:
@@ -2865,6 +2885,8 @@ def create_app(
         detail = session_store.get_session_detail(session_id)
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        with contextlib.suppress(RegistryError, WorktreeRegistryError):  # a paper removed
+            _tell_undone(_registry().get_project(detail["session"]["project"]), detail["messages"])
         return detail
 
     @fastapi_app.get("/api/agent/sessions/{session_id}/handoff")
@@ -4055,12 +4077,8 @@ def create_app(
     @fastapi_app.post("/api/chat/changes/{change_id}/undo")
     def undo_chat_change(change_id: str) -> dict[str, Any]:
         from leafgit import chat_changes
-        from leafgit.worktree_registry import WorktreeRegistry
 
-        proj = _active_project()
-        roots = [proj.path] + [
-            proj.path / rec.rel_path for rec in WorktreeRegistry(proj.path).list_records()
-        ]
+        roots = _change_roots(_active_project())
         last_missing: KeyError | None = None
         for root in roots:
             try:

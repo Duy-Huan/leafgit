@@ -7153,6 +7153,17 @@ def chat_worktrees(ui: UI, paths: Paths) -> None:
         ui.js("loadNativeWorktrees()")
         ui.js("i => selectAgentSession(i)", one)
         assert ui.js("document.getElementById('worktreeSelect').value") == "main"
+    with ui.case("Chat worktrees", "what was undone still says so after a reload"):
+        ui.js("i => selectAgentSession(i)", two)
+        cards = ui.page.locator("#agentChatTimeline [data-undo]")
+        ui.until(lambda: cards.count() == 2, "both changes")
+        cards.last.click()
+        ui.has("#agentChatTimeline", "Undone.")
+        ui.home()
+        tab(ui, "Agents")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.has("#agentChatTimeline", "Undone.")
+        assert cards.count() == 1
 
 
 @flow

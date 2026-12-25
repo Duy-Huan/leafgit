@@ -285,3 +285,41 @@ def test_the_popup_keeps_its_history_though_the_turn_has_its_own_worktree(
     assert [t["content"] for t in turns] == ["one", "done", "two", "done"]
     assert agent.calls[0]["cwd"] != agent.calls[1]["cwd"]
     assert [h["content"] for h in agent.calls[1]["history"]] == ["one", "done"]
+
+
+# --- BH159: a loaded chat knows which of its changes can still be undone ------------------------
+
+
+def _changes(client: TestClient, sid: int) -> list[tuple[bool, bool]]:
+    found = client.get(f"/api/agent/sessions/{sid}").json()["messages"]
+    cards = [a for m in found for a in m["attachments"] if a.get("change_id")]
+    return [(c["undone"], c["files"][0]["undoable"]) for c in cards]
+
+
+def test_a_chat_loaded_again_shows_what_was_undone(
+    client: TestClient, agent: Agent, sample_git_repo: Path
+) -> None:
+    agent.work = _edit_main
+    agent.go.set()
+    sid = _send(client, "edit", worktree_id="main")
+    _over(client, sid)
+    messages = client.get(f"/api/agent/sessions/{sid}").json()["messages"]
+    [change] = [a["change_id"] for m in messages for a in m["attachments"] if a.get("change_id")]
+    assert _changes(client, sid) == [(False, True)]
+    assert client.post(f"/api/chat/changes/{change}/undo").status_code == 200
+    assert _changes(client, sid) == [(True, True)]
+    [folder] = (sample_git_repo / ".leafgit" / "worktrees").glob("chat-*")
+    gone = client.delete(f"/api/worktrees/wt-{folder.name}", params={"force": True})
+    assert gone.status_code == 200, gone.text
+    assert _changes(client, sid) == [(False, False)]  # nothing left to put back
+
+
+def test_a_chat_of_a_removed_paper_is_left_as_it_was_stored(
+    client: TestClient, agent: Agent, config_dir: Path
+) -> None:
+    agent.work = _edit_main
+    agent.go.set()
+    sid = _send(client, "edit", worktree_id="main")
+    _over(client, sid)
+    ProjectRegistry(config_dir).remove_project("paper")
+    assert _changes(client, sid) == [(False, True)]
