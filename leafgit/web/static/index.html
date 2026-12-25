@@ -11423,9 +11423,7 @@
           ptyInputSub = ptyTerm.onData(d => { if (ptySocket && ptySocket.readyState === 1) ptySocket.send(d); });
         }
       };
-      const socket = ptySocket;
       ptySocket.onmessage = (e) => {
-        if (socket !== ptySocket) return;
         if (ptyTerm) ptyTerm.write(e.data);
         else {
           const pre = document.getElementById('ptyFallbackOut');
@@ -11443,7 +11441,6 @@
         }
       };
       ptySocket.onclose = () => {
-        if (socket !== ptySocket) return;
         badge.textContent = 'detached';
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400';
       };

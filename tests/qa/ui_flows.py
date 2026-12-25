@@ -16,6 +16,7 @@ from typing import Any
 import fake_code_server
 from sandbox import OL_ID, OTHER_ID, git, make_paper
 from tiny_pdf import paper as pdf_paper
+from tiny_pdf import write_pdf
 from ui_kit import NO, STUB, UI
 
 Paths = dict[str, Path]
@@ -6689,14 +6690,18 @@ def chat_races(ui: UI, _paths: Paths) -> None:
         ui.true(f"(chatQueues.get({two}) || []).length > 0")
         ui.page.wait_for_timeout(500)
         assert ui.js(f"chatQueues.get({two}).length") == 1
-    with ui.case("Chat races", "a queued message removed while another chat is opened"):
+    with ui.case("Chat races", "the queue of a chat never shows in another one"):
+        ui.js("i => selectAgentSession(i)", two)
+        for text in ("queued two", "queued three"):
+            ui.fill("#chatComposerInput", text)
+            ui.click("#btnSendChatMessage")
+            ui.true(f"(chatQueues.get({two}) || []).some(q => q.prompt === '{text}')")
         slow(ui, "/queue/", 400, "DELETE")
         ui.js("() => { chatQueueRemove(chatQueues.get(selectedAgentSessionId)[0].id); }")
         ui.js("i => selectAgentSession(i)", one)
         ui.page.wait_for_timeout(1000)
         fast(ui)
-        left = f"fetch('/api/agent/sessions/{two}/queue').then(r => r.json()).then(d => d.queue.length)"
-        ui.until(lambda: ui.js(left) == 0, "an empty queue")
+        assert not ui.js(f"(chatQueues.get({one}) || []).length")
     ui.js("i => stopChatTurn(i)", two)
     ui.page.wait_for_timeout(500)
     with ui.case("Chat races", "a turn that died with the server does not wait for ever"):
@@ -6715,7 +6720,7 @@ def chat_races(ui: UI, _paths: Paths) -> None:
 
 
 @flow
-def server_says_no(ui: UI, _paths: Paths) -> None:
+def server_says_no(ui: UI, paths: Paths) -> None:
     """BH49, BH50: a failed request is told, no button stays off, no PDF worker stays behind."""
 
     def refuse(route: Any) -> None:
@@ -6775,3 +6780,16 @@ def server_says_no(ui: UI, _paths: Paths) -> None:
             ui.js("refreshPdf()")
         ui.page.wait_for_timeout(300)
         assert len(ui.page.workers) == 1, len(ui.page.workers)
+    paper = paths["paper"]
+    with ui.case("PDF", "a slow file does not take the place of the one opened after it"):
+        write_pdf(paper / "one.pdf", [(12, "a")])
+        write_pdf(paper / "two.pdf", [(12, "b")], [(12, "c")])
+        ui.js("loadFiles()")
+        slow(ui, "one\\.pdf", 700)
+        ui.js("() => { openFile('one.pdf'); setTimeout(() => openFile('two.pdf'), 100); }")
+        ui.page.wait_for_timeout(1800)
+        fast(ui)
+        assert ui.js("[currentAssetPath, assetPdfDoc.numPages]") == ["two.pdf", 2]
+        ui.js("openFile('main.tex')")
+    for name in ("one.pdf", "two.pdf"):
+        (paper / name).unlink()
