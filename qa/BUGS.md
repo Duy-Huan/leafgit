@@ -400,3 +400,100 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH122 | A | Found by: worker C of the bug hunt. Deleting a worktree dropped its unmerged commits and unsaved changes for good | Fixed in 1.38.0: its last state is kept in Git under `refs/leafgit/deleted/`, and the terminal says how to bring it back (test_hunt_leftovers.py) |
 | BH123 | B | Found by: worker B. A PDF figure with a dot in its name (`{{plot.v1}.pdf}`, `plot.v1`) was not sent to Overleaf | Fixed in 1.38.0 (test_hunt_leftovers.py) |
 | BH124 | B | Found by: worker B. Files pulled in with `\input s/a`, `\import` and `\subimport` were left out of outline, word count and checks | Fixed in 1.38.0 (test_hunt_leftovers.py) |
+| BH58 | A | Found by: round 5, Web IDE. A compile of the paper just left, or a file opened in it, landed in the next paper or worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH59 | A | Found by: round 5, Web IDE. Fix after lines were added, and a file read again while a save was on its way, replaced newer text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH125 | A | Found by: round 5, Web IDE. Replace could change something else than what Find listed, or another paper | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH126 | A | Found by: round 5, Web IDE. Revert of a hunk dropped what was being typed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH127 | A | Found by: round 5, Web IDE. Revert of a hunk could write into another file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH128 | B | Found by: round 5, Web IDE. An upload followed a file that was moved while the server was slow | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH129 | A | Found by: round 5, Web IDE. A save during a rename or move went to the old path | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH130 | B | Found by: round 5, Web IDE. The file tree lost track of what the author did while the server was slow | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH131 | A | Found by: round 5, Web IDE. An AI edit of selected lines was applied to other lines once text was added above | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH132 | B | Found by: round 5, Web IDE. The mini chat of selected lines lost its selection while the author went on | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH133 | B | Found by: round 5, Web IDE. The answer of the mini chat came under another file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH134 | B | Found by: round 5, Web IDE. A click in the PDF landed on another word after typing or opening a file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH135 | B | Found by: round 5, Web IDE. Outline jumps went by the file on disk, not the text on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH136 | C | Found by: round 5, Web IDE. Problem marks and TikZ went by the file on disk, not the text on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH137 | B | Found by: round 5, Web IDE. Links, pictures, downloads and the MCP page used the paper opened last, not the one on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH138 | C | Found by: round 5, Web IDE. The problems panel kept a height that covered a smaller screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH139 | C | Found by: round 5, Web IDE. The VS Code tab showed the wrong state while the server was slow or away | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH140 | B | Found by: round 5, chat, terminals and settings. A file attached to a turn in a worktree did not reach the agent there | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH141 | A | Found by: round 5, chat, terminals and settings. An attached HTML or SVG file ran its scripts as LeafGit's own page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH142 | A | Found by: round 5, chat, terminals and settings. Undo of a turn also took back what the author saved while it ran | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH143 | A | Found by: round 5, chat, terminals and settings. Undo Run took back more than the run | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH144 | A | Found by: round 5, chat, terminals and settings. Direct Mode did not show that main was protected | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH145 | B | Found by: round 5, chat, terminals and settings. A quick prompt replaced the typed text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH146 | B | Found by: round 5, chat, terminals and settings. Send did not wait for an upload, and the file was left behind | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH147 | B | Found by: round 5, chat, terminals and settings. A popup question showed another state than the chat's | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH148 | C | Found by: round 5, chat, terminals and settings. Retry dropped the skills and files of the message | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH149 | B | Found by: round 5, chat, terminals and settings. Editing a queued message lost text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH150 | B | Found by: round 5, chat, terminals and settings. Pinned skills were not kept | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH151 | B | Found by: round 5, chat, terminals and settings. Steers pressed one after the other changed order | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH152 | B | Found by: round 5, chat, terminals and settings. Older chats could not be reached; 200 are now listed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH153 | C | Found by: round 5, chat, terminals and settings. Scrolling, chat titles and Stop did not follow the chat on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH154 | C | Found by: round 5, chat, terminals and settings. Settings, the MCP page and Memory did not say what failed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH155 | A | Found by: round 5, chat, terminals and settings. A second chat of one visit worked in the first chat's worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH156 | C | Found by: round 5, chat, terminals and settings. A refused change of language or model was not told | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH157 | A | Found by: round 5, chat, terminals and settings. An HTML or SVG file of the paper ran its scripts as LeafGit's own page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH158 | B | Found by: round 5, chat, terminals and settings. The popup showed the history of another workspace | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH159 | B | Found by: round 5, chat, terminals and settings. An undone change showed as applied again after a reload | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH160 | A | Found by: round 5, Git, merge, sync and projects. A choice made for one conflict settled a later one | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH161 | A | Found by: round 5, Git, merge, sync and projects. An AI proposal for one worktree was written into another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH162 | B | Found by: round 5, Git, merge, sync and projects. A refused switch opened the Merge Center of another worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH163 | A | Found by: round 5, Git, merge, sync and projects. Settling a conflict dropped the text typed beside it | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH164 | B | Found by: round 5, Git, merge, sync and projects. A reload lost Settle and Abort of a half done update | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH165 | A | Found by: round 5, Git, merge, sync and projects. The editor kept the old text after Update from main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH166 | B | Found by: round 5, Git, merge, sync and projects. The diff hid deleted lines that begin with two dashes | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH167 | B | Found by: round 5, Git, merge, sync and projects. A worktree that cannot be read showed the changes of another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH168 | A | Found by: round 5, Git, merge, sync and projects. A file that changed while the others were settled was not asked about | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH169 | C | Found by: round 5, Git, merge, sync and projects. Text typed for a conflict mixed line ends in a file with Windows ones | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH170 | A | Found by: round 5, Git, merge, sync and projects. A refresh of the Git tab ticked again what was unticked, and it was committed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH171 | A | Found by: round 5, Git, merge, sync and projects. The Git tab committed conflict marks during a half done merge | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH172 | A | Found by: round 5, Git, merge, sync and projects. Text not saved yet was missing from a commit, version, submission, push and merge | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH173 | B | Found by: round 5, Git, merge, sync and projects. A commit message with U+2028 or a form feed emptied the Git page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH174 | A | Found by: round 5, Git, merge, sync and projects. Going back to a version left the newer text in the editor | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH175 | B | Found by: round 5, Git, merge, sync and projects. A submission whose push failed did not say so | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH176 | C | Found by: round 5, Git, merge, sync and projects. A second press reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH177 | C | Found by: round 5, Git, merge, sync and projects. Every refused branch switch offered a stash | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH178 | B | Found by: round 5, Git, merge, sync and projects. New files in a new folder showed as clean | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH179 | B | Found by: round 5, Git, merge, sync and projects. A Git that speaks Vietnamese broke Update from main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH220 | C | Found by: round 5, chat, terminals and settings. The colour of Revise was wrong in Settings | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH221 | B | Found by: round 5, chat, terminals and settings. A reload lost a sign-in that was running | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH222 | C | Found by: round 5, chat, terminals and settings. A refused cookie gave no reason | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH223 | C | Found by: round 5, chat, terminals and settings. GitHub sign-out did not say what it did | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH224 | C | Found by: round 5, chat, terminals and settings. A template name was not kept or checked right | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH225 | C | Found by: round 5, chat, terminals and settings. The connection test reported wrongly | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH226 | B | Found by: round 5, chat, terminals and settings. After `lgit up --port` the MCP config to copy named the default port | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH227 | C | Found by: round 5, chat, terminals and settings. Text could not be read in the light theme | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH228 | C | Found by: round 5, chat, terminals and settings. Content overflowed its box | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH229 | C | Found by: round 5, chat, terminals and settings. The terminal's status line could not be read in the light theme | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH240 | A | Found by: round 5, Git, merge, sync and projects. An import that failed because the folder had been filled meanwhile deleted that folder | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH241 | B | Found by: round 5, Git, merge, sync and projects. An import whose name was taken meanwhile ran for ever | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH242 | A | Found by: round 5, Git, merge, sync and projects. A trash record that could not be written brought the project back on a folder that was gone | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH243 | B | Found by: round 5, Git, merge, sync and projects. Of two servers added at once one was lost | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH244 | A | Found by: round 5, Git, merge, sync and projects. Removing a paper dropped the text typed in it | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH245 | C | Found by: round 5, Git, merge, sync and projects. A second press on Import registered the folder twice | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH246 | B | Found by: round 5, Git, merge, sync and projects. The last paper stayed in the editor after it was removed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH247 | A | Found by: round 5, Git, merge, sync and projects. A delete check that failed let the author delete without its warnings | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH248 | C | Found by: round 5, Git, merge, sync and projects. An import in one tab closed the import window of another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH249 | B | Found by: round 5, Git, merge, sync and projects. A reload forgot the online steps of New Project not run yet | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH250 | B | Found by: round 5, Git, merge, sync and projects. Resolve conflicts of the setup panel opened the conflicts of the paper on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH251 | B | Found by: round 5, Git, merge, sync and projects. A sync that got no answer or an unreadable one stayed on Running | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH252 | A | Found by: round 5, Git, merge, sync and projects. Text typed while a branch opened was dropped | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH253 | B | Found by: round 5, Git, merge, sync and projects. A branch made from a worktree was not the one on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH254 | A | Found by: round 5, Git, merge, sync and projects. A late answer showed the links of another paper, and Unlock took the paper picked | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH255 | A | Found by: round 5, Git, merge, sync and projects. The note that a file will be deleted became the text of the file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH256 | B | Found by: round 5, Git, merge, sync and projects. A reload lost the choices in the conflict resolver | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH257 | A | Found by: round 5, Git, merge, sync and projects. A tag name could run code in the page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH258 | A | Found by: round 5, Git, merge, sync and projects. A tag name could run code in a second place of the page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH259 | B | Found by: round 5, Git, merge, sync and projects. Two requests for one empty folder undid each other, and neither made the paper | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH260 | A | Found by: round 5, Git, merge, sync and projects. A worktree whose folder is gone showed as open while text went into main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH261 | C | Found by: round 5, Git, merge, sync and projects. A failed clone showed the end of Git's advice | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH262 | C | Found by: round 5, Git, merge, sync and projects. A second press on Create reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH263 | B | Found by: round 5, Git, merge, sync and projects. A sign-in of one paper turned to the paper opened since | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH264 | B | Found by: round 5, Git, merge, sync and projects. A terminal for a sign-in turned to the paper opened since | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH265 | B | Found by: round 5, Git, merge, sync and projects. For six minutes every new try said a sign-in was already in progress | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH266 | A | Found by: round 5, Git, merge, sync and projects. Setup replaced a settings file and the permissions in it were gone | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH267 | A | Found by: round 5, Git, merge, sync and projects. Text went into the paper open in the page, and from there to its GitHub | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH268 | C | Found by: round 5, Git, merge, sync and projects. A second press on Push, Pull or a server's Add and Remove reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH269 | B | Found by: round 5, Git, merge, sync and projects. The npm package did not upgrade its Python packages | Fixed in 1.38.0 (round 5 tests and matrix flows) |
