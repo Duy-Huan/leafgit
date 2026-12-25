@@ -512,6 +512,8 @@ def test_without_a_doi_the_title_tells_that_a_key_is_another_papers(sample_git_r
     store = RefStore(sample_git_repo)
     _file(store, parse_bibtex(WHALES % ("a", ""))[0])
     assert store.pdf(parse_bibtex(TRAFFIC % ("a", ""))[0]) is None
+    other = "@article{a, title={Glacier songs of the violin in deserts}}"  # letters in common
+    assert store.pdf(parse_bibtex(other)[0]) is None
     corrected = "@article{a, title={Learning whale songs}}"
     assert store.pdf(parse_bibtex(corrected)[0]) is not None
 
@@ -528,6 +530,12 @@ def test_a_source_does_not_follow_its_key_to_another_paper() -> None:
     sources = [source()]
     link(sources, [traffic, parse_bibtex(WHALES % ("b", ", doi={10.1/x}"))[0]], {})
     assert sources[0]["cite_key"] == "b"
+    # Without a DOI the title says so, on a source that LeafGit uploaded and named.
+    unknown = parse_bibtex(TRAFFIC % ("a", ""))[0]
+    for origin, key in ((".ref/pdfs/a.pdf", ""), ("https://x.example", "a")):
+        sources = [source() | {"source": origin}]
+        link(sources, [unknown], {})
+        assert sources[0]["cite_key"] == key
     sources = [source()]
     assert link(sources, [parse_bibtex(WHALES % ("a", ", doi={10.1/z}"))[0]], {})
     assert sources[0] == source() | {"doi": "10.1/z"}  # only the DOI was corrected

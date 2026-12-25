@@ -28,6 +28,7 @@ from leafgit.bib_manager import (
     PaperReader,
     _extract_arxiv_id,
     _extract_doi,
+    far_apart,
     load_renames,
     parse_bibtex,
     same_paper,
@@ -66,11 +67,15 @@ class Step(BaseModel):
 
 def _was_another(source: Source, entry: BibEntry) -> bool:
     """Whether the key that LeafGit wrote on a source was given to another paper since."""
-    mine, now = source.get("doi", "").lower(), entry.doi.strip().lower()
-    if not mine or not now or mine == now:
+    title, mine, now = source.get("title", ""), source.get("doi", "").lower(), entry.doi.strip()
+    tag = _TAG_RE.match(title)
+    named = _TAG_RE.sub("", title)
+    if mine and now and mine != now.lower():  # unless its DOI was only corrected
+        return not same_paper(BibEntry(cite_key="x", title=named), entry)
+    if (mine and now) or not source.get("source", "").startswith(".ref/pdfs/"):
         return False
-    named = BibEntry(cite_key="x", title=_TAG_RE.sub("", source.get("title", "")))
-    return not same_paper(named, entry)  # else its DOI was only corrected
+    # LeafGit named it `[key] Title` itself, and the author linked it to no other key since.
+    return bool(tag and tag.group(1) == entry.cite_key) and far_apart(named, entry.title)
 
 
 def _key_of(source: Source, entries: list[BibEntry], renames: dict[str, str]) -> str:

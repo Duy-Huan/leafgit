@@ -104,7 +104,12 @@ def _title_similarity(query: str, candidate: str) -> float:
 
 def far_apart(title: str, other: str) -> bool:
     """Whether two titles are certainly of two papers, and not one of them corrected."""
-    return _title_similarity(_ascii_fold(title), _ascii_fold(other)) < 0.5
+    one, two = (
+        {w for w in _norm_title_words(_ascii_fold(t)) if len(w) > 3} for t in (title, other)
+    )
+    if not one or not two or _title_similarity(title, other) >= 0.8:
+        return False
+    return len(one & two) <= min(len(one), len(two)) / 2
 
 
 _TEX_ACCENT_RE = re.compile(r"\\[a-zA-Z]+\s*|\\.")
