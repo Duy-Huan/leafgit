@@ -16708,6 +16708,7 @@
       if (!query) return showToast('Enter a search pattern', true);
       if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
+      const paper = shownPaper;
       const res = await fetch('/api/search/grep', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16718,7 +16719,8 @@
           file_path: currentFileOnly ? currentFile : null,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (paper !== shownPaper) return;
       if (!res.ok) return showToast(data.detail || 'Search failed', true);
       document.getElementById('findCountLabel').textContent = `${data.total_matches} match${data.total_matches === 1 ? '' : 'es'}`;
       const box = document.getElementById('grepResultsBox');
@@ -16736,12 +16738,21 @@
       jumpToMatch(data.matches[0].path, data.matches[0].line);
     }
 
+    // A second press while one runs would replace in what was just replaced.
+    let replaceRunning = false;
     async function runReplace(currentFileOnly) {
+      if (replaceRunning) return;
+      replaceRunning = true;
+      try { await runReplaceNow(currentFileOnly); } finally { replaceRunning = false; }
+    }
+
+    async function runReplaceNow(currentFileOnly) {
       const query = document.getElementById('findQueryInput').value;
       const replacement = document.getElementById('replaceValueInput').value;
       if (!query) return showToast('Enter a search pattern', true);
       if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
+      const paper = shownPaper;
       const res = await fetch('/api/search/replace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16753,9 +16764,10 @@
           file_path: currentFileOnly ? currentFile : null,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(data.detail || 'Replace failed', true);
       showToast(`Replaced ${data.total_replacements} occurrence(s) in ${data.files_modified.length} file(s)`);
+      if (paper !== shownPaper) return;
       if (currentFile) await openFile(currentFile);
       await runSearch(currentFileOnly);
     }
@@ -17068,7 +17080,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file: currentFile, line: lwCursorLine(), column: 0 }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.available) return showToast(data.reason || 'SyncTeX is not available', true);
       const wrap = document.querySelector(`#pdfCanvasContainer .pdf-page-wrap[data-page-num="${data.page}"]`);
       if (!wrap) return showToast(`PDF page ${data.page} (the preview is not rendered)`);

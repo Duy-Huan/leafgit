@@ -542,3 +542,56 @@ def vscode_races(ui: UI, paths: Paths) -> None:
         ui.js("switchTab('ide')")
         ui.js("switchProject('matrix')")
         ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
+
+
+@flow
+def search_and_replace(ui: UI, paths: Paths) -> None:
+    """BH125 on the page: what Find lists is what Replace changes, once, in its own paper."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+
+    def fill(query: str, value: str, regex: bool = False) -> None:
+        ui.js("toggleFindBar(true)")
+        ui.fill("#findQueryInput", query)
+        ui.fill("#replaceValueInput", value)
+        ui.js("on => { document.getElementById('findRegexCheck').checked = on; }", regex)
+
+    with ui.case("Search", "a regular expression with ^ replaces the lines that Find lists"):
+        fill(r"^\\(begin|end)\{document\}", r"%\g<0>", True)
+        ui.js("runSearch(true)")
+        ui.has("#findCountLabel", "2 matches")
+        ui.js("runReplace(true)")
+        ui.toast("Replaced 2 occurrence(s) in 1 file(s)")
+        assert main.read_text("utf-8").count("%\\") == 2
+        main.write_text(before, "utf-8")
+        ui.js("openFile('main.tex')")
+    with ui.case("Search", "Replace pressed twice replaces once"):
+        fill("Matrix", "Matrix2")
+        ui.js("() => { runReplace(true); runReplace(true); }")
+        ui.toast("Replaced 1 occurrence(s)")
+        ui.page.wait_for_timeout(700)
+        assert "Matrix2 paper" in main.read_text("utf-8")
+        main.write_text(before, "utf-8")
+        ui.js("openFile('main.tex')")
+    with ui.case("Search", "an error without a message is still told", NO):
+        ui.page.route("**/api/search/*", lambda route: route.fulfill(status=500, body="oops"))
+        ui.js("runReplace(true)")
+        ui.toast("Replace failed")
+        ui.js("runSearch(true)")
+        ui.toast("Search failed")
+        ui.page.unroute_all()
+    with ui.case("Search", "matches of the paper that was left are not listed in the next one"):
+        fill("Attention", "")
+        slow(ui, "search/grep", 1500, "POST")
+        ui.js("() => { runSearch(false); }")
+        ui.js("switchProject('other')")
+        ui.page.wait_for_timeout(1800)
+        fast(ui)
+        ui.gone("#grepResultsBox")
+        ui.js("switchProject('matrix')")
+        ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
+    ui.js("toggleFindBar(false)")
+    ui.js("document.getElementById('findRegexCheck').checked = false")
