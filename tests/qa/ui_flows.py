@@ -7290,6 +7290,11 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.page.unroute_all()
         ui.js("stopBrowserLoginPoll('github')")
         ui.errors.clear()  # the answer 503 above was made here
+    with ui.case("Accounts", "a refused cookie gives its reason", NO):
+        ui.fill("#authOlCookieInput", "wrong")
+        ui.click("#btnSaveOverleafAuth")
+        ui.toast("Overleaf rejected this cookie")
+        ui.fill("#authOlCookieInput", "")
         ui.click(ui.on("closeAuthModal()"))
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")

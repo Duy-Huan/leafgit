@@ -13377,7 +13377,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cookie }),
       });
-      if (!res.ok) return showToast('Failed to save Overleaf cookie', true);
+      if (!res.ok) return showToast(`Failed to save Overleaf cookie: ${await apiError(res)}`, true);
       document.getElementById('authOlCookieInput').value = '';
       await loadAuthStatus();
       showToast('Overleaf cookie saved for 2-way auto-sync!');
