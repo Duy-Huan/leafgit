@@ -6520,6 +6520,7 @@
 
     function renderVersions(found) {
       window._lastVersionsList = found;
+      const inJs = name => escHtml(name.replace(/[\\']/g, '\\$&'));  // a tag from GitHub may hold a quote
       document.getElementById('versionList').innerHTML = found.length ? found.map(v => `
         <li class="flex items-center gap-2">
           <span class="font-semibold">${escHtml(v.name)}</span>
@@ -6527,8 +6528,8 @@
           <span class="text-slate-500">${escHtml(v.date.slice(0, 10))}</span>
           <span class="px-1.5 rounded border border-slate-700">${escHtml(v.state)}</span>
           <span class="truncate mr-auto text-slate-400">${escHtml(v.message)}</span>
-          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion(${jsArg(v.name)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
-          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion(${jsArg(v.name)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
+          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion('${inJs(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
+          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion('${inJs(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
         </li>`).join('') : '<li class="text-slate-500">No versions yet</li>';
     }
 
