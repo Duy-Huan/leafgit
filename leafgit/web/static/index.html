@@ -396,16 +396,33 @@
     .cm-tooltip-autocomplete > ul { max-height: 16em !important; }
     .cm-tooltip-autocomplete > ul > li { padding: 2px 6px !important; }
     .cm-tooltip-autocomplete > ul > li[aria-selected] { background: #1f7a63 !important; color: #fff !important; }
-    @media (max-width: 767px) {
-      /* Sessions: list, chat and terminal drawer stack instead of squeezing the chat to nothing */
-      #tabAgents { flex-direction: column; overflow-y: auto; }
-      #agentSidebarPanel { width: 100%; max-height: 38vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
-      #agentChatDropZone { flex: none; min-height: 78vh; }
-      #ptyDrawerPanel { width: 100%; border-left: 0; border-top: 1px solid rgba(63, 63, 70, 0.8); }
-      /* Issues: list, detail and diff stack too */
+    @media (max-width: 1023px) {
+      /* Sessions: the list and the usage are drawers under the chat's own bar, whose ☰ and Usage
+         open and close them; beside the chat they squeezed it to nothing on a tablet */
+      #agentSidebarPanel:not(.mobile-open), #ptyDrawerPanel:not(.mobile-open) { display: none !important; }
+      #agentSidebarPanel.mobile-open, #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; top: 105px; bottom: 0; z-index: 45; }
+      #agentSidebarPanel.mobile-open { left: var(--layout-rail-w); }
+      #ptyDrawerPanel.mobile-open { right: 0; }
+      /* The buttons on the right may not cover the ☰ on the left */
+      #agentChatDropZone > header > div:first-child { min-width: 36px; }
+      #agentChatDropZone > header > div:last-child { min-width: 0; flex-shrink: 1; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+      #agentChatDropZone > header > div:last-child > * { flex-shrink: 0; }
+      #agentDetailLinks { order: 1; }
+      /* Issues: list, detail and diff stack */
       #tabIssues { flex-direction: column; overflow-y: auto; }
       #tabIssues > aside { width: 100%; max-height: 40vh; border-right: 0; border-bottom: 1px solid rgb(30 41 59); }
       #tabIssues > section { width: 100%; min-width: 0; flex: none; border-left: 0; }
+      /* NotebookLM: sources, chat and studio stack (the chat was off screen) */
+      #tabNotebookLM { flex-direction: column; overflow-y: auto; }
+      #tabNotebookLM > aside { width: 100%; max-height: 45vh; }
+      #tabNotebookLM > section { flex: none; width: 100%; min-height: 70vh; }
+      /* The header's badges ran under Compile */
+      header .brand-name, header .brand-icon, header span.text-zinc-700, #headerWorktreeDiff, #headerSubmissionWrap, #wsBadge { display: none !important; }
+      #worktreeAlertPill { max-width: 2.6rem; overflow: hidden; }
+      #headerWorktreeLabel, #branchBadge { max-width: 4.5rem !important; }
+    }
+    @media (max-width: 799px) { #worktreeAlertPill { display: none !important; } }
+    @media (max-width: 767px) {
       /* Worktrees & Merge: list, actions and diff stack too (the detail pane used to be pushed off screen) */
       #tabWorktrees, #tabSkills { flex-direction: column; overflow-y: auto; }
       #tabSkills > aside { width: 100% !important; flex: none; border-right: 0; }
@@ -416,10 +433,6 @@
       #tabWorktrees > section > div:last-child { flex-direction: column; overflow: visible; }
       #tabWorktrees > section > div:last-child > div:first-child { width: 100%; max-height: 28vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
       #wtTabDiffViewer { min-height: 40vh; overflow-y: visible; }
-      /* NotebookLM: sources, chat and studio stack (the chat was off screen) */
-      #tabNotebookLM { flex-direction: column; overflow-y: auto; }
-      #tabNotebookLM > aside { width: 100%; max-height: 45vh; }
-      #tabNotebookLM > section { flex: none; width: 100%; min-height: 70vh; }
     }
     @media (max-width: 639px) {
       :root { --layout-rail-w: 40px; }
@@ -444,12 +457,9 @@
       #btnSpell, #btnToggleFind, #btnTikz, #btnLatexOcr, #btnOpenInlineAi, #btnTicketFromSelection,
       #btnToggleLiveDiff, #lwOutlineBtn, #lwSyncBtn, #lwWordBtn, #btnAiSuggest,
       #layoutIdeBar label, #compileStatusLabel, #layoutModeBoth { display: none !important; }
-      /* Agents tab: Chat fills iPhone viewport; sidebar & processes drawer open on demand */
+      /* Agents tab: Chat fills iPhone viewport; the drawers take the whole width */
       #tabAgents { flex-direction: column; overflow: hidden; }
-      #agentSidebarPanel:not(.mobile-open) { display: none !important; }
-      #agentSidebarPanel.mobile-open { position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; max-height: none !important; }
-      #ptyDrawerPanel { display: none !important; }
-      #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; }
+      #agentSidebarPanel.mobile-open, #ptyDrawerPanel.mobile-open { left: 40px; right: 0; width: auto !important; }
       #agentChatDropZone { flex: 1 1 auto; min-height: 0; width: 100%; }
       #activeChatTitle, #activeModelLabel { display: none !important; }
       #btnSessionViewChat, #btnSessionViewTerminal, #btnToggleInspector { padding: 4px 7px !important; font-size: 11px !important; }
@@ -8927,7 +8937,7 @@
     function togglePtyDrawer() {
       const panel = document.getElementById('ptyDrawerPanel');
       if (!panel) return;
-      if (window.innerWidth < 640) {
+      if (window.innerWidth < 1024) {
         panel.classList.toggle('mobile-open');
         document.getElementById('agentSidebarPanel')?.classList.remove('mobile-open');
       } else {
@@ -9266,13 +9276,19 @@
     function toggleChatSidebar() {
       const panel = document.getElementById('agentSidebarPanel');
       if (!panel) return;
-      if (window.innerWidth < 640) {
+      if (window.innerWidth < 1024) {
         panel.classList.toggle('mobile-open');
         document.getElementById('ptyDrawerPanel')?.classList.remove('mobile-open');
       } else {
         panel.classList.toggle('hidden');
       }
     }
+
+    // On a small screen the list covers the chat: picking one, or a new one, shows it.
+    document.getElementById('agentSidebarPanel').addEventListener('click', ({ target }) => {
+      const picked = target.closest('#btnNewAgentChat') || (target.closest('[data-session-id]') && !target.closest('button, input'));
+      if (picked) document.getElementById('agentSidebarPanel').classList.remove('mobile-open');
+    });
 
     function openNativeSessionPopup(url, provider) {
       if (!url) return;

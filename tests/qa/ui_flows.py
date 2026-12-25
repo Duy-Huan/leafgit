@@ -7201,6 +7201,7 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         store.path(ticket.id).unlink()
     # --- small ones ---
     with ui.case("References", "a reference that another tab adds shows at once"):
+        bib.write_text("@misc{two, title={Second thing}, year={2022}}\n", "utf-8")
         ui.home()  # nothing typed is left from the cases above
         tab(ui, "Bib")
         ui.page.locator("#bibFileSelect").select_option("round5.bib")
@@ -7222,3 +7223,37 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.true("document.getElementById('paperLanguage').value === 'en'")
         ui.page.unroute(away)
         ui.js("closeAuthModal()")
+    # --- small screens ---
+    with ui.case(
+        "Layout", "on a phone and a tablet the chat has room, and its list opens and closes"
+    ):
+        shown_size = ui.page.viewport_size
+        try:
+            for width, height in ((360, 740), (768, 1024), (820, 1180)):
+                ui.page.set_viewport_size({"width": width, "height": height})
+                ui.home()
+                ui.js("switchTab('agents')")
+                box = "document.getElementById('chatComposerInput').getBoundingClientRect().width"
+                ui.true(f"{box} > {width * 0.7}")
+                ui.fill("#chatComposerInput", f"Hello at {width}")
+                ui.click("[onclick='sendChatMessage()']")
+                ui.has("#agentDetailLinks", "Bind Remote")
+                ui.click("#btnToggleChatSidebar")
+                ui.shown("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.click("#agentSidebarPanel [data-session-id]")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnTogglePtyDrawer")
+                ui.shown("#ptyDrawerPanel")
+                ui.click("#ptyDrawerPanel [title='Hide inspector drawer']")
+                ui.gone("#ptyDrawerPanel")
+                ui.true(
+                    """(() => { const [left, right] = document.querySelector('body > header').children;
+                    return innerWidth < 640 || [...left.children].every(e => e.getBoundingClientRect().right
+                      <= right.getBoundingClientRect().left + 1); })()"""
+                )
+        finally:
+            ui.page.set_viewport_size(shown_size)
+            ui.home()
