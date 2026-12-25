@@ -7279,6 +7279,18 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.true("document.getElementById('paperLanguage').value === 'en'")
         ui.page.unroute_all()
         ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Accounts", "a sign-in begun before a reload shows its code again", STUB):
+        settings(ui, "accounts")
+        code = {"state": "waiting", "message": "Type this code", "user_code": "AB12-CD34"}
+        stub(ui, "**/api/auth/browser-login/github", code)
+        stub(ui, "**/api/auth/browser-login", {"detail": "This is already in progress."}, 503)
+        ui.errors.clear()
+        ui.click("#btnLoginGithub")
+        ui.has("#loginStatusGithub", "AB12-CD34")
+        ui.page.unroute_all()
+        ui.js("stopBrowserLoginPoll('github')")
+        ui.errors.clear()  # the answer 503 above was made here
+        ui.click(ui.on("closeAuthModal()"))
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
         ui.js("toggleModelPicker()")

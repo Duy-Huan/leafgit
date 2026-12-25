@@ -13595,7 +13595,10 @@
         return;
       }
 
-      if (!res.ok) {
+      // Begun before the page was reloaded, or in another tab: go on with that one and its code.
+      const begun = res.ok ? null : await fetch(statusUrl).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      const goesOn = Boolean(begun) && ['pending', 'waiting'].includes(begun.state);
+      if (!res.ok && !goesOn) {
         const errData = await res.json().catch(() => ({}));
         const detail = typeof errData.detail === 'string' && errData.detail
           ? errData.detail
@@ -13606,7 +13609,7 @@
         return;
       }
 
-      const initData = await res.json().catch(() => ({}));
+      const initData = goesOn ? begun : await res.json().catch(() => ({}));
       const initState = typeof initData.state === 'string' && initData.state ? initData.state : 'pending';
       const initMsg = typeof initData.message === 'string' ? initData.message : '';
       const initCode = typeof initData.user_code === 'string' && initData.user_code ? initData.user_code : null;
