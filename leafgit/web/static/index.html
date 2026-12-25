@@ -13366,6 +13366,7 @@
       await loadAuthStatus();
       await loadAccount();
       if (!res.ok) return showToast(`Could not sign out: ${await apiError(res)}`, true);
+      document.getElementById('loginStatusGithub').classList.add('hidden');
       showToast('Signed out of GitHub');
     }
 

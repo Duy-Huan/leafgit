@@ -7295,6 +7295,12 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.click("#btnSaveOverleafAuth")
         ui.toast("Overleaf rejected this cookie")
         ui.fill("#authOlCookieInput", "")
+    with ui.case("Accounts", "after signing out, the last sign-in is not shown as valid"):
+        ui.js("renderBrowserLoginStatus('github', 'success', 'Signed in as matrix.', null)")
+        ui.shown("#loginStatusGithub")
+        ui.click(ui.on("disconnectGithubAuth()"))
+        ui.toast("Signed out of GitHub")
+        ui.gone("#loginStatusGithub")
         ui.click(ui.on("closeAuthModal()"))
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
