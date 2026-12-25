@@ -7314,6 +7314,11 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         menu = "document.getElementById('compileDropdownMenu')"
         assert ui.js(f"{menu}.scrollWidth <= {menu}.clientWidth")
         ui.click("#btnCompileMenu")
+    with ui.case("Appearance", "a blue button keeps white text in the light theme"):
+        ui.js("toggleThemeMode()")
+        color = "getComputedStyle(document.getElementById('btnSubmitLock')).color"
+        assert ui.js(color) == "rgb(255, 255, 255)"
+        ui.js("toggleThemeMode()")
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
         ui.js("toggleModelPicker()")
