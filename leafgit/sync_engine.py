@@ -372,7 +372,7 @@ class SyncEngine:
     def _abort_conflicted_merge(self, pulled: list[str], error_detail: str = "") -> SyncReport:
         conflict_out = self.git._run(["diff", "--name-only", "--diff-filter=U"])
         conflicts = [line for line in conflict_out.splitlines() if line]
-        self.git.run_raw(["merge", "--abort"])
+        self.git.abort_merge()
         if not conflicts:
             raise GitError(error_detail or f"git merge {OVERLEAF_BRANCH} failed")
         report = SyncReport(
@@ -404,7 +404,7 @@ class SyncEngine:
                 for line in self.git._run(["diff", "--name-only", "--diff-filter=U"]).splitlines()
                 if line
             ]
-            self.git.run_raw(["merge", "--abort"])
+            self.git.abort_merge()
             if not conflicts:
                 raise GitError(proc.stderr.strip() or proc.stdout.strip() or "git merge failed")
         report = SyncReport(
@@ -848,11 +848,11 @@ class SyncEngine:
         `changed_on_overleaf`, `kept_remote`, `not_synced`, `too_large` and `verified`.
         """
         with self._lock():
-            self.git.refuse_half_merge()
             self._ensure_gitignore_leafgit()
             # Overleaf first: if it cannot be read, nothing may be sent.
             seen: dict[str, bytes] = {}
             remote = self._remote_hashes(set(compute_file_hashes(self.repo_path)), seen)
+            self.git.refuse_half_merge()
             local = self._local_hashes()
             base = self._merged_base()
             blocked = set() if force else self._changed_on_overleaf(base, local, remote)

@@ -26,7 +26,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from leafgit import cli, fsutil, plugins, scm, server, updates, worktree_merge
+from leafgit import cli, conflicts, fsutil, plugins, scm, server, updates, worktree_merge
 from leafgit import project_lifecycle as pl
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.git_ops import GitError, GitManager
@@ -383,10 +383,13 @@ def _merge_ways(repo: Path, wid: str) -> list[Callable[[], Any]]:
     return [
         lambda: worktree_merge.merge_to_main(repo, wid, compile_check=True),
         lambda: worktree_merge.merge_selected(repo, wid, {"new.tex": "all"}, compile_check=True),
+        lambda: worktree_merge.merge_selected(  # everything, into a main nobody touched
+            repo, wid, {"new.tex": "all", "main.tex": "all"}, compile_check=True
+        ),
     ]
 
 
-@pytest.mark.parametrize("way", [0, 1])
+@pytest.mark.parametrize("way", [0, 1, 2])
 def test_a_merge_whose_compile_fails_leaves_main_alone(
     draft: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, way: int
 ) -> None:
@@ -408,7 +411,7 @@ def test_a_merge_whose_compile_fails_leaves_main_alone(
     assert compiler.free
 
 
-@pytest.mark.parametrize("way", [0, 1])
+@pytest.mark.parametrize("way", [0, 1, 2])
 def test_others_may_save_while_a_merge_compiles(
     draft: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, way: int
 ) -> None:
@@ -419,16 +422,17 @@ def test_others_may_save_while_a_merge_compiles(
     assert compiler.free and (repo / "new.tex").is_file()
 
 
+@pytest.mark.parametrize("way", [0, 1, 2])
 def test_a_worktree_that_moved_during_the_compile_is_not_merged(
-    draft: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+    draft: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, way: int
 ) -> None:
     repo, wid = draft
     compiler = Compiles(success=True)
     folder = repo / ".leafgit" / "worktrees" / "draft"
     compiler.meanwhile = lambda: git(folder, "commit", "-q", "--allow-empty", "-m", "later")
     monkeypatch.setattr(worktree_merge, "LatexCompiler", lambda: compiler)
-    with pytest.raises(WorktreeError, match="changed since the list was loaded"):
-        _merge_ways(repo, wid)[1]()
+    with pytest.raises(WorktreeError, match="worktree changed"):
+        _merge_ways(repo, wid)[way]()
     assert not (repo / "new.tex").exists()
 
 
@@ -653,13 +657,14 @@ def test_a_download_that_breaks_off_is_said_in_words(
         vscode_server._download(broken_off, tmp_path / "x", "0" * 64)
 
 
+@pytest.mark.parametrize("proxy", ["-1", "http://a\nb"])
 def test_a_proxy_that_is_no_address_is_refused_in_words(
-    config_dir: Path, sample_git_repo: Path
+    config_dir: Path, sample_git_repo: Path, proxy: str
 ) -> None:
     ProjectRegistry(config_dir).add_project("paper", sample_git_repo, "")
     for command in (["search", "x"], ["normalize"]):
-        done = CliRunner().invoke(cli.app, ["bib", *command, "--proxy", "-1"])
-        assert done.exit_code == 1 and "proxy" in done.output, done.output
+        done = CliRunner().invoke(cli.app, ["bib", *command, "--proxy", proxy])
+        assert done.exit_code == 1 and "Google Scholar error" in done.output
 
 
 def test_the_last_events_are_the_same_in_a_long_log(config_dir: Path) -> None:
@@ -716,3 +721,104 @@ def test_any_order_of_changes_keeps_links_and_what_others_wrote(
         assert (tmp_path / "shared" / "s.tex").read_text("utf-8") == "shared\n"
         assert git(repo, "ls-files", "-s", "figs").startswith("160000")
         assert git(repo, "branch", "--show-current") == "main"
+
+
+# --- a file here, a folder there: the undone merge and the resolver (BH98, BH99) ------
+
+
+def _in_each_others_place(paper: Paper, file_is_mine: bool) -> None:
+    """Both sides edit the same place, and here a file became a folder or a folder a file."""
+    repo = paper.repo
+    if file_is_mine:
+        (repo / "part").mkdir()
+        (repo / "part" / "x.tex").write_text("old\n", encoding="utf-8")
+    else:
+        (repo / "part").write_text("old\n", encoding="utf-8")
+    paper.sync()
+    if file_is_mine:
+        (repo / "part" / "x.tex").unlink()
+        (repo / "part").rmdir()
+        (repo / "part").write_text("mine\n", encoding="utf-8")
+        paper.files["part/x.tex"] = b"theirs\n"
+    else:
+        (repo / "part").unlink()
+        (repo / "part").mkdir()
+        (repo / "part" / "x.tex").write_text("mine\n", encoding="utf-8")
+        paper.files["part"] = b"theirs\n"
+    report = paper.engine.sync_bidirectional(push_github=False)
+    assert report.status == "conflict"
+
+
+def _resolve(paper: Paper, take: conflicts.Take) -> None:
+    """As the page does: list, choose and apply are separate requests; the author goes on."""
+    listed = conflicts.scan(paper.engine)
+    choices = {key: conflicts.Choice(take=take) for key in listed.unit_ids()}
+    done = conflicts.apply(paper.engine, listed.token, choices, "overleaf", push_github=False)
+    assert not done["error"] and done["report"]["status"] == "synced"
+
+
+def test_a_conflict_between_a_file_and_a_folder_leaves_the_paper_as_it_was(
+    sample_git_repo: Path, config_dir: Path
+) -> None:
+    paper = Paper(sample_git_repo, config_dir)
+    _in_each_others_place(paper, file_is_mine=True)
+    assert git(sample_git_repo, "status", "--porcelain") == ""
+    assert git(sample_git_repo, "rev-parse", "-q", "--verify", "MERGE_HEAD", ok=False) == ""
+    assert (sample_git_repo / "part").read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("take", ["local", "remote"])
+def test_the_author_resolves_a_file_against_a_folder(
+    sample_git_repo: Path, config_dir: Path, take: conflicts.Take, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paper = Paper(sample_git_repo, config_dir)
+    _in_each_others_place(paper, file_is_mine=True)
+    # Not saved in a commit yet: what is listed gets a new commit name each second.
+    (sample_git_repo / "main.tex").write_text("goes on\n", encoding="utf-8")
+    dates = iter(range(1_800_000_000, 1_900_000_000))
+    run = subprocess.run
+
+    def later(*args: Any, **kwargs: Any) -> Any:
+        env = {**(kwargs.get("env") or os.environ), "GIT_COMMITTER_DATE": f"{next(dates)} +0000"}
+        return run(*args, **{**kwargs, "env": env})
+
+    monkeypatch.setattr(subprocess, "run", later)
+    _resolve(paper, take)
+    paper.overleaf.made.clear()  # the author removes the empty folder there, as the report says
+    paper.sync()
+    names = {"part"} if take == "local" else {"part/x.tex"}
+    assert {n for n in git(sample_git_repo, "ls-files").split() if "part" in n} == names
+    assert {n for n in paper.files if "part" in n} == names
+    assert paper.files["main.tex"] == b"goes on\n"
+
+
+def test_both_a_folder_here_and_the_file_of_overleaf_can_stay(
+    sample_git_repo: Path, config_dir: Path
+) -> None:
+    paper = Paper(sample_git_repo, config_dir)
+    _in_each_others_place(paper, file_is_mine=False)
+    _resolve(paper, "remote")
+    paper.sync()
+    assert paper.files["part/x.tex"] == b"mine\n" and paper.files["part~theirs"] == b"theirs\n"
+
+
+def test_update_from_main_can_be_undone_when_a_folder_became_a_file(
+    sample_git_repo: Path, config_dir: Path
+) -> None:
+    (sample_git_repo / "part").mkdir()
+    (sample_git_repo / "part" / "x.tex").write_text("old\n", encoding="utf-8")
+    git(sample_git_repo, "add", "-A")
+    git(sample_git_repo, "commit", "-qm", "start")
+    rec = create_worktree(sample_git_repo, "draft")
+    folder = sample_git_repo / rec.rel_path
+    (folder / "part" / "x.tex").unlink()
+    (folder / "part").rmdir()
+    (folder / "part").write_text("mine\n", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "a file now")
+    (sample_git_repo / "part" / "x.tex").write_text("main goes on\n", encoding="utf-8")
+    git(sample_git_repo, "commit", "-qam", "edit")
+    assert worktree_merge.sync_from_main(sample_git_repo, rec.worktree_id)["status"] == "conflicts"
+    assert worktree_merge.abort_worktree_merge(sample_git_repo, rec.worktree_id)["aborted"]
+    assert git(folder, "status", "--porcelain") == ""
+    assert (folder / "part").read_text(encoding="utf-8") == "mine\n"

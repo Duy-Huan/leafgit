@@ -158,6 +158,16 @@ class GitManager:
                 "undo it (`git merge --abort`) first. Nothing was changed."
             )
 
+    def abort_merge(self) -> None:
+        """Undo a merge that stopped at a conflict."""
+        if self.run_raw(["merge", "--abort"]).returncode != 0:
+            # Git gives up where one side made a file of the other side's folder: what the merge
+            # itself put there is in the way. Both versions are in commits.
+            unmerged = _split_nul(self._checked(["diff", "--name-only", "-z", "--diff-filter=U"]))
+            if unmerged:
+                self._run(["--literal-pathspecs", "rm", "-q", "-f", "--", *unmerged])
+                self._run(["merge", "--abort"])
+
     def auto_backup(self, label: str = "pre-pull") -> str | None:
         """Create a safety commit if the working tree has uncommitted changes."""
         st = self.status()

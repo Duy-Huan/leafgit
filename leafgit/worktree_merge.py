@@ -17,7 +17,7 @@ from typing import Any
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
 from leafgit.fsutil import atomic_write_bytes, atomic_write_text, save_source, writing
-from leafgit.git_ops import PLAIN_NAMES
+from leafgit.git_ops import PLAIN_NAMES, GitError, GitManager
 from leafgit.worktree_manager import (
     WorktreeError,
     resolve_workspace_path,
@@ -497,7 +497,10 @@ def abort_worktree_merge(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     in_progress = _git(wt_path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)
     if in_progress.returncode != 0:
         return {"aborted": False, "worktree_id": rec.worktree_id}
-    _git(wt_path, "merge", "--abort")
+    try:
+        GitManager(wt_path).abort_merge()
+    except GitError as exc:
+        raise WorktreeError(str(exc)) from exc
     return {"aborted": True, "worktree_id": rec.worktree_id}
 
 
@@ -1213,6 +1216,7 @@ def merge_to_main(
     main_tex: str = "main.tex",
     engine: str = "pdflatex",
     local_resolutions: dict[str, Any] | None = None,
+    expect_head: str | None = None,
 ) -> dict[str, Any]:
     """Write a validated worktree's work into `main`'s files; commit nothing, delete nothing.
 
@@ -1231,6 +1235,7 @@ def merge_to_main(
             root, worktree_id, f"Worktree {rec.name}: commit changes before merge"
         )
         auto_committed = bool(snap["committed"])
+    seen = expect_head or _git(root, "rev-parse", rec.branch).stdout.strip()
     if compile_check:  # it takes its time, and the author goes on saving
         compiled = validate_merge(
             root, worktree_id, compile_check=True, main_tex=main_tex, engine=engine
@@ -1238,6 +1243,8 @@ def merge_to_main(
         if not compiled["ok"]:
             raise WorktreeError(" ".join(compiled["errors"]))
     with writing(root):
+        if _git(root, "rev-parse", rec.branch).stdout.strip() != seen:
+            raise WorktreeError("The worktree changed meanwhile; check it and merge again.")
         check = validate_merge(root, worktree_id, main_tex=main_tex, engine=engine)
         if not check["ok"]:
             raise WorktreeError(" ".join(check["errors"]))
@@ -1878,5 +1885,6 @@ def merge_selected(
         main_tex=main_tex,
         engine=engine,
         local_resolutions=local_resolutions,
+        expect_head=preview["head"],
     )
     return {**full, "partial": False, "files": sorted(chosen), **_skipped(preview, chosen)}

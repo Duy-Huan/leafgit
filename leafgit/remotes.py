@@ -357,7 +357,7 @@ def _github(
         merge = git.run_raw(["merge", "--no-edit", "--allow-unrelated-histories", theirs])
         if merge.returncode != 0:
             files = git._run(["diff", "--name-only", "--diff-filter=U"]).split("\n")
-            git.run_raw(["merge", "--abort"])
+            git.abort_merge()
             if not any(files):
                 raise GitError(merge.stderr.strip() or "git merge failed")
             return "conflict", (
