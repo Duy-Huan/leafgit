@@ -6630,6 +6630,19 @@ def typed_text_stays(ui: UI, paths: Paths) -> None:
         ui.toast("Switched workspace")
         ui.js(f"{wid}.then(id => fetch(`/api/worktrees/${{id}}?force=true`, {{method: 'DELETE'}}))")
         ui.until(lambda: "% typed in main" in editor(ui), "the text of main")
+    with ui.case("Typed text", "deleting a worktree tells how to bring its work back"):
+        made = """n => fetch('/api/worktrees', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({name: n, activate: false})}).then(r => r.json()).then(d => d.worktree)"""
+        record = ui.js(made, "kept one")
+        folder = paper / record["rel_path"]
+        (folder / "main.tex").write_text("only in this worktree\n", "utf-8")
+        ui.js("id => deleteWorktreeFromHeader(id)", record["worktree_id"])
+        ui.toast(f"Bring it back: git branch {record['branch']} ")
+        assert "are kept in Git" in ui.dialogs[-1]
+        command = next(t for t in ui.toasts() if "Bring it back" in t).split(": git ")[1]
+        git(paper, *command.split())
+        assert git(paper, "show", f"{record['branch']}:main.tex") == "only in this worktree"
+        git(paper, "branch", "-D", record["branch"])
     git(paper, "checkout", "-q", "--", "main.tex")
     with ui.case("Typed text", "a sync in another tab shows the new text of the open file"):
         ui.home()

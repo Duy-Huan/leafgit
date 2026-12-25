@@ -667,6 +667,7 @@ def create_app(
 
     turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
     # Steers at the front of the queue that wait for the turn they stopped to end
+    queue_locks: dict[int, asyncio.Lock] = {}
     restarting: dict[int, int] = {}
     mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
 
@@ -1093,7 +1094,7 @@ def create_app(
         return {"deleted": rel}
 
     @fastapi_app.post("/api/files/upload", status_code=201)
-    async def upload_entry(
+    def upload_entry(
         folder: str = Query(""),
         overwrite: bool = Query(False),
         file: UploadFile = File(...),
@@ -1103,7 +1104,7 @@ def create_app(
         name = Path(file.filename or "").name
         target = _tree_path(root, f"{folder}/{name}" if folder else name)
         rel = target.relative_to(root.resolve()).as_posix()
-        data = await file.read()
+        data = file.file.read()
         try:
             with writing(root):
                 if target.exists() and not (overwrite and target.is_file()):
@@ -1934,7 +1935,7 @@ def create_app(
 
         proj = _active_project()
         try:
-            entry = PaperOrchestra(proj.path, main_tex=proj.main_tex).record_review(
+            entry = PaperOrchestra(proj.path, _workspace_root(proj), proj.main_tex).record_review(
                 verdict=str(payload.get("verdict", "")),
                 feedback=str(payload.get("feedback", "")),
                 score=payload.get("score"),
@@ -2043,7 +2044,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @fastapi_app.post("/api/reviews/upload")
-    async def upload_review_files_api(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    def upload_review_files_api(files: list[UploadFile] = File(...)) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
 
         proj = _active_project()
@@ -2053,7 +2054,7 @@ def create_app(
             fname = Path(uf.filename or "reviewer.md").name
             if not fname.endswith(".md"):
                 fname = f"{fname}.md"
-            raw = (await uf.read()).decode("utf-8", errors="replace")
+            raw = uf.file.read().decode("utf-8", errors="replace")
             info = mgr.save_review(fname, raw)
             parsed = mgr.parse_review_markdown(info["name"])
             saved.append({**info, "item_count": parsed["item_count"]})
@@ -2094,7 +2095,7 @@ def create_app(
         allowed, blocked = [], []
         for row in targets:
             try:
-                check_autofix(proj.path, row)
+                check_autofix(proj.path, row, paper_root=_workspace_root(proj))
                 allowed.append(row)
             except AutoFixBlocked as exc:
                 blocked.append(exc.to_dict())
@@ -2139,13 +2140,17 @@ def create_app(
 
         proj = _active_project()
         span = req.target_location.strip()
-        if not span_resolves(proj.path, span):
+        root = _workspace_root(proj)
+        if not span_resolves(root, span):
             raise HTTPException(status_code=400, detail=SPAN_HINT)
         try:
             row = ReviewsManager(proj.path).update_item(review_file, item_id, target_location=span)
         except (ValueError, FileNotFoundError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"project": proj.name, "item": {**row, "autofix": autofix_state(proj.path, row)}}
+        return {
+            "project": proj.name,
+            "item": {**row, "autofix": autofix_state(proj.path, row, root)},
+        }
 
     @fastapi_app.post("/api/reviews/{review_file}/approve")
     def approve_review_api(review_file: str, req: ReviewApproveRequest) -> dict[str, Any]:
@@ -2212,7 +2217,7 @@ def create_app(
 
         proj = _active_project()
         try:
-            row = ReviewsManager(proj.path).auto_link_revise_diff(
+            row = ReviewsManager(proj.path, _workspace_root(proj)).auto_link_revise_diff(
                 req.review_file, req.item_id, file_path=req.file_path
             )
         except (ValueError, FileNotFoundError, KeyError) as exc:
@@ -2314,10 +2319,11 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         states = manager.states(review_file)
+        root = _workspace_root(proj)
         shown: list[dict[str, Any]] = [
             {
                 **r,
-                "autofix": autofix_state(proj.path, r),
+                "autofix": autofix_state(proj.path, r, root),
                 "needs_approval": needs_approval(r),
                 **states[str(r.get("item_id", ""))],
             }
@@ -3637,21 +3643,23 @@ def create_app(
         return " ".join([item["prompt"] or "See the attached files.", *refs])
 
     async def _publish_queue(proj: ProjectConfig, sid: int, **extra: Any) -> None:
+        queue = await asyncio.to_thread(chat_queue.list, sid)
         await bus.publish(
             SyncEvent(
                 event_type="chat_queue",
                 project=proj.name,
                 message="Chat queue changed",
-                payload={"session_id": sid, "queue": chat_queue.list(sid), **extra},
+                payload={"session_id": sid, "queue": queue, **extra},
             )
         )
 
     async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
         """Start a queued message as the chat's next turn. It leaves the queue only then: what
-        fails on the way, or a server that is killed, takes no message with it."""
+        fails on the way, or a server that is killed, takes no message with it.
+        The caller holds `_queue_turn(sid)`."""
         detail = session_store.get_session_detail(sid)
         if detail is None:
-            chat_queue.remove(sid, item["id"])  # the chat was deleted
+            await asyncio.to_thread(chat_queue.remove, sid, item["id"])  # the chat was deleted
             return False
         provider = str(item["provider"] or "claude")
         req = RemoteDispatchRequest(
@@ -3674,14 +3682,18 @@ def create_app(
             skill_ctx = _skill_context(proj, req)
         except HTTPException as exc:
             held = held or f"A skill of this message is not available: {exc.detail}"
-        if _turn_active(sid) or chat_queue.get(sid, item["id"]) is None:
+        waiting = await asyncio.to_thread(chat_queue.get, sid, item["id"])
+        if _turn_active(sid) or waiting is None:
             await _publish_queue(proj, sid)
             return False  # another tab was faster
         if held:
             await _publish_queue(proj, sid, error=held)
             return False
-        session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
-        msg = session_store.add_message(
+        await asyncio.to_thread(
+            session_store.update_session_model, sid, native, req.model_name, repo_path=proj.path
+        )
+        msg = await asyncio.to_thread(
+            session_store.add_message,
             sid,
             "user",
             _queued_label(item) + (item["prompt"] or "(Attached files)"),
@@ -3691,19 +3703,27 @@ def create_app(
         _launch_turn(
             proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
         )
-        chat_queue.remove(sid, item["id"])
+        await asyncio.to_thread(chat_queue.remove, sid, item["id"])
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
         await _announce_refs(proj, _queued_refs(proj, item))
         return True
 
+    def _queue_turn(sid: int) -> asyncio.Lock:
+        """One change of a chat's queue at a time, in the order asked: the file is written in a
+        thread, for another process may hold it, and the server must go on meanwhile."""
+        return queue_locks.setdefault(sid, asyncio.Lock())
+
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
         """After a turn: a Steer that stopped it goes first, else the next queued message."""
-        if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
-            return
-        item = chat_queue.first(sid) if restarting.pop(sid, 0) or ended_well else None
-        if item is not None:
-            await _start_queued(proj, sid, item)
+        async with _queue_turn(sid):
+            if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
+                return
+            if not (restarting.pop(sid, 0) or ended_well):
+                return
+            item = await asyncio.to_thread(chat_queue.first, sid)
+            if item is not None:
+                await _start_queued(proj, sid, item)
 
     def _queue_session(session_id: int) -> ProjectConfig:
         if session_store.get_session_detail(session_id) is None:
@@ -3712,7 +3732,7 @@ def create_app(
         return proj
 
     @fastapi_app.get("/api/agent/sessions/{session_id}/queue")
-    async def list_chat_queue(session_id: int) -> dict[str, Any]:
+    def list_chat_queue(session_id: int) -> dict[str, Any]:
         _queue_session(session_id)
         return {"queue": chat_queue.list(session_id), "running": _turn_active(session_id)}
 
@@ -3731,37 +3751,46 @@ def create_app(
             ),
         )  # an unknown skill is refused now, not when its turn starts
         _remember_mcp_url(request)
-        try:
-            item = chat_queue.add(session_id, req.model_dump())
-        except QueueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        started = False
-        if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
-            first = chat_queue.first(session_id) or item
-            started = await _start_queued(proj, session_id, first)
-        else:
-            await _publish_queue(proj, session_id)
-        return {"item": item, "queue": chat_queue.list(session_id), "started": started}
+        async with _queue_turn(session_id):
+            try:
+                item = await asyncio.to_thread(chat_queue.add, session_id, req.model_dump())
+            except QueueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            started = False
+            if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
+                first = await asyncio.to_thread(chat_queue.first, session_id) or item
+                started = await _start_queued(proj, session_id, first)
+            else:
+                await _publish_queue(proj, session_id)
+            return {
+                "item": item,
+                "queue": await asyncio.to_thread(chat_queue.list, session_id),
+                "started": started,
+            }
 
     @fastapi_app.patch("/api/agent/sessions/{session_id}/queue/{item_id}")
     async def edit_chat_queue(session_id: int, item_id: str, req: ChatQueuePatch) -> dict[str, Any]:
         proj = _queue_session(session_id)
-        try:
-            item = chat_queue.update(session_id, item_id, prompt=req.prompt, position=req.position)
-        except QueueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if item is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        await _publish_queue(proj, session_id)
-        return {"item": item, "queue": chat_queue.list(session_id)}
+        async with _queue_turn(session_id):
+            try:
+                item = await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, prompt=req.prompt, position=req.position
+                )
+            except QueueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if item is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            await _publish_queue(proj, session_id)
+            return {"item": item, "queue": await asyncio.to_thread(chat_queue.list, session_id)}
 
     @fastapi_app.delete("/api/agent/sessions/{session_id}/queue/{item_id}")
     async def remove_chat_queue(session_id: int, item_id: str) -> dict[str, Any]:
         proj = _queue_session(session_id)
-        if chat_queue.remove(session_id, item_id) is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        await _publish_queue(proj, session_id)
-        return {"queue": chat_queue.list(session_id)}
+        async with _queue_turn(session_id):
+            if await asyncio.to_thread(chat_queue.remove, session_id, item_id) is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            await _publish_queue(proj, session_id)
+            return {"queue": await asyncio.to_thread(chat_queue.list, session_id)}
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/queue/{item_id}/steer")
     async def steer_chat_queue(session_id: int, item_id: str, request: Request) -> dict[str, Any]:
@@ -3773,41 +3802,52 @@ def create_app(
         from leafgit.agent_runner import is_compact
 
         proj = _queue_session(session_id)
-        item = chat_queue.get(session_id, item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        _remember_mcp_url(request)
-        mode = (
-            "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
-        )
-        if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
-            started = await _start_queued(proj, session_id, item)
-            return {"status": "started" if started else "queued", "mode": mode}
-        if is_compact(str(item["provider"] or "claude"), item["prompt"]):
-            return {"status": "queued", "mode": mode}  # a command of its own, after this turn
-        outcome = run_registry.steer(
-            session_id,
-            "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
-        )
-        if outcome == "restart":
-            # Behind the Steers before it: each becomes a turn, in their order.
-            chat_queue.update(session_id, item_id, position=restarting.get(session_id, 0))
-            restarting[session_id] = restarting.get(session_id, 0) + 1
-            run_registry.stop(session_id)
-            await _publish_queue(proj, session_id, steered=item_id)
-            return {"status": "steered", "mode": "restart"}
-        if outcome == "live":
-            chat_queue.remove(session_id, item_id)
-            msg = session_store.add_message(
-                session_id,
-                "user",
-                _queued_label(item) + (item["prompt"] or "(Attached files)"),
-                attachments=item["attachments"],
-                repo_path=proj.path,
+        async with _queue_turn(session_id):
+            item = await asyncio.to_thread(chat_queue.get, session_id, item_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            _remember_mcp_url(request)
+            mode = (
+                "live"
+                if str(item["provider"] or "claude").strip().lower() == "claude"
+                else "restart"
             )
-            await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
-            return {"status": "steered", "mode": "live"}
-        return {"status": "queued", "mode": mode}  # stdin is closed or the turn is just starting
+            if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
+                started = await _start_queued(proj, session_id, item)
+                return {"status": "started" if started else "queued", "mode": mode}
+            if is_compact(str(item["provider"] or "claude"), item["prompt"]):
+                return {"status": "queued", "mode": mode}  # a command of its own, after this turn
+            outcome = run_registry.steer(
+                session_id,
+                "\n\n".join(
+                    b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b
+                ),
+            )
+            if outcome == "restart":
+                # Behind the Steers before it: each becomes a turn, in their order.
+                await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, position=restarting.get(session_id, 0)
+                )
+                restarting[session_id] = restarting.get(session_id, 0) + 1
+                run_registry.stop(session_id)
+                await _publish_queue(proj, session_id, steered=item_id)
+                return {"status": "steered", "mode": "restart"}
+            if outcome == "live":
+                await asyncio.to_thread(chat_queue.remove, session_id, item_id)
+                msg = await asyncio.to_thread(
+                    session_store.add_message,
+                    session_id,
+                    "user",
+                    _queued_label(item) + (item["prompt"] or "(Attached files)"),
+                    attachments=item["attachments"],
+                    repo_path=proj.path,
+                )
+                await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
+                return {"status": "steered", "mode": "live"}
+            return {
+                "status": "queued",
+                "mode": mode,
+            }  # stdin is closed or the turn is just starting
 
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
@@ -4110,7 +4150,7 @@ def create_app(
         return {"project": proj.name, "task": task.model_dump()}
 
     @fastapi_app.post("/api/ide/scoped-edit/{edit_id}/accept")
-    async def ide_scoped_edit_accept(edit_id: str, req: ScopedEditAcceptRequest) -> dict[str, Any]:
+    def ide_scoped_edit_accept(edit_id: str, req: ScopedEditAcceptRequest) -> dict[str, Any]:
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
@@ -4133,7 +4173,7 @@ def create_app(
                 highlight=proj.highlight_links,
             )
             compile_res = comp.model_dump()
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="scoped_edit_accepted",
                 project=proj.name,
@@ -4445,7 +4485,7 @@ def create_app(
         return {"project": proj.name, **res.model_dump()}
 
     @fastapi_app.post("/api/notebooklm/notes")
-    async def notebooklm_save_note_api(req: NotebookLMNoteRequest) -> dict[str, Any]:
+    def notebooklm_save_note_api(req: NotebookLMNoteRequest) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge
 
         proj = _active_project()
@@ -4455,7 +4495,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4466,14 +4506,14 @@ def create_app(
         return {"project": proj.name, "note": note}
 
     @fastapi_app.delete("/api/notebooklm/notes/{note_id}")
-    async def notebooklm_delete_note_api(note_id: str) -> dict[str, Any]:
+    def notebooklm_delete_note_api(note_id: str) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge
 
         proj = _active_project()
         deleted = NotebookLMBridge(proj.path).delete_note(note_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Note '{note_id}' not found.")
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4541,7 +4581,7 @@ def create_app(
         }
 
     @fastapi_app.post("/api/git/merge-branch")
-    async def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+    def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
         from leafgit.worktree_merge import commit_worktree
         from leafgit.worktree_registry import WorktreeRegistry
 
@@ -4561,7 +4601,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not res["merged"]:
             return {"project": proj.name, **res}
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="worktree_merged",
                 project=proj.name,
