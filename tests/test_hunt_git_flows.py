@@ -6,8 +6,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from leafgit import scm, versions
 from leafgit import worktree_merge as wm
+from leafgit.git_ops import GitError, GitManager
+from leafgit.registry import ProjectRegistry
+from leafgit.web.app import create_app
 from leafgit.worktree_manager import WorktreeError, create_worktree
 
 BODY = "".join(f"line {i}\n" for i in range(60))
@@ -111,3 +116,109 @@ def test_a_proposal_changes_only_a_file_in_conflict(sample_git_repo: Path) -> No
     wm.apply_conflict_resolutions(repo, wid, {tex.name: proposal})
     lines = tex.read_bytes().decode().split("\r\n")
     assert lines[5] == "both fives" and "line 40, typed meanwhile" in lines
+
+
+def test_a_typed_resolution_has_the_line_ends_of_its_file(sample_git_repo: Path) -> None:
+    """BH169: text typed for a conflict gave a file with Windows line ends mixed ones."""
+    wid, tex = half_merged(sample_git_repo, eol="\r\n")
+    typed = [{"take": "custom", "text": "one\ntwo"}]
+    wm.resolve_conflict_regions(sample_git_repo, wid, {tex.name: typed})
+    data = tex.read_bytes()
+    assert b"\r\none\r\ntwo\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+
+
+# --- Git and versions --------------------------------------------------------------------------
+
+
+def stopped(repo: Path, command: str) -> None:
+    """`repo` in the middle of a Git command that stopped at a conflict in a.tex."""
+    (repo / "a.tex").write_text("base\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    here = git(repo, "branch", "--show-current")
+    git(repo, "checkout", "-qb", "other")
+    (repo / "a.tex").write_text("theirs\n")
+    git(repo, "commit", "-qam", "theirs")
+    git(repo, "checkout", "-q", here)
+    (repo / "a.tex").write_text("mine\n")
+    if command == "stash":
+        git(repo, "stash")
+        (repo / "a.tex").write_text("newer\n")
+    git(repo, "commit", "-qam", "mine")
+    args = {"stash": ["stash", "pop"], "revert": ["revert", "HEAD~1"]}.get(
+        command, [command, "other"]
+    )
+    if command == "revert":
+        (repo / "a.tex").write_text("newest\n")
+        git(repo, "commit", "-qam", "newest")
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    assert done.returncode, done.stdout
+
+
+@pytest.mark.parametrize("command", ["merge", "rebase", "cherry-pick", "revert", "stash"])
+def test_the_advice_in_a_half_done_git_command_works(sample_git_repo: Path, command: str) -> None:
+    """During a rebase the message advised `git merge --abort`, which does nothing there."""
+    stopped(sample_git_repo, command)
+    gm = GitManager(sample_git_repo)
+    with pytest.raises(GitError, match="Nothing was changed") as told:
+        gm.auto_backup("sync")
+    if command == "stash":
+        assert "undo it" not in str(told.value)
+    else:
+        assert f"`git {command} --abort`" in str(told.value)
+        git(sample_git_repo, command, "--abort")
+
+
+def test_a_commit_takes_no_conflict_marks(sample_git_repo: Path) -> None:
+    """BH171: a commit in the Git tab during a half done merge committed the marks."""
+    stopped(sample_git_repo, "merge")
+    gm = GitManager(sample_git_repo)
+    with pytest.raises(GitError, match="Still with conflict markers: a.tex"):
+        gm.commit("take it")
+    (sample_git_repo / "a.tex").write_text("settled\n")
+    assert gm.commit("take it")
+    assert len(git(sample_git_repo, "log", "-1", "--format=%p").split()) == 2
+
+
+def test_merging_a_half_updated_worktree_says_why_not(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    half_merged(sample_git_repo)
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        answer = client.post("/api/git/merge-branch", json={"branch": "leafgit/wt/intro"})
+    assert answer.status_code == 400 and "conflict markers" in answer.json()["detail"]
+
+
+def test_a_message_copied_from_a_pdf_breaks_no_list(sample_git_repo: Path) -> None:
+    """BH173: with U+2028 or a form feed in a commit message the Git page stayed empty."""
+    said = "a title\u2028from a PDF\x0cpage 2"
+    (sample_git_repo / "a.tex").write_text("a\n")
+    gm = GitManager(sample_git_repo)
+    gm.commit(said)
+    git(sample_git_repo, "tag", "-a", "v1", "-m", said)
+    git(sample_git_repo, "tag", "-a", "v2", "-m", "second")
+    assert gm.log()[0]["message"] == said
+    assert gm.graph()[0]["message"] == said
+    assert scm.history(gm)[0]["message"] == said
+    assert {v["name"]: v["message"] for v in versions.listing(sample_git_repo)} == {
+        "v1": said,
+        "v2": "second",
+    }
+
+
+def test_new_files_in_a_new_folder_show_as_new(sample_git_repo: Path) -> None:
+    """BH178"""
+    (sample_git_repo / "chương 1" / "a").mkdir(parents=True)
+    (sample_git_repo / "chương 1" / "a" / "é.tex").write_text("x")
+    listed = {i["path"]: i["status"] for i in GitManager(sample_git_repo).worktree_tree()}
+    assert listed["chương 1/a/é.tex"] == "untracked"
+
+
+def test_git_that_speaks_vietnamese(sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BH179: "Already up to date" was looked for in Git's translated answer."""
+    monkeypatch.setenv("LANGUAGE", "vi")
+    rec = create_worktree(sample_git_repo, "vi")
+    assert wm.sync_from_main(sample_git_repo, rec.worktree_id)["status"] == "up_to_date"
+    assert GitManager(sample_git_repo).run_raw(["status"]).stdout.startswith("On branch")

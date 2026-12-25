@@ -6,7 +6,6 @@ excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignor
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -17,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from leafgit.fsutil import atomic_write_text
-from leafgit.git_ops import PLAIN_NAMES, parse_porcelain_z
+from leafgit.git_ops import PLAIN_NAMES, english, parse_porcelain_z
 from leafgit.worktree_registry import (
     BRANCH_PREFIX,
     WORKTREES_REL,
@@ -46,7 +45,7 @@ def _git(
         errors="replace",
         capture_output=True,
         check=False,
-        env=None if index is None else {**os.environ, "GIT_INDEX_FILE": str(index)},
+        env=english() if index is None else {**english(), "GIT_INDEX_FILE": str(index)},
     )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"git {' '.join(args)} failed"

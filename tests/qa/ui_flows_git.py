@@ -154,3 +154,138 @@ def merge_center_hunt(ui: UI, paths: Paths) -> None:
         ui.has("#wtTabDiffViewer", "missing on disk")
         ui.has("#wtTabTitle", "aa")
         ui.gone("#btnWtTabMerge")
+
+
+@flow
+def merge_again_hunt(ui: UI, paths: Paths) -> None:
+    """BH168: a file that changes while the author settles the others is asked on its own."""
+    paper = own_paper(ui, paths, "hunt-again")
+    new = {TEXT: five("W five"), "body.tex": "-- worktree\nHi.\n", "chương/mới.tex": "new\n"}
+    a, in_a = worktree(ui, paper, "aa", new)
+    ui.home()
+    with ui.case(
+        "Merge Center", "the button works again when the server did not answer (BH168)", NO
+    ):
+        center(ui, a)
+        ui.page.route("**/merge-selected", lambda route: route.abort())
+        ui.click("#btnMergeSelected")
+        ui.toast("did not answer")
+        ui.true("!document.getElementById('btnMergeSelected').disabled")
+        ui.page.unroute_all()
+    with ui.case(
+        "Merge Center", "settled files keep their answer when another one changes (BH168)"
+    ):
+        (paper / TEXT).write_text(five("My five"), "utf-8")
+        (paper / "body.tex").write_text("-- mine\nHi.\n", "utf-8")
+        ui.click("#btnMergeIntoMain")
+        ui.click(f'[data-local-file="{TEXT}"] [data-side-take="ours"]')
+        ui.click('[data-local-file="body.tex"] [data-side-take="ours"]')
+        (paper / "body.tex").write_text("-- mine again\nHi.\n", "utf-8")
+        ui.click("#btnLocalMergeApply")
+        ui.gone(f'[data-local-file="{TEXT}"]')
+        ui.click('[data-local-file="body.tex"] [data-side-take="ours"]')
+        ui.click("#btnLocalMergeApply")
+        ui.toast("Merged into main")
+        ui.gone("#localMergeModal")
+        assert (paper / "body.tex").read_text("utf-8") == "-- mine again\nHi.\n"
+        assert (paper / TEXT).read_text("utf-8") == five("My five")
+        assert (paper / "chương" / "mới.tex").is_file()
+    with ui.case("Merge Center", "a second press does not merge again (BH168)"):
+        (in_a / "body.tex").write_text("-- newer\nHi.\n", "utf-8")
+        git(in_a, "commit", "-qam", "newer")
+        git(paper, "checkout", "-q", "--", ".")
+        center(ui, a)
+        ui.js("[1, 2].forEach(() => document.getElementById('btnMergeIntoMain').click())")
+        ui.toast("Merged into main")
+        ui.page.wait_for_timeout(700)
+        assert not any("Nothing new" in said for said in ui.toasts()), ui.toasts()
+    with ui.case("Merge Center", "nothing is said to be left after the rest is merged too (BH168)"):
+        (in_a / TEXT).write_text(five("W five").replace("line 40\n", "W 40\n"), "utf-8")
+        git(in_a, "commit", "-qam", "two parts")
+        git(paper, "checkout", "-q", "--", ".")
+        center(ui, a)
+        ui.true("window.mergePick.preview.files.length === 2")
+        ui.js("mergePickSetAll(false)")
+        ui.click('[data-merge-file="body.tex"] input')
+        ui.click("#btnMergeSelected")
+        ui.toast("2 part(s) left in the worktree")
+        ui.true("window.mergePick.preview.files.length === 1")
+        ui.js("mergePickSetAll(true)")
+        ui.click("#btnMergeSelected")
+        ui.true("window.mergePick.preview.files.length === 0")
+        last = ui.toasts()[-1]
+        assert "Merged into main" in last and "left in the worktree" not in last, last
+        assert (paper / TEXT).read_bytes() == (in_a / TEXT).read_bytes()
+
+
+def typed(ui: UI, path: str, text: str) -> None:
+    """Text in the editor that nobody has saved."""
+    ui.js("switchTab('ide')")
+    ui.js(f"openFile({json.dumps(path)})")
+    ui.true(f"currentFile === {json.dumps(path)}")
+    ui.js(
+        """text => { const v = window.cmView;
+        v.dispatch({changes: {from: v.state.doc.length, insert: text}}); }""",
+        text,
+    )
+
+
+@flow
+def git_page_hunt(ui: UI, paths: Paths) -> None:
+    """BH170 to BH177: the Git tab, versions and the submission lock."""
+    paper = own_paper(ui, paths, "hunt-git")
+    with ui.case("Git", "typed text is a change to commit as the tab opens (BH172)"):
+        typed(ui, "main.tex", "% typed, not saved\n")
+        ui.js("switchTab('sync')")
+        ui.shown('.git-file[value="main.tex"]')
+    with ui.case("Git", "an unticked file stays unticked through a refresh (BH170)"):
+        (paper / "private.txt").write_text("not for GitHub\n", "utf-8")
+        ui.js("loadGitStatus()")
+        ui.page.locator('.git-file[value="private.txt"]').uncheck()
+        ui.fill("#commitMessage", "only the paper")
+        for _ in range(2):
+            mark = len(ui.responses)
+            ui.js("loadGitStatus()")
+            ui.until(
+                lambda n=mark: any(p == "/api/git/tree" for _m, p, _s in ui.responses[n:]),
+                "a refresh",
+            )
+        assert not ui.page.locator('.git-file[value="private.txt"]').is_checked()
+        ui.js("gitCommit(false); gitCommit(false)")
+        ui.toast("Committed")
+        ui.page.wait_for_timeout(700)
+        assert not any("nothing to commit" in said.lower() for said in ui.toasts()), ui.toasts()
+        assert git(paper, "show", "--format=", "--name-only", "HEAD") == "main.tex"
+        ui.true("document.querySelector('.git-file[value=\"private.txt\"]').checked")
+    with ui.case("Versions", "going back shows the version's text in the editor (BH174)"):
+        git(paper, "tag", "-a", "before", "-m", "before")
+        (paper / "later.tex").write_text("later\n", "utf-8")
+        (paper / "main.tex").write_text("% all new\n", "utf-8")
+        git(paper, "add", "main.tex", "later.tex")
+        git(paper, "commit", "-qm", "later")
+        ui.home()
+        ui.true("getEditorValue().includes('all new')")
+        ui.js("switchTab('sync')")
+        ui.js("restoreVersion('before')")
+        ui.toast("The files are as in before")
+        ui.true("getEditorValue().includes('typed, not saved')")
+        ui.true("!treeData.files.some(f => f.path === 'later.tex')")
+    with ui.case(
+        "Submission",
+        "the lock holds what is typed, and says that the push failed (BH172, BH175)",
+        NO,
+    ):
+        git(paper, "remote", "add", "origin", "/nonexistent/paper.git")
+        typed(ui, "body.tex", "typed before the lock\n")
+        ui.click("#btnHeaderSubmission")
+        ui.page.locator("#subAutoCommitChk").set_checked(True)
+        ui.js("submitPaperLock(); submitPaperLock()")
+        ui.toast("but the push failed")
+        assert not any("already exists" in said for said in ui.toasts()), ui.toasts()
+        tag = git(paper, "tag", "-l", "submit-*")
+        assert "typed before the lock" in git(paper, "show", f"{tag}:body.tex")
+    with ui.case("Branches", "only uncommitted changes offer the stash (BH177)", NO):
+        ui.dialogs.clear()
+        ui.js("switchHeaderBranch('nowhere')")
+        ui.toast("Unknown branch: nowhere")
+        assert not ui.dialogs, ui.dialogs

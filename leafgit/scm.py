@@ -128,12 +128,12 @@ def history(
     """Commits reachable from `ref`, newest first, optionally only those touching `path`."""
     sha = resolve_ref(gm, ref)
     fmt = "%H%x1f%h%x1f%an%x1f%ad%x1f%s"
-    args = ["log", sha, f"--skip={max(skip, 0)}", f"-n{min(max(limit, 1), 200)}"]
+    args = ["log", "-z", sha, f"--skip={max(skip, 0)}", f"-n{min(max(limit, 1), 200)}"]
     args += ["--date=short", f"--pretty=format:{fmt}"]
     if path:
         args += ["--", clean_path(path)]
     entries = []
-    for line in gm._checked(args).splitlines():
+    for line in filter(None, gm._checked(args).split("\0")):
         full, short, author, date, subject = line.split("\x1f", 4)
         entries.append(
             {"sha": full, "short": short, "author": author, "date": date, "message": subject}

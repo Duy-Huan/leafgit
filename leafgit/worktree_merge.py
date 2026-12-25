@@ -17,7 +17,7 @@ from typing import Any
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
 from leafgit.fsutil import atomic_write_bytes, atomic_write_text, save_source, writing
-from leafgit.git_ops import PLAIN_NAMES, GitError, GitManager
+from leafgit.git_ops import PLAIN_NAMES, GitError, GitManager, english, has_conflict_marks
 from leafgit.worktree_manager import (
     WorktreeError,
     resolve_workspace_path,
@@ -37,6 +37,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         text=True,
         errors="replace",
         capture_output=True,
+        env=english(),
         check=False,
     )
     if check and proc.returncode != 0:
@@ -519,14 +520,6 @@ def apply_conflict_resolutions(
     return {"applied": sorted(resolutions), "committed": commit}
 
 
-def _has_marks(path: Path) -> bool:
-    """Whether a file still holds a whole conflict as Git writes it."""
-    if not path.is_file():
-        return False
-    found = {mark[:1] for mark in _MARKER_RE.findall(path.read_text("utf-8", errors="replace"))}
-    return found == {"<", "=", ">"}
-
-
 def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str, Any]:
     """Stage and commit all working-tree edits inside the given worktree."""
     root = repo_path.resolve()
@@ -537,7 +530,7 @@ def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str
     if not clean_msg:
         raise WorktreeError("Commit message cannot be empty.")
     unmerged = _git(wt_path, "diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0")
-    left = [rel for rel in unmerged if rel and _has_marks(wt_path / rel)]
+    left = [rel for rel in unmerged if rel and has_conflict_marks(wt_path / rel)]
     if left:
         raise WorktreeError(f"Still with conflict markers: {', '.join(left)}. Settle them first.")
     _git(wt_path, "add", "-A")
@@ -1516,6 +1509,8 @@ def resolve_segments(segs: list[Segment], choices: Any, where: str) -> bytes:
             f"{where} has {len(regions)} conflict(s) but {got} choice(s) came; reload it."
         )
     out: list[bytes] = []
+    whole = b"".join(part for seg in segs for part in seg.values())
+    windows = b"\r\n" in whole and b"\n" not in whole.replace(b"\r\n", b"")
     picks = iter(choices)
     for seg in segs:
         if "text" in seg:
@@ -1533,6 +1528,8 @@ def resolve_segments(segs: list[Segment], choices: Any, where: str) -> bytes:
                 raise WorktreeError(f"{where}: the custom text still has conflict markers.")
             if custom and not custom.endswith("\n"):
                 custom += "\n"
+            if windows:  # the page sends plain line ends; the file keeps its own
+                custom = re.sub(r"\r?\n", "\r\n", custom)
             out.append(custom.encode("utf-8"))
         elif take == "both":
             out.append(seg["ours"] + seg["theirs"])

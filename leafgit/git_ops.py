@@ -18,6 +18,12 @@ class GitError(Exception):
 # Git writes "k\\341\\272\\277t.tex" for a name with accents otherwise, and no file has that name.
 PLAIN_NAMES = ("-c", "core.quotePath=false")
 
+
+def english() -> dict[str, str]:
+    """The environment for Git: its answers are read here, so they must not be translated."""
+    return {**os.environ, "LANGUAGE": "en"}
+
+
 _URL_CREDS = re.compile(r"(https?://)[^/\s@]+@")
 
 
@@ -77,6 +83,17 @@ def parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
     return entries
 
 
+_MARK_RE = re.compile(r"^(<{7}|={7}|>{7})", re.MULTILINE)
+
+
+def has_conflict_marks(path: Path) -> bool:
+    """Whether a file still holds a whole conflict as Git writes it."""
+    if not path.is_file():
+        return False
+    found = {mark[:1] for mark in _MARK_RE.findall(path.read_text("utf-8", errors="replace"))}
+    return found == {"<", "=", ">"}
+
+
 def _reject_option(value: str) -> str:
     """Refuse user-supplied refs/remotes that git would parse as command-line options."""
     if value.startswith("-"):
@@ -100,6 +117,7 @@ class GitManager:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=english(),
             check=False,
         )
 
@@ -153,10 +171,33 @@ class GitManager:
         """Stop where files still wait for the author's answer to a conflict: `git add` would
         take the conflict marks for it."""
         if unmerged := self._run(["diff", "--name-only", "--diff-filter=U"]):
+            what = self._half_done()
+            undo = f" or undo it (`git {what} --abort`)" if what else ""
             raise GitError(
-                f"A Git merge is half done here ({', '.join(unmerged.splitlines())}): finish it or "
-                "undo it (`git merge --abort`) first. Nothing was changed."
+                f"A Git {what or 'merge'} is half done here ({', '.join(unmerged.splitlines())}): "
+                f"finish it{undo} first. Nothing was changed."
             )
+
+    def _half_done(self) -> str:
+        """The Git command that stopped at a conflict; "" for one without a way to undo it
+        (`git stash pop`)."""
+        marks = {
+            "rebase-merge": "rebase",
+            "rebase-apply": "rebase",
+            "CHERRY_PICK_HEAD": "cherry-pick",
+            "REVERT_HEAD": "revert",
+            "MERGE_HEAD": "merge",
+        }
+        for name, command in marks.items():
+            if (self.repo_path / self._run(["rev-parse", "--git-path", name])).exists():
+                return command
+        return ""
+
+    def refuse_conflict_marks(self) -> None:
+        """A commit must not take a conflict nobody settled for text."""
+        unmerged = _split_nul(self._checked(["diff", "--name-only", "-z", "--diff-filter=U"]))
+        if left := [rel for rel in unmerged if has_conflict_marks(self.repo_path / rel)]:
+            raise GitError(f"Still with conflict markers: {', '.join(left)}. Settle them first.")
 
     def abort_merge(self) -> None:
         """Undo a merge that stopped at a conflict."""
@@ -183,6 +224,7 @@ class GitManager:
 
         With `paths`, only those files go into the commit; the rest stays as it is.
         """
+        self.refuse_conflict_marks()
         only = ["--", *paths] if paths else []
         # The names come from a file list: git must not read them as patterns.
         literal = ["--literal-pathspecs"] if paths else []
@@ -237,7 +279,7 @@ class GitManager:
             capture_output=True,
             text=True,
             errors="replace",
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env={**english(), "GIT_TERMINAL_PROMPT": "0"},
             stdin=subprocess.DEVNULL,
             check=False,
         )
@@ -271,9 +313,9 @@ class GitManager:
     def log(self, limit: int = 10) -> list[dict[str, str]]:
         """Return recent commit history entries."""
         fmt = "%h%x1f%an%x1f%ad%x1f%s"
-        raw = self._run(["log", f"-n{limit}", "--date=short", f"--pretty=format:{fmt}"])
+        raw = self._run(["log", "-z", f"-n{limit}", "--date=short", f"--pretty=format:{fmt}"])
         entries: list[dict[str, str]] = []
-        for line in raw.splitlines():
+        for line in _split_nul(raw):  # a message may hold what Python takes for a line end
             sha, author, date, message = line.split("\x1f", 3)
             entries.append({"sha": sha, "author": author, "date": date, "message": message})
         return entries
@@ -312,7 +354,7 @@ class GitManager:
             ]
         )
         entries: list[dict[str, object]] = []
-        for line in raw.splitlines():
+        for line in raw.split("\n"):
             if marker not in line:
                 continue
             graph_part, rest = line.split(marker, 1)
@@ -360,7 +402,9 @@ class GitManager:
                 file_status = "staged"
             elif rel_posix in modified_set:
                 file_status = "modified"
-            elif rel_posix in untracked_set:
+            elif rel_posix in untracked_set or any(
+                f"{parent.as_posix()}/" in untracked_set for parent in rel.parents
+            ):  # Git names only the folder when everything in it is new
                 file_status = "untracked"
             else:
                 file_status = "clean"

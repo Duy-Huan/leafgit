@@ -4600,6 +4600,7 @@ def create_app(
 
     @fastapi_app.post("/api/git/merge-branch")
     def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+        from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import commit_worktree
         from leafgit.worktree_registry import WorktreeRegistry
 
@@ -4607,11 +4608,11 @@ def create_app(
         # Auto-snapshot uncommitted edits inside a registered LeafGit worktree before merging.
         for rec in WorktreeRegistry(proj.path).list_records():
             if rec.branch == req.branch:
-                commit_worktree(
-                    proj.path,
-                    rec.worktree_id,
-                    f"Worktree {rec.name}: commit changes before merge",
-                )
+                note = f"Worktree {rec.name}: commit changes before merge"
+                try:
+                    commit_worktree(proj.path, rec.worktree_id, note)
+                except WorktreeError as exc:  # e.g. a conflict nobody settled yet
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
                 break
         try:
             res = GitManager(proj.path).merge_branch(req.branch, req.local_resolutions)

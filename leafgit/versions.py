@@ -16,7 +16,7 @@ from typing import Any
 
 from leafgit.compiler import pdf_path_for
 from leafgit.export import export_zip
-from leafgit.git_ops import GitManager
+from leafgit.git_ops import GitManager, english
 from leafgit.github_repo import repo_slug, run_gh
 from leafgit.registry import ProjectConfig
 
@@ -45,7 +45,7 @@ def _remote_git(git: GitManager, *args: str) -> subprocess.CompletedProcess[str]
             capture_output=True,
             text=True,
             errors="replace",
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env={**english(), "GIT_TERMINAL_PROMPT": "0"},
             stdin=subprocess.DEVNULL,
             timeout=NETWORK_TIMEOUT,
             check=False,
@@ -59,10 +59,11 @@ def _has_origin(git: GitManager) -> bool:
 
 
 def _local_tags(git: GitManager) -> dict[str, dict[str, str]]:
-    shape = "%(refname:short)%00%(objectname)%00%(creatordate:iso-strict)%00%(contents:subject)"
+    shape = "%(refname:short)%00%(objectname)%00%(creatordate:iso-strict)%00%(contents:subject)%01"
     found = {}
-    for line in git._run(["for-each-ref", f"--format={shape}", "refs/tags"]).splitlines():
-        name, sha, date, message = line.split("\0")
+    listed = git._run(["for-each-ref", f"--format={shape}", "refs/tags"])
+    for line in listed.split("\x01")[:-1]:  # a message may hold what Python takes for a line end
+        name, sha, date, message = line.lstrip("\n").split("\0")
         found[name] = {"sha": sha, "date": date, "message": message}
     return found
 
