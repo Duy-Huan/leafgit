@@ -57,22 +57,34 @@ _SCHOLAR_FIELD_ORDER = (
 # Field names are parsed case-insensitively; these are conventionally written in camel case.
 _FIELD_CASE = {"archiveprefix": "archivePrefix", "primaryclass": "primaryClass"}
 
-_ENTRY_START_RE = re.compile(r"@([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,")
-_NEXT_ENTRY_RE = re.compile(r"^[ \t]*@[a-zA-Z]+\s*\{", re.MULTILINE)
+_ENTRY_START_RE = re.compile(r"@([a-zA-Z]+)\s*([{(])\s*([^,\s]+)\s*,")  # `@book(key,` is BibTeX too
+_NEXT_ENTRY_RE = re.compile(r"^[ \t]*@[a-zA-Z]+\s*[{(]", re.MULTILINE)
 _CID_RE = re.compile(r'data-cid="([^"]+)"')
 _PAPER_LINK_RE = re.compile(r'<h3[^>]*class="gs_rt"[^>]*>.*?<a[^>]*href="([^"]+)"', re.DOTALL)
 _BIB_LINK_RE = re.compile(r'href="(https://scholar\.googleusercontent\.com/scholar\.bib[^"]+)"')
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>}{\\^`]+)")
+# Old DOIs hold `<0130:DNF>`; the `>` of a DOI written between angle brackets is not a part of it.
+_ASKED_DOI_RE = re.compile(r"\b(10\.\d{4,9}/(?:<\w[^\s<>]*>|[^\s\"'<>}{\\^`])+)")
+_ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?"  # also hep-th/9711200
 _ARXIV_PREFIX_RE = re.compile(
-    r"(?:arxiv\.org/(?:abs|pdf)/|arxiv:\s*)(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE
+    rf"(?:arxiv\.org/(?:abs|pdf|html)/|arxiv:\s*)({_ARXIV_ID})", re.IGNORECASE
 )
-_ARXIV_BARE_RE = re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$")
+_ARXIV_BARE_RE = re.compile(rf"^{_ARXIV_ID}$", re.IGNORECASE)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 
 def _extract_doi(text: str) -> str:
-    m = _DOI_RE.search(text.strip())
+    text = text.strip()
+    if "://" in text:  # a link: `%3C` is `<`, and `?utm_source=` or `#page` is no part of the DOI
+        text = re.sub(r"[?#]\w[^\s>]*", "", urllib.parse.unquote(text))
+    m = _ASKED_DOI_RE.search(text)
     return m.group(1).rstrip(".,;:)") if m else ""
+
+
+def _plain_doi(text: str) -> str:
+    """The DOI of a `doi` field, which may hold a link or `\\_`; what is no DOI stays."""
+    text = text.replace("\\_", "_").strip()
+    return re.sub(r"(?i)^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", text)
 
 
 def _extract_arxiv_id(text: str) -> str:
@@ -193,6 +205,10 @@ class ScholarRateLimitError(ScholarError):
     """Raised when Google Scholar rate-limits (HTTP 429) or requires CAPTCHA verification."""
 
 
+class ChangedEntryError(ValueError):
+    """The entry the author edited is not the one in the file any more."""
+
+
 class ScholarResult(BaseModel):
     """Official BibTeX and metadata fetched from academic registries / Google Scholar."""
 
@@ -302,7 +318,9 @@ def _parse_fields(body: str) -> tuple[dict[str, str], list[str], bool]:
 def format_bibtex_entry(entry: BibEntry) -> str:
     """Format a BibEntry the way Google Scholar's Cite -> BibTeX writes it."""
     if entry.verbatim:
-        return re.sub(r"\{\s*[^,\s]+", lambda _m: f"{{{entry.cite_key}", entry.raw_bibtex, count=1)
+        return re.sub(
+            r"([{(])\s*[^,\s]+", lambda m: m.group(1) + entry.cite_key, entry.raw_bibtex, count=1
+        )
     present = [k for k in _SCHOLAR_FIELD_ORDER if entry.fields.get(k)]
     present += sorted(k for k, v in entry.fields.items() if v and k not in _SCHOLAR_FIELD_ORDER)
     value = {k: v if k in entry.macros else f"{{{v}}}" for k, v in entry.fields.items()}
@@ -330,14 +348,18 @@ def _parse_with_rest(text: str) -> tuple[list[BibEntry], list[str]]:
         if not match:
             break
         entry_type = match.group(1).lower()
-        cite_key = match.group(2).strip()
+        cite_key = match.group(3).strip()
         body_start = match.end()
+        round_ = match.group(2) == "("  # ends at the `)` outside every brace
+        if round_ and text[text.rfind("\n", 0, match.start()) + 1 : match.start()].strip():
+            pos = body_start  # words of a comment, "@home (a, b)"
+            continue
         depth = 1
         idx = body_start
         while idx < length and depth > 0:
             if text[idx] == "{":
                 depth += 1
-            elif text[idx] == "}":
+            elif text[idx] == "}" or (round_ and depth == 1 and text[idx] == ")"):
                 depth -= 1
             idx += 1
         if entry_type in {"comment", "preamble", "string"}:
@@ -349,7 +371,9 @@ def _parse_with_rest(text: str) -> tuple[list[BibEntry], list[str]]:
         body = text[body_start : idx if depth else idx - 1]
         fields, macros, understood = _parse_fields(body)
         title = fields.get("title", "")
-        venue = fields.get("journal") or fields.get("booktitle") or fields.get("publisher", "")
+        venue = fields.get("journal") or fields.get("journaltitle")  # biblatex: `journaltitle`
+        venue = venue or fields.get("booktitle") or fields.get("publisher", "")
+        year = fields.get("year") or re.sub(r"^\D*(\d{4}).*|.*", r"\1", fields.get("date", ""))
         clean_title = title.replace("{", "").replace("}", "")
         scholar_url = _scholar_search_url(clean_title or cite_key)
 
@@ -358,10 +382,10 @@ def _parse_with_rest(text: str) -> tuple[list[BibEntry], list[str]]:
             entry_type=entry_type,
             title=title,
             author=fields.get("author", ""),
-            year=fields.get("year", ""),
+            year=year,
             venue=venue,
             url=fields.get("url", ""),
-            doi=fields.get("doi", ""),
+            doi=_plain_doi(fields.get("doi", "")),
             scholar_url=scholar_url,
             fields=fields,
             macros=macros,
@@ -616,11 +640,13 @@ class BibManager:
         replace_cite_key: str | None = None,
         repo_path: Path | None = None,
         log_root: Path | None = None,
+        base: str | None = None,
     ) -> tuple[BibEntry, dict[str, str], dict[str, int]]:
         """Add/update a BibTeX entry; if `replace_cite_key` changed, rewrite `\\cite{}` in .tex.
 
         A key change is remembered under `log_root` (default `repo_path`) even when the .tex files
-        are left alone, so "Sync \\cite{} with paper" can apply it later.
+        are left alone, so "Sync \\cite{} with paper" can apply it later. `base` is the text of
+        the old entry that the author edited: ChangedEntryError when the file has another one now.
         """
         log_root = log_root if log_root is not None else repo_path
         parsed = parse_bibtex(raw_bibtex)
@@ -635,6 +661,9 @@ class BibManager:
 
         old_key = (replace_cite_key or "").strip()
         old_entry = next((e for e in existing if old_key and e.cite_key == old_key), None)
+        now = old_entry.raw_bibtex.replace("\r\n", "\n") if old_entry else ""
+        if base is not None and now != base.replace("\r\n", "\n"):
+            raise ChangedEntryError(f"'{old_key}' changed in {bib_path.name} meanwhile.")
         if (
             old_entry is not None
             and old_key != new_entry.cite_key
@@ -1450,7 +1479,9 @@ class PaperReader:
 
 # An option may hold a `]` inside braces, and spaces or a line end may stand before the braces.
 _CITE_OPT = r"(?:\[(?:\{[^{}]*\}|[^\]{]|\{(?![^{}]*\}))*\]\s*)*"
-_CITE_REWRITE_RE = re.compile(rf"(\\[a-zA-Z]*[cC]ite[a-zA-Z*]*\s*{_CITE_OPT}\{{)([^}}]+)(\}})")
+_CITE_REWRITE_RE = re.compile(
+    rf"(\\(?:[a-zA-Z]*[cC]ite[a-zA-Z*]*|bibentry)\s*{_CITE_OPT}\{{)([^}}]+)(\}})"
+)
 # biblatex multicite: `\parencites[see][]{a}[p.~2]{b}` - the groups after the first one.
 _MULTICITE_RE = re.compile(rf"\\[a-zA-Z]*[cC]ites\*?(?:\([^)]*\))*(?:\s*{_CITE_OPT}\{{[^}}]*\}})+")
 _KEY_RE = re.compile(r"%[^\n]*|[^\s,%](?:[^,%\n]*[^\s,%])?")  # a key, or a comment in the list

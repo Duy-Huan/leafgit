@@ -1612,6 +1612,8 @@ def notebooklm_sync_sources(
     from leafgit.notebooklm_bridge import NotebookLMBridge
 
     proj = _resolve_project(project)
+    if pull_to_bib:
+        _refuse_locked(proj, "refs.bib")
     res = NotebookLMBridge(proj.path).sync_sources(
         sources=sources,
         sync_bib_urls=sync_bib_urls,

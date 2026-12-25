@@ -166,6 +166,7 @@ class BibAddRequest(BaseModel):
     bib_file: str = "refs.bib"
     raw_bibtex: str
     replace_cite_key: str | None = None
+    base: str | None = None  # the entry as the author saw it: 409 when the file has another one
     sync_tex: bool = True
 
 
@@ -408,6 +409,7 @@ class ReviewApproveRequest(BaseModel):
     action_type: str | None = None
     note: str = Field(default="", max_length=1000)
     undo: bool = False
+    seen: dict[str, str] | None = None  # the directions that the page showed
 
 
 class ReviewCloseRequest(BaseModel):
@@ -1879,7 +1881,7 @@ def create_app(
         target = _safe_path(ws, bib_file)
         return PaperReader(ws).enrich_bib(target, cite_key=cite_key)
 
-    @fastapi_app.get("/api/bib/{cite_key}/read")
+    @fastapi_app.get("/api/bib/{cite_key:path}/read")  # keys such as DBLP:conf/nips/X
     def bib_read_paper_api(
         cite_key: str, bib_file: str = Query("refs.bib"), max_chars: int = Query(8000)
     ) -> dict[str, Any]:
@@ -1911,36 +1913,38 @@ def create_app(
         return {"project": proj.name, "materials": [m.model_dump() for m in items]}
 
     @fastapi_app.get("/api/materials/content")
-    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, str]:
+    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
         try:
-            content = MaterialsManager(proj.path).read_material(kind, name)
+            shown = MaterialsManager(proj.path).for_editing(kind, name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"kind": kind, "name": name, "content": content}
+        return {"kind": kind, "name": name, **shown}
 
     @fastapi_app.post("/api/materials/text")
     def save_material_text_api(payload: dict[str, str]) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
+        kind = payload.get("kind", "idea")
+        name = payload.get("name", "01_idea_summary.md")
+        materials = MaterialsManager(proj.path)
         try:
-            item = MaterialsManager(proj.path).import_text(
-                payload.get("kind", "idea"),
-                payload.get("name", "01_idea_summary.md"),
-                payload.get("content", ""),
-            )
+            if "base" in payload and materials.changed_since(kind, name, payload["base"]):
+                raise HTTPException(status_code=409, detail=f"{kind}/{name} changed on disk.")
+            item = materials.import_text(kind, name, payload.get("content", ""))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return item.model_dump()
+        return {**item.model_dump(), "hash": materials.for_editing(kind, name)["hash"]}
 
     @fastapi_app.post("/api/materials/upload")
     async def upload_material_api(
         kind: str = Query("experiment"),
+        ask: bool = Query(False),
         file: UploadFile = File(...),
     ) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
@@ -1949,6 +1953,8 @@ def create_app(
         data = await file.read()
         filename = file.filename or "upload.txt"
         try:
+            if ask and (old := MaterialsManager(proj.path).replaces(kind, filename, data)):
+                raise HTTPException(status_code=409, detail=old)
             item = MaterialsManager(proj.path).import_bytes(kind, filename, data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2223,7 +2229,7 @@ def create_app(
         proj = _active_project()
         try:
             done = ReviewsManager(proj.path).approve(
-                review_file, req.item_ids, req.note, req.action_type, req.undo
+                review_file, req.item_ids, req.note, req.action_type, req.undo, req.seen
             )
         except (FileNotFoundError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
@@ -2369,7 +2375,7 @@ def create_app(
 
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
-        from leafgit.review_check import needs_approval
+        from leafgit.review_check import direction_of, needs_approval
         from leafgit.reviews_manager import ReviewsManager
         from leafgit.revision_guard import autofix_state
 
@@ -2388,6 +2394,7 @@ def create_app(
                 **r,
                 "autofix": autofix_state(proj.path, r, root),
                 "needs_approval": needs_approval(r),
+                "direction": direction_of(r),
                 **states[str(r.get("item_id", ""))],
             }
             for r in rows
@@ -2415,7 +2422,7 @@ def create_app(
 
     @fastapi_app.post("/api/bib/add")
     def bib_add_api(req: BibAddRequest) -> dict[str, Any]:
-        from leafgit.bib_manager import BibManager
+        from leafgit.bib_manager import BibManager, ChangedEntryError
 
         proj = _active_project()
         ws, wid, branch, _is_main = _workspace_info(proj)
@@ -2427,7 +2434,10 @@ def create_app(
                 replace_cite_key=req.replace_cite_key,
                 repo_path=ws if req.sync_tex else None,
                 log_root=ws,
+                base=req.base,
             )
+        except ChangedEntryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         bus.publish_sync(
@@ -2564,7 +2574,7 @@ def create_app(
         )
         return payload
 
-    @fastapi_app.delete("/api/bib/{cite_key}")
+    @fastapi_app.delete("/api/bib/{cite_key:path}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:
         from leafgit.bib_manager import BibManager
 
@@ -2573,6 +2583,14 @@ def create_app(
         target = _safe_path(ws, bib_file)
         if not BibManager().delete_entry(target, cite_key):
             raise HTTPException(status_code=404, detail=f"Reference '{cite_key}' not found.")
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=f"Deleted reference '{cite_key}' from {bib_file}",
+                payload={"cite_key": cite_key, "bib_file": bib_file},
+            )
+        )
         return {"deleted": cite_key}
 
     @fastapi_app.get("/api/mcp/tools")

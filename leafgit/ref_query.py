@@ -111,6 +111,7 @@ class RefAnswer(BaseModel):
 class _Kept(BaseModel):
     question: str
     sources: list[str]
+    keys: list[str] = Field(default_factory=list)  # of the sources when it was asked
     answer: str
     evidence: list[Passage] = Field(default_factory=list)
 
@@ -126,7 +127,8 @@ class RefQuery:
         self.knowledge = PaperReader(_workspace(bib_path)).load_knowledge()
         cfg = self.bridge._load_config()
         sources = cfg.synced_sources if cfg.notebook_id else []
-        link(sources, list(self.entries.values()), load_renames(_workspace(bib_path)))
+        self.renames = load_renames(_workspace(bib_path))
+        link(sources, list(self.entries.values()), self.renames)
         self.sources: dict[str, str] = {}
         for key in self.entries:
             if source := next(filter(None, sources_of(key, sources)), None):
@@ -312,9 +314,20 @@ class RefQuery:
     def _kept(self, question: str, keys: list[str]) -> _Kept | None:
         """The answer that the same question about the same papers got before."""
         ids, same = sorted(self.sources[key] for key in keys), _normalize_question(question)
+        now = sorted(keys, key=lambda key: self.sources[key])
         for old in reversed(self._answers()):
             if old.sources == ids and _normalize_question(old.question) == same:
-                return old
+                if old.keys == now:
+                    return old
+                # A key changed since: the answer names the papers as the .bib does now.
+                was = dict(zip(old.keys, now, strict=False)) or self.renames
+                new = {o: n for o, n in was.items() if n in now and (old.keys or o not in now)}
+                evidence = [
+                    p.model_copy(update={"citekey": new.get(p.citekey, p.citekey)})
+                    for p in old.evidence
+                ]
+                answer = _with_keys(old.answer, new)
+                return old.model_copy(update={"keys": now, "answer": answer, "evidence": evidence})
         return None
 
     def _notebook(self, question: str, keys: list[str]) -> tuple[_Kept, str]:
@@ -326,6 +339,7 @@ class RefQuery:
         cited = _cited(references, {self.sources[k]: k for k in keys})
         answer = _name_papers(raw, cited)[:ANSWER_CHARS]
         new = _Kept(question=question, sources=ids, answer=answer)
+        new.keys = sorted(keys, key=lambda key: self.sources[key])
         new.evidence = self._evidence(raw, cited)
         with contextlib.suppress(RefError, OSError):  # the answer counts, not its copy
             self.store.ensure()
@@ -558,6 +572,15 @@ def _name_papers(answer: str, cited: dict[int, tuple[str, str]]) -> str:
         return f" [{', '.join(keys)}]" if keys else match.group(0)
 
     return _MARKERS_RE.sub(_keys, answer)
+
+
+def _with_keys(text: str, new: dict[str, str], count: int = 0) -> str:
+    """Give the papers named in `[key, key]` the keys they have now."""
+
+    def _keys(match: re.Match[str]) -> str:
+        return f"[{', '.join(new.get(key, key) for key in match.group(1).split(', '))}]"
+
+    return re.sub(r"\[([^\[\]]+)\]", _keys, text, count=count)
 
 
 def _load(path: Path) -> Any:

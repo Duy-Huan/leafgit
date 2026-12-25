@@ -396,16 +396,33 @@
     .cm-tooltip-autocomplete > ul { max-height: 16em !important; }
     .cm-tooltip-autocomplete > ul > li { padding: 2px 6px !important; }
     .cm-tooltip-autocomplete > ul > li[aria-selected] { background: #1f7a63 !important; color: #fff !important; }
-    @media (max-width: 767px) {
-      /* Sessions: list, chat and terminal drawer stack instead of squeezing the chat to nothing */
-      #tabAgents { flex-direction: column; overflow-y: auto; }
-      #agentSidebarPanel { width: 100%; max-height: 38vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
-      #agentChatDropZone { flex: none; min-height: 78vh; }
-      #ptyDrawerPanel { width: 100%; border-left: 0; border-top: 1px solid rgba(63, 63, 70, 0.8); }
-      /* Issues: list, detail and diff stack too */
+    @media (max-width: 1023px) {
+      /* Sessions: the list and the usage are drawers under the chat's own bar, whose ☰ and Usage
+         open and close them; beside the chat they squeezed it to nothing on a tablet */
+      #agentSidebarPanel:not(.mobile-open), #ptyDrawerPanel:not(.mobile-open) { display: none !important; }
+      #agentSidebarPanel.mobile-open, #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; top: 105px; bottom: 0; z-index: 45; }
+      #agentSidebarPanel.mobile-open { left: var(--layout-rail-w); }
+      #ptyDrawerPanel.mobile-open { right: 0; }
+      /* The buttons on the right may not cover the ☰ on the left */
+      #agentChatDropZone > header > div:first-child { min-width: 36px; }
+      #agentChatDropZone > header > div:last-child { min-width: 0; flex-shrink: 1; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+      #agentChatDropZone > header > div:last-child > * { flex-shrink: 0; }
+      #agentDetailLinks { order: 1; }
+      /* Issues: list, detail and diff stack */
       #tabIssues { flex-direction: column; overflow-y: auto; }
       #tabIssues > aside { width: 100%; max-height: 40vh; border-right: 0; border-bottom: 1px solid rgb(30 41 59); }
       #tabIssues > section { width: 100%; min-width: 0; flex: none; border-left: 0; }
+      /* NotebookLM: sources, chat and studio stack (the chat was off screen) */
+      #tabNotebookLM { flex-direction: column; overflow-y: auto; }
+      #tabNotebookLM > aside { width: 100%; max-height: 45vh; }
+      #tabNotebookLM > section { flex: none; width: 100%; min-height: 70vh; }
+      /* The header's badges ran under Compile */
+      header .brand-name, header .brand-icon, header span.text-zinc-700, #headerWorktreeDiff, #headerSubmissionWrap, #wsBadge { display: none !important; }
+      #worktreeAlertPill { max-width: 2.6rem; overflow: hidden; }
+      #headerWorktreeLabel, #branchBadge { max-width: 4.5rem !important; }
+    }
+    @media (max-width: 799px) { #worktreeAlertPill { display: none !important; } }
+    @media (max-width: 767px) {
       /* Worktrees & Merge: list, actions and diff stack too (the detail pane used to be pushed off screen) */
       #tabWorktrees, #tabSkills { flex-direction: column; overflow-y: auto; }
       #tabSkills > aside { width: 100% !important; flex: none; border-right: 0; }
@@ -416,10 +433,6 @@
       #tabWorktrees > section > div:last-child { flex-direction: column; overflow: visible; }
       #tabWorktrees > section > div:last-child > div:first-child { width: 100%; max-height: 28vh; border-right: 0; border-bottom: 1px solid rgba(63, 63, 70, 0.8); }
       #wtTabDiffViewer { min-height: 40vh; overflow-y: visible; }
-      /* NotebookLM: sources, chat and studio stack (the chat was off screen) */
-      #tabNotebookLM { flex-direction: column; overflow-y: auto; }
-      #tabNotebookLM > aside { width: 100%; max-height: 45vh; }
-      #tabNotebookLM > section { flex: none; width: 100%; min-height: 70vh; }
     }
     @media (max-width: 639px) {
       :root { --layout-rail-w: 40px; }
@@ -431,6 +444,8 @@
       header > div:first-child { min-width: 0; flex: 1 1 0; gap: 4px !important; overflow: hidden; }
       header > div:first-child > div.relative { min-width: 0 !important; max-width: 5.0rem !important; flex-shrink: 1; }
       header > div:last-child { gap: 4px !important; }
+      /* Under the bar: in it the list of papers was cut away, and this menu began behind the rail */
+      #projectPicker, #compileDropdownMenu { position: fixed; top: 52px; left: 44px; right: 6px; width: auto; max-width: none; }
       #btnProjectPicker { max-width: 5.0rem !important; padding: 4px 6px !important; font-size: 11px !important; }
       #btnCompile { padding: 5px 8px !important; font-size: 11px !important; }
       #btnCompileMenu { padding: 5px 5px !important; }
@@ -444,12 +459,9 @@
       #btnSpell, #btnToggleFind, #btnTikz, #btnLatexOcr, #btnOpenInlineAi, #btnTicketFromSelection,
       #btnToggleLiveDiff, #lwOutlineBtn, #lwSyncBtn, #lwWordBtn, #btnAiSuggest,
       #layoutIdeBar label, #compileStatusLabel, #layoutModeBoth { display: none !important; }
-      /* Agents tab: Chat fills iPhone viewport; sidebar & processes drawer open on demand */
+      /* Agents tab: Chat fills iPhone viewport; the drawers take the whole width */
       #tabAgents { flex-direction: column; overflow: hidden; }
-      #agentSidebarPanel:not(.mobile-open) { display: none !important; }
-      #agentSidebarPanel.mobile-open { position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; max-height: none !important; }
-      #ptyDrawerPanel { display: none !important; }
-      #ptyDrawerPanel.mobile-open { display: flex !important; position: fixed; inset: 52px 0 0 40px; z-index: 45; width: auto !important; }
+      #agentSidebarPanel.mobile-open, #ptyDrawerPanel.mobile-open { left: 40px; right: 0; width: auto !important; }
       #agentChatDropZone { flex: 1 1 auto; min-height: 0; width: 100%; }
       #activeChatTitle, #activeModelLabel { display: none !important; }
       #btnSessionViewChat, #btnSessionViewTerminal, #btnToggleInspector { padding: 4px 7px !important; font-size: 11px !important; }
@@ -4010,6 +4022,10 @@
       selectedBibEntry = null;
       activeReviewFile = null;
       document.getElementById('subRoundInput').value = '';
+      reviewShownOf = '';
+      document.getElementById('presentationStatus').textContent = '';
+      for (const id of ['reviewProblems', 'rebuttalExportPreview', 'btnDownloadRebuttalPdf', 'btnDownloadAdvisorPack', 'precheckResults', 'linkDownloadPresentationPdf']) document.getElementById(id).classList.add('hidden');
+      document.getElementById('nlmNotebookIdInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
     }
@@ -5392,7 +5408,7 @@
       const page = await pdfDoc.getPage(1);
       const view = document.getElementById('pdfViewport');
       const base = page.getViewport({ scale: 1.0 });
-      const wide = Math.max(320, view.clientWidth - 40) / base.width;
+      const wide = Math.max(200, view.clientWidth - 40) / base.width;
       return clampPdfZoom(Math.min(wide, Math.max(120, view.clientHeight - 36) / base.height) / wide);
     }
 
@@ -5532,7 +5548,7 @@
       const py = anchor ? anchor.y : view.clientHeight / 2;
       const fx = (view.scrollLeft + px) / Math.max(1, view.scrollWidth);
       const fy = (view.scrollTop + py) / Math.max(1, view.scrollHeight);
-      const viewportWidth = Math.max(320, view.clientWidth - 40);
+      const viewportWidth = Math.max(200, view.clientWidth - 40);
       const dpr = window.devicePixelRatio || 1;
       const fresh = document.createDocumentFragment();
       for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
@@ -7300,9 +7316,11 @@
     }
 
     async function loadNotebookLMStatus() {
+      const paper = shownPaper;
       const res = await fetch('/api/notebooklm/status').catch(() => null);
       if (!res || !res.ok) return;
       const d = await res.json();
+      if (paper !== shownPaper) return;  // the author went on to another paper
 
       const cliEl = document.getElementById('nlmCliBadge');
       const boundEl = document.getElementById('nlmBoundBadge');
@@ -7340,10 +7358,10 @@
       if (d.bound) {
         const idInp = document.getElementById('nlmNotebookIdInput');
         if (idInp && !idInp.value) idInp.value = d.notebook_id || '';
-        if (linkEl) {
-          linkEl.href = d.notebook_url || '#';
-          linkEl.classList.remove('hidden');
-        }
+      }
+      if (linkEl) {
+        linkEl.href = d.notebook_url || '#';
+        linkEl.classList.toggle('hidden', !d.bound);
       }
 
       // Column 1: Render Sources List (2-Way: Web & Local)
@@ -7450,14 +7468,19 @@
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'NotebookLM 2-way sync failed', true);
-      if (manual) document.getElementById('nlmManualSourceInput').value = '';
+      const failed = d.errors || [];
+      if (manual && !failed.length) document.getElementById('nlmManualSourceInput').value = '';
       showToast(
         `2-Way Sync: ${d.pulled?.length || 0} pulled, ${d.added?.length || 0} pushed, ${d.removed_remote?.length || 0} pruned`
+        + (failed.length ? `, ${failed.length} failed: ${failed[0].error}` : ''),
+        Boolean(failed.length)
       );
       await loadNotebookLMStatus();
     }
 
     async function deleteNotebookLMSource(sourceKey) {
+      // The list moves up at once: a second click would delete the next source.
+      if (!confirm('Remove this source, also from the NotebookLM notebook?')) return;
       const res = await fetch(`/api/notebooklm/sources?source_key=${encodeURIComponent(sourceKey)}&delete_remote=true`, {
         method: 'DELETE',
       });
@@ -7488,7 +7511,7 @@
         // The empty-state hint has no place once a question is on screen.
         box.querySelectorAll(':scope > .text-center').forEach(el => el.remove());
       }
-      for (const item of nlmPending) {
+      for (const item of nlmPending.filter(x => x.paper === shownPaper)) {
         const wrap = document.createElement('div');
         wrap.dataset.nlmPending = String(item.id);
         wrap.className = 'space-y-2.5';
@@ -7524,11 +7547,18 @@
       const question = (inp?.value || '').trim();
       if (!question) return Promise.resolve(undefined);
       if (inp) inp.value = '';
-      const item = { id: Date.now() + Math.random(), question, state: nlmPending.length ? 'queued' : 'asking', error: '' };
+      const item = { id: Date.now() + Math.random(), question, paper: shownPaper, state: nlmPending.length ? 'queued' : 'asking', error: '' };
       nlmPending.push(item);
       renderNlmPending();
       return sendNlmQuestion(item);
     }
+
+    // For the paper it was asked in, which may not be the one on screen any more.
+    const nlmPost = (paper, url, body) => plainFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-LeafGit-Paper': encodeURIComponent(paper) },
+      body: JSON.stringify(body),
+    });
 
     function sendNlmQuestion(item) {
       const run = async () => {
@@ -7536,11 +7566,7 @@
         item.error = '';
         renderNlmPending();
         try {
-          const res = await fetch('/api/notebooklm/query', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question: item.question, use_cache: true }),
-          });
+          const res = await nlmPost(item.paper, '/api/notebooklm/query', { question: item.question, use_cache: true });
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(d.detail || 'NotebookLM query failed');
           item.state = 'done';
@@ -7572,11 +7598,8 @@
       if (inp) inp.value = prompt;
       const d = await askNotebookLM();
       if (d && d.answer) {
-        await fetch('/api/notebooklm/notes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, content: d.answer, kind }),
-        });
+        const res = await nlmPost(d.project, '/api/notebooklm/notes', { title, content: d.answer, kind });
+        if (!res.ok) showToast('Could not save Studio Note', true);
         await loadNotebookLMStatus();
       }
     }
@@ -7589,6 +7612,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: item.question.slice(0, 60), content: item.answer, kind: 'qa' }),
       });
+      if (!res.ok) return showToast('Could not save Studio Note', true);
       if (res.ok) {
         showToast('Saved to Studio Notes');
         await loadNotebookLMStatus();
@@ -7613,7 +7637,9 @@
     }
 
     async function deleteStudioNote(noteId) {
+      if (!confirm('Delete this note?')) return;
       const res = await fetch(`/api/notebooklm/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' });
+      if (!res.ok) showToast('Could not delete the note', true);
       if (res.ok) {
         showToast('Deleted Studio Note');
         await loadNotebookLMStatus();
@@ -7623,14 +7649,18 @@
     let bibEntriesCache = [];
     let selectedBibEntry = null;
 
+    let bibLoadSeq = 0;
     async function loadBibEntries() {
       const since = loadStart();
+      const seq = ++bibLoadSeq, paper = shownPaper;
       const sel = document.getElementById('bibFileSelect');
       if (bibShown && sel.value !== bibShown.file && !leaveBib()) sel.value = bibShown.file;
       const bibFile = sel.value || 'refs.bib';
       const res = await fetch(`/api/bib?bib_file=${encodeURIComponent(bibFile)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if ((sel.value || 'refs.bib') !== bibFile) return;  // another file was chosen meanwhile
+      if (seq !== bibLoadSeq || paper !== shownPaper) return;  // or another paper or worktree
       bibEntriesCache = data.entries || [];
       const wsBadge = document.getElementById('bibWorkspaceBadge');
       if (wsBadge) {
@@ -7733,12 +7763,13 @@
     }
 
     function selectBibByKey(key, asked = false) {
-      if (asked && !leaveBib()) return;
+      if (asked ? !leaveBib() : bibIsDirty()) return;  // never drops what is being typed
       const found = bibEntriesCache.find(e => e.cite_key === key);
       if (found) selectBibEntry(found);
     }
 
     let bibEditorFromSearch = false;
+    let bibFetched = null;  // BibTeX that a lookup put into the editor
     let bibShown = null;  // { file, key, text } as last read; null: nothing of the author is in the editor
     const bibIsDirty = () => Boolean(bibShown) && document.getElementById('bibRawEditor').value !== bibShown.text;
     const leaveBib = () => !bibIsDirty()
@@ -7787,6 +7818,9 @@
       const query = document.getElementById('scholarQueryInput').value.trim();
       const proxy = document.getElementById('scholarProxyInput').value.trim() || null;
       if (!query) return showToast('Enter a paper title, DOI, or arXiv ID first', true);
+      const editor = document.getElementById('bibRawEditor');
+      if (editor.value !== bibFetched && !leaveBib()) return;
+      const before = editor.value;
       const btn = document.getElementById('btnScholarFetch');
       if (btn) btn.disabled = true;
       showToast('Resolving official BibTeX (Crossref / OpenAlex / arXiv / Scholar)...');
@@ -7798,6 +7832,7 @@
         });
         const data = await res.json();
         if (!res.ok) return showToast(data.detail || 'Reference lookup failed', true);
+        if (editor.value !== before && !leaveBib()) return;  // typed during the lookup
         const srcName = (data.source || 'google_scholar').replace(/_/g, ' ');
         document.getElementById('bibDetailTitle').textContent = data.title || query;
         document.getElementById('bibDetailMeta').textContent = data.scholar_blocked
@@ -7807,7 +7842,8 @@
           `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-[11px] font-mono text-emerald-300">✓ ${escHtml(srcName)}</span>` +
           `<a href="${safeUrl(data.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>` +
           (data.paper_url ? `<a href="${safeUrl(data.paper_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-xs font-semibold text-white">🔗 Open Paper ↗</a>` : '');
-        document.getElementById('bibRawEditor').value = data.bibtex;
+        editor.value = data.bibtex;
+        bibFetched = editor.value;
         bibEditorFromSearch = true;
         closeRefPreview();  // it covers the result
         const rbox = document.getElementById('bibReaderBox');
@@ -7819,6 +7855,17 @@
     }
 
     async function saveBibEntry() {
+      const btn = document.getElementById('btnBibSaveEntry');
+      if (btn.disabled) return;  // pressed twice: another paper would be added twice
+      btn.disabled = true;
+      try {
+        await saveBibEntryNow();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveBibEntryNow() {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
       const raw_bibtex = document.getElementById('bibRawEditor').value.trim();
       if (!raw_bibtex) return showToast('BibTeX editor is empty', true);
@@ -7845,11 +7892,16 @@
         await openCiteSync(true);
         return;
       }
-      const res = await fetch('/api/bib/add', {
+      const add = base => fetch('/api/bib/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bib_file, raw_bibtex, replace_cite_key, sync_tex }),
+        body: JSON.stringify({ bib_file, raw_bibtex, replace_cite_key, sync_tex, base }),
       });
+      let res = await add(bibShown ? bibShown.text : null);
+      if (res.status === 409) {
+        if (!confirm(`${replace_cite_key} changed on disk while you were writing (an agent, Git or another editor).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.`)) return;
+        res = await add(null);
+      }
       const data = await res.json();
       if (!res.ok) return showToast(data.detail || 'Invalid BibTeX', true);
       bibEditorFromSearch = false;
@@ -8050,12 +8102,16 @@
 
     async function deleteSelectedBib() {
       if (!selectedBibEntry) return showToast('Select a reference first', true);
+      // The next entry is selected at once: a second click would delete that one.
+      const key = selectedBibEntry.cite_key;
+      if (!confirm(`Delete '${key}' from the .bib file?`)) return;
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
-      const res = await fetch(`/api/bib/${encodeURIComponent(selectedBibEntry.cite_key)}?bib_file=${encodeURIComponent(bib_file)}`, {
+      const res = await fetch(`/api/bib/${encodeURIComponent(key)}?bib_file=${encodeURIComponent(bib_file)}`, {
         method: 'DELETE',
       });
       if (!res.ok) return showToast('Delete failed', true);
-      showToast(`Deleted '${selectedBibEntry.cite_key}'`);
+      showToast(`Deleted '${key}'`);
+      bibShown = null;
       selectedBibEntry = null;
       await loadBibEntries();
     }
@@ -8121,7 +8177,7 @@
 
     function showBibCard(key) {
       document.getElementById('bibFilterInput').value = '';
-      selectBibByKey(key);
+      selectBibByKey(key, true);
       document.querySelector(`#bibCardList [data-bib-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 
@@ -8493,7 +8549,10 @@
 
     function deleteRefPdf(key) {
       if (!window.confirm(`Delete the PDF of ${key} from this computer?\n\nThe reference and its NotebookLM source stay.`)) return;
-      return refAction(() => refCall(refPdfUrl(key), null, 'DELETE'), 'PDF deleted');
+      return refAction(() => refCall(refPdfUrl(key), null, 'DELETE'), () => {
+        if (refPreview.key === key) closeRefPreview();
+        return 'PDF deleted';
+      });
     }
 
     function removeRefWebSource(sourceId) {
@@ -8848,7 +8907,20 @@
       return issueApi(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     }
 
+    // Guidance and notes that are typed but not saved, by paper, ticket and field: another ticket,
+    // another tab or a save of the other field draws the ticket again and must not drop them.
+    const issueTyped = {};
+    const issueFields = () => ['issueGuidance', 'issueRejectNote'].map(id => document.getElementById(id)).filter(Boolean);
+    function keepIssueTyping() {
+      const box = document.getElementById('issueDetail');
+      for (const el of issueFields()) {
+        const key = `${box.dataset.paper}/${box.dataset.issue}/${el.id}`;
+        if (el.value !== el.defaultValue) issueTyped[key] = el.value; else delete issueTyped[key];
+      }
+    }
+
     function resetIssues() {
+      keepIssueTyping();
       issuesData = [];
       selectedIssueId = null;
       document.getElementById('issueList').innerHTML = '';
@@ -8858,8 +8930,9 @@
     }
 
     async function loadIssues() {
+      const paper = shownPaper;
       const data = await issueApi('');
-      if (!data) return;
+      if (!data || paper !== shownPaper) return;
       issuesData = data.issues;
       const filter = document.getElementById('issueSourceFilter');
       const chosen = filter.value;
@@ -8898,6 +8971,11 @@
     }
 
     async function selectIssue(id) {
+      const box = document.getElementById('issueDetail');
+      if (box.dataset.issue !== id) {  // no button of the last ticket may act on this one
+        keepIssueTyping();
+        box.innerHTML = '';
+      }
       selectedIssueId = id;
       renderIssueList();
       const path = `/${encodeURIComponent(id)}`;
@@ -8906,7 +8984,11 @@
       const diff = issue.commit ? await issueApi(`${path}/diff`) : null;
       if (selectedIssueId !== id) return;  // another ticket was picked while loading
       const review = issue.status === 'needs_review';
-      document.getElementById('issueDetail').innerHTML = `<div class="space-y-3">
+      const typingIn = box.contains(document.activeElement) ? document.activeElement.id : '';
+      keepIssueTyping();
+      box.dataset.paper = shownPaper;
+      box.dataset.issue = id;
+      box.innerHTML = `<div class="space-y-3">
         <div class="font-semibold text-sm">${escHtml(issue.id)} · ${escHtml(issue.type)} · ${escHtml(issue.status)}</div>
         <div class="text-slate-400">${escHtml(issue.source)} — <span class="font-mono">${escHtml(issue.target)}</span></div>
         ${issue.open_conflicts.length ? `<div class="p-2 rounded-lg border border-rose-600 bg-rose-950 text-rose-200 font-semibold">⚠ Open conflict with ${escHtml(issue.open_conflicts.join(', '))}. Decide the guidance below before an agent edits the .tex files.</div>` : ''}
@@ -8928,11 +9010,18 @@
           </div>
         </div>` : ''}
       </div>`;
+      for (const el of issueFields()) {
+        el.value = issueTyped[`${shownPaper}/${id}/${el.id}`] ?? el.value;
+        if (el.id === typingIn) el.focus();
+      }
     }
 
     async function issueAction(action, body, done, method) {
       const issue = await issueSend(`/${encodeURIComponent(selectedIssueId)}/${action}`, body, method);
       if (!issue) return;
+      for (const el of issueFields()) {  // what was sent is not a draft any more
+        if (el.value.trim() === String(body.text ?? body.note ?? '').trim()) el.defaultValue = el.value;
+      }
       showToast(done);
       await loadIssues();
     }
@@ -9002,8 +9091,15 @@
       showIssueForm();
     }
 
+    let issueCreating = false;
     async function createIssue(event) {
       event.preventDefault();
+      if (issueCreating) return;  // a second click makes no second ticket
+      issueCreating = true;
+      try { await sendNewIssue(); } finally { issueCreating = false; }
+    }
+
+    async function sendNewIssue() {
       const value = id => document.getElementById(id).value.trim();
       const ids = id => value(id).split(/[\s,]+/).filter(Boolean);
       const issue = await issueSend('', {
@@ -9041,7 +9137,7 @@
     function togglePtyDrawer() {
       const panel = document.getElementById('ptyDrawerPanel');
       if (!panel) return;
-      if (window.innerWidth < 640) {
+      if (window.innerWidth < 1024) {
         panel.classList.toggle('mobile-open');
         document.getElementById('agentSidebarPanel')?.classList.remove('mobile-open');
       } else {
@@ -9388,13 +9484,19 @@
     function toggleChatSidebar() {
       const panel = document.getElementById('agentSidebarPanel');
       if (!panel) return;
-      if (window.innerWidth < 640) {
+      if (window.innerWidth < 1024) {
         panel.classList.toggle('mobile-open');
         document.getElementById('ptyDrawerPanel')?.classList.remove('mobile-open');
       } else {
         panel.classList.toggle('hidden');
       }
     }
+
+    // On a small screen the list covers the chat: picking one, or a new one, shows it.
+    document.getElementById('agentSidebarPanel').addEventListener('click', ({ target }) => {
+      const picked = target.closest('#btnNewAgentChat') || (target.closest('[data-session-id]') && !target.closest('button, input'));
+      if (picked) document.getElementById('agentSidebarPanel').classList.remove('mobile-open');
+    });
 
     function openNativeSessionPopup(url, provider) {
       if (!url) return;
@@ -11840,7 +11942,7 @@
     let materialBaseline = '';
     let materialAsked = 0;
     const materialText = () => document.getElementById('materialEditorText').value;
-    const materialIsDirty = () => Boolean(activeMaterial) && materialText() !== materialBaseline;
+    const materialIsDirty = () => Boolean(activeMaterial?.editable) && materialText() !== materialBaseline;
 
     function closeMaterial() {
       materialAsked++;
@@ -11848,11 +11950,14 @@
       materialBaseline = '';
       document.getElementById('materialEditorLabel').textContent = 'Select a material to view/edit';
       document.getElementById('materialEditorText').value = '';
+      document.getElementById('materialEditorText').readOnly = false;
     }
 
     async function loadOrchestraAndMaterials() {
       const since = loadStart();
+      const paper = shownPaper;
       const [mRes, oRes] = await Promise.all([fetch('/api/materials'), fetch('/api/orchestra/status')]);
+      if (paper !== shownPaper) return;  // the author went on to another paper
       if (mRes.ok) {
         const md = await mRes.json();
         const mats = md.materials || [];
@@ -11909,22 +12014,35 @@
       if (!res.ok) return;
       const d = await res.json();
       if (asked !== materialAsked || materialIsDirty()) return;
-      activeMaterial = { kind, name };
-      document.getElementById('materialEditorLabel').textContent = `${kind}/${name}`;
+      activeMaterial = { kind, name, hash: d.hash, editable: d.editable, crlf: d.content.includes('\r\n') };
+      document.getElementById('materialEditorLabel').textContent = `${kind}/${name}${d.editable ? '' : ' (read only)'}`;
       document.getElementById('materialEditorText').value = d.content;
+      document.getElementById('materialEditorText').readOnly = !d.editable;
       materialBaseline = materialText();
     }
 
-    async function saveMaterialText() {
+    let materialSaving = Promise.resolve();  // one after the other: each needs the hash of the last
+    function saveMaterialText() {
+      return materialSaving = materialSaving.catch(() => null).then(saveMaterialNow);
+    }
+
+    async function saveMaterialNow() {
       if (!activeMaterial) return showToast('Select a material first', true);
-      const material = activeMaterial;
+      const material = activeMaterial, { kind, name } = material;
+      if (!material.editable) return showToast(`${kind}/${name} is shown read only`, true);
       const content = materialText();
-      const res = await fetch('/api/materials/text', {
+      const put = base => fetch('/api/materials/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...material, content }),
+        body: JSON.stringify({ kind, name, content: material.crlf ? content.replace(/\n/g, '\r\n') : content, ...base }),
       }).catch(() => null);
+      let res = await put({ base: material.hash });
+      if (res?.status === 409) {
+        if (!confirm(`${kind}/${name} changed on disk while you were writing (an agent, Git or another editor).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.`)) return;
+        res = await put({});
+      }
       if (!res || !res.ok) return showToast('Save failed', true);
+      material.hash = (await res.json()).hash;
       if (activeMaterial === material) materialBaseline = content;
       showToast(`Saved ${material.kind}/${material.name}`);
       loadOrchestraAndMaterials();
@@ -11937,7 +12055,12 @@
       const kind = document.getElementById('materialKindSelect').value;
       const fd = new FormData();
       fd.append('file', inp.files[0]);
-      const res = await fetch(`/api/materials/upload?kind=${encodeURIComponent(kind)}`, { method: 'POST', body: fd });
+      const send = ask => fetch(`/api/materials/upload?kind=${encodeURIComponent(kind)}${ask}`, { method: 'POST', body: fd });
+      let res = await send('&ask=true');
+      if (res.status === 409) {
+        if (!confirm(`${(await res.json()).detail} is there already. Replace it?`)) return;
+        res = await send('');
+      }
       if (!res.ok) return showToast('Upload failed', true);
       inp.value = '';
       showToast('Uploaded material into .paper_materials/');
@@ -11946,6 +12069,7 @@
     }
 
     async function deleteMaterial(kind, name) {
+      if (!confirm(`Delete ${kind}/${name}? It is gone unless it is in Git.`)) return;
       const res = await fetch(`/api/materials/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { method: 'DELETE' });
       if (!res.ok) return showToast(`Could not delete ${kind}/${name}: ${await apiError(res)}`, true);
       if (activeMaterial?.kind === kind && activeMaterial.name === name) closeMaterial();
@@ -11957,6 +12081,9 @@
       let parsed = {};
       try { parsed = JSON.parse(document.getElementById('orchestraOutlineEditor').value || '{}'); }
       catch (_) { return showToast('Invalid JSON outline', true); }
+      const now = await fetch('/api/orchestra/status').then(r => r.json()).catch(() => null);
+      if (outlineShown !== null && now?.state && JSON.stringify(now.state.outline_json || {}, null, 2) !== outlineShown
+        && !confirm('The outline changed while you were writing (an agent or another window).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.')) return;
       const res = await fetch('/api/orchestra/outline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -11970,6 +12097,7 @@
     }
 
     async function resetOrchestra() {
+      if (!confirm('Reset the pipeline? The outline, the list of figures and the review rounds are deleted.')) return;
       const res = await fetch('/api/orchestra/reset', { method: 'POST' });
       if (!res.ok) return showToast(`Could not reset the pipeline: ${await apiError(res)}`, true);
       outlineShown = null;
@@ -12343,10 +12471,23 @@
       document.getElementById('newRepoSkillName').select();
     }
 
+    // A new file opens, unless the author typed into the open one while it was made.
+    async function openMadeSkill(made, left) {
+      if (skillIsDirty() && document.getElementById('skillEditorText').value !== left) {
+        await ensureSkillCatalog(true);
+        return renderSkillTree();
+      }
+      skillDoc = null;
+      await ensureSkillCatalog(true);
+      showSkillDoc(made);
+      document.getElementById('skillEditorText').focus();
+    }
+
     async function createRepoCustomSkill() {
       const name = document.getElementById('newRepoSkillName').value.trim();
       if (!name) return showToast('Enter a skill name', true);
       if (!leaveSkillDoc()) return;
+      const left = document.getElementById('skillEditorText').value;
       const made = await sendSkillChange('/api/skill-files/skill', {
         name,
         folder: document.getElementById('newRepoSkillFolder').value.trim(),
@@ -12357,10 +12498,7 @@
       if (!made.ok) return showToast(made.why, true);
       for (const id of ['newRepoSkillName', 'newRepoSkillFolder', 'newRepoSkillDescription']) document.getElementById(id).value = '';
       toggleAddRepoSkillForm(false);
-      skillDoc = null;
-      await ensureSkillCatalog(true);
-      showSkillDoc(made.data);
-      document.getElementById('skillEditorText').focus();
+      await openMadeSkill(made.data, left);
       showToast(`Created ${made.data.path}`);
     }
 
@@ -12402,24 +12540,32 @@
       if (!name) return showToast('Enter a name', true);
       const held = skillDoc && !skillDoc.core && (skillDoc.path === skillMoving || skillDoc.path.startsWith(`${skillMoving}/`));
       if (held && skillIsDirty()) return showToast('Save or leave your changes first', true);
-      const moved = await sendSkillChange('/api/skill-files/move', { path: skillMoving, new_path: folder ? `${folder}/${name}` : name, worktree: skillWorktree() });
+      const [from, doc] = [skillMoving, skillDoc];
+      const moved = await sendSkillChange('/api/skill-files/move', { path: from, new_path: folder ? `${folder}/${name}` : name, worktree: skillWorktree() });
       if (!moved.ok) return showToast(moved.why, true);
-      const open = held ? moved.data.path + skillDoc.path.slice(skillMoving.length) : '';
       closeSkillMove();
       showToast(`Moved to ${moved.data.path}`);
-      if (held) skillDoc = null;
+      const here = held && doc === skillDoc;  // another file may be open by now
+      const open = here ? moved.data.path + doc.path.slice(from.length) : '';
+      const typed = here && skillIsDirty() ? document.getElementById('skillEditorText').value : null;
+      if (here) skillDoc = null;
       await ensureSkillCatalog(true);
-      if (held) await openSkillFile(open); else renderSkillTree();
+      if (here) await openSkillFile(open); else renderSkillTree();
+      if (typed !== null && skillDoc?.path === open) {  // typed while it moved
+        document.getElementById('skillEditorText').value = typed;
+        skillPreviewMode = false;
+        showSkillBody();
+        skillEdited();
+      }
     }
 
     async function addSkillFile() {
       const name = (prompt(`New file in ${skillDoc.node}/ (for example references/symbols.md):`, 'references/') || '').trim();
       if (!name || name.endsWith('/') || !leaveSkillDoc()) return;
+      const left = document.getElementById('skillEditorText').value;
       const made = await sendSkillChange('/api/skill-files', { path: `${skillDoc.node}/${name}`, content: '', worktree: skillWorktree() }, 'PUT');
       if (!made.ok) return showToast(made.status === 409 ? `${name} exists already` : made.why, true);
-      skillDoc = null;
-      await ensureSkillCatalog(true);
-      showSkillDoc(made.data);
+      await openMadeSkill(made.data, left);
       showToast(`Created ${made.data.path}`);
     }
 
@@ -12467,8 +12613,9 @@
     }
 
     async function loadReviews() {
+      const paper = shownPaper;
       const rRes = await fetch('/api/reviews').catch(() => null);
-      if (!rRes) return;
+      if (!rRes || paper !== shownPaper) return;
       if (rRes.ok) {
         const rd = await rRes.json();
         const reviews = rd.reviews || [];
@@ -12531,6 +12678,7 @@
     }
 
     async function exportRebuttalLetter() {
+      const paper = shownPaper;
       const res = await fetch('/api/reviews/export-rebuttal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -12539,15 +12687,17 @@
       if (!res.ok) return showToast('Failed to export rebuttal letter', true);
       const d = await res.json();
       const box = document.getElementById('rebuttalExportPreview');
-      box.textContent = d.markdown || '';
-      box.classList.remove('hidden');
       const dl = document.getElementById('btnDownloadRebuttalPdf');
-      if (dl) dl.classList.toggle('hidden', !d.compile_success);
+      if (paper === shownPaper) {  // the letter of another paper must not stand here
+        box.textContent = d.markdown || '';
+        box.classList.remove('hidden');
+        if (dl) dl.classList.toggle('hidden', !d.compile_success);
+      }
       showToast(
         d.compile_success
-          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}`
-          : `Exported ${d.markdown_path} & ${d.latex_path}!`,
-        'success'
+          ? `Exported ${d.markdown_path} & Response_to_Reviewers.pdf!${d.open ? ` A draft: ${d.open} point(s) still open.` : ''}${d.not_shown ? ` The PDF shows [?] for: ${d.not_shown}` : ''}`
+          : `Exported ${d.markdown_path} & ${d.latex_path}!${d.compile_errors?.length ? ` The PDF could not be made: ${d.compile_errors[0]}` : ''}`,
+        !d.compile_errors?.length ? 'success' : true
       );
     }
 
@@ -12564,6 +12714,7 @@
     }
 
     async function runPreSubmitCheck() {
+      const paper = shownPaper;
       const preset = document.getElementById('precheckPreset')?.value || 'custom';
       const blind = document.getElementById('precheckDoubleBlind')?.checked || false;
       const res = await fetch('/api/submissions/precheck', {
@@ -12574,7 +12725,7 @@
       if (!res.ok) return showToast('Pre-submit check failed', true);
       const d = await res.json();
       const box = document.getElementById('precheckResults');
-      if (!box) return;
+      if (!box || paper !== shownPaper) return;
       box.innerHTML = (d.items || []).map(it => {
         const cls = it.status === 'fail' ? 'text-rose-300' : (it.status === 'warn' ? 'text-amber-300' : 'text-emerald-300');
         const icon = it.status === 'fail' ? '✕' : (it.status === 'warn' ? '⚠' : '✓');
@@ -12635,6 +12786,7 @@
       document.getElementById('presentationModal')?.classList.add('hidden');
     }
     async function generatePresentationNow() {
+      const paper = shownPaper;
       const kind = document.getElementById('presKind')?.value || 'slides';
       const theme = document.getElementById('presTheme')?.value || 'Madrid';
       const st = document.getElementById('presentationStatus');
@@ -12645,8 +12797,12 @@
         body: JSON.stringify({ kind, theme, compile_pdf: true }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Generation failed', true);
-      if (st) st.textContent = `Written to ${d.tex_path} (compiled=${d.compile_success})`;
+      if (res.ok && paper !== shownPaper) return showToast(`${paper}: generated ${d.tex_path}`, 'success');
+      if (!res.ok) {
+        if (st) st.textContent = '';
+        return showToast(d.detail || 'Generation failed', true);
+      }
+      if (st) st.textContent = `Written to ${d.tex_path} (compiled=${d.compile_success})${d.kept ? `. Your edited version is kept as ${d.kept}` : ''}`;
       const link = document.getElementById('linkDownloadPresentationPdf');
       if (link) {
         link.href = `/api/presentation/pdf?kind=${encodeURIComponent(kind)}`;
@@ -12682,6 +12838,7 @@
       if (document.getElementById('revisionMatrixBody').offsetParent) openReviewMatrix(activeReviewFile);
     }, 8000);
 
+    let reviewShownOf = '';  // whose comments the table shows
     let reviewShown = '';  // what the table shows: it is drawn again only when that changed
 
     const REVIEW_STATES = {
@@ -12757,9 +12914,16 @@
 
     async function openReviewMatrix(reviewFile) {
       if (activeReviewFile !== reviewFile) document.getElementById('reviewProblems').classList.add('hidden');
+      if (reviewShownOf !== reviewFile) {  // no button of the last review may act on this one
+        document.getElementById('revisionMatrixBody').innerHTML = '';
+        for (const box of ['reviewWaiting', 'reviewActions']) document.getElementById(box).classList.add('hidden');
+        reviewShown = '';
+        reviewShownOf = reviewFile;
+      }
       activeReviewFile = reviewFile;
+      const paper = shownPaper;
       const res = await fetch(`/api/reviews/${encodeURIComponent(reviewFile)}/matrix`);
-      if (!res.ok || activeReviewFile !== reviewFile) return;
+      if (!res.ok || activeReviewFile !== reviewFile || paper !== shownPaper) return;
       const d = await res.json();
       const now = JSON.stringify(d);
       if (now === reviewShown) return;
@@ -12768,7 +12932,10 @@
       drawReviewActions(rows, d.deleted || []);
       const tbody = document.getElementById('revisionMatrixBody');
       // The table is drawn again while the author types: a note that is not sent yet stays.
-      const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement)]);
+      const spans = [...tbody.querySelectorAll('[data-span-input]')].filter(el => el.value).map(el => [el.dataset.spanInput, el.value, el === document.activeElement]);
+      const unfolded = [...tbody.querySelectorAll('details[open]')].map(el => [el.closest('tr').dataset.reviewItem, el.querySelector('summary').textContent]);
+      const typed = [...tbody.querySelectorAll('[data-approve]')].map(el => [el.dataset.approve, el.querySelector('select').value, el.querySelector('input').value, el.contains(document.activeElement), wayChosen(el)]);
+      reviewRows = rows;
       const typeBadges = {
         experiment_needed: '<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[10px]">🧪 Needs Exp</span>',
         figure_table: '<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700 text-[10px]">📊 Fig/Table</span>',
@@ -12803,18 +12970,30 @@
           </td>
         </tr>`;
       }).join('') : '<tr><td colspan="4" class="p-3 text-slate-500">Click ⚡ Read comments, then ask an agent in the chat with /leafgit-revise.</td></tr>';
-      for (const [cid, way, note, focused] of typed) {
+      for (const [cid, way, note, focused, chosen] of typed) {
         const el = tbody.querySelector(`[data-approve="${CSS.escape(cid)}"]`);
-        if (!el || !(note || focused)) continue;
-        el.querySelector('select').value = way;
+        if (!el || !(note || focused || chosen)) continue;
+        if (chosen) el.querySelector('select').value = way;
         el.querySelector('input').value = note;
         if (focused) el.querySelector('input').focus();
+      }
+      for (const [cid, value, focused] of spans) {
+        const el = tbody.querySelector(`[data-span-input="${CSS.escape(cid)}"]`);
+        if (!el) continue;
+        el.value = value;
+        if (focused) el.focus();
+      }
+      for (const [cid, title] of unfolded) {
+        for (const el of tbody.querySelectorAll(`tr[data-review-item="${CSS.escape(cid)}"] details`)) if (el.querySelector('summary').textContent === title) el.open = true;
       }
       const waiting = rows.filter(r => r.needs_approval), box = document.getElementById('reviewWaiting');
       box.classList.toggle('hidden', !waiting.length);
       box.innerHTML = waiting.length ? `<span class="flex-1">${waiting.length} comment${waiting.length === 1 ? ' waits' : 's wait'} for you: do you agree with how ${waiting.length === 1 ? 'it is' : 'they are'} to be answered?</span>
         <button type="button" onclick="approveReview()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">✓ Agree with all</button>` : '';
     }
+
+    let reviewRows = [];  // as drawn: the author agrees to these, not to what came since
+    const wayChosen = box => ![...box.querySelector('select').options].find((o, i, all) => o.defaultSelected || !all.some(x => x.defaultSelected))?.selected;
 
     // The author's word on a comment: agree, choose another way, or take it back.
     function approveControls(cid, r) {
@@ -12837,13 +13016,20 @@
     }
 
     async function approveReview(cid = null, more = {}) {
+      const waiting = reviewRows.filter(r => r.needs_approval).map(r => r.item_id);
+      if (!cid && !waiting.length) return;
+      const own = cid ? null : [...document.querySelectorAll('[data-approve]')].find(el => waiting.includes(el.dataset.approve) && (wayChosen(el) || el.querySelector('input').value));
+      if (own) return showToast(`You chose or wrote something for ${own.dataset.approve}: press its own Agree first`, true);
       const res = await fetch(`/api/reviews/${encodeURIComponent(activeReviewFile)}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ item_ids: cid ? [cid] : null, ...more }),
+        body: JSON.stringify({ item_ids: cid ? [cid] : waiting, seen: Object.fromEntries(reviewRows.map(r => [r.item_id, r.direction])), ...more }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(typeof d.detail === 'string' ? d.detail : 'Could not save this', true);
+      if (!res.ok) {
+        showToast(typeof d.detail === 'string' ? d.detail : 'Could not save this', true);
+        return openReviewMatrix(activeReviewFile);
+      }
       await openReviewMatrix(activeReviewFile);
       showToast(more.undo ? `${cid} is open again` : `Agreed: ${d.items.join(', ')}`, 'success');
     }
@@ -13027,21 +13213,24 @@
       const project = settingsProject;
       const res = await fetch(forSettings(url), options).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : {};
-      if (project !== settingsProject) return;  // another paper was picked: this row is not its row
-      if (res && res.ok) return renderLinkRow(service, body);
+      const shown = project === settingsProject;  // another one may be picked by now
+      if (res && res.ok) return shown && renderLinkRow(service, body);
       const detail = typeof body.detail === 'string' ? body.detail : 'Request failed';
-      renderLinkRow(service, null, detail);
+      if (shown) renderLinkRow(service, null, detail);
       if (options) showToast(detail, true);
     }
 
     function showLanguage(data) {
-      document.getElementById('paperLanguage').value = data.language;
+      const select = document.getElementById('paperLanguage');
+      select.value = select.dataset.saved = data.language;
       document.getElementById('btnAddVietnamese').classList.toggle('hidden', data.language !== 'vi' || data.packages);
     }
 
     async function loadLanguage() {
+      const project = settingsProject;
       const res = await fetch(forSettings('/api/project/language')).catch(() => null);
-      if (res && res.ok) showLanguage(await res.json());
+      const data = res && res.ok ? await res.json() : null;
+      if (data && project === settingsProject) showLanguage(data);
     }
 
     async function saveLanguage(addPackages = false) {
@@ -13050,7 +13239,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: document.getElementById('paperLanguage').value, add_packages: addPackages }),
       });
-      if (!data) return loadLanguage();  // the list must not show what was not saved
+      if (!data) {  // show what is saved, not what was refused
+        const select = document.getElementById('paperLanguage');
+        select.value = select.dataset.saved || select.value;
+        return loadLanguage();
+      }
       showLanguage(data);
       if (data.problem) return showToast(data.problem, true);
       showToast(addPackages ? `Added to ${data.main_tex}` : 'Writing language saved');
@@ -13247,13 +13440,14 @@
       try {
         const fd = new FormData();
         fd.append('file', file);
-        const res = await fetch('/api/reviews/import-pdf-comments', { method: 'POST', body: fd });
+        const res = await fetch('/api/reviews/import-pdf-comments', { method: 'POST', body: fd }).catch(() => null);
+        if (!res?.ok) throw new Error(await apiError(res));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Import failed');
         showToast(`Imported ${data.comment_count || 0} PDF comment(s) from ${file.name}`, 'ok');
-        if (typeof loadReviewRounds === 'function') await loadReviewRounds();
+        activeReviewFile = data.review_file;
+        await loadReviews();
       } catch (err) {
-        showToast(err.message || 'Could not import PDF comments', 'err');
+        showToast(err.message || 'Could not import PDF comments', true);
       } finally {
         if (ev?.target) ev.target.value = '';
       }
@@ -13263,14 +13457,15 @@
       const btn = document.getElementById('btnAdvisorPack');
       const dl = document.getElementById('btnDownloadAdvisorPack');
       if (btn) btn.disabled = true;
+      const paper = shownPaper;
       try {
-        const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' });
+        const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' }).catch(() => null);
+        if (!res?.ok) throw new Error(await apiError(res));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Could not build Advisor Pack');
-        if (dl) dl.classList.remove('hidden');
+        if (dl && paper === shownPaper) dl.classList.remove('hidden');
         showToast(`Advisor Review Pack ready (${(data.files || []).length} files)`, 'ok');
       } catch (err) {
-        showToast(err.message || 'Could not build Advisor Pack', 'err');
+        showToast(err.message || 'Could not build Advisor Pack', true);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -16955,6 +17150,7 @@
             rereadOpenFile();
           }
           if (typeof lwRefresh === 'function') lwRefresh();
+          if (here && document.getElementById('tabBib').offsetParent && !bibIsDirty()) loadBibEntries();
         }
         if (ev.event_type === 'worktree_merged') {
           loadNativeWorktrees();

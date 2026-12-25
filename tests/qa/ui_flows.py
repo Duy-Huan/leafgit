@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import fake_code_server
-from sandbox import OL_ID, OTHER_ID, git, make_paper
+from sandbox import OL_ID, OTHER_ID, git, link_notebook, make_paper
 from tiny_pdf import paper as pdf_paper
 from tiny_pdf import write_pdf
 from ui_kit import NO, STUB, UI
@@ -7374,3 +7374,561 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.js("loadMemory()")
         ui.has("#memoryFiles", "Could not read the memory")
         ui.page.unroute_all()
+
+
+@flow
+def papers_round5(ui: UI, paths: Paths) -> None:
+    """BH180 to BH199: references, reviews, skills, materials and tickets."""
+    paper = paths["paper"]
+    bib = paper / "round5.bib"
+    slash = "DBLP:conf/nips/X17"
+    bib.write_text(
+        f"@article{{{slash}, title={{A Paper About Gates}}, year={{2017}}}}\n"
+        "@misc{two, title={Second thing}, year={2022}}\n"
+        "@misc{three, title={Third thing}, year={2023}}\n",
+        "utf-8",
+    )
+    ui.home()
+    tab(ui, "Bib")
+    ui.page.locator("#bibFileSelect").select_option("round5.bib")
+    ui.has("#bibCardList", slash)
+    raw = "document.getElementById('bibRawEditor').value"
+
+    def asked(what: str) -> bool:
+        return any(what in d for d in ui.dialogs)
+
+    with ui.case("References", "delete asks first, so that a second click deletes no other", NO):
+        ui.js("selectBibByKey('two')")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibDelete")
+        ui.until(lambda: asked("Delete 'two'"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert "{two," in bib.read_text("utf-8")
+    with ui.case("References", "a key with a slash is deleted"):
+        ui.js("k => selectBibByKey(k)", slash)
+        ui.click("#btnBibDelete")
+        ui.until(lambda: slash not in bib.read_text("utf-8"), "the entry gone")
+    with ui.case("References", "an entry that changed on disk is not overwritten unasked", NO):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{two, title={Second thing}, year={2024}}")
+        text = bib.read_text("utf-8").replace("Third thing", "Third")
+        bib.write_text(text.replace("year={2022}", "year={2022}, note={By the agent}"), "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        ui.accept_dialogs = True
+        assert "By the agent" in bib.read_text("utf-8") and "2024" in ui.js(raw)
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: "2024" in bib.read_text("utf-8"), "saved over it")
+    with ui.case("References", "a second press of Save adds no second entry"):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{cats, title={A Whole New Work On Cats}, year={2021}}")
+        ui.js("() => { saveBibEntry(); saveBibEntry(); }")
+        ui.toast("another paper than 'two'")
+        ui.page.wait_for_timeout(500)
+        assert bib.read_text("utf-8").count("Cats}") == 1
+    with ui.case("References", "a lookup never replaces typed text unasked", NO):
+        found = {"title": "Found", "bibtex": "@misc{found, title={Found}}", "source": "crossref"}
+        stub(ui, "**/api/bib/search", found)
+        slow(ui, "/api/bib/search", 600, "POST")
+        ui.js("selectBibByKey('two')")
+        ui.fill("#scholarQueryInput", "10.1000/x")
+        ui.accept_dialogs = False
+        ui.js("() => { fetchScholarBibtex(); }")
+        ui.fill("#bibRawEditor", "typed meanwhile")
+        ui.page.wait_for_timeout(1200)
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("fetchScholarBibtex()")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("selectBibByKey('three')")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.accept_dialogs = True
+        ui.js("fetchScholarBibtex()")
+        ui.true(f"{raw}.includes('{{found,')")
+        fast(ui)
+        ui.page.unroute_all()
+    ui.fill("#bibRawEditor", "")
+    bib.unlink()
+    notebooks = paths["base"] / "notebooks"
+    signed_in = notebooks / "signed-in"
+    config = paper / ".paper_materials" / "notebooklm_config.json"
+    kept = config.read_text("utf-8") if config.is_file() else ""
+    link_notebook(paper)
+    sources = notebooks / "sources-nb-old.json"
+    before = sources.read_text("utf-8") if sources.is_file() else ""
+    sources.write_text(
+        '[{"id": "s1", "title": "One", "url": "https://ex.org/1"},'
+        ' {"id": "s2", "title": "Two", "url": "https://ex.org/2"}]'
+    )
+    tab(ui, "NotebookLM")
+    with ui.case("NotebookLM", "a sync that failed says why and keeps the typed source", NO):
+        signed_in.unlink(missing_ok=True)
+        ui.js(
+            "() => { document.getElementById('nlmManualSourceInput').value = 'https://ex.org/3'; }"
+        )
+        ui.js("syncNotebookLMSources(true)")
+        ui.toast("NotebookLM is not signed in")
+        assert ui.js("document.getElementById('nlmManualSourceInput').value")
+        ui.js("() => { document.getElementById('nlmManualSourceInput').value = ''; }")
+        signed_in.touch()
+    with ui.case("NotebookLM", "removing a source or a note asks first", NO):
+        ui.js("() => { document.getElementById('nlmPullToBibCheck').checked = false; }")
+        ui.js("syncNotebookLMSources(false)")
+        ui.has("#nlmSourcesList", "Two")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#nlmSourcesList button")
+        ui.until(lambda: asked("Remove this source"), "the question")
+        ui.js("deleteStudioNote('x')")
+        ui.accept_dialogs = True
+        assert asked("Delete this note") and '"s1"' in sources.read_text("utf-8")
+    with ui.case("NotebookLM", "a question belongs to the paper it was asked in"):
+        ui.js(
+            "() => ['first', 'second'].forEach(q => { askNotebookLMPreset(q + ' of this paper'); })"
+        )
+        ui.js("switchProject('other')")
+        ui.true("nlmPending.length && nlmPending.every(x => x.state === 'done')", 30)
+        ui.js("switchTab('notebooklm')")
+        ui.page.wait_for_timeout(300)
+        assert "of this paper" not in (ui.page.locator("#nlmQaHistory").text_content() or "")
+        assert ui.js("document.getElementById('nlmNotebookIdInput').value") == ""
+        assert ui.js("document.getElementById('nlmOpenLink').classList.contains('hidden')")
+        assert ui.js("nlmPending.every(x => x.paper === 'matrix')")
+        ui.js("switchProject('matrix')")
+        ui.has("#nlmQaHistory", "second of this paper")
+    if kept:
+        config.write_text(kept, "utf-8")
+    else:
+        config.unlink()
+    if before:
+        sources.write_text(before, "utf-8")
+    else:
+        sources.unlink()
+    # --- reviews ---
+    from pypdf import PdfWriter
+    from pypdf.annotations import Text
+
+    from leafgit.reviews_manager import ReviewsManager
+
+    kept = paper / ".paper_materials" / "reviews"
+    aside = paper.with_name("round5-reviews")
+    if kept.exists():
+        kept.rename(aside)
+    reviews = ReviewsManager(paper)
+    reviews.save_review(
+        "r5a.md",
+        "# Associate Editor\n\n1. Shorten the paper 🙂.\n\n# Reviewer 1\n\n1. 请解释方法 of the paper.\n",
+    )
+    reviews.parse_review_markdown("r5a.md")
+    reviews.save_review(
+        "r5b.md", "# Reviewer 8\n\n1. Add a figure.\n\n# Reviewer 9\n\n1. Add it.\n"
+    )
+    reviews.parse_review_markdown("r5b.md")
+    for ident in ("AE-C1", "R1-C1"):
+        reviews.update_item(
+            "r5a.md",
+            ident,
+            concern="Worry",
+            severity="Minor",
+            action_type="text_edit",
+            rebuttal_response="An answer",
+        )
+    tab(ui, "Reviews")
+    ui.has("#revisionMatrixBody", "AE-C1")
+    with ui.case(
+        "Reviews", "a typed place and an open answer stay when an agent changes the table"
+    ):
+        ui.fill('[data-span-input="AE-C1"]', "main.tex:L1-L2")
+        unfolded = "document.querySelector('[data-review-item=\"R1-C1\"] details').open"
+        ui.js(f"() => {{ {unfolded} = true; }}")
+        reviews.update_item("r5a.md", "R1-C1", concern="Another worry")
+        ui.js("openReviewMatrix(activeReviewFile)")
+        ui.has("#revisionMatrixBody", "Another worry")
+        assert ui.page.locator('[data-span-input="AE-C1"]').input_value() == "main.tex:L1-L2"
+        assert ui.js(unfolded)
+    with ui.case("Reviews", "while another review is read no button of the last one is left", NO):
+        slow(ui, "/api/reviews/r5b.md/matrix", 700)
+        ui.js("() => { openReviewMatrix('r5b.md'); }")
+        ui.gone("#btnResolveReview")
+        assert "AE-C1" not in ui.page.locator("#revisionMatrixBody").inner_text()
+        ui.has("#revisionMatrixBody", "R8-C1")
+        fast(ui)
+    with ui.case(
+        "Reviews", "Agree saves the way that was chosen, and nothing that changed since", NO
+    ):
+        manager = ReviewsManager(paper)
+        body = "".join(f"{n}. Please explain point {n}.\n\n" for n in (1, 2))
+        manager.save_review("r5c.md", "# Reviewer 7\n\n" + body)
+        manager.parse_review_markdown("r5c.md")
+        one, two = (row["item_id"] for row in manager.get_matrix("r5c.md"))
+        for ident in (one, two):
+            manager.update_item(
+                "r5c.md",
+                ident,
+                concern="c",
+                severity="Major",
+                action_type="text_edit",
+                response_plan="Plan A",
+            )
+        ui.js("loadReviews()")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan A")
+        box = f'[data-approve="{one}"]'
+        ui.page.locator(f"{box} select").select_option("rebuttal_only")
+        ui.page.locator(f'[data-approve="{two}"] select').focus()
+        manager.update_item("r5c.md", two, response_plan="Plan B")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan B")
+        assert ui.page.locator(f"{box} select").input_value() == "rebuttal_only"
+        ui.click("#reviewWaiting button")
+        ui.toast("press its own Agree first")
+        ui.click(f"{box} button")
+        ui.toast(f"Agreed: {one}")
+        manager.update_item("r5c.md", two, response_plan="Plan C")
+        ui.click("#reviewWaiting button")
+        ui.toast("changed while you read")
+        ui.has("#revisionMatrixBody", "Plan C")
+        done = {row["item_id"]: row for row in manager.get_matrix("r5c.md")}
+        assert done[one]["action_type"] == "rebuttal_only" and not done[two].get("approved")
+        manager.delete_review("r5c.md")
+        ui.js("openReviewMatrix('r5b.md')")
+        ui.has("#revisionMatrixBody", "R8-C1")
+    with ui.case("Reviews", "comments of an advisor's PDF show at once; a wrong file says so"):
+        annotated = paths["base"] / "advisor r5.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(600, 800)
+        writer.add_annotation(0, Text(rect=(50, 50, 70, 70), text="Làm rõ câu này"))
+        writer.write(annotated)
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.has("#revisionMatrixBody", "Làm rõ câu này")
+        annotated.write_bytes(b"no pdf")
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.until(
+            lambda: "bg-rose-950" in ui.js("document.getElementById('toast').className"), "red"
+        )
+    with ui.case("Reviews", "a letter with emoji and Chinese has a PDF, and says what it lacks"):
+        ui.click("#btnExportRebuttal")
+        ui.until(lambda: any("[?] for: " in t and "🙂" in t for t in ui.toasts()), "toast", 40)
+        ui.shown("#btnDownloadRebuttalPdf")
+    with ui.case("Reviews", "another paper shows no letter of this one", NO):
+        ui.js("switchProject('other')")
+        ui.gone("#rebuttalExportPreview")
+        ui.gone("#btnDownloadRebuttalPdf")
+        ui.js("switchProject('matrix')")
+        ui.toast("Switched to matrix")
+    shutil.rmtree(kept, ignore_errors=True)
+    if aside.exists():
+        aside.rename(kept)
+    # --- materials ---
+    logs = paper / ".paper_materials" / "02_experimental_logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    for name in ("r5a.csv", "r5b.csv"):
+        (logs / name).write_text("step,loss\n" * 3000, "utf-8")
+    pdf_paper(logs / "r5c.pdf", "A Log")
+    tab(ui, "Orchestra")
+    ui.has("#materialsList", "r5a.csv")
+    with ui.case("PaperOrchestra", "a long log is saved whole, a PDF is shown read only"):
+        ui.js("openMaterial('experiment', 'r5a.csv')")
+        ui.until(lambda: len(ui.js("materialText()")) == 30000, "the whole log")
+        ui.js("() => { document.getElementById('materialEditorText').value += 'end\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5a.csv").read_text("utf-8").endswith("end\n"), "saved")
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        before = (logs / "r5c.pdf").read_bytes()
+        ui.js("openMaterial('experiment', 'r5c.pdf')")
+        ui.has("#materialEditorLabel", "read only")
+        ui.click("#btnSaveMaterial")
+        ui.toast("shown read only")
+        assert (logs / "r5c.pdf").read_bytes() == before
+    with ui.case("PaperOrchestra", "a log with Windows line ends keeps them"):
+        (logs / "r5d.csv").write_bytes(b"step,loss\r\n1,2\r\n")
+        ui.js("openMaterial('experiment', 'r5d.csv')")
+        ui.has("#materialEditorLabel", "r5d.csv")
+        ui.js("() => { document.getElementById('materialEditorText').value += '2,1\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5d.csv").read_bytes() == b"step,loss\r\n1,2\r\n2,1\r\n", "saved")
+        (logs / "r5d.csv").unlink()
+    with ui.case("PaperOrchestra", "a material and an outline that an agent changed: asks", NO):
+        ui.js("openMaterial('experiment', 'r5b.csv')")
+        ui.has("#materialEditorLabel", "r5b.csv")
+        ui.fill("#materialEditorText", "mine")
+        (logs / "r5b.csv").write_text("by the agent", "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        assert (logs / "r5b.csv").read_text("utf-8") == "by the agent"
+        assert ui.js("materialText()") == "mine"
+        from leafgit.orchestra import PaperOrchestra
+
+        ui.fill("#orchestraOutlineEditor", '{"mine": 1}')
+        PaperOrchestra(paper).save_outline({"agent": 1})
+        ui.dialogs.clear()
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: asked("The outline changed"), "the question")
+        ui.page.wait_for_timeout(300)
+        assert PaperOrchestra(paper).status().outline_json == {"agent": 1}
+        ui.accept_dialogs = True
+        ui.js("() => { saveMaterialText(); saveMaterialText(); }")
+        ui.until(lambda: (logs / "r5b.csv").read_text("utf-8") == "mine", "saved over it")
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: PaperOrchestra(paper).status().outline_json == {"mine": 1}, "saved")
+    with ui.case("PaperOrchestra", "delete, reset and an upload over a log ask first", NO):
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click('li:has-text("r5a.csv") [onclick^="deleteMaterial"]')
+        ui.until(lambda: asked("Delete experiment/r5a.csv"), "the question")
+        ui.click(ui.on("resetOrchestra()"))
+        ui.until(lambda: asked("Reset the pipeline"), "the question")
+        (paths["base"] / "r5a.csv").write_text("other", "utf-8")
+        ui.page.locator("#materialKindSelect").select_option("experiment")
+        ui.page.locator("#materialFileInput").set_input_files(str(paths["base"] / "r5a.csv"))
+        ui.click(ui.on("uploadMaterialFile()"))
+        ui.until(lambda: asked("r5a.csv is there already"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        assert PaperOrchestra(paper).status().outline_json == {"mine": 1}
+        ui.js("resetOrchestra()")
+        ui.until(lambda: not PaperOrchestra(paper).status().outline_json, "reset")
+    # --- tickets ---
+    from leafgit.issues import IssueStore
+
+    store = IssueStore(paper)
+    head = git(paper, "rev-parse", "HEAD")
+    one = store.create("Reviewer 7", "minor-wording", "main.tex", "Reword it").id
+    two = store.create("Reviewer 7", "minor-wording", "main.tex", "Another one").id
+    for ident in (one, two):
+        store.submit_fix(ident, head, f"Done {ident}")
+    tab(ui, "Issues")
+    ui.has("#issueList", two)
+    with ui.case("Tickets", "typed guidance and notes stay with their ticket"):
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        ui.fill("#issueGuidance", "Keep it short")
+        ui.fill("#issueRejectNote", "Still too long")
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        tab(ui, "Ide")
+        tab(ui, "Issues")
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        assert ui.page.locator("#issueGuidance").input_value() == "Keep it short"
+        ui.js("saveIssueGuidance()")
+        ui.toast("Guidance saved")
+        ui.until(lambda: store.get(one).guidance == "Keep it short", "saved")
+        ui.page.wait_for_timeout(400)
+        assert ui.page.locator("#issueRejectNote").input_value() == "Still too long"
+        ui.js("requestIssueChanges()")
+        ui.until(lambda: store.get(one).note == "Still too long", "sent back")
+    with ui.case("Tickets", "while a ticket is read no button of the last one is left", NO):
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        slow(ui, f"/api/issues/{one}", 700)
+        ui.js("id => { selectIssue(id); }", one)
+        ui.gone("#issueDetail button:has-text('Approve')")
+        ui.has("#issueDetail", "Reword it")
+        fast(ui)
+    with ui.case("Tickets", "a second click makes no second ticket", NO):
+        ui.js("showIssueForm()")
+        ui.fill("#issueFormSource", "Reviewer 8")
+        ui.fill("#issueFormTarget", "main.tex")
+        ui.js(
+            "() => { for (const _ of [1, 2]) document.getElementById('issueForm').requestSubmit(); }"
+        )
+        ui.toast("Created REV-")
+        ui.page.wait_for_timeout(500)
+        assert len(store.list(source="Reviewer 8")) == 1
+    for ticket in store.list(source="Reviewer"):
+        store.path(ticket.id).unlink()
+    # --- small ones ---
+    with ui.case("References", "a reference that another tab adds shows at once"):
+        bib.write_text("@misc{two, title={Second thing}, year={2022}}\n", "utf-8")
+        ui.home()  # nothing typed is left from the cases above
+        tab(ui, "Bib")
+        ui.page.locator("#bibFileSelect").select_option("round5.bib")
+        ui.has("#bibCountBadge", "entries")
+        add = """bibtex => fetch('/api/bib/add', {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({raw_bibtex: bibtex, bib_file: 'round5.bib'})}).then(r => r.status)"""
+        assert ui.js(add, "@misc{fromtab, title={From Another Tab}, year={2020}}") == 200
+        ui.has("#bibCardList", "fromtab")
+        gone = (
+            "fetch('/api/bib/fromtab?bib_file=round5.bib', {method: 'DELETE'}).then(r => r.status)"
+        )
+        assert ui.js(gone) == 200
+        ui.true("!document.getElementById('bibCardList').innerText.includes('fromtab')")
+    with ui.case("Language", "the box shows the saved language when the server is silent", NO):
+        settings(ui, "paper")
+        ui.until(
+            lambda: ui.js("document.getElementById('paperLanguage').dataset.saved") == "en", "en"
+        )
+        away = "**/api/project/language*"
+        ui.page.route(away, lambda r: r.abort() if r.request.method == "PUT" else r.continue_())
+        ui.page.select_option("#paperLanguage", "vi")
+        ui.toast("Could not reach LeafGit")
+        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.page.unroute(away)
+        ui.js("closeAuthModal()")
+    with ui.case("Skills", "text typed while a skill moves or another is made stays", NO):
+        for name in ("r5-one", "r5-two"):
+            (paper / "skills" / name).mkdir(parents=True)
+            (paper / "skills" / name / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: d\n---\nBody\n", "utf-8"
+            )
+        ui.home()
+        tab(ui, "Skills")
+        ui.until(
+            lambda: ui.js("skillTreeData.files.some(f => f.path === 'skills/r5-one/SKILL.md')"),
+            "listed",
+        )
+        ui.js("openSkillFile('skills/r5-one/SKILL.md')")
+        ui.has("#skillBreadcrumb", "r5-one")
+        ui.js("() => { skillPreviewMode = false; showSkillBody(); }")
+        value = "document.getElementById('skillEditorText').value"
+        slow(ui, "/api/skill-files/", 900, "POST")
+        ui.js("openSkillMove('skills/r5-one')")
+        ui.fill("#skillMoveName", "r5-new")
+        ui.js("() => { moveSkillEntry(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed on")
+        ui.has("#skillBreadcrumb", "r5-new")
+        ui.true(f"{value}.includes('typed on')")
+        ui.js("saveSelectedSkill()")
+        assert "typed on" in (paper / "skills" / "r5-new" / "SKILL.md").read_text("utf-8")
+        ui.js("toggleAddRepoSkillForm(true)")
+        ui.fill("#newRepoSkillName", "r5-made")
+        ui.js("() => { createRepoCustomSkill(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed more")
+        ui.toast("Created skills/r5-made")
+        ui.true(f"{value}.includes('typed more')")
+        fast(ui)
+        for name in ("r5-new", "r5-two", "r5-made"):
+            shutil.rmtree(paper / "skills" / name)
+        ui.home()
+    with ui.case("Links", "a late answer of the paper picked before does not show", NO):
+        settings(ui, "paper")
+        ui.has("#linkRow-notebooklm", "Link & lock", 20)
+        first, second = ui.js(
+            """() => { const s = document.getElementById('settingsProject');
+            return [s.value, [...s.options].map(o => o.value).find(v => v !== s.value)]; }"""
+        )
+        slow(ui, f"links/notebooklm\\?project={first}", 1500)
+        slow(ui, f"project/language\\?project={first}", 1500)
+        ui.js("name => { loadProjectLinks(name); }", first)
+        ui.page.wait_for_timeout(300)
+        ui.js("name => { loadProjectLinks(name); }", second)
+        ui.page.wait_for_timeout(2500)
+        fast(ui)
+        assert ui.page.locator("#settingsProject").input_value() == second
+        assert ui.page.locator("#linksProject").inner_text() == second
+        ui.js("closeAuthModal()")
+    with ui.case("NotebookLM", "a note that the server refuses is told", NO):
+        tab(ui, "NotebookLM")
+        full = {"detail": "Disk is full."}
+        stub(ui, "**/api/notebooklm/notes**", full, 400)
+        ui.js("() => { deleteStudioNote('x'); }")
+        ui.toast("Could not delete the note")
+        ui.js("() => { window._nlmRecentQa = [{question: 'q', answer: 'a'}]; }")
+        ui.js("() => { saveAnswerToStudioNote(0); }")
+        ui.toast("Could not save Studio Note")
+        ui.js("() => showToast('')")
+        ui.js("() => { runStudioPreset('faq', 'FAQ', 'attention?'); }")
+        ui.toast("Could not save Studio Note", 30)
+        ui.page.unroute("**/api/notebooklm/notes**")
+    with ui.case("Papers", "a late answer of the paper left does not show in the next one", NO):
+        ui.home()
+        ui.js(
+            """paper => { const now = window.fetch; window.fetch = async (url, how) => {
+              const [mine, res] = [shownPaper === paper, await now(url, how)];
+              const read = /^.api.(bib|reviews|materials|orchestra|notebooklm.status)/.test(url);
+              if (mine && read) await new Promise(r => setTimeout(r, 2500));
+              return res; }; }""",
+            paths["paper"].name,
+        )
+        ui.js(
+            """() => { loadBibEntries(); loadReviews(); loadOrchestraAndMaterials();
+            loadNotebookLMStatus(); switchProject('other'); }"""
+        )
+        ui.true("shownPaper === 'other'", 15)
+        for load in ("loadBibEntries", "loadReviews", "loadOrchestraAndMaterials"):
+            ui.js(f"{load}()")
+        shown = """['bibCardList', 'reviewRoundList', 'materialsList', 'nlmQaHistory']
+          .map(id => document.getElementById(id).innerHTML).join('|')"""
+        before = ui.js(shown)
+        ui.page.wait_for_timeout(3500)
+        assert ui.js(shown) == before
+        ui.home()
+        ui.js(f"switchProject('{paths['paper'].name}')")
+        ui.true(f"shownPaper === '{paths['paper'].name}'", 15)
+    # --- small screens ---
+    with ui.case(
+        "Layout", "on a phone and a tablet the chat has room, and its list opens and closes"
+    ):
+        shown_size = ui.page.viewport_size
+        try:
+            for width, height in ((360, 740), (768, 1024), (820, 1180)):
+                ui.page.set_viewport_size({"width": width, "height": height})
+                ui.home()
+                for opener, menu, inside in (
+                    ("#btnProjectPicker", "#projectPicker", "#btnNewProject"),
+                    ("#btnCompileMenu", "#compileDropdownMenu", "#btnClearCache"),
+                ):
+                    ui.click(opener)
+                    ui.shown(menu)
+                    # On top at both ends: nothing cuts the menu or covers it
+                    ui.true(
+                        f"""(() => {{ const e = document.querySelector('{inside}');
+                        const r = e.getBoundingClientRect(), y = r.top + r.height / 2;
+                        return [r.left + 3, r.right - 3].every(x => e.contains(document.elementFromPoint(x, y)));
+                        }})()"""
+                    )
+                    ui.click(opener)
+                    ui.gone(menu)
+                ui.js("switchTab('agents')")
+                box = "document.getElementById('chatComposerInput').getBoundingClientRect().width"
+                ui.true(f"{box} > {width * 0.7}")
+                ui.fill("#chatComposerInput", f"Hello at {width}")
+                ui.click("[onclick='sendChatMessage()']")
+                ui.has("#agentDetailLinks", "Bind Remote")
+                ui.click("#btnToggleChatSidebar")
+                ui.shown("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.click("#agentSidebarPanel [data-session-id]")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnTogglePtyDrawer")
+                ui.shown("#ptyDrawerPanel")
+                ui.click("#ptyDrawerPanel [title='Hide inspector drawer']")
+                ui.gone("#ptyDrawerPanel")
+                ui.true(
+                    """(() => { const [left, right] = document.querySelector('body > header').children;
+                    return innerWidth < 640 || [...left.children].every(e => e.getBoundingClientRect().right
+                      <= right.getBoundingClientRect().left + 1); })()"""
+                )
+        finally:
+            ui.page.set_viewport_size(shown_size)
+            ui.home()
+    with ui.case("Layout", "Fit width shows the whole width of a page on a phone"):
+        ui.page.set_viewport_size({"width": 360, "height": 740})
+        try:
+            tab(ui, "Ide")
+            ui.click("#btnCompile")
+            ui.toast("Compiled successfully", 60)
+            ui.click("#layoutModePdf")
+            ui.true(
+                """(() => { const page = document.querySelector('#pdfCanvasContainer canvas');
+                const pane = document.getElementById('pdfViewport');
+                return page && page.getBoundingClientRect().width > 100
+                  && pane.scrollWidth <= pane.clientWidth; })()""",
+                20,
+            )
+        finally:
+            ui.click("#layoutModeLatex")
+            ui.page.set_viewport_size(shown_size)
+            ui.home()

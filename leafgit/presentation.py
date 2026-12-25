@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -234,6 +236,25 @@ def _render_poster_tex(struct: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_WRITTEN = "% Written by LeafGit "
+
+
+def _signed(tex: str) -> str:
+    return f"{_WRITTEN}{hashlib.sha256(tex.encode('utf-8')).hexdigest()[:16]}\n{tex}"
+
+
+def _keep_edited(tex_path: Path) -> str:
+    """Slides that somebody worked on since LeafGit wrote them get a name of their own."""
+    if not tex_path.is_file():
+        return ""
+    old = tex_path.read_text(encoding="utf-8", errors="replace")
+    if _signed(old.partition("\n")[2]) == old:
+        return ""
+    kept = tex_path.with_name(f"{tex_path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.tex")
+    tex_path.rename(kept)
+    return kept.name
+
+
 def presentation_pdf_path(project_dir: Path, kind: Literal["slides", "poster"] = "slides") -> Path:
     root = project_dir.resolve()
     sub = "presentation" if kind == "slides" else "poster"
@@ -263,7 +284,8 @@ def generate_presentation(
         if kind == "slides"
         else _render_poster_tex(struct)
     )
-    atomic_write_text(tex_path, tex_source)
+    kept = _keep_edited(tex_path)
+    atomic_write_text(tex_path, _signed(tex_source))
 
     compile_ok = False
     pdf_rel = ""
@@ -278,6 +300,7 @@ def generate_presentation(
     return {
         "kind": kind,
         "tex_path": tex_path.relative_to(root).as_posix(),
+        "kept": (out_dir / kept).relative_to(root).as_posix() if kept else "",
         "pdf_path": pdf_rel,
         "compile_success": compile_ok,
         "compile_errors": compile_errors,

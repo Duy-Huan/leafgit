@@ -172,6 +172,13 @@ def differences(proj: ProjectConfig) -> list[dict[str, str]]:
             if not theirs.id or theirs.id == mine.id:
                 continue
             theirs, mine = theirs.title or theirs.id, mine.title or mine.id
+        elif field == "protect_main_branch":
+            mine = proj.protect_main_branch
+            if (
+                theirs or not mine
+            ):  # protection is the default: only a file without it says something
+                continue
+            theirs, mine = "off", "on"
         elif theirs == mine:
             continue
         result.append({"field": field, "label": LABELS[field], "repo": theirs, "here": mine})
