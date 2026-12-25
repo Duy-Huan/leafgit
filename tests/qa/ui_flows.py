@@ -6900,6 +6900,87 @@ def new_chat(ui: UI, text: str) -> int:
 
 
 @flow
+def chat_draft(ui: UI, _paths: Paths) -> None:
+    """BH145, BH146, BH148, BH149: what the author has written, attached or changed is not lost."""
+    tab(ui, "Agents")
+    quick = "Polish the abstract."
+    with ui.case("Chat draft", "a quick prompt goes behind what is typed; the next one replaces it"):
+        ui.click("#btnNewAgentChat")
+        ui.fill(COMPOSER, "my own words")
+        ui.js("t => fillQuickPrompt(t)", quick)
+        assert typed(ui) == f"my own words\n\n{quick}"
+        ui.js("fillQuickPrompt('Another.')")
+        assert typed(ui) == "my own words\n\nAnother."
+    with ui.case("Chat draft", "the / button opens the menu in front of what is typed"):
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.fill(COMPOSER, "why is this so")
+        ui.js("openSlashPalette()")
+        ui.shown("#slashCommandMenu")
+        ui.click('[data-slash-cmd="/leafgit-ask"]')
+        assert typed(ui) == "/leafgit-ask why is this so"
+    with ui.case("Chat draft", "a terminal command that does not open gives the text back", NO):
+        stub(ui, "**/api/chat-terminal/run", {"detail": "The chat is still working."}, 409)
+        ui.fill(COMPOSER, "keep these words")
+        ui.js("openSlashPalette()")
+        ui.click('[data-slash-cmd="/model"]')
+        ui.toast("still working")
+        assert typed(ui) == "keep these words"
+        ui.fill(COMPOSER, "/model opus")
+        ui.js("hideSlashMenu()")
+        ui.js("sendChatMessage()")
+        assert typed(ui) == "/model opus"
+        ui.page.unroute_all()
+    upload = """name => { const d = new DataTransfer(); d.items.add(new File(['x'], name));
+      const i = document.getElementById('chatFileInput'); i.files = d.files;
+      i.dispatchEvent(new Event('change')); }"""
+    with ui.case("Chat draft", "Send waits for a file that is still on its way"):
+        ui.click("#btnNewAgentChat")
+        slow(ui, "/attachments$", 700, "POST")
+        ui.fill(COMPOSER, "see the file")
+        ui.js(upload, "late.txt")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        fast(ui)
+        first = ui.js(SAID, ui.js("selectedAgentSessionId"))[0]
+        assert [a["original_name"] for a in first["attachments"]] == ["late.txt"]
+        assert ui.js("pendingAttachments.length") == 0
+    with ui.case("Chat draft", "a file that does not arrive keeps the message in the box", NO):
+        stub(ui, "**/api/agent/attachments", {"detail": "The disk is full."}, 507)
+        ui.fill(COMPOSER, "without it")
+        ui.js(f"() => {{ ({upload})('no.txt'); sendChatMessage(); }}")
+        ui.toast("The disk is full.")
+        ui.page.wait_for_timeout(300)
+        assert typed(ui) == "without it"
+        ui.page.unroute_all()
+    with ui.case("Chat draft", "New Chat and Retry leave the attached file in the draft"):
+        ui.js(upload, "draft.txt")
+        ui.true("pendingAttachments.length === 1")
+        ui.click("#btnNewAgentChat")
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("retryWithFullAccess('the old question')")
+        ui.true(IDLE, 40)
+        assert not ui.js(SAID, ui.js("selectedAgentSessionId"))[0]["attachments"]
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("removePendingAttachment(0)")
+    with ui.case("Chat draft", "a change to a queued message is kept when the message is sent"):
+        one = new_chat(ui, "HOLDTURN")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.fill(COMPOSER, "first wording")
+        ui.click("#btnSendChatMessage")
+        ui.click('[data-queue-act="edit"]')
+        ui.fill("textarea[data-queue-edit]", "better wording")
+        ui.js("i => selectAgentSession(i)", one - 1)
+        ui.gone("textarea[data-queue-edit]")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true("document.querySelector('textarea[data-queue-edit]')?.value === 'better wording'")
+        ui.js("chatQueueSteer(chatQueues.get(selectedAgentSessionId)[0].id)")
+        ui.toast("left the queue before")
+        assert typed(ui) == "better wording"
+        ui.fill(COMPOSER, "")
+        ui.true(IDLE, 40)
+
+
+@flow
 def direct_mode(ui: UI, paths: Paths) -> None:
     """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
     main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"

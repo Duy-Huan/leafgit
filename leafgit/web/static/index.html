@@ -10786,6 +10786,7 @@
     // --- Message queue: written while the agent works, kept by the server (chat_queue.py) ---
     const chatQueues = new Map();  // chat id -> [{ id, prompt, provider, attachments }]
     let chatQueueEditing = '';  // id of the card being edited
+    let chatQueueDraft = null;  // { chat, was, text } of that card
 
     async function queueChatMessage(sessionId, content, agent, modelId, skills, refs, attachments) {
       const res = await fetch(`/api/agent/sessions/${sessionId}/queue`, {
@@ -10855,7 +10856,17 @@
       if (!box || (id && id !== selectedAgentSessionId)) return;
       const items = (id && chatQueues.get(id)) || [];
       const draft = box.querySelector('textarea[data-queue-edit]');
-      const draftText = draft ? draft.value : null;
+      if (draft && chatQueueDraft) chatQueueDraft.text = draft.value;
+      if (chatQueueDraft?.chat === id && !items.some(it => it.id === chatQueueEditing)) {
+        const { was, text } = chatQueueDraft;  // the message was sent, or removed, meanwhile
+        chatQueueEditing = '';
+        chatQueueDraft = null;
+        if (text.trim() && text !== was) {
+          const input = document.getElementById('chatComposerInput');
+          input.value = [input.value, text].filter(Boolean).join('\n');
+          showToast('That message left the queue before your change was saved. Your text is in the message box.', true);
+        }
+      }
       box.classList.toggle('hidden', !items.length);
       box.innerHTML = items.map((it, i) => {
         const iid = jsArg(it.id);
@@ -10866,7 +10877,7 @@
         const files = (it.attachments || []).length ? ` · 📎${it.attachments.length}` : '';
         const refChips = (it.refs || []).map(r => `${REF_ICONS[r.kind] || ''} ${r.id}`).join(' ');
         const body = chatQueueEditing === it.id
-          ? `<textarea data-queue-edit rows="2" class="flex-1 min-w-0 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-100 resize-none focus:outline-none">${escHtml(draftText ?? it.prompt)}</textarea>`
+          ? `<textarea data-queue-edit rows="2" class="flex-1 min-w-0 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-100 resize-none focus:outline-none">${escHtml(chatQueueDraft?.text ?? it.prompt)}</textarea>`
           : `<span class="flex-1 min-w-0 truncate text-xs text-zinc-200" title="${escHtml(it.prompt)}">${refChips ? `<span data-queue-refs class="font-mono text-sky-300">${escHtml(refChips)} </span>` : ''}${escHtml(it.prompt || '(attached files)')}<span class="text-zinc-500">${files}</span></span>`;
         const buttons = chatQueueEditing === it.id
           ? `<button type="button" data-queue-act="save" onclick="chatQueueSaveEdit(${iid})" class="shrink-0 w-6 h-6 rounded-lg bg-emerald-900/70 hover:bg-emerald-800 text-emerald-200 text-xs" title="Save the change" aria-label="Save the change">✓</button>` +
@@ -10879,13 +10890,19 @@
     }
 
     function chatQueueEdit(itemId) {
+      const was = (chatQueues.get(selectedAgentSessionId) || []).find(it => it.id === itemId)?.prompt || '';
+      chatQueueEditing = '';
+      chatQueueDraft = null;
+      renderChatQueue(selectedAgentSessionId);  // drops the box of another card
       chatQueueEditing = itemId;
+      chatQueueDraft = { chat: selectedAgentSessionId, was, text: was };
       renderChatQueue(selectedAgentSessionId);
       document.querySelector('#chatQueueList textarea[data-queue-edit]')?.focus();
     }
 
     function chatQueueCancelEdit() {
       chatQueueEditing = '';
+      chatQueueDraft = null;
       renderChatQueue(selectedAgentSessionId);
     }
 
@@ -10899,6 +10916,7 @@
       }).catch(() => null);
       if (!res || !res.ok) return showToast(`Could not change the message: ${await apiError(res)}`, true);
       chatQueueEditing = '';
+      chatQueueDraft = null;
       chatQueues.set(sid, (await res.json()).queue);
       renderChatQueue(sid);
     }
