@@ -107,3 +107,18 @@ No measurement proves that "no combination of actions was missed" or that "no bu
 3. Push `dev`, wait for CI to be green, propose a release.
 4. After `lgit update`, run that case again and the **whole** "Installed" column on the same version.
 5. Done when every case is `PASS` on the same release and no bug remains open.
+
+## 8. Hunting bugs before a release (from 1.38.0)
+
+Tests say that what somebody thought of still works. A hunt looks for the rest, one method per round; it ends after two rounds in a row, with different methods, that find no level A or B bug.
+
+| Method | Finds |
+|---|---|
+| One area per worker, reading the code and reproducing each suspicion | wrong assumptions inside one module |
+| Two writers at once, kill at any moment, full disk, broken state files | lost updates, half-written files |
+| The same request through page, MCP and terminal, in main and in a worktree | front ends that disagree |
+| Random sequences of actions with a model of what must hold | orders nobody thought of |
+| **The last release's tests, unchanged, on the new code** (unit, CLI, API, browser) | fixes that changed a stable feature |
+| **State made by the last release, read by both versions**, every GET answer compared | upgrades that lose or change data |
+
+Rules: no fix without a reproduced failure; old tests stay as they are, and one that has to change is explained in the commit; each fix is read by somebody else before it is merged; workers own separate files.
