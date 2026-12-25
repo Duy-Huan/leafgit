@@ -8935,8 +8935,10 @@
       window.v17ArmedSelection = null;
       if (!focus) pendingAttachments = [];  // files of the paper that was left; a draft keeps its own
       renderPendingAttachments();
+      syncSkillScope();
       renderWelcomeCanvas();
       showChatWaiting(null);
+      refreshUsageRing();
       loadAgentSessions(false);
       if (focus) document.getElementById('chatComposerInput').focus();
     }
@@ -9405,6 +9407,7 @@
         window.v17PendingHandoff = false;
         window.v17HandoffFrom = null;
         window.v17ArmedSelection = null;
+        syncSkillScope();
       }
       const res = await fetch(`/api/agent/sessions/${id}`);
       if (!res.ok) return;
@@ -10113,7 +10116,9 @@
     const MAX_CHAT_SKILLS = 12;
 
     function skillScope() {
-      return `${selectedAgentSessionId || 'new'}|${window.v17ActiveWorktree || 'main'}`;
+      const wt = window.v17ActiveWorktree || 'main';
+      // The worktree made for the chat itself is not a switch: its skills stay pinned.
+      return `${selectedAgentSessionId || 'new'}|${wt === window.v17ChatAutoWorktree ? 'main' : wt}`;
     }
     function readPinnedSkills() {
       try { return JSON.parse(localStorage.getItem(PINNED_SKILLS_KEY) || '{}') || {}; } catch (e) { return {}; }
@@ -10129,7 +10134,7 @@
     }
     function movePinnedToSession() {
       const all = readPinnedSkills();
-      delete all[`new|${window.v17ActiveWorktree || 'main'}`];
+      delete all[skillScope().replace(/^[^|]*/, 'new')];
       writePinnedSkills(all);
       skillScopeSeen = skillScope();
       savePinnedSkills();
