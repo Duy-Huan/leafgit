@@ -595,3 +595,33 @@ def search_and_replace(ui: UI, paths: Paths) -> None:
         ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
     ui.js("toggleFindBar(false)")
     ui.js("document.getElementById('findRegexCheck').checked = false")
+
+
+@flow
+def file_opened_while_leaving(ui: UI, paths: Paths) -> None:
+    """BH58: a file still being opened never lands in the paper that is opened after it."""
+    main = paths["paper"] / "main.tex"
+    before, bib = main.read_text("utf-8"), paths["other"] / "refs.bib"
+    bib_before = bib.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    with ui.case("Two papers", "a file being opened does not arrive in the next paper"):
+        slow(ui, "files/content.path=refs", 1000)
+        slow(ui, "/activate$", 400, "POST")
+        slow(ui, "files/content$", 1500, "PUT")
+        ui.js("() => { openFile('refs.bib'); switchProject('other'); }")
+        ui.page.wait_for_timeout(200)
+        type_at(ui, 0, "% typed\n")
+        ui.until(lambda: ui.js("shownPaper") == "other", "the other paper", 15)
+        ui.page.wait_for_timeout(1500)
+        fast(ui)
+        assert ui.js("currentFile") == "main.tex", ui.js("currentFile")
+        text = (paths["other"] / "main.tex").read_text("utf-8")
+        assert ui.js("window.getEditorValue()") == text
+        assert main.read_text("utf-8") == "% typed\n" + before
+        assert bib.read_text("utf-8") == bib_before
+    ui.js("switchProject('matrix')")
+    ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
+    main.write_text(before, "utf-8")
+    ui.js("openFile('main.tex')")

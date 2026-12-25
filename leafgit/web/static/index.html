@@ -5192,6 +5192,7 @@
     async function openFile(path) {
       const asked = ++openAsked;
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
+      if (asked !== openAsked) return;
       const typed = window.getEditorValue();
       revealFolder(parentOf(path));
       // Overleaf-style inline preview for images & PDFs (never load binary into CodeMirror).
@@ -5219,6 +5220,7 @@
         }
       }
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
+      if (asked !== openAsked) return;  // the paper was left, or another file opened, during that save
       currentFile = path;
       document.getElementById('currentFileLabel').textContent = path;
       window.ideBaseline = data.content;
