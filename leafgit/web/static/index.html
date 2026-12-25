@@ -444,6 +444,8 @@
       header > div:first-child { min-width: 0; flex: 1 1 0; gap: 4px !important; overflow: hidden; }
       header > div:first-child > div.relative { min-width: 0 !important; max-width: 5.0rem !important; flex-shrink: 1; }
       header > div:last-child { gap: 4px !important; }
+      /* Under the bar: in it the list of papers was cut away, and this menu began behind the rail */
+      #projectPicker, #compileDropdownMenu { position: fixed; top: 52px; left: 44px; right: 6px; width: auto; max-width: none; }
       #btnProjectPicker { max-width: 5.0rem !important; padding: 4px 6px !important; font-size: 11px !important; }
       #btnCompile { padding: 5px 8px !important; font-size: 11px !important; }
       #btnCompileMenu { padding: 5px 5px !important; }
@@ -712,7 +714,7 @@
           ▶ Compile
         </button>
         <button id="btnCompileMenu" type="button" title="More compile options" onclick="document.getElementById('compileDropdownMenu').classList.toggle('hidden'); loadCompileOptions()" class="px-1.5 py-1.5 rounded-r-lg border-l border-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-xs text-white transition shadow-sm">▾</button>
-        <div id="compileDropdownMenu" class="hidden absolute right-0 top-10 w-60 bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl p-1.5 space-y-1 z-50 text-left">
+        <div id="compileDropdownMenu" class="hidden whitespace-normal absolute right-0 top-10 w-60 bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl p-1.5 space-y-1 z-50 text-left">
           <button id="btnCompileScratch" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); saveAndCompile(true)" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
             Recompile from scratch
             <span class="block text-[10px] text-zinc-500">Delete .aux, .bbl, .log... then compile</span>
@@ -5299,7 +5301,7 @@
       const page = await pdfDoc.getPage(1);
       const view = document.getElementById('pdfViewport');
       const base = page.getViewport({ scale: 1.0 });
-      const wide = Math.max(320, view.clientWidth - 40) / base.width;
+      const wide = Math.max(200, view.clientWidth - 40) / base.width;
       return clampPdfZoom(Math.min(wide, Math.max(120, view.clientHeight - 36) / base.height) / wide);
     }
 
@@ -5439,7 +5441,7 @@
       const py = anchor ? anchor.y : view.clientHeight / 2;
       const fx = (view.scrollLeft + px) / Math.max(1, view.scrollWidth);
       const fy = (view.scrollTop + py) / Math.max(1, view.scrollHeight);
-      const viewportWidth = Math.max(320, view.clientWidth - 40);
+      const viewportWidth = Math.max(200, view.clientWidth - 40);
       const dpr = window.devicePixelRatio || 1;
       const fresh = document.createDocumentFragment();
       for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {

@@ -7372,6 +7372,21 @@ def papers_round5(ui: UI, paths: Paths) -> None:
             for width, height in ((360, 740), (768, 1024), (820, 1180)):
                 ui.page.set_viewport_size({"width": width, "height": height})
                 ui.home()
+                for opener, menu, inside in (
+                    ("#btnProjectPicker", "#projectPicker", "#btnNewProject"),
+                    ("#btnCompileMenu", "#compileDropdownMenu", "#btnClearCache"),
+                ):
+                    ui.click(opener)
+                    ui.shown(menu)
+                    # On top at both ends: nothing cuts the menu or covers it
+                    ui.true(
+                        f"""(() => {{ const e = document.querySelector('{inside}');
+                        const r = e.getBoundingClientRect(), y = r.top + r.height / 2;
+                        return [r.left + 3, r.right - 3].every(x => e.contains(document.elementFromPoint(x, y)));
+                        }})()"""
+                    )
+                    ui.click(opener)
+                    ui.gone(menu)
                 ui.js("switchTab('agents')")
                 box = "document.getElementById('chatComposerInput').getBoundingClientRect().width"
                 ui.true(f"{box} > {width * 0.7}")
@@ -7395,5 +7410,23 @@ def papers_round5(ui: UI, paths: Paths) -> None:
                       <= right.getBoundingClientRect().left + 1); })()"""
                 )
         finally:
+            ui.page.set_viewport_size(shown_size)
+            ui.home()
+    with ui.case("Layout", "Fit width shows the whole width of a page on a phone"):
+        ui.page.set_viewport_size({"width": 360, "height": 740})
+        try:
+            tab(ui, "Ide")
+            ui.click("#btnCompile")
+            ui.toast("Compiled successfully", 60)
+            ui.click("#layoutModePdf")
+            ui.true(
+                """(() => { const page = document.querySelector('#pdfCanvasContainer canvas');
+                const pane = document.getElementById('pdfViewport');
+                return page && page.getBoundingClientRect().width > 100
+                  && pane.scrollWidth <= pane.clientWidth; })()""",
+                20,
+            )
+        finally:
+            ui.click("#layoutModeLatex")
             ui.page.set_viewport_size(shown_size)
             ui.home()
