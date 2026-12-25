@@ -180,3 +180,35 @@ def test_undoing_a_turn_keeps_what_the_author_saved_meanwhile(
     assert client.post(f"/api/chat/changes/{change['change_id']}/undo").status_code == 200
     assert (cwd / "main.tex").read_text("utf-8") == original
     assert (cwd / "mine.tex").read_text("utf-8") == "the author's\n"
+
+
+# --- BH151: Steers pressed one after the other keep their order ----------------------------------
+
+
+def test_a_steer_as_the_stopped_turn_ends_goes_behind_the_first(
+    client: TestClient, agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _send(client, "work", "codex")
+    _wait(lambda: agent.calls)
+    base = f"/api/agent/sessions/{sid}/queue"
+    one, two = (
+        client.post(base, json={"prompt": p, "provider": "codex"}).json()["item"]["id"]
+        for p in ("one", "two")
+    )
+    real = ChatQueue.list
+
+    def slow(self: ChatQueue, key: int) -> Any:
+        time.sleep(0.3)  # the first Steer still holds the queue when its turn has ended
+        return real(self, key)
+
+    monkeypatch.setattr(ChatQueue, "list", slow)
+    first = threading.Thread(target=client.post, args=(f"{base}/{one}/steer",))
+    first.start()
+    time.sleep(0.1)
+    res = client.post(f"{base}/{two}/steer").json()
+    first.join()
+    assert res == {"status": "steered", "mode": "restart"}
+    _wait(lambda: len(agent.calls) == 2)
+    agent.go.set()
+    _wait(lambda: len(agent.calls) == 3)
+    assert [c["prompt"] for c in agent.calls] == ["work", "one", "two"]

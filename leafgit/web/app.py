@@ -3858,6 +3858,14 @@ def create_app(
                 if str(item["provider"] or "claude").strip().lower() == "claude"
                 else "restart"
             )
+            if not _turn_active(session_id) and restarting.get(session_id):
+                # The turn an earlier Steer stopped has just ended: that Steer goes first.
+                await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, position=restarting[session_id]
+                )
+                restarting[session_id] += 1
+                await _publish_queue(proj, session_id, steered=item_id)
+                return {"status": "steered", "mode": "restart"}
             if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
                 with _starting(session_id):
                     started = await _start_queued(proj, session_id, item)
