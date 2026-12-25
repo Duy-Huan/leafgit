@@ -7938,6 +7938,6 @@ def papers_round5(ui: UI, paths: Paths) -> None:
                 20,
             )
         finally:
-            ui.click("#layoutModeLatex")
             ui.page.set_viewport_size(shown_size)
+            ui.click("#layoutModeBoth")  # the layout is remembered: later flows need the PDF
             ui.home()
