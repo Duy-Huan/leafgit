@@ -5625,8 +5625,8 @@
         let anchor = lineInfo.from;
         let head = doc.line(e).to;
         if (col !== null && col !== undefined && e === s) {
-          anchor = lineInfo.from + Math.min(Math.max(0, col), lineInfo.length);
-          head = lineInfo.from + Math.min(Math.max(col, endCol ?? col), lineInfo.length);
+          anchor = lineInfo.from + lwColumn(lineInfo.text, col);
+          head = lineInfo.from + lwColumn(lineInfo.text, Math.max(col, endCol ?? col));
         }
         window.cmView.dispatch({
           selection: { anchor, head },
@@ -16895,7 +16895,7 @@
       if (window.cmView) {
         const doc = window.cmView.state.doc;
         const info = doc.line(Math.min(target, doc.lines));
-        const at = Math.min(info.from + col, info.to);
+        const at = info.from + lwColumn(info.text, col);
         window.cmView.dispatch({ selection: { anchor: at }, scrollIntoView: true });
         window.cmView.focus();
       } else {
@@ -16957,7 +16957,7 @@
         const pad = item.kind === 'section' ? Math.max(0, item.level - top) * 12 : 12;
         const title = item.title || `(${item.kind})`;
         return `<button type="button" class="lw-outline-row" style="padding-left:${8 + pad}px"
-          onclick="lwJumpTo(${escHtml(JSON.stringify(item.file))}, ${item.line})"
+          onclick="lwJumpToOutline(${escHtml(JSON.stringify(item.file))}, ${item.line})"
           title="${escHtml(item.file)}:${item.line}">
           <span class="lw-outline-icon">${LW_ICONS[item.kind] || '·'}</span>
           <span class="truncate">${escHtml(title)}</span>
@@ -17078,7 +17078,29 @@
 
     function lwOffset(doc, line, column) {
       const info = doc.line(Math.min(Math.max(1, line), doc.lines));
-      return Math.min(info.from + Math.max(0, column - 1), info.to);
+      return info.from + lwColumn(info.text, column - 1);
+    }
+
+    // The server counts characters; the editor counts an emoji or a letter like 𝔸 as two.
+    function lwColumn(text, column) {
+      return [...text].slice(0, Math.max(0, column)).join('').length;
+    }
+
+    // Where a line of the saved text is now, while more is being typed: the nearest one like it.
+    function lwLineNow(line) {
+      const wanted = (window.ideBaseline || '').split('\n')[line - 1];
+      let best = line, far = Infinity;
+      getEditorValue().split('\n').forEach((text, i) => {
+        if (text !== wanted || Math.abs(i + 1 - line) >= far) return;
+        best = i + 1;
+        far = Math.abs(i + 1 - line);
+      });
+      return best;
+    }
+
+    async function lwJumpToOutline(file, line) {
+      if (file !== currentFile) await openFile(file);
+      return lwJumpTo(file, file === currentFile ? lwLineNow(line) : line);
     }
 
     async function lwFetchLint() {

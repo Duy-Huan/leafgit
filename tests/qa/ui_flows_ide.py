@@ -351,3 +351,50 @@ def pdf_clicks(ui: UI, paths: Paths) -> None:
         ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
     main.write_text(before, "utf-8")
     ui.js("openFile('main.tex')")
+
+
+@flow
+def places_in_the_text(ui: UI, paths: Paths) -> None:
+    """BH135, BH136: jumps and marks fit the text on screen, not the one on disk."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    where = """() => {
+      const { state } = window.cmView;
+      return state.doc.lineAt(state.selection.main.head).text;
+    }"""
+    ui.home()
+    ui.js("switchTab('ide')")
+    with ui.case("Outline", "a row finds its section below lines that are not saved yet"):
+        ui.js("document.getElementById('lwOutlinePanel').classList.remove('hidden')")
+        ui.js("lwLoadOutline()")
+        ui.has("#lwOutlineList", "Introduction")
+        type_at(ui, 0, "% one\n% two\n% three\n")
+        ui.page.locator(".lw-outline-row", has_text="Introduction").first.click()
+        ui.until(lambda: ui.js(where) == "\\section{Introduction}", "the line of the section", 5)
+        ui.js("document.getElementById('lwOutlinePanel').classList.add('hidden')")
+    with ui.case("Editor", "a problem after an emoji is marked where it is"):
+        text = "\\begin{document}\n\U0001f600\U0001f600 word \\begin{itemize}\n\\end{document}\n"
+        ui.js("t => window.setEditorValue(t)", text)
+        ui.until(
+            lambda: (
+                ui.js("[...document.querySelectorAll('.cm-lintRange')].map(x => x.textContent)")
+                == ["\\begin{itemize}"]
+            ),
+            "the mark",
+            8,
+        )
+    with ui.case("TikZ", "the second of two equal blocks is replaced, not the first"):
+        block = "\\begin{tikzpicture}\n\\draw (0,0)--(1,0);\n\\end{tikzpicture}"
+        text = f"\U0001f600\n{block}\nbetween\n{block}\n"
+        ui.js("t => window.setEditorValue(t)", text)
+        ui.js(
+            "at => window.cmView.dispatch({selection: {anchor: at}})",
+            len(f"{block}\nbetween\n") + 9,
+        )
+        ui.js("tikzOpen()")
+        ui.fill("#tikzCode", block.replace("1,0", "9,9"))
+        ui.js("tikzInsert()")
+        changed = f"\U0001f600\n{block}\nbetween\n{block.replace('1,0', '9,9')}\n"
+        assert ui.js("window.getEditorValue()") == changed
+    ui.js("t => window.setEditorValue(t)", before)
+    ui.js("saveOpenFile()")

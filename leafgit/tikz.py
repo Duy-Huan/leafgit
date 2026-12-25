@@ -32,6 +32,11 @@ _PREAMBLE_RE = re.compile(
 )
 
 
+def _editor_offset(text: str, at: int) -> int:
+    """`at` as the browser counts: a character such as an emoji takes two places there."""
+    return at + sum(1 for c in text[:at] if ord(c) > 0xFFFF)
+
+
 def find_blocks(text: str) -> list[dict[str, Any]]:
     """Every tikzpicture / tikzcd block outside comments: kind, offsets, line, code."""
     masked = _COMMENT_RE.sub(lambda m: " " * len(m.group(0)), text)
@@ -45,8 +50,8 @@ def find_blocks(text: str) -> list[dict[str, Any]]:
         found.append(
             {
                 "kind": kind,
-                "start": start,
-                "end": end,
+                "start": _editor_offset(text, start),
+                "end": _editor_offset(text, end),
                 "line": text.count("\n", 0, start) + 1,
                 "code": code,
             }

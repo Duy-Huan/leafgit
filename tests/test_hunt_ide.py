@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from leafgit.latex_tools import outline
 from leafgit.registry import ProjectRegistry
 from leafgit.scoped_edit import ScopedEditStore
+from leafgit.tikz import find_blocks
 from leafgit.web.app import create_app
 
 
@@ -60,3 +62,15 @@ def test_an_ai_edit_follows_its_lines(sample_git_repo: Path) -> None:
     with pytest.raises(ValueError, match="changed outside locked span"):
         store.accept_task(task.edit_id)
     assert file.read_text("utf-8") == "above\nnew\none\none\n"
+
+
+def test_places_are_counted_as_the_editor_does(sample_git_repo: Path) -> None:
+    """BH135, BH136: an emoji or a form feed (text from a PDF) came before."""
+    block = "\\begin{tikzpicture}\n\\draw (0,0);\n\\end{tikzpicture}"
+    first, second = find_blocks(f"\U0001f600 {block}\n{block}\n")
+    assert (first["start"], first["end"]) == (3, 3 + len(block))
+    assert second["start"] == 3 + len(block) + 1
+    (sample_git_repo / "main.tex").write_text("a\x0cb\u2028c\n\\section{One}\n", "utf-8")
+    assert [(item["title"], item["line"]) for item in outline(sample_git_repo, "main.tex")] == [
+        ("One", 2)
+    ]
