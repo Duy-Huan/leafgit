@@ -9067,7 +9067,7 @@
       loadActiveRemotesHub();
       const agent = document.getElementById('agentFilterSelect').value;
       const hasCommit = document.getElementById('agentHasCommitCheck').checked;
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: '200' });
       if (agent) params.set('agent_name', agent);
       if (hasCommit) params.set('has_commit', 'true');
       const res = await fetch(`/api/agent/sessions?${params.toString()}`);
