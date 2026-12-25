@@ -3229,6 +3229,8 @@ def create_app(
         workspace_path = resolution.workspace_path
         is_main = resolution.is_main
         wid = resolution.worktree_id
+        # The popup shows the history of the workspace it was asked in, wherever the turn works.
+        log_wid = (req.worktree_id or "main") if req.popup else wid
         run_id = f"run-{sid}-{int(time.time() * 1000)}"
         turn_dirs = [workspace_path]
         if not is_main:  # the files attached to a chat stay in the main folder
@@ -3274,7 +3276,7 @@ def create_app(
                             )
                     elif req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
-                            proj.path, workspace_path, wid, popup=req.popup
+                            proj.path, workspace_path, log_wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
                     # Read at the start: unlocking during the turn does not help the agent.
@@ -3335,7 +3337,7 @@ def create_app(
                         history = [
                             {"role": str(t["role"]), "content": str(t["content"])}
                             for t in handoff_compiler.read_transcript(
-                                proj.path, wid, popup=req.popup, limit=12
+                                proj.path, log_wid, popup=req.popup, limit=12
                             )
                         ]
 
@@ -3475,7 +3477,7 @@ def create_app(
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="user",
                     content=req.prompt,
                     provider=req.provider,
@@ -3484,7 +3486,7 @@ def create_app(
                 for steered in active_run.steered:
                     handoff_compiler.append_turn(
                         proj.path,
-                        wid,
+                        log_wid,
                         role="user",
                         content=steered,
                         provider=req.provider,
@@ -3492,7 +3494,7 @@ def create_app(
                     )
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="assistant",
                     content=reply,
                     provider=req.provider,

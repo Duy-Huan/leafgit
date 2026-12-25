@@ -16513,7 +16513,9 @@
         return showToast(`Could not start popup turn: ${await apiError(createRes)}`, true);
       }
       const sess = await createRes.json();
-      const ctxPrefix = currentFile ? `[File: ${currentFile}]\n` : '';
+      const about = currentFile ? `[File: ${currentFile}]` : '';
+      // A command (/leafgit-ask) is one only at the very start.
+      const prompt = (text.startsWith('/') ? [text, about] : [about, text]).filter(Boolean).join('\n');
       const sent = await fetch('/api/remote-sync/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16521,7 +16523,7 @@
           provider: agent,
           session_uid: sess.session_uid || '',
           model_name: document.getElementById('activeChatModelId')?.value || null,
-          prompt: ctxPrefix + text,
+          prompt,
           run: true,
           session_id: sess.id,
           effort: window.v17Effort || 'medium',

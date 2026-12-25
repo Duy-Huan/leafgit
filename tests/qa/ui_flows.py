@@ -7091,6 +7091,21 @@ def chat_reading(ui: UI, paths: Paths) -> None:
         ui.has("#popupChatTimeline", "what is new?", 40)
         git(paths["paper"], "checkout", "-q", "--", "main.tex")
         ui.js("openFile('main.tex')")
+    with ui.case("Popup chat", "question and answer show, and /leafgit-ask changes nothing"):
+        ui.home()
+        ui.js("switchTab('ide')")
+        open_file(ui, "main.tex")
+        ui.js("togglePopupChat()")
+        ui.fill("#popupChatInput", "asked in the popup")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "Reply from the fake agent", 40)
+        ui.has("#popupChatTimeline", "asked in the popup")
+        folder = paths["paper"] / ".leafgit" / "worktrees"
+        there = len(list(folder.iterdir()))
+        ui.fill("#popupChatInput", "/leafgit-ask please add a comment?")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "please add a comment?", 40)
+        assert len(list(folder.iterdir())) == there  # an answer needs no worktree
     with ui.case("Popup chat", "a question that is not sent stays in the box", NO):
         ui.page.route("**/api/agent/sessions", lambda route: route.abort())
         ui.fill("#popupChatInput", "do not lose me")

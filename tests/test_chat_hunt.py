@@ -270,3 +270,18 @@ def test_an_html_file_of_the_paper_opens_without_scripts(
         shown = client.get("/api/files/raw", params={"path": name}).headers
         assert shown["x-content-type-options"] == "nosniff"
         assert shown.get("content-security-policy", "") == ("" if name == "g.pdf" else "sandbox")
+
+
+# --- BH158: the popup shows the history of the workspace it was asked in ------------------------
+
+
+def test_the_popup_keeps_its_history_though_the_turn_has_its_own_worktree(
+    client: TestClient, agent: Agent
+) -> None:
+    agent.go.set()
+    for asked in ("one", "two"):
+        _over(client, _send(client, asked, popup=True, worktree_id="main"))
+    turns = client.get("/api/popup/transcript", params={"worktree_id": "main"}).json()["turns"]
+    assert [t["content"] for t in turns] == ["one", "done", "two", "done"]
+    assert agent.calls[0]["cwd"] != agent.calls[1]["cwd"]
+    assert [h["content"] for h in agent.calls[1]["history"]] == ["one", "done"]
