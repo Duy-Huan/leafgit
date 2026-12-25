@@ -5193,7 +5193,7 @@
       const asked = ++openAsked;
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
       if (asked !== openAsked) return;
-      const typed = window.getEditorValue();
+      const typed = window.getEditorValue(), base = window.ideBaseline;
       revealFolder(parentOf(path));
       // Overleaf-style inline preview for images & PDFs (never load binary into CodeMirror).
       if (PREVIEW_IMAGE_RE.test(path) || PREVIEW_PDF_RE.test(path)) {
@@ -5213,7 +5213,7 @@
       if (asked !== openAsked) return;  // another file was opened meanwhile
       if (path === currentFile) {
         const text = window.getEditorValue();
-        if (text !== typed) return;  // typed on meanwhile
+        if (text !== typed || window.ideBaseline !== base) return;  // typed on, or saved, meanwhile
         if (text !== window.ideBaseline && text !== data.content) {  // unsaved text is never dropped
           if (data.content !== window.ideBaseline) showToast(`${path} changed on disk. Your unsaved text stays in the editor.`, true);
           return;

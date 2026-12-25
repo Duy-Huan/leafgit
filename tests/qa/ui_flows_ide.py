@@ -641,3 +641,26 @@ def long_session(ui: UI, _paths: Paths) -> None:
         listed = ui.js(shown)
         assert len(listed) == 200
         assert "event 499" in listed[0] and "event 300" in listed[-1]
+
+
+@flow
+def saved_while_reading(ui: UI, paths: Paths) -> None:
+    """BH59: the file is read again (an event, a click) while what was typed is being saved."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    with ui.case("Typed text", "an answer from before a save does not take the typed text away"):
+        type_at(ui, 0, "% typed\n")
+        slow_answer(ui, "GET", 900)
+        ui.js("() => { openFile('main.tex'); }")
+        ui.page.wait_for_timeout(200)
+        ui.js("saveOpenFile()")
+        ui.page.wait_for_timeout(1200)
+        fast(ui)
+        assert ui.js("window.getEditorValue()") == "% typed\n" + before
+        assert main.read_text("utf-8") == "% typed\n" + before
+        assert ui.js("window.getEditorValue() === window.ideBaseline")
+    main.write_text(before, "utf-8")
+    ui.js("openFile('main.tex')")
