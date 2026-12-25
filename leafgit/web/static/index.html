@@ -3950,6 +3950,7 @@
         leavePaper(data.active_project || '');
       }
       shownPaper = data.active_project || '';
+      window.v17ProtectMain = data.projects.find(p => p.name === shownPaper)?.protect_main_branch !== false;
       label.textContent = data.active_project || 'No project';
       await showPaper();
     }
@@ -12721,6 +12722,8 @@
       settingsProject = name || list?.active_project || '';
       select.replaceChildren(...(list?.projects || []).map(p => new Option(p.name, p.name)));
       select.value = settingsProject;
+      const shown = (list?.projects || []).find(p => p.name === settingsProject);
+      document.getElementById('chkProtectMainBranch').checked = shown?.protect_main_branch !== false;
       loadLanguage();
       loadSubmissionState();
       for (const service of Object.keys(LINK_LABELS)) changeLink(service, `/api/links/${service}`);
@@ -14535,9 +14538,12 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ protect_main_branch: Boolean(enabled) }),
-      });
-      if (!res.ok) return showToast('Could not save main branch protection', true);
-      window.v17ProtectMain = Boolean(enabled);
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        document.getElementById('chkProtectMainBranch').checked = !enabled;
+        return showToast(`Could not save main branch protection: ${await apiError(res)}`, true);
+      }
+      if (projName === shownPaper) window.v17ProtectMain = Boolean(enabled);
       syncPermissionUi();
       showToast(enabled ? 'main branch protected' : 'main Direct AI Edit enabled');
     }

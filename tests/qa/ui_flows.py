@@ -6877,3 +6877,71 @@ def server_says_no(ui: UI, paths: Paths) -> None:
         ui.js("openFile('main.tex')")
     for name in ("one.pdf", "two.pdf"):
         (paper / name).unlink()
+
+
+COMPOSER = "#chatComposerInput"
+IDLE = "selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)"
+SAID = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages)"
+PROTECT = """on => fetch('/api/projects/matrix/protect-main', {method: 'POST',
+  headers: {'Content-Type': 'application/json'}, body: JSON.stringify({protect_main_branch: on})})"""
+PINNED = "composerSkills.map(c => c.id + ':' + c.mode)"
+
+
+def typed(ui: UI) -> str:
+    return str(ui.js("document.getElementById('chatComposerInput').value"))
+
+
+def new_chat(ui: UI, text: str) -> int:
+    ui.click("#btnNewAgentChat")
+    ui.fill(COMPOSER, text)
+    ui.click("#btnSendChatMessage")
+    ui.true("selectedAgentSessionId", 20)
+    return int(ui.js("selectedAgentSessionId"))
+
+
+@flow
+def direct_mode(ui: UI, paths: Paths) -> None:
+    """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
+    main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"
+    before, intro_before = main.read_text("utf-8"), intro.read_text("utf-8")
+    box = "document.getElementById('chkProtectMainBranch').checked"
+    with ui.case("Direct Mode", "the page shows the protection the paper has"):
+        ui.js(PROTECT, False)
+        ui.home()
+        ui.true("window.v17ProtectMain === false")
+        settings(ui, "paper")
+        ui.true(f"!{box}")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(box)
+        ui.page.locator("#chkProtectMainBranch").uncheck()
+        ui.toast("Direct AI Edit enabled")
+        ui.page.locator("#chkProtectMainBranch").check()
+        ui.toast("main branch protected")
+        assert ui.js("window.v17ProtectMain") is False  # the open paper is another one
+    with ui.case("Direct Mode", "a refused change puts the box back", NO):
+        stub(ui, "**/protect-main", {"detail": "Not now."}, 409)
+        ui.page.locator("#chkProtectMainBranch").click()
+        ui.toast("Not now.")
+        ui.true(box)
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Direct Mode", "Undo Run without a run leaves the author's work"):
+        tab(ui, "Agents")
+        main.write_text(before + "% not committed\n", "utf-8")
+        ui.click("#btnNewAgentChat")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("No agent run to undo")
+        assert "% not committed" in main.read_text("utf-8")
+    with ui.case("Direct Mode", "Undo Run leaves what was typed in another file since"):
+        new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        assert main.read_text("utf-8") != before + "% not committed\n"
+        intro.write_text(intro_before + "typed after the run\n", "utf-8")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("Restored main")
+        assert main.read_text("utf-8") == before + "% not committed\n"
+        assert "typed after the run" in intro.read_text("utf-8")
+    main.write_text(before, "utf-8")
+    intro.write_text(intro_before, "utf-8")
+    ui.js(PROTECT, True)
+    ui.home()
