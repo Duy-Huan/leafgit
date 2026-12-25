@@ -535,3 +535,4 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH270 | B | Found by: the matrix on the merged tree. While the page still reloaded after one branch or worktree was made, or a version restored, asking for another did nothing and said nothing (from BH176) | Fixed in 1.38.0: the guard is per name (flow sync_hunt) |
 | BH271 | B | Found by: the matrix on a busy machine. Outline text typed before the first read had answered was replaced after a tab switch | Fixed in 1.38.0 (flow typed_text_stays) |
 | BH272 | C | Found by: the matrix on a busy machine. While the page reloaded after "Merge selected", a press for the parts left did nothing | Fixed in 1.38.0 (flow merge_again_hunt) |
+| BH273 | B | Found by: the matrix in CI (a slow machine). A chat list asked for in one paper and answered after a switch chose a chat of the paper left | Fixed in 1.38.0: a late list or chat is dropped (flow two_papers) |

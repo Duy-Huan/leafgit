@@ -7,7 +7,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 ## Where things stand
 
-- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 232 bugs of the bug hunt (BH series in `qa/BUGS.md`). Where it stands is the last entry of `qa/RUNS.md`.
+- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). Where it stands is the last entry of `qa/RUNS.md`.
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 

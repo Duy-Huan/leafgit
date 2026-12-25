@@ -9356,9 +9356,11 @@
       const params = new URLSearchParams({ limit: '200' });
       if (agent) params.set('agent_name', agent);
       if (hasCommit) params.set('has_commit', 'true');
+      const paper = shownPaper;
       const res = await fetch(`/api/agent/sessions?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (paper !== shownPaper) return;  // the chats of the paper just left: not this list
       const sessions = data.sessions || [];
       document.getElementById('agentSessionCount').textContent = String(sessions.length);
       const list = document.getElementById('agentSessionList');
@@ -9713,10 +9715,11 @@
         showChatWorktree(id);
         syncSkillScope();
       }
+      const paper = shownPaper;
       const res = await fetch(`/api/agent/sessions/${id}`);
       if (!res.ok) return;
       const data = await res.json();
-      if (asked !== chatAsked) return;  // another chat, or a newer reading of this one
+      if (asked !== chatAsked || paper !== shownPaper) return;  // another chat or paper, or a newer reading
       const readingAt = sameSession && !chatAtEnd() ? document.getElementById('agentChatScrollArea').scrollTop : null;
       const s = data.session;
       const actions = data.actions || [];

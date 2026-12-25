@@ -269,7 +269,7 @@ def qr_svg(text: str) -> str:
 
 def qr_text(text: str) -> str:
     """A QR code for a terminal: two rows of it in one line, white on black."""
-    rows = [*_qr(text).get_matrix(), []]
+    rows: list[list[bool]] = [*_qr(text).get_matrix(), []]
     marks = {(False, False): "\u2588", (False, True): "\u2580", (True, False): "\u2584"}
     return "\n".join(
         "".join(

@@ -6515,6 +6515,32 @@ def two_papers(ui: UI, paths: Paths) -> None:
     side.page.context.close()
     ui.js("switchProject('matrix')")
     ui.page.wait_for_timeout(500)
+    with ui.case("Two papers", "a chat list answered after a switch selects nothing (BH273)"):
+        tab(ui, "Agents")
+        mine = ui.js(  # the newest chat of this paper: the one the late list would choose
+            """async () => (await (await fetch('/api/agent/sessions', {method: 'POST',
+              headers: {'Content-Type': 'application/json'}, body: JSON.stringify(
+                {agent_name: 'claude', session_title: 'late list', user_intent: 'x', agent_response_summary: 'y'})})).json()).id"""
+        )
+        ui.js("startNewAgentChat(false)")
+        ui.page.wait_for_timeout(700)
+        ui.js(  # the list is asked for in this paper and answered in the other one
+            """() => { const real = window.fetch; let go; const held = new Promise(r => { go = r; });
+              window.releaseList = () => go();
+              window.fetch = async (url, how) => { const late = String(url)
+                  .includes('/api/agent/sessions?'); if (late) window.fetch = real;
+                const answer = await real(url, how); if (late) await held; return answer; };
+              window.lateList = loadAgentSessions(); }"""
+        )
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.page.wait_for_timeout(700)
+        ui.js("startNewAgentChat(false)")
+        ui.js("() => { window.releaseList(); return window.lateList; }")
+        ui.page.wait_for_timeout(500)
+        assert ui.js("selectedAgentSessionId") != mine, mine
+    ui.js("switchProject('matrix')")
+    ui.has("#projectPickerName", "matrix")
     with ui.case("Two papers", "a message after a switch starts a chat in the paper on screen"):
         tab(ui, "Agents")
         ui.click("#btnNewAgentChat")
