@@ -418,7 +418,8 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
               const real = window.fetch;
               window.fetch = async (...args) => {
                 const answer = await real(...args);
-                if (String(args[0]).endsWith('/branches/switch')) window.setEditorValue('typed meanwhile');
+                if (String(args[0]).endsWith('/branches/switch'))
+                  window.setEditorValue('typed meanwhile');
                 return answer;
               };
               try { await switchHeaderBranch('nhánh'); } finally { window.fetch = real; }
@@ -446,7 +447,8 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
             """async () => {
               const real = window.fetch;
               let late;
-              window.fetch = (...args) => String(args[0]).includes('links/overleaf?project=hunt-sync')
+              const slow = 'links/overleaf?project=hunt-sync';
+              window.fetch = (...args) => String(args[0]).includes(slow)
                 ? new Promise(done => { late = () => done(real(...args)); }) : real(...args);
               try {
                 await loadProjectLinks('hunt-sync');
@@ -501,5 +503,35 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
             path.unlink()
     for name, data in there.items():
         (remote / name).write_bytes(data)
+    call(ui, "POST", "/api/projects/matrix/activate")
+    ui.home()
+
+
+@flow
+def versions_hunt(ui: UI, paths: Paths) -> None:
+    """BH257 and BH258."""
+    paper = own_paper(ui, paths, "hunt-versions")
+    with ui.case("Versions", "a tag from another computer runs no code here (BH257)", NO):
+        git(paper, "tag", "a');window.ranFromTag=1;('b")
+        ui.click("#tabBtnSync")
+        ui.js("loadVersions()")
+        ui.has("#versionList", "ranFromTag")
+        ui.click('#versionList button:has-text("Go back")')
+        ui.toast("A version name has letters")
+        assert ui.js("window.ranFromTag") is None
+    with ui.case("Submissions", "the round that the author typed is locked (BH258)"):
+        ui.click("#btnHeaderSubmission")
+        ui.shown("#headerSubmissionPopover")
+        ui.fill("#subRoundInput", "3")
+        ui.fill("#subVenueInput", "Hội nghị")
+        ui.js("loadSubmissionState()")
+        ui.true("document.getElementById('subRoundInput').value === '3'")
+        ui.page.locator("#subAutoCommitChk").check()
+        ui.click("#btnSubmitLock")
+        ui.toast("Locked submit-r3")
+        ui.true("document.getElementById('subRoundInput').value === '4'")
+        ui.fill("#subRoundInput", "")  # the next one, not round 1
+        ui.click("#btnSubmitLock")
+        ui.toast("Locked submit-r4")
     call(ui, "POST", "/api/projects/matrix/activate")
     ui.home()

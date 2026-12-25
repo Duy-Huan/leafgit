@@ -3983,6 +3983,7 @@
       bibShown = null;
       selectedBibEntry = null;
       activeReviewFile = null;
+      document.getElementById('subRoundInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
     }
@@ -6526,8 +6527,8 @@
           <span class="text-slate-500">${escHtml(v.date.slice(0, 10))}</span>
           <span class="px-1.5 rounded border border-slate-700">${escHtml(v.state)}</span>
           <span class="truncate mr-auto text-slate-400">${escHtml(v.message)}</span>
-          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
-          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
+          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion(${jsArg(v.name)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
+          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion(${jsArg(v.name)})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
         </li>`).join('') : '<li class="text-slate-500">No versions yet</li>';
     }
 
@@ -14878,7 +14879,10 @@
       // Next round default & dirty notice
       const nextRound = history.length ? Math.max(...history.map(r => r.round || 1)) + 1 : 1;
       const roundInp = document.getElementById('subRoundInput');
-      if (roundInp && document.activeElement !== roundInp) roundInp.value = String(nextRound);
+      // A round that the author typed stays: only what was offered is offered anew.
+      if (roundInp && document.activeElement !== roundInp && ['', roundInp.dataset.offered ?? '1'].includes(roundInp.value)) {
+        roundInp.value = roundInp.dataset.offered = String(nextRound);
+      }
       const verInp = document.getElementById('subVersionInput');
       if (verInp && document.activeElement !== verInp && !verInp.value) verInp.placeholder = `v${nextRound}.0`;
       const relChk = document.getElementById('subPublishReleaseChk');
@@ -14986,7 +14990,8 @@
     async function submitPaperLockNow() {
       if (!await saveOpenFile()) return;  // what is typed belongs to the submission
       const venue = (document.getElementById('subVenueInput')?.value || '').trim();
-      const roundVal = Number(document.getElementById('subRoundInput')?.value || 1);
+      const roundInput = document.getElementById('subRoundInput');
+      const roundVal = roundInput?.value ? Number(roundInput.value) : null;  // empty: the next one
       const version_label = (document.getElementById('subVersionInput')?.value || '').trim();
       const note = (document.getElementById('subNoteInput')?.value || '').trim();
       const auto_commit = Boolean(document.getElementById('subAutoCommitChk')?.checked);
@@ -15000,6 +15005,7 @@
       if (!res.ok) return showToast(data.detail || 'Could not lock submission', true);
       if (document.getElementById('subNoteInput')) document.getElementById('subNoteInput').value = '';
       if (document.getElementById('subVersionInput')) document.getElementById('subVersionInput').value = '';
+      if (roundInput) roundInput.value = '';
       renderSubmissionState(data.state);
       loadVersions();
       const warn = data.release_error ? ` (Release skipped: ${data.release_error})` : '';
