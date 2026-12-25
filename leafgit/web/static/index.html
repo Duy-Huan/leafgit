@@ -3977,7 +3977,8 @@
       selectedBibEntry = null;
       activeReviewFile = null;
       reviewShownOf = '';
-      for (const id of ['reviewProblems', 'rebuttalExportPreview', 'btnDownloadRebuttalPdf', 'btnDownloadAdvisorPack']) document.getElementById(id).classList.add('hidden');
+      document.getElementById('presentationStatus').textContent = '';
+      for (const id of ['reviewProblems', 'rebuttalExportPreview', 'btnDownloadRebuttalPdf', 'btnDownloadAdvisorPack', 'precheckResults', 'linkDownloadPresentationPdf']) document.getElementById(id).classList.add('hidden');
       document.getElementById('nlmNotebookIdInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
@@ -12405,8 +12406,11 @@
         body: JSON.stringify({ kind, theme, compile_pdf: true }),
       });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok) return showToast(d.detail || 'Generation failed', true);
-      if (st) st.textContent = `Written to ${d.tex_path} (compiled=${d.compile_success})`;
+      if (!res.ok) {
+        if (st) st.textContent = '';
+        return showToast(d.detail || 'Generation failed', true);
+      }
+      if (st) st.textContent = `Written to ${d.tex_path} (compiled=${d.compile_success})${d.kept ? `. Your edited version is kept as ${d.kept}` : ''}`;
       const link = document.getElementById('linkDownloadPresentationPdf');
       if (link) {
         link.href = `/api/presentation/pdf?kind=${encodeURIComponent(kind)}`;

@@ -276,3 +276,32 @@ def test_bh197_upload_asks_before_it_replaces(paper: Path, client) -> None:
     assert send("idea", b"another") == 409
     assert (paper / ".paper_materials/01_idea_summary.md").read_bytes() == b"my idea"
     assert send("idea", b"another", "false") == 200
+
+
+def test_bh199_edited_slides_are_kept(paper: Path) -> None:
+    from leafgit.presentation import generate_presentation
+
+    first = generate_presentation(paper, compile_pdf=False)
+    slides = paper / first["tex_path"]
+    assert first["kept"] == ""
+    assert generate_presentation(paper, compile_pdf=False, theme="Boadilla")["kept"] == ""
+    slides.write_text(slides.read_text("utf-8").replace("Questions", "Câu hỏi"), "utf-8")
+    kept = generate_presentation(paper, compile_pdf=False)["kept"]
+    assert "Câu hỏi" in (paper / kept).read_text("utf-8")
+    assert "Câu hỏi" not in slides.read_text("utf-8")
+
+
+def test_bh199_main_without_protection_is_no_lasting_difference(
+    paper: Path, config_dir: Path, client
+) -> None:
+    from leafgit import manifest
+
+    registry = ProjectRegistry(config_dir)
+    proj = registry.get_project("paper")
+    assert manifest.record(proj)
+    file = paper / manifest.MANIFEST
+    text = file.read_text("utf-8")
+    file.write_text(text.replace("branch: true", "branch: false"), "utf-8")
+    assert [d["here"] for d in manifest.differences(proj)] == [True]
+    manifest.apply(registry, "paper")
+    assert manifest.differences(registry.get_project("paper")) == []
