@@ -969,3 +969,19 @@ Bug hunt: 233 bugs found and fixed (83 A, 107 B, 43 C), BH series in `BUGS.md`. 
 
 Not run: the installed package (after the release), Firefox or Safari for the whole matrix, a real phone for the small screens, real NotebookLM, Overleaf and GitHub.
 
+## 1.38.0 released and installed (2026-12-26)
+
+Released through PR #56 (`main` 48efc0d): RPM, two `.deb`, the Windows installer, `SHA256SUMS`, and npm. CI needed reruns: the matrix failed twice on the pull request and once on `main`, each time in cases that depend on timing; pytest failed once on `main` (BH275).
+
+`lgit update` took the toolbox from 1.37.0 to 1.38.0, then `bash qa/run_installed_all.sh 1.38.0`:
+
+| Part | Result |
+|---|---|
+| Installed package QA | 60 of 60 |
+| Read-only pass for minor errors | 11 of 11 |
+| Two podman containers (remote server) | all passed |
+| Stress | 8 of 8 |
+| Matrix with the installed library | 5,077 cases, 0 failed, 0 gaps |
+
+After the release, on `dev` and not released: BH274 and BH275. Still flaky in CI, not explained: "a second press registers the folder once (BH245)" (one request to browse the folder was answered 400) and "provider switch codex preserves session list"; each failed once.
+

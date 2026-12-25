@@ -11,6 +11,7 @@ import json
 import os
 import resource
 import signal
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
@@ -313,3 +314,18 @@ def test_an_upload_on_a_full_disk_keeps_the_file_it_would_replace(
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
     assert answer.status_code == 400
     assert held.read_bytes() == before
+
+
+def test_a_database_that_is_being_switched_is_waited_for() -> None:
+    from unittest.mock import MagicMock
+
+    from leafgit.agent_sessions import _use_wal
+
+    locked = sqlite3.OperationalError("database is locked")
+    conn = MagicMock()
+    conn.execute.side_effect = [locked, locked, None]
+    _use_wal(conn)
+    assert conn.execute.call_count == 3
+    conn.execute.side_effect = locked
+    with pytest.raises(sqlite3.OperationalError):
+        _use_wal(conn, wait=0)

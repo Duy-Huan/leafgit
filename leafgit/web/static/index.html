@@ -6263,10 +6263,13 @@
       showToast([`Pushed ${data.files.length} file(s) to Overleaf`, ...notes].join('; '), problem);
     }
 
+    let gitStatusAsked = 0;  // bumped by each read and each switch: an older answer is dropped
     async function loadGitStatus() {
+      const asked = ++gitStatusAsked;
       const res = await fetch('/api/git/status');
       if (!res.ok) return;
       const data = await res.json();
+      if (asked !== gitStatusAsked) return;  // it may name the branch that was just left
       document.getElementById('branchBadge').textContent = `branch: ${data.status.branch}`;
       document.getElementById('branchBadge').title = data.status.branch;  // it may be cut off
       renderGitCard(data);
@@ -15200,6 +15203,7 @@
       if (!list) return;
       list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">Loading branches...</div>';
       try {
+        const asked = gitStatusAsked;
         const res = await fetch('/api/scm/branches');
         if (!res.ok) {
           list.innerHTML = '<div class="px-2 py-2 text-[11px] text-rose-400">Could not load branches.</div>';
@@ -15210,7 +15214,7 @@
         const locals = d.local || [];
         const dirty = Boolean(d.dirty);
         const badge = document.getElementById('branchBadge');
-        if (badge && cur) badge.textContent = `branch: ${cur}${dirty ? ' •' : ''}`;
+        if (badge && cur && asked === gitStatusAsked) badge.textContent = `branch: ${cur}${dirty ? ' •' : ''}`;
         if (!locals.length) {
           list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">No local branches yet.</div>';
           return;
@@ -15251,6 +15255,7 @@
           return;
         }
         const badge = document.getElementById('branchBadge');
+        gitStatusAsked++;
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
@@ -15298,6 +15303,7 @@
         }
         if (inp) inp.value = '';
         const badge = document.getElementById('branchBadge');
+        gitStatusAsked++;
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(`Created & switched to branch ${d.current || name}`, 'success');
