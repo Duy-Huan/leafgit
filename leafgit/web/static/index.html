@@ -8911,9 +8911,13 @@
       `;
     }
 
+    let lastQuickPrompt = '';
+    // What the author has typed stays, in front of the prompt; only another quick prompt goes.
     function fillQuickPrompt(text) {
       const el = document.getElementById('chatComposerInput');
-      el.value = text;
+      const typed = el.value.endsWith(lastQuickPrompt) ? el.value.slice(0, el.value.length - lastQuickPrompt.length) : el.value;
+      el.value = typed.trim() ? `${typed.trimEnd()}\n\n${text}` : text;
+      lastQuickPrompt = text;
       el.focus();
     }
 
@@ -9897,7 +9901,9 @@
     function openSlashPalette() {
       const input = document.getElementById('chatComposerInput');
       if (!input.value.trim().startsWith('/')) {
-        input.value = '/' + input.value;
+        const typed = input.value.trimStart();
+        input.value = typed ? `/ ${typed}` : '/';
+        input.setSelectionRange(1, 1);
       }
       input.focus();
       updateSlashMenu();
@@ -10055,8 +10061,8 @@
     function pickSlashCommand(cmd) {
       const input = document.getElementById('chatComposerInput');
       if (runsInTerminal(cmd)) {
+        if (slashRange) input.value = (input.value.slice(0, slashRange.start) + input.value.slice(slashRange.end)).trimStart();
         hideSlashMenu();
-        input.value = '';
         runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', cmd);
         return;
       }
@@ -10583,8 +10589,9 @@
       const alone = Boolean(command) || compacting;
       if (!rawText && !pendingAttachments.length && !composerRefs.length) return;
       if (runsInTerminal(firstWord)) {
-        input.value = '';
-        await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
+        if (!command) input.value = '';
+        const opened = await runInTerminal(document.getElementById('activeChatAgentSelect').value || 'claude', rawText);
+        if (!opened && !command) input.value = [rawText, input.value].filter(Boolean).join('\n');
         return;
       }
       const content = rawText || (composerRefs.length ? 'Work on the attached items.' : '');
@@ -10961,14 +10968,18 @@
       return data;
     }
 
+    // False when the command never reached a terminal.
     async function runInTerminal(provider, command) {
       terminalWatch++;
       let data = await chatTerminalRun(provider, command, selectedAgentSessionId);
       if (data.state === 'needs_install') {
-        if (!confirm(data.message)) return;
+        if (!confirm(data.message)) return false;
         data = await chatTerminalRun(provider, command, selectedAgentSessionId, true);
       }
-      if (!data.terminal) return showTerminalStatus(data.message, true);
+      if (!data.terminal) {
+        showTerminalStatus(data.message, true);
+        return false;
+      }
       await selectAgentSession(data.chat_id);
       document.getElementById('activeChatAgentSelect').value = provider;
       switchInspectorTab('terminal');
@@ -10976,6 +10987,7 @@
       showTerminalStatus(data.message, data.state === 'busy', data.url || '');
       const waits = data.state === 'started' || data.state === 'sent';
       if (waits && (data.remote || data.pending)) watchTerminal(provider, command, data);
+      return true;
     }
 
     // Until the link shows, or the CLI says why not. A command for a CLI that was still starting
