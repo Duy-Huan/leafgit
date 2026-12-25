@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import fake_code_server
-from sandbox import OL_ID, OTHER_ID, git, make_paper
+from sandbox import OL_ID, OTHER_ID, git, link_notebook, make_paper
 from tiny_pdf import paper as pdf_paper
 from tiny_pdf import write_pdf
 from ui_kit import NO, STUB, UI
@@ -6955,3 +6955,58 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.page.unroute_all()
     ui.fill("#bibRawEditor", "")
     bib.unlink()
+    notebooks = paths["base"] / "notebooks"
+    signed_in = notebooks / "signed-in"
+    config = paper / ".paper_materials" / "notebooklm_config.json"
+    kept = config.read_text("utf-8") if config.is_file() else ""
+    link_notebook(paper)
+    sources = notebooks / "sources-nb-old.json"
+    before = sources.read_text("utf-8") if sources.is_file() else ""
+    sources.write_text(
+        '[{"id": "s1", "title": "One", "url": "https://ex.org/1"},'
+        ' {"id": "s2", "title": "Two", "url": "https://ex.org/2"}]'
+    )
+    tab(ui, "NotebookLM")
+    with ui.case("NotebookLM", "a sync that failed says why and keeps the typed source", NO):
+        signed_in.unlink(missing_ok=True)
+        ui.js(
+            "() => { document.getElementById('nlmManualSourceInput').value = 'https://ex.org/3'; }"
+        )
+        ui.js("syncNotebookLMSources(true)")
+        ui.toast("NotebookLM is not signed in")
+        assert ui.js("document.getElementById('nlmManualSourceInput').value")
+        ui.js("() => { document.getElementById('nlmManualSourceInput').value = ''; }")
+        signed_in.touch()
+    with ui.case("NotebookLM", "removing a source or a note asks first", NO):
+        ui.js("() => { document.getElementById('nlmPullToBibCheck').checked = false; }")
+        ui.js("syncNotebookLMSources(false)")
+        ui.has("#nlmSourcesList", "Two")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#nlmSourcesList button")
+        ui.until(lambda: asked("Remove this source"), "the question")
+        ui.js("deleteStudioNote('x')")
+        ui.accept_dialogs = True
+        assert asked("Delete this note") and '"s1"' in sources.read_text("utf-8")
+    with ui.case("NotebookLM", "a question belongs to the paper it was asked in"):
+        ui.js(
+            "() => ['first', 'second'].forEach(q => { askNotebookLMPreset(q + ' of this paper'); })"
+        )
+        ui.js("switchProject('other')")
+        ui.true("nlmPending.length && nlmPending.every(x => x.state === 'done')", 30)
+        ui.js("switchTab('notebooklm')")
+        ui.page.wait_for_timeout(300)
+        assert "of this paper" not in (ui.page.locator("#nlmQaHistory").text_content() or "")
+        assert ui.js("document.getElementById('nlmNotebookIdInput').value") == ""
+        assert ui.js("document.getElementById('nlmOpenLink').classList.contains('hidden')")
+        assert ui.js("nlmPending.every(x => x.paper === 'matrix')")
+        ui.js("switchProject('matrix')")
+        ui.has("#nlmQaHistory", "second of this paper")
+    if kept:
+        config.write_text(kept, "utf-8")
+    else:
+        config.unlink()
+    if before:
+        sources.write_text(before, "utf-8")
+    else:
+        sources.unlink()

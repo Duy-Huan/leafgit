@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 from leafgit.bib_manager import (
     BibManager,
@@ -17,6 +18,11 @@ from leafgit.bib_manager import (
     same_paper,
     verify_citations,
 )
+from leafgit.cli import app as cli
+from leafgit.file_locks import FileLockError, lock
+from leafgit.mcp_server import notebooklm_sync_sources
+from leafgit.notebooklm_bridge import NotebookLMBridge
+from leafgit.ref_query import RefQuery
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 
@@ -163,3 +169,53 @@ def test_a_new_key_reaches_bibentry(tmp_path: Path) -> None:
     assert tex.read_text("utf-8").endswith("\\bibentry{new}, \\cite{new}, \\bibentryx{old}")
     tex.write_text("\\bibentry{gone}", "utf-8")
     assert verify_citations(tmp_path, tmp_path / "refs.bib")["missing_in_bib"] == ["gone"]
+
+
+# -- BH189, BH192, BH193: NotebookLM ---------------------------------------------------------------
+
+
+def test_no_studio_note_is_dropped(tmp_path: Path) -> None:
+    bridge = NotebookLMBridge(tmp_path)
+    for i in range(52):
+        bridge.save_note(f"note {i}", "text")
+    assert len(bridge.status()["studio_notes"]) == 52
+
+
+def _ask(self: NotebookLMBridge, *_args: object, **_more: object) -> tuple[str, list[object]]:
+    cited = [{"source_id": "src-1", "citation_number": 1, "cited_text": "It reaches 91."}]
+    return "It is good [1].", cited
+
+
+def test_an_earlier_answer_names_a_paper_by_its_new_key(
+    paper: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(NotebookLMBridge, "_ask", _ask)
+    bridge = NotebookLMBridge(paper)
+    bridge.bind_notebook("nb", "Reading")
+    source = {"source": "a.pdf", "title": "a", "remote_id": "src-1", "cite_key": SLASH}
+    bridge.change_sources(lambda sources: sources.append(source) or True)
+    bib = paper / "refs.bib"
+    assert RefQuery(paper, bib).ask([SLASH], "Good?").answer == f"It is good [{SLASH}]."
+    assert bridge.query("Good?").for_agent()["answer"] == f"It is good [{SLASH}]."
+    old = RefQuery(paper, bib).answers_path
+    BibManager().add_or_rename_entry(
+        bib, BIB.replace(SLASH, "gates"), replace_cite_key=SLASH, repo_path=paper
+    )
+    for text in (old.read_text("utf-8"), old.read_text("utf-8").replace('"keys"', '"none"')):
+        old.write_text(text, "utf-8")  # also one that a version before 1.38 kept
+        found = RefQuery(paper, bib).ask(["gates"], "Good?")
+        assert (found.backend, found.answer) == ("cache", "It is good [gates].")
+        assert [p.citekey for p in found.evidence] == ["gates"]
+    again = bridge.query("Good?")
+    assert again.cached and again.named == "It is good [gates]."
+    assert again.evidence == ["[gates] It reaches 91."]
+
+
+def test_no_agent_syncs_into_a_locked_bib(paper: Path, config_dir: Path) -> None:
+    registry = ProjectRegistry(config_dir)
+    registry.add_project("paper", paper, "")
+    lock(registry, "paper", "refs.bib")
+    with pytest.raises(FileLockError):
+        notebooklm_sync_sources(pull_to_bib=True, project="paper")
+    done = CliRunner().invoke(cli, ["nlm", "sync", "--pull-to-bib", "-p", "paper"])
+    assert done.exit_code == 1 and "locked by the author" in done.output

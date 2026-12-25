@@ -2097,6 +2097,8 @@ def nlm_sync_cmd(
     from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
 
     proj = _get_project(project)
+    if pull_to_bib:
+        _bib_write_allowed(proj, "refs.bib")
     with _cli_errors(ValueError, NotebookLMError):
         res = NotebookLMBridge(proj.path).sync_sources(
             sync_bib_urls=not no_bib,

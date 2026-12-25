@@ -264,7 +264,7 @@ class NotebookLMBridge:
             return []
 
     def _save_notes(self, notes: list[dict[str, str]]) -> None:
-        save_json(self.notes_path, json.dumps(notes[-50:], indent=2) + "\n")
+        save_json(self.notes_path, json.dumps(notes, indent=2) + "\n")
 
     @one_writer(lambda self, *_a, **_k: self.repo_path)
     def save_note(self, title: str, content: str, kind: str = "note") -> dict[str, str]:
@@ -1002,10 +1002,23 @@ class NotebookLMBridge:
                     # chat shows it where the user just typed instead of far above.
                     now = datetime.now(UTC).isoformat()
                     hit = item.model_copy(update={"timestamp": now, "id": item.id or _new_id()})
+                    hit = self._with_new_keys(hit)
                     cache.remove(item)
                     self._save_cache([*cache, hit])
                     return hit.model_copy(update={"cached": True})
         return None
+
+    def _with_new_keys(self, hit: NotebookLMQueryResult) -> NotebookLMQueryResult:
+        """An earlier answer, naming its papers by the citation keys they have now."""
+        from leafgit.bib_manager import BibManager, load_renames
+        from leafgit.ref_query import _with_keys
+
+        bibs = self.repo_path.glob("*.bib")
+        here = {e.cite_key for bib in bibs for e in BibManager().list_entries(bib)}
+        new = {o: n for o, n in load_renames(self.repo_path).items() if o not in here}
+        names = {n: new.get(name, name) for n, name in hit.names.items()}
+        evidence = [_with_keys(text, new, 1) for text in hit.evidence]
+        return hit.model_copy(update={"names": names, "evidence": evidence})
 
     def _turns(self, last: str) -> list[NotebookLMQueryResult]:
         """The answer with this ID and those it went on from, oldest first."""

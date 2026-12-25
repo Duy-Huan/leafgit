@@ -3976,6 +3976,7 @@
       bibShown = null;
       selectedBibEntry = null;
       activeReviewFile = null;
+      document.getElementById('nlmNotebookIdInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
     }
@@ -7151,10 +7152,10 @@
       if (d.bound) {
         const idInp = document.getElementById('nlmNotebookIdInput');
         if (idInp && !idInp.value) idInp.value = d.notebook_id || '';
-        if (linkEl) {
-          linkEl.href = d.notebook_url || '#';
-          linkEl.classList.remove('hidden');
-        }
+      }
+      if (linkEl) {
+        linkEl.href = d.notebook_url || '#';
+        linkEl.classList.toggle('hidden', !d.bound);
       }
 
       // Column 1: Render Sources List (2-Way: Web & Local)
@@ -7261,14 +7262,19 @@
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'NotebookLM 2-way sync failed', true);
-      if (manual) document.getElementById('nlmManualSourceInput').value = '';
+      const failed = d.errors || [];
+      if (manual && !failed.length) document.getElementById('nlmManualSourceInput').value = '';
       showToast(
         `2-Way Sync: ${d.pulled?.length || 0} pulled, ${d.added?.length || 0} pushed, ${d.removed_remote?.length || 0} pruned`
+        + (failed.length ? `, ${failed.length} failed: ${failed[0].error}` : ''),
+        Boolean(failed.length)
       );
       await loadNotebookLMStatus();
     }
 
     async function deleteNotebookLMSource(sourceKey) {
+      // The list moves up at once: a second click would delete the next source.
+      if (!confirm('Remove this source, also from the NotebookLM notebook?')) return;
       const res = await fetch(`/api/notebooklm/sources?source_key=${encodeURIComponent(sourceKey)}&delete_remote=true`, {
         method: 'DELETE',
       });
@@ -7299,7 +7305,7 @@
         // The empty-state hint has no place once a question is on screen.
         box.querySelectorAll(':scope > .text-center').forEach(el => el.remove());
       }
-      for (const item of nlmPending) {
+      for (const item of nlmPending.filter(x => x.paper === shownPaper)) {
         const wrap = document.createElement('div');
         wrap.dataset.nlmPending = String(item.id);
         wrap.className = 'space-y-2.5';
@@ -7335,11 +7341,18 @@
       const question = (inp?.value || '').trim();
       if (!question) return Promise.resolve(undefined);
       if (inp) inp.value = '';
-      const item = { id: Date.now() + Math.random(), question, state: nlmPending.length ? 'queued' : 'asking', error: '' };
+      const item = { id: Date.now() + Math.random(), question, paper: shownPaper, state: nlmPending.length ? 'queued' : 'asking', error: '' };
       nlmPending.push(item);
       renderNlmPending();
       return sendNlmQuestion(item);
     }
+
+    // For the paper it was asked in, which may not be the one on screen any more.
+    const nlmPost = (paper, url, body) => plainFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-LeafGit-Paper': encodeURIComponent(paper) },
+      body: JSON.stringify(body),
+    });
 
     function sendNlmQuestion(item) {
       const run = async () => {
@@ -7347,11 +7360,7 @@
         item.error = '';
         renderNlmPending();
         try {
-          const res = await fetch('/api/notebooklm/query', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question: item.question, use_cache: true }),
-          });
+          const res = await nlmPost(item.paper, '/api/notebooklm/query', { question: item.question, use_cache: true });
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(d.detail || 'NotebookLM query failed');
           item.state = 'done';
@@ -7383,11 +7392,7 @@
       if (inp) inp.value = prompt;
       const d = await askNotebookLM();
       if (d && d.answer) {
-        await fetch('/api/notebooklm/notes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, content: d.answer, kind }),
-        });
+        await nlmPost(d.project, '/api/notebooklm/notes', { title, content: d.answer, kind });
         await loadNotebookLMStatus();
       }
     }
@@ -7424,6 +7429,7 @@
     }
 
     async function deleteStudioNote(noteId) {
+      if (!confirm('Delete this note?')) return;
       const res = await fetch(`/api/notebooklm/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' });
       if (res.ok) {
         showToast('Deleted Studio Note');
