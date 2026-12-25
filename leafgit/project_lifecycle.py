@@ -213,6 +213,13 @@ def _count(git: GitManager, cwd: Path, args: list[str]) -> int:
     return len(proc.stdout.splitlines()) if proc.returncode == 0 else 0
 
 
+def _unpushed(git: GitManager, cwd: Path) -> int:
+    if git.run_raw(["rev-parse", "--verify", "--quiet", "@{u}"], cwd).returncode == 0:
+        return _count(git, cwd, ["log", "@{u}..HEAD", "--oneline"])
+    # A branch that tracks nothing (a sync pushes without -u): what no remote branch holds.
+    return _count(git, cwd, ["rev-list", "HEAD", "--not", "--remotes"])
+
+
 def delete_check(proj: ProjectConfig, active_runs: int) -> dict[str, Any]:
     """Everything the delete dialog warns about, counted on main and on every worktree."""
     if not proj.path.is_dir():
@@ -228,7 +235,7 @@ def delete_check(proj: ProjectConfig, active_runs: int) -> dict[str, Any]:
     main_root = proj.path.resolve()
     roots = [main_root, *(t for t in trees if t.resolve() != main_root and t.is_dir())]
     dirty = sum(_count(git, r, ["status", "--porcelain"]) for r in roots)
-    unpushed = sum(_count(git, r, ["log", "@{u}..HEAD", "--oneline"]) for r in roots)
+    unpushed = sum(_unpushed(git, r) for r in roots)
     return {
         "active_runs": active_runs,
         "dirty_files_count": dirty,
@@ -280,14 +287,10 @@ def delete_project(
             return {"removed": name, "mode": mode, "trash_path": str(dest)}
         shutil.rmtree(real)
     except OSError as exc:
-        registry.add_project(
-            proj.name,
-            proj.local_path,
-            proj.overleaf_id,
-            main_tex=proj.main_tex,
-            engine=proj.engine,
-            branch=proj.branch,
-        )
+        registry.add_project(proj.name, proj.local_path, proj.overleaf_id)
+        registry.update_project(
+            name, **proj.model_dump(exclude={"name"})
+        )  # its locks and settings too
         raise LifecycleError(f"Could not remove the folder: {exc}") from exc
     return {"removed": name, "mode": mode}
 

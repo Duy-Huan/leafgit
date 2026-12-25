@@ -17,7 +17,7 @@ from typing import Any
 from leafgit.agent_runner import run_agent
 from leafgit.compiler import LatexCompiler
 from leafgit.fsutil import atomic_write_bytes, atomic_write_text, save_source, writing
-from leafgit.git_ops import PLAIN_NAMES
+from leafgit.git_ops import PLAIN_NAMES, GitError, GitManager
 from leafgit.worktree_manager import (
     WorktreeError,
     resolve_workspace_path,
@@ -460,6 +460,14 @@ def apply_conflict_resolutions(
     return {"applied": sorted(resolutions), "committed": commit}
 
 
+def _has_marks(path: Path) -> bool:
+    """Whether a file still holds a whole conflict as Git writes it."""
+    if not path.is_file():
+        return False
+    found = {mark[:1] for mark in _MARKER_RE.findall(path.read_text("utf-8", errors="replace"))}
+    return found == {"<", "=", ">"}
+
+
 def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str, Any]:
     """Stage and commit all working-tree edits inside the given worktree."""
     root = repo_path.resolve()
@@ -469,6 +477,10 @@ def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str
     clean_msg = message.strip()
     if not clean_msg:
         raise WorktreeError("Commit message cannot be empty.")
+    unmerged = _git(wt_path, "diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0")
+    left = [rel for rel in unmerged if rel and _has_marks(wt_path / rel)]
+    if left:
+        raise WorktreeError(f"Still with conflict markers: {', '.join(left)}. Settle them first.")
     _git(wt_path, "add", "-A")
     staged = _git(wt_path, "diff", "--cached", "--quiet", check=False)
     if staged.returncode == 0:
@@ -497,7 +509,10 @@ def abort_worktree_merge(repo_path: Path, worktree_id: str) -> dict[str, Any]:
     in_progress = _git(wt_path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False)
     if in_progress.returncode != 0:
         return {"aborted": False, "worktree_id": rec.worktree_id}
-    _git(wt_path, "merge", "--abort")
+    try:
+        GitManager(wt_path).abort_merge()
+    except GitError as exc:
+        raise WorktreeError(str(exc)) from exc
     return {"aborted": True, "worktree_id": rec.worktree_id}
 
 
@@ -1213,6 +1228,7 @@ def merge_to_main(
     main_tex: str = "main.tex",
     engine: str = "pdflatex",
     local_resolutions: dict[str, Any] | None = None,
+    expect_head: str | None = None,
 ) -> dict[str, Any]:
     """Write a validated worktree's work into `main`'s files; commit nothing, delete nothing.
 
@@ -1231,6 +1247,7 @@ def merge_to_main(
             root, worktree_id, f"Worktree {rec.name}: commit changes before merge"
         )
         auto_committed = bool(snap["committed"])
+    seen = expect_head or _git(root, "rev-parse", rec.branch).stdout.strip()
     if compile_check:  # it takes its time, and the author goes on saving
         compiled = validate_merge(
             root, worktree_id, compile_check=True, main_tex=main_tex, engine=engine
@@ -1238,6 +1255,8 @@ def merge_to_main(
         if not compiled["ok"]:
             raise WorktreeError(" ".join(compiled["errors"]))
     with writing(root):
+        if _git(root, "rev-parse", rec.branch).stdout.strip() != seen:
+            raise WorktreeError("The worktree changed meanwhile; check it and merge again.")
         check = validate_merge(root, worktree_id, main_tex=main_tex, engine=engine)
         if not check["ok"]:
             raise WorktreeError(" ".join(check["errors"]))
@@ -1779,7 +1798,8 @@ def merge_selected(
     `expect_main`), or when the chosen changes are all in `main` already.
     """
     root = repo_path.resolve()
-    with writing(root):
+
+    def load() -> tuple[dict[str, Any], dict[str, set[int] | None], bool]:
         preview = merge_preview(root, worktree_id)
         if (expect_head and expect_head != preview["head"]) or (
             expect_main and expect_main != preview["main_head"]
@@ -1796,16 +1816,23 @@ def merge_selected(
         chosen = _normalise_selection(preview, selection)
         takes_all = len(chosen) == len(preview["files"]) and all(v is None for v in chosen.values())
         untouched_main = not any(f["main_changed"] for f in preview["files"])
+        return preview, chosen, takes_all and untouched_main
+
+    settle = resolutions or {}
+    if not all(isinstance(r, dict) for r in settle.values()):
+        raise WorktreeError("Each resolution must be an object per file.")
+    if compile_check:
+        preview, _, ordinary = load()
+        if not ordinary:  # it takes its time, and the author goes on saving
+            expect_head = preview["head"]
+            wt_path = resolve_workspace_path(root, worktree_id)[0]
+            res = LatexCompiler().compile(wt_path, main_tex=main_tex, engine=engine)
+            if not res.success:
+                raise WorktreeError("LaTeX compile gate failed in worktree.")
+    with writing(root):
+        preview, chosen, ordinary = load()
         by_path = {f["path"]: f for f in preview["files"]}
-        settle = resolutions or {}
-        if not all(isinstance(r, dict) for r in settle.values()):
-            raise WorktreeError("Each resolution must be an object per file.")
-        if not (takes_all and untouched_main):
-            if compile_check:
-                wt_path = resolve_workspace_path(root, worktree_id)[0]
-                res = LatexCompiler().compile(wt_path, main_tex=main_tex, engine=engine)
-                if not res.success:
-                    raise WorktreeError("LaTeX compile gate failed in worktree.")
+        if not ordinary:
             ctx = _selective_context(root, worktree_id)
             plans: dict[str, Plan] = {}
             conflicts: list[str] = []
@@ -1870,5 +1897,6 @@ def merge_selected(
         main_tex=main_tex,
         engine=engine,
         local_resolutions=local_resolutions,
+        expect_head=preview["head"],
     )
     return {**full, "partial": False, "files": sorted(chosen), **_skipped(preview, chosen)}

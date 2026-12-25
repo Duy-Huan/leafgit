@@ -160,14 +160,14 @@ def referenced_pdfs(root: Path) -> set[str]:
     return found
 
 
-def prune_empty_dirs(root: Path) -> None:
+def prune_empty_dirs(root: Path, keep: set[str] | None = None) -> None:
     for directory in sorted(
-        (p for p in root.rglob("*") if p.is_dir()),
+        (p for p in root.rglob("*") if p.is_dir() and not p.is_symlink()),
         key=lambda p: len(p.parts),
         reverse=True,
     ):
         rel_parts = directory.relative_to(root).parts
-        if _is_private(rel_parts):
+        if _is_private(rel_parts) or "/".join(rel_parts) in (keep or ()):
             continue
         if not any(directory.iterdir()):
             directory.rmdir()
@@ -582,6 +582,14 @@ class OverleafClient:
             exists = rel_posix in remote_by_path
             if expected is not None and not exists and rel_posix in expected:
                 self.stale.append(rel_posix)  # deleted there: do not bring it back
+                continue
+            places = {parent.as_posix() for parent in Path(rel_posix).parents}
+            if (
+                rel_posix in self.folders
+                or not places.isdisjoint(remote_by_path)
+                or any(path.startswith(f"{rel_posix}/") for path in remote_by_path)
+            ):
+                self.skipped.append(rel_posix)  # a file there where this needs a folder, or so
                 continue
             # A document the caller has not seen must still be empty.
             known = None if expected is None else expected.get(rel_posix, b"")

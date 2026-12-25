@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import functools
+import hashlib
 import itertools
 import json
 import os
@@ -80,6 +81,12 @@ def _writers_folder(path: Path) -> Path:
     return near
 
 
+def _lock_file(folder: Path) -> int:
+    name = hashlib.sha256(os.fsencode(folder)).hexdigest()[:16]
+    path = Path(tempfile.gettempdir()) / f"leafgit-{os.getuid()}-{name}.lock"
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+
+
 @contextlib.contextmanager
 def writing(path: Path) -> Iterator[None]:
     """Only one thread of one process (page, agent, terminal) changes this paper's files, or the
@@ -93,12 +100,20 @@ def writing(path: Path) -> Iterator[None]:
         return
     fd = os.open(folder, os.O_RDONLY)
     try:
-        until = time.monotonic() + LOCK_SECONDS
+        until, own_file = time.monotonic() + LOCK_SECONDS, False
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except BlockingIOError:
+            except OSError as exc:
+                if not isinstance(exc, BlockingIOError):
+                    if own_file:
+                        raise
+                    # A network drive that cannot lock a folder (NFS): a file on this computer
+                    # stands for it.
+                    os.close(fd)
+                    fd, own_file = _lock_file(folder), True
+                    continue
                 if time.monotonic() > until:
                     raise TimeoutError(
                         f"Another LeafGit process is still writing in {folder}. Nothing was "
