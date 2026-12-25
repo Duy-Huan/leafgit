@@ -15,9 +15,10 @@ import shutil
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -481,6 +482,10 @@ def _writable_path(root: Path, rel_path: str) -> Path:
     return target
 
 
+# The paper that the asking page shows (header X-LeafGit-Paper). Another tab or a terminal may have
+# opened another one since: what the page saves, deletes or sends must not land there.
+_page_paper: ContextVar[str] = ContextVar("page_paper", default="")
+
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".ts.net")
 
@@ -794,6 +799,7 @@ def create_app(
             )
             if not valid:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+        _page_paper.set(unquote(request.headers.get("x-leafgit-paper", "")))
         return await call_next(request)
 
     @fastapi_app.exception_handler(GitError)
@@ -825,10 +831,15 @@ def create_app(
         return ProjectRegistry(config_dir=config_dir)
 
     def _active_project() -> Any:
+        """The paper of the page that asks; for everyone else the active one."""
         try:
-            return _registry().get_project()
+            return _registry().get_project(_page_paper.get() or None)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _shown_project() -> Any:
+        """Like `_active_project`, or None without any paper."""
+        return _active_project() if _page_paper.get() else _registry().get_active()
 
     def _locked_409(proj: Any, rel: str) -> None:
         """The author locked this file against AI agents: refuse (409) to change it."""
@@ -1359,7 +1370,7 @@ def create_app(
     @fastapi_app.post("/api/ai/suggest")
     def ai_suggest(req: AiSuggestRequest) -> dict[str, str]:
         try:
-            language = _registry().get_project(None).language
+            language = _registry().get_project(_page_paper.get() or None).language
         except RegistryError:
             language = "en"
         return suggester.suggest(req.provider, req.model, req.before, req.after, language)
@@ -1941,7 +1952,7 @@ def create_app(
         from leafgit.help import help_groups
 
         try:
-            repo = ProjectRegistry(config_dir).get_project(None).path
+            repo = _registry().get_project(_page_paper.get() or None).path
         except (RegistryError, ValueError):
             repo = None
         return {"groups": help_groups(repo)}
@@ -1988,7 +1999,7 @@ def create_app(
         from leafgit.agent_skills import list_agent_skills
 
         try:
-            repo = _registry().get_project().path
+            repo = _registry().get_project(_page_paper.get() or None).path
         except ProjectNotFoundError:
             repo = None
         try:
@@ -2743,7 +2754,7 @@ def create_app(
         has_commit: bool | None = Query(None),
         limit: int = Query(50, ge=1, le=200),
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         sessions = session_store.list_sessions(
             project=active.name if active else None,
             agent_name=agent_name,
@@ -2787,9 +2798,8 @@ def create_app(
     def list_agent_remotes() -> dict[str, Any]:
         from leafgit.agent_sessions import get_device_id, load_active_remotes
 
-        reg = _registry()
-        node_cfg = reg.get_node_config()
-        active = reg.get_active()
+        node_cfg = _registry().get_node_config()
+        active = _shown_project()
         remotes = load_active_remotes(active.path) if active else {}
         return {
             "device_id": node_cfg.get("device_name") or get_device_id(),
@@ -2840,7 +2850,7 @@ def create_app(
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/compact")
     def compact_agent_session_api(session_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         ctx = session_store.compact_session(
             session_id=session_id,
             summary=payload.get("summary"),
@@ -2855,7 +2865,7 @@ def create_app(
 
     @fastapi_app.put("/api/agent/sessions/{session_id}/pins")
     def update_agent_session_pins_api(session_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         updated = session_store.update_pins(
             session_id=session_id,
             pinned_files=list(payload.get("pinned_files") or []),
@@ -2869,7 +2879,7 @@ def create_app(
     def post_agent_message(session_id: int, req: AgentMessageCreateRequest) -> dict[str, Any]:
         if session_store.get_session_detail(session_id) is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
-        active = _registry().get_active()
+        active = _shown_project()
         msg = session_store.add_message(
             session_id=session_id,
             role=req.role,
@@ -2897,7 +2907,7 @@ def create_app(
 
     @fastapi_app.patch("/api/agent/sessions/{session_id}/remote")
     def update_agent_remote_url(session_id: int, req: RemoteSessionUpdateRequest) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         updated = session_store.update_remote_url(
             session_id, req.remote_url.strip(), repo_path=active.path if active else None
         )
@@ -2919,7 +2929,7 @@ def create_app(
                 detail=f"Unknown provider {req.agent_name!r}. Use one of: "
                 + ", ".join(model_scanner_providers),
             )
-        active = _registry().get_active()
+        active = _shown_project()
         session_store.update_session_model(
             session_id,
             provider,
@@ -2934,7 +2944,7 @@ def create_app(
     def update_agent_session_title(
         session_id: int, req: SessionTitleUpdateRequest
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         try:
             updated = session_store.update_session_title(
                 session_id,
@@ -2992,7 +3002,7 @@ def create_app(
         agent_source: str | None = Query(None),
         limit: int = Query(50, ge=1, le=200),
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         actions = session_store.list_actions(
             project=active.name if active else None,
             agent_source=agent_source,
@@ -3031,6 +3041,7 @@ def create_app(
         session_id: str = Query("default"),
         persist: bool = Query(True),
         worktree_id: str | None = Query(None),
+        paper: str = Query(""),
         token: str | None = Query(None),
     ) -> None:
         import contextlib
@@ -3042,7 +3053,12 @@ def create_app(
             await websocket.close(code=1008)
             return
 
-        active = _registry().get_active()
+        _page_paper.set(paper)
+        try:
+            active = _shown_project()
+        except HTTPException:  # the paper was removed from LeafGit meanwhile
+            await websocket.close(code=1008)
+            return
         if active is not None:
             try:
                 cwd, _, _ = resolve_workspace_path(active.path, worktree_id)

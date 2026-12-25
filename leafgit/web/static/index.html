@@ -2285,23 +2285,11 @@
       if (!currentFile || vscodeLeft) return;
       const left = { file: currentFile };
       vscodeLeft = left;
-      const text = window.getEditorValue();
-      const disk = await diskText(left.file);
-      if (vscodeLeft !== left) return;
       // Typing that was never saved goes to disk first, so VS Code shows it.
-      if (disk !== null && !sameLines(disk, text) && !sameLines(text, window.ideBaseline)) {
-        const res = await fetch('/api/files/content', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: left.file, content: text }),
-        }).catch(() => null);
-        if (!res || !res.ok) {
-          vscodeLeft = null;
-          return showToast(`Could not save ${left.file}; save it before editing it in VS Code`, true);
-        }
-        window.ideBaseline = text;
-      }
-      currentFile = null;
+      const saved = await saveOpenFile();
+      if (vscodeLeft !== left) return;
+      if (!saved) vscodeLeft = null;  // the page says why; the text stays in the editor
+      else currentFile = null;
     }
 
     async function leaveVscodeTab() {
@@ -3591,6 +3579,25 @@
   <script>
     let currentFile = null;
     let pdfZoom = 1.0;
+
+    // The paper this page shows. Another tab or a terminal may open another paper meanwhile, so
+    // every request says which one it is for: a save, a delete or a message never lands elsewhere.
+    let shownPaper = '';
+    const plainFetch = window.fetch.bind(window);
+    window.fetch = async (url, how = {}) => {
+      const ours = typeof url === 'string' && url.startsWith('/api/');
+      try {
+        return await plainFetch(url, shownPaper && ours
+          ? { ...how, headers: { ...how.headers, 'X-LeafGit-Paper': encodeURIComponent(shownPaper) } } : how);
+      } catch (err) {
+        if (ours && how.method && how.method !== 'GET') err.unanswered = true;
+        throw err;
+      }
+    };
+    // A button whose request got no answer, and whose code does not say so itself.
+    window.addEventListener('unhandledrejection', event => {
+      if (event.reason?.unanswered) showToast('The LeafGit server did not answer. Nothing is confirmed as done.', true);
+    });
     window.cmView = null;
     window.pdfjsLib = null;
 
@@ -3936,11 +3943,46 @@
         label.textContent = 'No projects registered';
         return;
       }
+      if (shownPaper && data.active_project !== shownPaper) {  // it was removed, or a new one was opened
+        if (data.projects.some(p => p.name === shownPaper) && !await saveOpenFile()) return;
+        leavePaper(data.active_project || '');
+      }
+      shownPaper = data.active_project || '';
       label.textContent = data.active_project || 'No project';
+      await showPaper();
+    }
+
+    // Nothing of the paper that is left may stay: it would be saved, deleted or sent in the next one.
+    function leavePaper(next) {
+      openAsked++;  // a file still being read belongs to it too
+      closeInlineAiPopup();
+      shownPaper = next;
+      closeAssetPreview();
+      currentFile = null;
+      selectedFolder = '';
+      openFolders.clear();
+      hideNewEntry();
+      resetIssues();
+      document.getElementById('grepResultsBox').classList.add('hidden');
+      lwProblemsReport = null;
+      lwSummary = '';
+      ideWorkspace = null;
+      window.v17ActiveWorktree = 'main';
+      window.v17ChatAutoWorktree = null;
+      closeMaterial();
+      activeReviewFile = null;
+      clearRefChips();
+      startNewAgentChat(false);
+    }
+
+    async function showPaper() {
       await loadFiles();
+      await loadNativeWorktrees();
       await loadGitStatus();
       await loadSubmissionState();
       await refreshPdf();
+      const open = document.querySelector('main[id^="tab"]:not(.hidden)');
+      if (open && !['tabIde', 'tabSync', 'tabVscode'].includes(open.id)) switchTab(open.id.slice(3).toLowerCase());
     }
 
     // Bumped by the author's click: a read of the options that began before it answers with the
@@ -3967,18 +4009,13 @@
 
     async function switchProject(name) {
       if (!await saveOpenFile()) return;
+      if (materialIsDirty() && !await saveMaterialText()) return;
       const res = await fetch(`/api/projects/${encodeURIComponent(name)}/activate`, { method: 'POST' });
       if (!res.ok) return showToast(`Could not open ${name}`, true);
-      currentFile = null;
-      selectedFolder = '';
-      openFolders.clear();
-      hideNewEntry();
-      resetIssues();
+      if (!await saveOpenFile()) return;  // typed while the server answered
+      leavePaper(name);
       document.getElementById('projectPickerName').textContent = name;
-      await loadFiles();
-      await loadGitStatus();
-      await loadSubmissionState();
-      await refreshPdf();
+      await showPaper();
       vscodeProjectChanged();
       closeConflicts();
       cfChoices = {};
@@ -4762,6 +4799,7 @@
         currentFile = moved(currentFile);
         document.getElementById('currentFileLabel').textContent = currentFile;
       }
+      if (currentAssetPath && isInside(currentAssetPath, data.path)) openAssetPreview(moved(currentAssetPath), assetPreviewKind);
       if (isInside(selectedFolder, data.path)) selectedFolder = moved(selectedFolder);
       for (const folder of [...openFolders].filter(f => isInside(f, data.path))) {
         openFolders.delete(folder);
@@ -4777,6 +4815,7 @@
       const data = await fileRequest(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
       if (!data) return;
       if (currentFile && isInside(currentFile, data.deleted)) currentFile = null;
+      if (currentAssetPath && isInside(currentAssetPath, data.deleted)) closeAssetPreview();
       if (isInside(selectedFolder, data.deleted)) selectedFolder = parentOf(data.deleted);
       showToast(`Deleted ${data.deleted}`);
       await loadFiles();
@@ -4819,6 +4858,7 @@
       revealFolder(folder);
       showToast(`Uploaded ${count} file(s)`);
       await loadFiles();
+      if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
     }
 
     // Dropped folders: walk them with the browser's entry API and keep their structure.
@@ -4847,11 +4887,13 @@
       revealFolder(folder);
       showToast(`Uploaded ${count} file(s)`);
       await loadFiles();
+      if (currentFile) await openFile(currentFile);  // it may be the one that was replaced
     }
 
     function closeAssetPreview() {
       currentAssetPath = null;
       assetPreviewKind = null;
+      closePdf(assetPdfDoc);
       assetPdfDoc = null;
       document.getElementById('ideAssetPreview')?.classList.add('hidden');
       document.getElementById('svgSourceBackBar')?.classList.add('hidden');
@@ -4971,6 +5013,7 @@
       currentAssetPath = path;
       assetPreviewKind = kind;
       assetPreviewScale = 0;
+      closePdf(assetPdfDoc);
       assetPdfDoc = null;
       assetPdfPageNum = 1;
       document.getElementById('currentFileLabel').textContent = path;
@@ -5006,9 +5049,12 @@
           const resp = await fetch(rawUrl);
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const buf = await resp.arrayBuffer();
+          if (currentAssetPath !== path) return;  // the author went on
           const kb = Math.max(1, Math.round(buf.byteLength / 1024));
           if (window.pdfjsLib) {
-            assetPdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            const doc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            if (currentAssetPath !== path) return closePdf(doc);
+            assetPdfDoc = doc;
             canvas?.classList.remove('hidden');
             if (meta) meta.textContent = `${assetPdfDoc.numPages} page${assetPdfDoc.numPages > 1 ? 's' : ''} · ${kb} KB`;
             await renderAssetPdfPage();
@@ -5018,6 +5064,7 @@
             if (meta) meta.textContent = `PDF · ${kb} KB`;
           }
         } catch (err) {
+          if (currentAssetPath !== path) return;
           if (errBox) {
             errBox.textContent = `Could not preview PDF: ${err?.message || err}`;
             errBox.classList.remove('hidden');
@@ -5049,7 +5096,15 @@
 
     // What was typed goes to disk; text that was only read is never written back, for an agent, Git
     // or another editor may have changed the file since. False when the text is not saved.
-    async function saveOpenFile() {
+    // One save at a time: a second one that starts from the same text would look like a change on disk.
+    let saveRunning = Promise.resolve();
+    function saveOpenFile() {
+      const saved = saveRunning.then(saveOpenFileNow);
+      saveRunning = saved.catch(() => {});
+      return saved;
+    }
+
+    async function saveOpenFileNow() {
       const path = currentFile;
       const text = path ? window.getEditorValue() : '';
       if (!path || text === window.ideBaseline) return true;
@@ -5071,7 +5126,7 @@
 
     // Closing or reloading the tab would drop it; the browser asks in its own words.
     window.addEventListener('beforeunload', event => {
-      if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty()) event.preventDefault();
+      if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty() || materialIsDirty()) event.preventDefault();
     });
 
     let openAsked = 0;
@@ -5096,7 +5151,14 @@
       if (!res.ok) return;
       const data = await res.json();
       if (asked !== openAsked) return;  // another file was opened meanwhile
-      if (path === currentFile && window.getEditorValue() !== typed) return;  // typed on meanwhile
+      if (path === currentFile) {
+        const text = window.getEditorValue();
+        if (text !== typed) return;  // typed on meanwhile
+        if (text !== window.ideBaseline && text !== data.content) {  // unsaved text is never dropped
+          if (data.content !== window.ideBaseline) showToast(`${path} changed on disk. Your unsaved text stays in the editor.`, true);
+          return;
+        }
+      }
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
       currentFile = path;
       document.getElementById('currentFileLabel').textContent = path;
@@ -5127,7 +5189,7 @@
 
     async function saveAndCompileNow(fromScratch, explicitMode) {
       if (currentFile) {
-        if (await changedOnDisk(currentFile)) await openFile(currentFile);
+        if (await changedOnDisk(currentFile).catch(() => false)) await openFile(currentFile);
         if (!await saveOpenFile()) return;
         loadIdeLiveDiff();
       }
@@ -5139,7 +5201,14 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clean: fromScratch === true, mode }),
-      });
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        const why = await apiError(res);
+        document.getElementById('compileStatusLabel').textContent = 'Compile failed';
+        document.getElementById('compileStatusLabel').className = 'text-rose-400 font-semibold';
+        document.getElementById('diagnosticsPanel').innerHTML = `<div class="text-rose-400">✗ ${escHtml(why)}</div>`;
+        return showToast(`Could not compile: ${why}`, true);
+      }
       const data = await res.json();
       const diag = document.getElementById('diagnosticsPanel');
       if (data.success) {
@@ -5268,13 +5337,23 @@
       return query ? `/api/pdf?${query}` : '/api/pdf';
     }
 
+    // Every open PDF holds a worker of the browser until it is closed.
+    function closePdf(doc) {
+      if (doc) doc.loadingTask.destroy().catch(() => {});
+    }
+
+    let pdfAsked = 0;
     async function refreshPdf() {
+      const asked = ++pdfAsked;
       // missing_ok: no PDF yet answers 204, so an uncompiled paper is not a console error.
       const head = await fetch(_pdfUrl(true) + '&missing_ok=1');
       const container = document.getElementById('pdfCanvasContainer');
       const placeholder = document.getElementById('pdfPlaceholder');
       const frame = document.getElementById('pdfFrame');
+      if (asked !== pdfAsked) return;  // a newer one is on its way
       if (!head.ok || head.status === 204) {
+        pdfRenderToken++;
+        closePdf(pdfDoc);
         pdfDoc = null;
         container.innerHTML = '';
         placeholder.classList.remove('hidden');
@@ -5286,13 +5365,19 @@
       if (window.pdfjsLib) {
         try {
           frame.classList.add('hidden');
-          pdfDoc = await window.pdfjsLib.getDocument({ data: await head.arrayBuffer() }).promise;
+          const doc = await window.pdfjsLib.getDocument({ data: await head.arrayBuffer() }).promise;
+          if (asked !== pdfAsked) return closePdf(doc);
+          const before = pdfDoc;
+          pdfDoc = doc;
+          pdfRenderToken++;  // a drawing of the old one stops
+          closePdf(before);
           pdfPage = Math.min(pdfPage, pdfDoc.numPages);
           if (pdfFit) pdfZoom = await pdfFitZoom(pdfFit);
           showPdfZoom();
           await renderPdfPages();
           return;
         } catch (err) {
+          if (asked !== pdfAsked) return;
           console.warn('PDF.js render fallback:', err);
         }
       }
@@ -5307,6 +5392,14 @@
     async function renderPdfPages(anchor) {
       if (!pdfDoc) return;
       const token = ++pdfRenderToken;
+      try {
+        await drawPdfPages(token, anchor);
+      } catch (err) {
+        if (token === pdfRenderToken) throw err;  // else its PDF was closed under it
+      }
+    }
+
+    async function drawPdfPages(token, anchor) {
       const view = document.getElementById('pdfViewport');
       const container = document.getElementById('pdfCanvasContainer');
       const px = anchor ? anchor.x : view.clientWidth / 2;
@@ -5653,7 +5746,7 @@
       const previous = activeScopedEditId || '';
       setInlineAiBusy(true);
       if (!await saveBeforeScopedEdit(activeInlineSelection.file_path)) return setInlineAiBusy(false);
-      if (currentFile === activeInlineSelection.file_path && await changedOnDisk(currentFile)) {
+      if (currentFile === activeInlineSelection.file_path && await changedOnDisk(currentFile).catch(() => false)) {
         await openFile(currentFile);
         setInlineAiBusy(false);
         return showToast('The file changed on disk and was read again. Select the lines once more.', true);
@@ -5674,11 +5767,10 @@
           run_agent: true,
           previous_edit_id: previous,
         }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+      }).catch(() => null);
+      if (!res || !res.ok) {
         setInlineAiBusy(false);
-        return showToast(err.detail || 'Failed to create scoped edit task', true);
+        return showToast(res ? await apiError(res) : 'Could not reach LeafGit.', true);
       }
       const data = await res.json();
       activeScopedEditId = data.task.edit_id;
@@ -6074,15 +6166,17 @@
 
     async function toggleDaemon() {
       if (daemonRunning) {
-        await fetch('/api/daemon/stop', { method: 'POST' });
+        const res = await fetch('/api/daemon/stop', { method: 'POST' });
+        if (!res.ok) return showToast(`Could not stop it: ${await apiError(res)}`, true);
         showToast('Auto-Sync Daemon stopped');
       } else {
         const interval = parseInt(document.getElementById('daemonInterval').value || '300', 10);
-        await fetch('/api/daemon/start', {
+        const res = await fetch('/api/daemon/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ interval_seconds: interval, push_github: true }),
         });
+        if (!res.ok) return showToast(`Could not start it: ${await apiError(res)}`, true);
         showToast(`Auto-Sync Daemon started (every ${interval}s)`);
       }
       await loadDaemonStatus();
@@ -6107,6 +6201,7 @@
       }
       if (!dryRun) {
         await loadFiles();
+        if (currentFile) await openFile(currentFile);
         await loadGitStatus();
         loadRepoVisibility(true);
       }
@@ -6475,6 +6570,8 @@
       if (!res.ok) return showToast(gitError(data.detail), true);
       showToast(data.message, data.status === 'conflict');
       if (data.status === 'conflict') openConflicts('github');
+      await loadFiles();
+      if (currentFile) await openFile(currentFile);
       loadGitStatus();
     }
 
@@ -6782,9 +6879,9 @@
           auth_token: document.getElementById('importGithubToken').value.trim(),
           project_name,
         }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) {
         submit.disabled = false;
         document.getElementById('importGithubProgressText').textContent = data.detail || 'Could not start clone.';
         return showToast(data.detail || 'Could not start clone', true);
@@ -8792,8 +8889,11 @@
 
     let pendingNewSessionTitle = '';
 
-    function startNewAgentChat() {
+    function startNewAgentChat(focus = true) {
+      chatAsked++;
+      newChatOpen = focus;
       selectedAgentSessionId = null;
+      currentSessionUid = '';
       pendingNewSessionTitle = '';
       currentRemoteUrl = '';
       window.v17PendingHandoff = false;
@@ -8802,8 +8902,9 @@
       pendingAttachments = [];
       renderPendingAttachments();
       renderWelcomeCanvas();
+      showChatWaiting(null);
       loadAgentSessions(false);
-      document.getElementById('chatComposerInput').focus();
+      if (focus) document.getElementById('chatComposerInput').focus();
     }
 
     function startRenameActiveSession() {
@@ -8926,7 +9027,9 @@
       showToast('Copied & loaded cross-device Handoff Context!');
     }
 
+    let sessionsAsked = 0;
     async function loadAgentSessions(autoSelect = true) {
+      const asked = ++sessionsAsked;
       loadActiveRemotesHub();
       const agent = document.getElementById('agentFilterSelect').value;
       const hasCommit = document.getElementById('agentHasCommitCheck').checked;
@@ -8936,6 +9039,7 @@
       const res = await fetch(`/api/agent/sessions?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (asked !== sessionsAsked && !autoSelect) return;  // a newer list is on its way
       const sessions = data.sessions || [];
       document.getElementById('agentSessionCount').textContent = String(sessions.length);
       const list = document.getElementById('agentSessionList');
@@ -8964,7 +9068,7 @@
           </div>
         </div>`;
       }).join('');
-      if (autoSelect && !selectedAgentSessionId && sessions.length) selectAgentSession(sessions[0].id);
+      if (autoSelect && !selectedAgentSessionId && !newChatOpen && sessions.length) selectAgentSession(sessions[0].id);
     }
 
     const undoneChanges = new Set();
@@ -9253,7 +9357,11 @@
     // their choice instead of putting the model it read back (RA13).
     let agentPickEpoch = 0;
 
+    let chatAsked = 0;
+    let newChatOpen = false;  // the author pressed New Chat: nothing else may take its place
     async function selectAgentSession(id) {
+      const asked = ++chatAsked;
+      newChatOpen = false;
       const sameSession = selectedAgentSessionId === id;
       const pickEpoch = agentPickEpoch;
       const armed = window.v17ArmedSelection;
@@ -9262,6 +9370,7 @@
       );
       selectedAgentSessionId = id;
       if (!sameSession) {
+        currentSessionUid = '';  // that of the chat before, until this one is read
         window.v17PendingHandoff = false;
         window.v17HandoffFrom = null;
         window.v17ArmedSelection = null;
@@ -9269,6 +9378,7 @@
       const res = await fetch(`/api/agent/sessions/${id}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (asked !== chatAsked) return;  // another chat, or a newer reading of this one
       const s = data.session;
       const actions = data.actions || [];
       const messages = data.messages || [];
@@ -10451,73 +10561,106 @@
         return;
       }
       const content = rawText || (composerRefs.length ? 'Work on the attached items.' : '');
-      // The agent may edit files on disk: what is in the editor must be there first.
-      if (!compacting && !/^\/(leafgit-)?ask\b/i.test(content) && currentFile && !await saveBeforeScopedEdit(currentFile)) return;
-      const agent = document.getElementById('activeChatAgentSelect').value || 'claude';
-      const modelId = document.getElementById('activeChatModelId').value || null;
-      if (!await pruneMissingSkills()) return;
-      const skillsToSend = alone ? [] : composerSkills.map(c => ({ id: c.id, mode: c.mode }));
-      const refsToSend = alone ? [] : composerRefs.map(r => ({ kind: r.kind, id: r.id }));
-
-      if (!selectedAgentSessionId) {
-        const title = (pendingNewSessionTitle || rawText || pendingAttachments[0]?.original_name || 'New Chat').slice(0, 160);
-        pendingNewSessionTitle = '';
-        const createRes = await fetch('/api/agent/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            agent_name: agent,
-            model_name: modelId,
-            session_title: title,
-            user_intent: '',
-            agent_response_summary: '',
-          }),
-        });
-        if (!createRes.ok) return showToast('Could not create chat session', true);
-        const created = await createRes.json();
-        selectedAgentSessionId = created.id;
-        currentSessionUid = created.session_uid || '';
-        movePinnedToSession();
-      }
-
-      if (selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId)) {
-        return queueChatMessage(selectedAgentSessionId, content, agent, modelId, skillsToSend, refsToSend);
-      }
-      if (chatSending.has(selectedAgentSessionId || 0)) return;
-      const sendingKey = selectedAgentSessionId || 0;
-      chatSending.add(sendingKey);
-      try {
-      const attachmentsToSend = alone ? [] : [...pendingAttachments];
+      // The message belongs to the chat it was written in, though the author opens another one while
+      // it is on its way. It leaves the box at once, so a second Enter sends nothing twice.
+      const chat = selectedAgentSessionId;
+      if (!chat && chatSending.has(0)) return;  // the new chat is still being made
+      let sessionUid = currentSessionUid;
+      const attachmentsToSend = alone ? [] : pendingAttachments;
+      const chips = alone ? [] : composerRefs;
+      const chipsLabel = alone ? '' : refChipsLabel();
+      const refsToSend = chips.map(r => ({ kind: r.kind, id: r.id }));
+      const title = (pendingNewSessionTitle || rawText || attachmentsToSend[0]?.original_name || 'New Chat').slice(0, 160);
       if (!command) input.value = '';
-      if (!alone) pendingAttachments = [];
+      if (!alone) {
+        pendingAttachments = [];
+        clearRefChips();
+      }
       renderPendingAttachments();
+      const giveBack = () => {  // not sent: back into the box, before what was typed meanwhile
+        if (!command) input.value = [rawText, input.value].filter(Boolean).join('\n');
+        if (alone) return;
+        pendingAttachments = [...attachmentsToSend, ...pendingAttachments];
+        composerRefs = [...chips, ...composerRefs.filter(r => !chips.some(c => c.kind === r.kind && c.id === r.id))];
+        renderPendingAttachments();
+        renderRefChips();
+      };
+      if (!chat) chatSending.add(0);
+      let sessionId = chat;
+      let agent, modelId, skillsToSend;
+      try {
+        // The agent may edit files on disk: what is in the editor must be there first.
+        if (!compacting && !/^\/(leafgit-)?ask\b/i.test(content) && currentFile && !await saveBeforeScopedEdit(currentFile)) return giveBack();
+        agent = document.getElementById('activeChatAgentSelect').value || 'claude';
+        modelId = document.getElementById('activeChatModelId').value || null;
+        if (!await pruneMissingSkills()) return giveBack();
+        skillsToSend = alone ? [] : composerSkills.map(c => ({ id: c.id, mode: c.mode }));
 
-      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/messages`, {
+        if (!sessionId) {
+          pendingNewSessionTitle = '';
+          const createRes = await fetch('/api/agent/sessions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agent_name: agent,
+              model_name: modelId,
+              session_title: title,
+              user_intent: '',
+              agent_response_summary: '',
+            }),
+          }).catch(() => null);
+          if (!createRes || !createRes.ok) {
+            giveBack();
+            return showToast('Could not create chat session', true);
+          }
+          const created = await createRes.json();
+          sessionId = created.id;
+          sessionUid = created.session_uid || '';
+          if (!selectedAgentSessionId) {
+            selectedAgentSessionId = created.id;
+            currentSessionUid = sessionUid;
+            newChatOpen = false;
+            movePinnedToSession();
+          }
+        }
+      } finally {
+        if (!chat) chatSending.delete(0);
+      }
+      if (!sessionUid) {  // sent before the page had read this chat
+        const seen = await fetch(`/api/agent/sessions/${sessionId}`).catch(() => null);
+        if (seen && seen.ok) sessionUid = (await seen.json()).session.session_uid || '';
+      }
+
+      if (chatWaiting.has(sessionId)) {
+        if (!await queueChatMessage(sessionId, content, agent, modelId, skillsToSend, refsToSend, attachmentsToSend)) giveBack();
+        return;
+      }
+      if (chatSending.has(sessionId)) return giveBack();
+      chatSending.add(sessionId);
+      try {
+      const res = await fetch(`/api/agent/sessions/${sessionId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           role: 'user',
-          content: (alone ? '' : refChipsLabel()) + (content || '(Attached files)'),
+          content: chipsLabel + (content || '(Attached files)'),
           attachments: attachmentsToSend,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
-        if (!command) input.value = rawText;
-        if (!alone) pendingAttachments = attachmentsToSend;
-        renderPendingAttachments();
+        giveBack();
         return showToast(`Failed to send message: ${await apiError(res)}`, true);
       }
       const userMsg = await res.json().catch(() => ({}));
       const userMsgId = Number(userMsg.id || 0);
 
-      const sessionId = selectedAgentSessionId;
       const refs = attachmentsToSend.map(a => a.rel_path && `@${a.rel_path}`).filter(Boolean);
       const dispatch = () => fetch('/api/remote-sync/dispatch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             provider: agent,
-            session_uid: currentSessionUid || '',
+            session_uid: sessionUid || '',
             model_name: modelId,
             prompt: [content || 'See the attached files.', ...refs].join(' '),
             run: true,
@@ -10552,37 +10695,34 @@
         status: compacting ? 'Compacting the conversation…' : `${agent} is working…`,
       });
       ensureChatElapsedTicker();
-      syncSendButtonState(sessionId);
+      syncSendButtonState();
       let sent = await dispatch();
       if (sent && sent.status === 409) {  // the CLI Terminal holds this native session
         const why = (await sent.json()).detail;
         if (!confirm(`${why}\n\nClose that terminal and send this message in the chat?`)) {
           chatWaiting.delete(sessionId);
           chatStreamState.delete(sessionId);
-          syncSendButtonState(sessionId);
-          await selectAgentSession(sessionId);
+          syncSendButtonState();
+          if (selectedAgentSessionId === sessionId) await selectAgentSession(sessionId);
           return showTerminalStatus(why, true);
         }
-        await fetch(`/api/pty/sessions/${encodeURIComponent(`native_${agent}_${currentSessionUid}`)}`, { method: 'DELETE' });
+        await fetch(`/api/pty/sessions/${encodeURIComponent(`native_${agent}_${sessionUid}`)}`, { method: 'DELETE' });
         sent = await dispatch();
       }
       if (!sent || !sent.ok) {
         chatWaiting.delete(sessionId);
         chatStreamState.delete(sessionId);
-        syncSendButtonState(sessionId);
-        if (!command) input.value = rawText;
+        syncSendButtonState();
+        giveBack();
         return showToast(`Could not start ${agent}: ${await apiError(sent)}`, true);
       }
       const started = await sent.json().catch(() => ({}));
       if ((started.warnings || []).length) showToast(started.warnings[0], true);
-      if (!alone) {
-        dropOnceSkills();
-        clearRefChips();
-      }
+      if (!alone) dropOnceSkills();
       pollChatReply(sessionId, userMsgId);
-      await selectAgentSession(sessionId);
+      if (selectedAgentSessionId === sessionId) await selectAgentSession(sessionId);
       } finally {
-        chatSending.delete(sendingKey);
+        chatSending.delete(sessionId);
       }
     }
 
@@ -10590,9 +10730,7 @@
     const chatQueues = new Map();  // chat id -> [{ id, prompt, provider, attachments }]
     let chatQueueEditing = '';  // id of the card being edited
 
-    async function queueChatMessage(sessionId, content, agent, modelId, skills, refs = []) {
-      const input = document.getElementById('chatComposerInput');
-      const attachments = [...pendingAttachments];
+    async function queueChatMessage(sessionId, content, agent, modelId, skills, refs, attachments) {
       const res = await fetch(`/api/agent/sessions/${sessionId}/queue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -10608,23 +10746,23 @@
           attachments,
         }),
       }).catch(() => null);
-      if (!res || !res.ok) return showToast(`Could not queue the message: ${await apiError(res)}`, true);
+      if (!res || !res.ok) {
+        showToast(`Could not queue the message: ${await apiError(res)}`, true);
+        return false;
+      }
       const data = await res.json();
-      input.value = '';
-      pendingAttachments = [];
-      renderPendingAttachments();
       dropOnceSkills();
-      clearRefChips();
       chatQueues.set(sessionId, data.queue);
       renderChatQueue(sessionId);
       if (data.started) {  // the turn had ended meanwhile: this one is already running
         chatWaiting.set(sessionId, agent);
         chatStreamState.set(sessionId, { startedAt: Date.now(), thinking: '', text: '', tools: [], steps: [], status: `${agent} is working…` });
         ensureChatElapsedTicker();
-        await selectAgentSession(sessionId);
+        if (selectedAgentSessionId === sessionId) await selectAgentSession(sessionId);
       } else {
         showToast('Queued: it is sent when the agent finishes. Steer sends it now.');
       }
+      return true;
     }
 
     async function loadChatQueue(id) {
@@ -10636,9 +10774,24 @@
       if (data.running && !chatWaiting.has(id)) {  // a reload while a turn runs
         chatWaiting.set(id, 'agent');
         ensureChatElapsedTicker();
-        syncSendButtonState(id);
+        syncSendButtonState();
       }
       renderChatQueue(id);
+      return data.running;
+    }
+
+    // The connection was away: a turn that ended or died with the server meanwhile sends no event.
+    async function checkWaitingChats() {
+      for (const id of [...chatWaiting.keys()]) {
+        if (chatSending.has(id) || await loadChatQueue(id) !== false || !chatWaiting.has(id)) continue;
+        chatWaiting.delete(id);
+        chatStreamState.delete(id);
+        syncSendButtonState();
+        const res = await fetch(`/api/agent/sessions/${id}`).catch(() => null);
+        const last = res && res.ok ? (await res.json()).messages.at(-1) : null;
+        if (last && last.role === 'user') showToast('The agent stopped before it answered. Send the message again.', true);
+        if (selectedAgentSessionId === id) await selectAgentSession(id);
+      }
     }
 
     function renderChatQueue(id) {
@@ -10682,22 +10835,24 @@
 
     async function chatQueueSaveEdit(itemId) {
       const text = document.querySelector('#chatQueueList textarea[data-queue-edit]')?.value ?? '';
-      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue/${encodeURIComponent(itemId)}`, {
+      const sid = selectedAgentSessionId;
+      const res = await fetch(`/api/agent/sessions/${sid}/queue/${encodeURIComponent(itemId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: text }),
       }).catch(() => null);
       if (!res || !res.ok) return showToast(`Could not change the message: ${await apiError(res)}`, true);
       chatQueueEditing = '';
-      chatQueues.set(selectedAgentSessionId, (await res.json()).queue);
-      renderChatQueue(selectedAgentSessionId);
+      chatQueues.set(sid, (await res.json()).queue);
+      renderChatQueue(sid);
     }
 
     async function chatQueueRemove(itemId) {
-      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/queue/${encodeURIComponent(itemId)}`, { method: 'DELETE' }).catch(() => null);
+      const sid = selectedAgentSessionId;
+      const res = await fetch(`/api/agent/sessions/${sid}/queue/${encodeURIComponent(itemId)}`, { method: 'DELETE' }).catch(() => null);
       if (!res || !res.ok) return showToast(`Could not remove the message: ${await apiError(res)}`, true);
-      chatQueues.set(selectedAgentSessionId, (await res.json()).queue);
-      renderChatQueue(selectedAgentSessionId);
+      chatQueues.set(sid, (await res.json()).queue);
+      renderChatQueue(sid);
     }
 
     async function chatQueueSteer(itemId) {
@@ -10711,7 +10866,7 @@
         queued: 'The agent can no longer take it: it stays queued and is sent when the turn ends.',
       }[data.status] || 'Done.');
       await loadChatQueue(sid);
-      if (data.status !== 'queued') await selectAgentSession(sid);
+      if (data.status !== 'queued' && selectedAgentSessionId === sid) await selectAgentSession(sid);
     }
 
     // chat_queue event: the queue changed (any tab), a queued message started, or a steer was saved.
@@ -10724,7 +10879,7 @@
         chatWaiting.set(sid, p.provider || 'agent');
         chatStreamState.set(sid, { startedAt: Date.now(), thinking: '', text: '', tools: [], steps: [], status: `${p.provider || 'agent'} is working…` });
         ensureChatElapsedTicker();
-        syncSendButtonState(sid);
+        syncSendButtonState();
         pollChatReply(sid, Number(p.message_id || 0));
       }
       renderChatQueue(sid);
@@ -10850,10 +11005,11 @@
         : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1c1c21] border border-zinc-800 text-[10px] font-mono text-zinc-300 shrink-0';
     }
 
-    function syncSendButtonState(id) {
+    // Send and Stop belong to the chat on screen, whichever chat an event is about.
+    function syncSendButtonState() {
       const btn = document.getElementById('btnSendChatMessage');
       if (!btn) return;
-      const running = Boolean(id && chatWaiting.has(id));
+      const running = Boolean(selectedAgentSessionId && chatWaiting.has(selectedAgentSessionId));
       btn.dataset.state = running ? 'running' : 'idle';
       // Running: Send adds the message to the queue; Stop is its own button.
       btn.title = running ? 'Add to the queue, sent when this turn ends (Enter)' : 'Send message or /command (Enter)';
@@ -10883,7 +11039,7 @@
       const waitingEl = document.getElementById('chatEngineWaiting');
       if (!waitingEl) return;
       const agent = chatWaiting.get(id);
-      syncSendButtonState(id);
+      syncSendButtonState();
       waitingEl.classList.toggle('hidden', !agent);
       if (!agent) return;
       const st = chatStreamState.get(id) || { startedAt: Date.now(), thinking: '', text: '', tools: [], steps: [], status: `${agent} is working…` };
@@ -11047,7 +11203,7 @@
         if (last && last.role === 'assistant' && Number(last.id || 0) > minMsgId) {
           chatWaiting.delete(id);
           chatStreamState.delete(id);
-          syncSendButtonState(id);
+          syncSendButtonState();
           if (selectedAgentSessionId === id) await selectAgentSession(id);
           return;
         }
@@ -11217,7 +11373,8 @@
       document.getElementById('ptyDrawerPanel').classList.remove('hidden');
       if (ptySocket) ptySocket.close();
       const targetWt = worktreeId || window.v17ActiveWorktree || 'main';
-      activePtyId = terminalId || `web_${cmd}`;
+      // One per paper and worktree: the shell of another one would work on the wrong files.
+      activePtyId = terminalId || `web_${cmd}_${shownPaper || ''}_${targetWt}`;
       const host = document.getElementById('ptyTerminalHost');
       const badge = document.getElementById('ptyStatusBadge');
       badge.textContent = `connecting (${cmd})...`;
@@ -11256,7 +11413,7 @@
       }
 
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ptySocket = new WebSocket(`${proto}//${location.host}/ws/pty?cmd=${encodeURIComponent(cmd)}&session_id=${encodeURIComponent(activePtyId)}&persist=true&worktree_id=${encodeURIComponent(targetWt)}`);
+      ptySocket = new WebSocket(`${proto}//${location.host}/ws/pty?cmd=${encodeURIComponent(cmd)}&session_id=${encodeURIComponent(activePtyId)}&persist=true&worktree_id=${encodeURIComponent(targetWt)}&paper=${encodeURIComponent(shownPaper || '')}`);
       ptySocket.onopen = () => {
         badge.textContent = `live: ${cmd}`;
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/70';
@@ -11268,7 +11425,9 @@
           ptyInputSub = ptyTerm.onData(d => { if (ptySocket && ptySocket.readyState === 1) ptySocket.send(d); });
         }
       };
+      const socket = ptySocket;
       ptySocket.onmessage = (e) => {
+        if (socket !== ptySocket) return;
         if (ptyTerm) ptyTerm.write(e.data);
         else {
           const pre = document.getElementById('ptyFallbackOut');
@@ -11286,6 +11445,7 @@
         }
       };
       ptySocket.onclose = () => {
+        if (socket !== ptySocket) return;
         badge.textContent = 'detached';
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400';
       };
@@ -11307,7 +11467,8 @@
     async function killPty() {
       if (ptySocket) ptySocket.close();
       if (activePtyId) {
-        await fetch(`/api/pty/sessions/${encodeURIComponent(activePtyId)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/pty/sessions/${encodeURIComponent(activePtyId)}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) return showToast(`Could not end it: ${await apiError(res)}`, true);
         showToast(`Killed terminal session ${activePtyId}`);
       }
       activePtyId = null;
@@ -11315,6 +11476,18 @@
 
     // --- TAB 6: PaperOrchestra & .paper_materials/ ---
     let activeMaterial = null;
+    let materialBaseline = '';
+    let materialAsked = 0;
+    const materialText = () => document.getElementById('materialEditorText').value;
+    const materialIsDirty = () => Boolean(activeMaterial) && materialText() !== materialBaseline;
+
+    function closeMaterial() {
+      materialAsked++;
+      activeMaterial = null;
+      materialBaseline = '';
+      document.getElementById('materialEditorLabel').textContent = 'Select a material to view/edit';
+      document.getElementById('materialEditorText').value = '';
+    }
 
     async function loadOrchestraAndMaterials() {
       const since = loadStart();
@@ -11364,24 +11537,33 @@
     }
 
     async function openMaterial(kind, name) {
+      const asked = ++materialAsked;
+      // As in the editor: what is typed goes with its own material, not away.
+      if (materialIsDirty() && !await saveMaterialText()) return;
       const res = await fetch(`/api/materials/content?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`);
       if (!res.ok) return;
       const d = await res.json();
+      if (asked !== materialAsked || materialIsDirty()) return;
       activeMaterial = { kind, name };
       document.getElementById('materialEditorLabel').textContent = `${kind}/${name}`;
       document.getElementById('materialEditorText').value = d.content;
+      materialBaseline = materialText();
     }
 
     async function saveMaterialText() {
       if (!activeMaterial) return showToast('Select a material first', true);
+      const material = activeMaterial;
+      const content = materialText();
       const res = await fetch('/api/materials/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...activeMaterial, content: document.getElementById('materialEditorText').value }),
-      });
-      if (!res.ok) return showToast('Save failed', true);
-      showToast(`Saved ${activeMaterial.kind}/${activeMaterial.name}`);
+        body: JSON.stringify({ ...material, content }),
+      }).catch(() => null);
+      if (!res || !res.ok) return showToast('Save failed', true);
+      if (activeMaterial === material) materialBaseline = content;
+      showToast(`Saved ${material.kind}/${material.name}`);
       loadOrchestraAndMaterials();
+      return true;
     }
 
     async function uploadMaterialFile() {
@@ -11399,7 +11581,9 @@
     }
 
     async function deleteMaterial(kind, name) {
-      await fetch(`/api/materials/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const res = await fetch(`/api/materials/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      if (!res.ok) return showToast(`Could not delete ${kind}/${name}: ${await apiError(res)}`, true);
+      if (activeMaterial?.kind === kind && activeMaterial.name === name) closeMaterial();
       showToast(`Deleted ${kind}/${name}`);
       loadOrchestraAndMaterials();
     }
@@ -11419,7 +11603,8 @@
     }
 
     async function resetOrchestra() {
-      await fetch('/api/orchestra/reset', { method: 'POST' });
+      const res = await fetch('/api/orchestra/reset', { method: 'POST' });
+      if (!res.ok) return showToast(`Could not reset the pipeline: ${await apiError(res)}`, true);
       showToast('PaperOrchestra pipeline reset');
       loadOrchestraAndMaterials();
     }
@@ -12872,9 +13057,9 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body || {}),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { accountSays([data.detail || 'The account request failed.']); return null; }
+      }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) { accountSays([data.detail || 'The account request failed.']); return null; }
       return data;
     }
 
@@ -13030,9 +13215,10 @@
     }
 
     async function disconnectGithubAuth() {
-      await fetch('/api/auth/github', { method: 'DELETE' });
+      const res = await fetch('/api/auth/github', { method: 'DELETE' });
       await loadAuthStatus();
       await loadAccount();
+      if (!res.ok) return showToast(`Could not sign out: ${await apiError(res)}`, true);
       showToast('Signed out of GitHub');
     }
 
@@ -13053,8 +13239,8 @@
     async function testAuthConnections() {
       const el = document.getElementById('authTestResult');
       el.textContent = 'Testing GitHub & Overleaf...';
-      const res = await fetch('/api/auth/test', { method: 'POST' });
-      if (!res.ok) return (el.textContent = 'Test failed');
+      const res = await fetch('/api/auth/test', { method: 'POST' }).catch(() => null);
+      if (!res || !res.ok) return (el.textContent = 'Test failed');
       const d = await res.json();
       el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.detail}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
     }
@@ -14310,6 +14496,7 @@
       if (currentFile) openFile(currentFile);
     }
 
+    let ideWorkspace = null;  // the worktree whose files the editor shows ('main' or its id)
     let nativeWorktreesAsked = 0;
     async function loadNativeWorktrees() {
       const asked = ++nativeWorktreesAsked;
@@ -14318,6 +14505,8 @@
       const d = await res.json();
       if (asked !== nativeWorktreesAsked) return;  // a newer list is on its way; this one may be stale
       const serverActive = d.active_worktree_id || 'main';
+      if (ideWorkspace === null) ideWorkspace = serverActive;
+      else if (ideWorkspace !== serverActive) showWorkspaceFiles(serverActive);  // switched in another tab, or deleted
       const keepChatWt =
         serverActive === 'main' &&
         window.v17ChatAutoWorktree &&
@@ -14409,8 +14598,8 @@
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
         const prevFile = currentFile;
+        closeAssetPreview();
         currentFile = null;
-        currentAssetPath = null;
         await loadNativeWorktrees();
         if (typeof loadFiles === 'function') await loadFiles();
         if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
@@ -14853,6 +15042,8 @@
       const inp = document.getElementById('headerNewWorktreeInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);
+      // The new worktree is opened at once: what is typed here belongs to the files of this one.
+      if (!(await saveOpenFile())) return;
       const res = await fetch('/api/worktrees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -14892,20 +15083,32 @@
       if (!res.ok) return showToast('Could not switch worktree', true);
       window.v17ChatAutoWorktree = null;
       window.v17ActiveWorktree = wid;
+      ideWorkspace = wid;
       await loadNativeWorktrees();
       if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) loadPopupTranscript();
+      await showWorkspaceFiles(wid);
+      showToast(`Switched workspace to ${wid}`);
+    }
+
+    // The editor shows the files of the workspace that is active now.
+    async function showWorkspaceFiles(wid) {
+      ideWorkspace = wid;
       const prevFile = currentFile;
-      currentFile = null;
-      currentAssetPath = null;
-      if (typeof loadFiles === 'function') await loadFiles();
-      if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
-        await openFile(prevFile);
+      const unsaved = currentFile && window.getEditorValue() !== window.ideBaseline;
+      if (unsaved) {  // it can only be saved where the author is now, and saving asks first when the files differ
+        showToast(`The workspace is now ${wid}. Your unsaved text stays in the editor.`, true);
+        await loadFiles();
+      } else {
+        openAsked++;
+        closeAssetPreview();
+        currentFile = null;
+        await loadFiles();
+        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) await openFile(prevFile);
       }
       if (typeof refreshPdf === 'function') await refreshPdf();
       if (typeof loadGitStatus === 'function') loadGitStatus();
       if (typeof loadBibEntries === 'function') loadBibEntries();
       if (typeof lwRefresh === 'function') lwRefresh();
-      showToast(`Switched workspace to ${wid}`);
     }
 
     // -----------------------------------------------------------------------
@@ -15203,6 +15406,8 @@
       const inp = document.getElementById('wtTabNewInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);
+      // The new worktree is opened at once: what is typed here belongs to the files of this one.
+      if (!(await saveOpenFile())) return;
       const res = await fetch('/api/worktrees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -15385,6 +15590,8 @@
     async function createNewWorktreePrompt() {
       const name = prompt('New worktree name (e.g. intro-polish):');
       if (!name || !name.trim()) return;
+      // The new worktree is opened at once: what is typed here belongs to the files of this one.
+      if (!(await saveOpenFile())) return;
       const res = await fetch('/api/worktrees', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -16164,11 +16371,13 @@
       const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
       const badge = document.getElementById('wsBadge');
       ws.onopen = () => {
+        checkWaitingChats();
         badge.textContent = 'WS: live';
         badge.className = 'text-xs px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50';
       };
       ws.onmessage = (msg) => {
         const ev = JSON.parse(msg.data);
+        const here = !ev.project || ev.project === shownPaper;  // another tab may work on another paper
         appendEvent(ev);
         if (ev.event_type === 'import_progress' && ev.payload) handleImportProgressEvent(ev.payload);
         if (ev.event_type === 'materials_updated' && activeReviewFile) openReviewMatrix(activeReviewFile);
@@ -16188,7 +16397,10 @@
           if (typeof loadGitStatus === 'function') loadGitStatus();
         }
         if (ev.event_type === 'refs_updated' && document.getElementById('tabBib').offsetParent) refsChanged();
-        if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) cfCheck();
+        if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) {
+          cfCheck();
+          if (here && currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+        }
         if (ev.event_type === 'agent_context') {
           if (ev.payload.session_id === selectedAgentSessionId) refreshUsageRing(ev.payload);
         } else if (ev.event_type === 'agent_stream' && ev.payload) {
@@ -16196,7 +16408,7 @@
         } else if (ev.event_type === 'chat_queue') {
           handleChatQueueEvent(ev.payload);
         } else if (['scoped_edit_ready', 'scoped_edit_answered', 'scoped_edit_failed'].includes(ev.event_type) && ev.payload) {
-          renderInlineAiDiff(ev.payload);
+          if (here) renderInlineAiDiff(ev.payload);
           loadAgentProcesses();
         } else if (
           ev.event_type === 'remote_sync_turn' ||
@@ -16212,7 +16424,7 @@
             }
             chatWaiting.delete(ev.payload.session_id);
             chatStreamState.delete(ev.payload.session_id);
-            syncSendButtonState(ev.payload.session_id);
+            syncSendButtonState();
             if (!document.getElementById('popupChatPanel')?.classList.contains('hidden')) {
               loadPopupTranscript().then(() => showPopupError(ev.payload));
             } else if (ev.payload.popup && ev.payload.error) {
@@ -16230,7 +16442,7 @@
           loadAgentProcesses();
           if (ev.payload && ev.payload.changed && ev.payload.changed.length) reloadChangedFile(ev.payload.changed);
           const targetId = ev.payload && ev.payload.session_id;
-          if (targetId && (selectedAgentSessionId === targetId || !selectedAgentSessionId)) {
+          if (targetId && here && (selectedAgentSessionId === targetId || (!selectedAgentSessionId && !newChatOpen))) {
             selectAgentSession(targetId);
           }
         } else if (
@@ -16315,6 +16527,7 @@
     async function runSearch(currentFileOnly) {
       const query = document.getElementById('findQueryInput').value;
       if (!query) return showToast('Enter a search pattern', true);
+      if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
       const res = await fetch('/api/search/grep', {
         method: 'POST',
@@ -16348,6 +16561,7 @@
       const query = document.getElementById('findQueryInput').value;
       const replacement = document.getElementById('replaceValueInput').value;
       if (!query) return showToast('Enter a search pattern', true);
+      if (currentFileOnly && !currentFile) return showToast('Open a text file first', true);
       if (!await saveOpenFile()) return;
       const res = await fetch('/api/search/replace', {
         method: 'POST',
