@@ -7080,7 +7080,122 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.js("switchProject('other')")
         ui.gone("#rebuttalExportPreview")
         ui.gone("#btnDownloadRebuttalPdf")
-        ui.js("switchProject('paper')")
+        ui.js("switchProject('matrix')")
+        ui.toast("Switched to matrix")
     shutil.rmtree(kept, ignore_errors=True)
     if aside.exists():
         aside.rename(kept)
+    # --- materials ---
+    logs = paper / ".paper_materials" / "02_experimental_logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    for name in ("r5a.csv", "r5b.csv"):
+        (logs / name).write_text("step,loss\n" * 3000, "utf-8")
+    pdf_paper(logs / "r5c.pdf", "A Log")
+    tab(ui, "Orchestra")
+    ui.has("#materialsList", "r5a.csv")
+    with ui.case("PaperOrchestra", "a long log is saved whole, a PDF is shown read only"):
+        ui.js("openMaterial('experiment', 'r5a.csv')")
+        ui.until(lambda: len(ui.js("materialText()")) == 30000, "the whole log")
+        ui.js("() => { document.getElementById('materialEditorText').value += 'end\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5a.csv").read_text("utf-8").endswith("end\n"), "saved")
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        before = (logs / "r5c.pdf").read_bytes()
+        ui.js("openMaterial('experiment', 'r5c.pdf')")
+        ui.has("#materialEditorLabel", "read only")
+        ui.click("#btnSaveMaterial")
+        ui.toast("shown read only")
+        assert (logs / "r5c.pdf").read_bytes() == before
+    with ui.case("PaperOrchestra", "a material and an outline that an agent changed: asks", NO):
+        ui.js("openMaterial('experiment', 'r5b.csv')")
+        ui.has("#materialEditorLabel", "r5b.csv")
+        ui.fill("#materialEditorText", "mine")
+        (logs / "r5b.csv").write_text("by the agent", "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        assert (logs / "r5b.csv").read_text("utf-8") == "by the agent"
+        assert ui.js("materialText()") == "mine"
+        from leafgit.orchestra import PaperOrchestra
+
+        ui.fill("#orchestraOutlineEditor", '{"mine": 1}')
+        PaperOrchestra(paper).save_outline({"agent": 1})
+        ui.dialogs.clear()
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: asked("The outline changed"), "the question")
+        ui.page.wait_for_timeout(300)
+        assert PaperOrchestra(paper).status().outline_json == {"agent": 1}
+        ui.accept_dialogs = True
+        ui.js("() => { saveMaterialText(); saveMaterialText(); }")
+        ui.until(lambda: (logs / "r5b.csv").read_text("utf-8") == "mine", "saved over it")
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: PaperOrchestra(paper).status().outline_json == {"mine": 1}, "saved")
+    with ui.case("PaperOrchestra", "delete, reset and an upload over a log ask first", NO):
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click('li:has-text("r5a.csv") [onclick^="deleteMaterial"]')
+        ui.until(lambda: asked("Delete experiment/r5a.csv"), "the question")
+        ui.click(ui.on("resetOrchestra()"))
+        ui.until(lambda: asked("Reset the pipeline"), "the question")
+        (paths["base"] / "r5a.csv").write_text("other", "utf-8")
+        ui.page.locator("#materialKindSelect").select_option("experiment")
+        ui.page.locator("#materialFileInput").set_input_files(str(paths["base"] / "r5a.csv"))
+        ui.click(ui.on("uploadMaterialFile()"))
+        ui.until(lambda: asked("r5a.csv is there already"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        assert PaperOrchestra(paper).status().outline_json == {"mine": 1}
+        ui.js("resetOrchestra()")
+        ui.until(lambda: not PaperOrchestra(paper).status().outline_json, "reset")
+    # --- tickets ---
+    from leafgit.issues import IssueStore
+
+    store = IssueStore(paper)
+    head = git(paper, "rev-parse", "HEAD")
+    one = store.create("Reviewer 7", "minor-wording", "main.tex", "Reword it").id
+    two = store.create("Reviewer 7", "minor-wording", "main.tex", "Another one").id
+    for ident in (one, two):
+        store.submit_fix(ident, head, f"Done {ident}")
+    tab(ui, "Issues")
+    ui.has("#issueList", two)
+    with ui.case("Tickets", "typed guidance and notes stay with their ticket"):
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        ui.fill("#issueGuidance", "Keep it short")
+        ui.fill("#issueRejectNote", "Still too long")
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        tab(ui, "Ide")
+        tab(ui, "Issues")
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        assert ui.page.locator("#issueGuidance").input_value() == "Keep it short"
+        ui.js("saveIssueGuidance()")
+        ui.toast("Guidance saved")
+        ui.until(lambda: store.get(one).guidance == "Keep it short", "saved")
+        ui.page.wait_for_timeout(400)
+        assert ui.page.locator("#issueRejectNote").input_value() == "Still too long"
+        ui.js("requestIssueChanges()")
+        ui.until(lambda: store.get(one).note == "Still too long", "sent back")
+    with ui.case("Tickets", "while a ticket is read no button of the last one is left", NO):
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        slow(ui, f"/api/issues/{one}", 700)
+        ui.js("id => { selectIssue(id); }", one)
+        ui.gone("#issueDetail button:has-text('Approve')")
+        ui.has("#issueDetail", "Reword it")
+        fast(ui)
+    with ui.case("Tickets", "a second click makes no second ticket", NO):
+        ui.js("showIssueForm()")
+        ui.fill("#issueFormSource", "Reviewer 8")
+        ui.fill("#issueFormTarget", "main.tex")
+        ui.js(
+            "() => { for (const _ of [1, 2]) document.getElementById('issueForm').requestSubmit(); }"
+        )
+        ui.toast("Created REV-")
+        ui.page.wait_for_timeout(500)
+        assert len(store.list(source="Reviewer 8")) == 1
+    for ticket in store.list(source="Reviewer"):
+        store.path(ticket.id).unlink()

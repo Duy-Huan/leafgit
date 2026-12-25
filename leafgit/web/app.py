@@ -1852,36 +1852,38 @@ def create_app(
         return {"project": proj.name, "materials": [m.model_dump() for m in items]}
 
     @fastapi_app.get("/api/materials/content")
-    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, str]:
+    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
         try:
-            content = MaterialsManager(proj.path).read_material(kind, name)
+            shown = MaterialsManager(proj.path).for_editing(kind, name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"kind": kind, "name": name, "content": content}
+        return {"kind": kind, "name": name, **shown}
 
     @fastapi_app.post("/api/materials/text")
     def save_material_text_api(payload: dict[str, str]) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
+        kind = payload.get("kind", "idea")
+        name = payload.get("name", "01_idea_summary.md")
+        materials = MaterialsManager(proj.path)
         try:
-            item = MaterialsManager(proj.path).import_text(
-                payload.get("kind", "idea"),
-                payload.get("name", "01_idea_summary.md"),
-                payload.get("content", ""),
-            )
+            if "base" in payload and materials.changed_since(kind, name, payload["base"]):
+                raise HTTPException(status_code=409, detail=f"{kind}/{name} changed on disk.")
+            item = materials.import_text(kind, name, payload.get("content", ""))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return item.model_dump()
+        return {**item.model_dump(), "hash": materials.for_editing(kind, name)["hash"]}
 
     @fastapi_app.post("/api/materials/upload")
     async def upload_material_api(
         kind: str = Query("experiment"),
+        ask: bool = Query(False),
         file: UploadFile = File(...),
     ) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
@@ -1890,6 +1892,8 @@ def create_app(
         data = await file.read()
         filename = file.filename or "upload.txt"
         try:
+            if ask and (old := MaterialsManager(proj.path).replaces(kind, filename, data)):
+                raise HTTPException(status_code=409, detail=old)
             item = MaterialsManager(proj.path).import_bytes(kind, filename, data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

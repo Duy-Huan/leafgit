@@ -8694,7 +8694,20 @@
       return issueApi(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     }
 
+    // Guidance and notes that are typed but not saved, by paper, ticket and field: another ticket,
+    // another tab or a save of the other field draws the ticket again and must not drop them.
+    const issueTyped = {};
+    const issueFields = () => ['issueGuidance', 'issueRejectNote'].map(id => document.getElementById(id)).filter(Boolean);
+    function keepIssueTyping() {
+      const box = document.getElementById('issueDetail');
+      for (const el of issueFields()) {
+        const key = `${box.dataset.paper}/${box.dataset.issue}/${el.id}`;
+        if (el.value !== el.defaultValue) issueTyped[key] = el.value; else delete issueTyped[key];
+      }
+    }
+
     function resetIssues() {
+      keepIssueTyping();
       issuesData = [];
       selectedIssueId = null;
       document.getElementById('issueList').innerHTML = '';
@@ -8744,6 +8757,11 @@
     }
 
     async function selectIssue(id) {
+      const box = document.getElementById('issueDetail');
+      if (box.dataset.issue !== id) {  // no button of the last ticket may act on this one
+        keepIssueTyping();
+        box.innerHTML = '';
+      }
       selectedIssueId = id;
       renderIssueList();
       const path = `/${encodeURIComponent(id)}`;
@@ -8752,7 +8770,11 @@
       const diff = issue.commit ? await issueApi(`${path}/diff`) : null;
       if (selectedIssueId !== id) return;  // another ticket was picked while loading
       const review = issue.status === 'needs_review';
-      document.getElementById('issueDetail').innerHTML = `<div class="space-y-3">
+      const typingIn = box.contains(document.activeElement) ? document.activeElement.id : '';
+      keepIssueTyping();
+      box.dataset.paper = shownPaper;
+      box.dataset.issue = id;
+      box.innerHTML = `<div class="space-y-3">
         <div class="font-semibold text-sm">${escHtml(issue.id)} · ${escHtml(issue.type)} · ${escHtml(issue.status)}</div>
         <div class="text-slate-400">${escHtml(issue.source)} — <span class="font-mono">${escHtml(issue.target)}</span></div>
         ${issue.open_conflicts.length ? `<div class="p-2 rounded-lg border border-rose-600 bg-rose-950 text-rose-200 font-semibold">⚠ Open conflict with ${escHtml(issue.open_conflicts.join(', '))}. Decide the guidance below before an agent edits the .tex files.</div>` : ''}
@@ -8774,11 +8796,18 @@
           </div>
         </div>` : ''}
       </div>`;
+      for (const el of issueFields()) {
+        el.value = issueTyped[`${shownPaper}/${id}/${el.id}`] ?? el.value;
+        if (el.id === typingIn) el.focus();
+      }
     }
 
     async function issueAction(action, body, done, method) {
       const issue = await issueSend(`/${encodeURIComponent(selectedIssueId)}/${action}`, body, method);
       if (!issue) return;
+      for (const el of issueFields()) {  // what was sent is not a draft any more
+        if (el.value.trim() === String(body.text ?? body.note ?? '').trim()) el.defaultValue = el.value;
+      }
       showToast(done);
       await loadIssues();
     }
@@ -8848,8 +8877,15 @@
       showIssueForm();
     }
 
+    let issueCreating = false;
     async function createIssue(event) {
       event.preventDefault();
+      if (issueCreating) return;  // a second click makes no second ticket
+      issueCreating = true;
+      try { await sendNewIssue(); } finally { issueCreating = false; }
+    }
+
+    async function sendNewIssue() {
       const value = id => document.getElementById(id).value.trim();
       const ids = id => value(id).split(/[\s,]+/).filter(Boolean);
       const issue = await issueSend('', {
@@ -11540,7 +11576,7 @@
     let materialBaseline = '';
     let materialAsked = 0;
     const materialText = () => document.getElementById('materialEditorText').value;
-    const materialIsDirty = () => Boolean(activeMaterial) && materialText() !== materialBaseline;
+    const materialIsDirty = () => Boolean(activeMaterial?.editable) && materialText() !== materialBaseline;
 
     function closeMaterial() {
       materialAsked++;
@@ -11548,6 +11584,7 @@
       materialBaseline = '';
       document.getElementById('materialEditorLabel').textContent = 'Select a material to view/edit';
       document.getElementById('materialEditorText').value = '';
+      document.getElementById('materialEditorText').readOnly = false;
     }
 
     async function loadOrchestraAndMaterials() {
@@ -11609,22 +11646,35 @@
       if (!res.ok) return;
       const d = await res.json();
       if (asked !== materialAsked || materialIsDirty()) return;
-      activeMaterial = { kind, name };
-      document.getElementById('materialEditorLabel').textContent = `${kind}/${name}`;
+      activeMaterial = { kind, name, hash: d.hash, editable: d.editable };
+      document.getElementById('materialEditorLabel').textContent = `${kind}/${name}${d.editable ? '' : ' (read only)'}`;
       document.getElementById('materialEditorText').value = d.content;
+      document.getElementById('materialEditorText').readOnly = !d.editable;
       materialBaseline = materialText();
     }
 
-    async function saveMaterialText() {
+    let materialSaving = Promise.resolve();  // one after the other: each needs the hash of the last
+    function saveMaterialText() {
+      return materialSaving = materialSaving.catch(() => null).then(saveMaterialNow);
+    }
+
+    async function saveMaterialNow() {
       if (!activeMaterial) return showToast('Select a material first', true);
-      const material = activeMaterial;
+      const material = activeMaterial, { kind, name } = material;
+      if (!material.editable) return showToast(`${kind}/${name} is shown read only`, true);
       const content = materialText();
-      const res = await fetch('/api/materials/text', {
+      const put = base => fetch('/api/materials/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...material, content }),
+        body: JSON.stringify({ kind, name, content, ...base }),
       }).catch(() => null);
+      let res = await put({ base: material.hash });
+      if (res?.status === 409) {
+        if (!confirm(`${kind}/${name} changed on disk while you were writing (an agent, Git or another editor).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.`)) return;
+        res = await put({});
+      }
       if (!res || !res.ok) return showToast('Save failed', true);
+      material.hash = (await res.json()).hash;
       if (activeMaterial === material) materialBaseline = content;
       showToast(`Saved ${material.kind}/${material.name}`);
       loadOrchestraAndMaterials();
@@ -11637,7 +11687,12 @@
       const kind = document.getElementById('materialKindSelect').value;
       const fd = new FormData();
       fd.append('file', inp.files[0]);
-      const res = await fetch(`/api/materials/upload?kind=${encodeURIComponent(kind)}`, { method: 'POST', body: fd });
+      const send = ask => fetch(`/api/materials/upload?kind=${encodeURIComponent(kind)}${ask}`, { method: 'POST', body: fd });
+      let res = await send('&ask=true');
+      if (res.status === 409) {
+        if (!confirm(`${(await res.json()).detail} is there already. Replace it?`)) return;
+        res = await send('');
+      }
       if (!res.ok) return showToast('Upload failed', true);
       inp.value = '';
       showToast('Uploaded material into .paper_materials/');
@@ -11646,6 +11701,7 @@
     }
 
     async function deleteMaterial(kind, name) {
+      if (!confirm(`Delete ${kind}/${name}? It is gone unless it is in Git.`)) return;
       const res = await fetch(`/api/materials/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { method: 'DELETE' });
       if (!res.ok) return showToast(`Could not delete ${kind}/${name}: ${await apiError(res)}`, true);
       if (activeMaterial?.kind === kind && activeMaterial.name === name) closeMaterial();
@@ -11657,6 +11713,9 @@
       let parsed = {};
       try { parsed = JSON.parse(document.getElementById('orchestraOutlineEditor').value || '{}'); }
       catch (_) { return showToast('Invalid JSON outline', true); }
+      const now = await fetch('/api/orchestra/status').then(r => r.json()).catch(() => null);
+      if (outlineShown !== null && now?.state && JSON.stringify(now.state.outline_json || {}, null, 2) !== outlineShown
+        && !confirm('The outline changed while you were writing (an agent or another window).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.')) return;
       const res = await fetch('/api/orchestra/outline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -11670,6 +11729,7 @@
     }
 
     async function resetOrchestra() {
+      if (!confirm('Reset the pipeline? The outline, the list of figures and the review rounds are deleted.')) return;
       const res = await fetch('/api/orchestra/reset', { method: 'POST' });
       if (!res.ok) return showToast(`Could not reset the pipeline: ${await apiError(res)}`, true);
       outlineShown = null;

@@ -221,11 +221,11 @@ def test_no_agent_syncs_into_a_locked_bib(paper: Path, config_dir: Path) -> None
     assert done.exit_code == 1 and "locked by the author" in done.output
 
 
-def test_bh194_letter_with_characters_that_latex_lacks(paper: Path) -> None:
+def test_bh195_letter_with_characters_that_latex_lacks(paper: Path) -> None:
     from leafgit.reviews_manager import ReviewsManager, _not_shown
 
     reviews = ReviewsManager(paper)
-    reviews.save_review("a.md", "1. Unclear 🙂.\n")
+    reviews.save_review("a.md", "# Reviewer 1\n\n1. The method is unclear 🙂.\n")
     reviews.parse_review_markdown("a.md")
     reviews.export_rebuttal_letter()
     letter = (paper / ".paper_materials/reviews/Response_to_Reviewers.tex").read_text("utf-8")
@@ -238,3 +238,41 @@ def test_bh194_letter_with_characters_that_latex_lacks(paper: Path) -> None:
         "utf-8",
     )
     assert _not_shown(log).startswith("🙂")
+
+
+def test_bh197_material_is_never_saved_cut_or_over_a_change(paper: Path, client) -> None:
+    from leafgit.materials import MaterialsManager
+
+    logs = paper / ".paper_materials/02_experimental_logs"
+    MaterialsManager(paper).ensure_structure()
+    long = "step,loss\n" * 3000
+    (logs / "run.csv").write_text(long, "utf-8")
+    where = {"kind": "experiment", "name": "run.csv"}
+    shown = client.get("/api/materials/content", params=where).json()
+    assert shown["content"] == long and shown["editable"]
+    for name, data in (("fig.dat", b"a\0b"), ("old.txt", b"caf\xe9")):
+        (logs / name).write_bytes(data)
+        got = client.get("/api/materials/content", params=where | {"name": name}).json()
+        assert got["editable"] is False
+    (logs / "run.csv").write_text("by the agent\n", "utf-8")
+    mine = where | {"content": "mine\n", "base": shown["hash"]}
+    assert client.post("/api/materials/text", json=mine).status_code == 409
+    assert (logs / "run.csv").read_text("utf-8") == "by the agent\n"
+    saved = client.post("/api/materials/text", json=where | {"content": "mine\n"}).json()
+    again = mine | {"base": saved["hash"], "content": "mine 2\n"}
+    assert client.post("/api/materials/text", json=again).status_code == 200
+    (logs / "run.csv").unlink()
+    assert client.post("/api/materials/text", json=again).status_code == 409
+
+
+def test_bh197_upload_asks_before_it_replaces(paper: Path, client) -> None:
+    def send(kind: str, data: bytes, ask: str = "true") -> int:
+        files = {"file": ("x.md", data)}
+        params = {"kind": kind, "ask": ask}
+        return client.post("/api/materials/upload", params=params, files=files).status_code
+
+    assert send("idea", b"my idea") == 200  # over the skeleton
+    assert send("idea", b"my idea") == 200  # the same
+    assert send("idea", b"another") == 409
+    assert (paper / ".paper_materials/01_idea_summary.md").read_bytes() == b"my idea"
+    assert send("idea", b"another", "false") == 200
