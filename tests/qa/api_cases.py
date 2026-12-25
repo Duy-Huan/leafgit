@@ -811,6 +811,9 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/reviews/advisor-pack")
     g("GET", "/api/reviews/advisor-pack-zip")
     g("GET", "/api/remote/share")
+    g("POST", "/api/remote/share", json={"on": True})
+    g("POST", "/api/remote/share", json={"on": False})
+    g("POST", "/api/remote/share", NO, json={}, status=422)
     g("POST", "/api/reviews/link-diff", NO, json={"review_file": "ghost.md", "item_id": "C1"})
     g("GET", "/api/reviews/rebuttal-pdf", NO)
     g(

@@ -373,6 +373,7 @@ Besides the per-repo skills (`skills/`), the package has 7 shared skills for pap
 - The VS Code extension (`vscode-extension/`) only calls the server's `/api/*`, with the token in SecretStorage (header `x-leafgit-token`). `/api/scm/*` takes refs and paths from the client, so it validates them: a ref must point to a commit and not start with `-`, a path must be inside the repo and outside `.git`. The routes only read, switch/create branches and create issues/PRs; there is no discard, delete or `push --force`, and no matching MCP tool. Creating an issue/PR publishes text, so the extension asks for confirmation first.
 
 - `LEAFGIT_AUTH_TOKEN` (if set) protects `/api/*`, `/mcp`, `/mcp/*`; WebSockets check the token and `Origin` themselves.
+- **Networks** (`mesh_share.py`, `Gate`, the outermost ASGI layer): this computer, Tailscale and ZeroTier are let in without a token; every other network is refused until the author shares it, and then needs the token in `lan_share_token` (link, QR code, then a cookie). A connection is judged by both of its addresses and the interface names. `GET/POST /api/remote/share`, `lgit serve share [on|off]`.
 - State-changing requests from another origin are rejected. Without a token, unknown host names are rejected (`LEAFGIT_ALLOWED_HOSTS`).
 - The link lock is a guard against mistakes, **not access control**: a process that can write your files or call the Web API can still unlock.
 
