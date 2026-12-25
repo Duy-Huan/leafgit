@@ -460,6 +460,14 @@ def apply_conflict_resolutions(
     return {"applied": sorted(resolutions), "committed": commit}
 
 
+def _has_marks(path: Path) -> bool:
+    """Whether a file still holds a whole conflict as Git writes it."""
+    if not path.is_file():
+        return False
+    found = {mark[:1] for mark in _MARKER_RE.findall(path.read_text("utf-8", errors="replace"))}
+    return found == {"<", "=", ">"}
+
+
 def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str, Any]:
     """Stage and commit all working-tree edits inside the given worktree."""
     root = repo_path.resolve()
@@ -469,6 +477,10 @@ def commit_worktree(repo_path: Path, worktree_id: str, message: str) -> dict[str
     clean_msg = message.strip()
     if not clean_msg:
         raise WorktreeError("Commit message cannot be empty.")
+    unmerged = _git(wt_path, "diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0")
+    left = [rel for rel in unmerged if rel and _has_marks(wt_path / rel)]
+    if left:
+        raise WorktreeError(f"Still with conflict markers: {', '.join(left)}. Settle them first.")
     _git(wt_path, "add", "-A")
     staged = _git(wt_path, "diff", "--cached", "--quiet", check=False)
     if staged.returncode == 0:

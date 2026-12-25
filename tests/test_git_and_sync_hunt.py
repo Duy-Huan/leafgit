@@ -822,3 +822,35 @@ def test_update_from_main_can_be_undone_when_a_folder_became_a_file(
     assert worktree_merge.abort_worktree_merge(sample_git_repo, rec.worktree_id)["aborted"]
     assert git(folder, "status", "--porcelain") == ""
     assert (folder / "part").read_text(encoding="utf-8") == "mine\n"
+    # Git is at work in the worktree: said in words, and the merge can be undone afterwards.
+    worktree_merge.sync_from_main(sample_git_repo, rec.worktree_id)
+    lock = Path(git(folder, "rev-parse", "--absolute-git-dir")) / "index.lock"
+    lock.touch()
+    with pytest.raises(WorktreeError, match=r"index\.lock"):
+        worktree_merge.abort_worktree_merge(sample_git_repo, rec.worktree_id)
+    lock.unlink()
+    assert worktree_merge.abort_worktree_merge(sample_git_repo, rec.worktree_id)["aborted"]
+
+
+def test_conflict_marks_in_a_worktree_do_not_reach_main(
+    draft: tuple[Path, str], config_dir: Path
+) -> None:
+    """BH121: Commit after Update from main took the marks for the author's answer."""
+    repo, wid = draft
+    folder = repo / ".leafgit" / "worktrees" / "draft"
+    (folder / "gone.tex").write_text("base\n", encoding="utf-8")
+    (repo / "gone.tex").write_text("base, edited in main\n", encoding="utf-8")
+    (repo / "main.tex").write_text("main goes on\n", encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "both have it")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main")
+    assert worktree_merge.sync_from_main(repo, wid)["status"] == "conflicts"
+    (folder / "gone.tex").unlink()  # this one is settled: not wanted
+    with pytest.raises(WorktreeError, match=r"conflict markers: main\.tex\. Settle"):
+        worktree_merge.commit_worktree(repo, wid, "x")
+    with pytest.raises(WorktreeError, match="conflict markers"):
+        worktree_merge.merge_to_main(repo, wid, auto_commit=True)
+    assert (repo / "main.tex").read_text(encoding="utf-8") == "main goes on\n"
+    (folder / "main.tex").write_text("settled\n=======\n", encoding="utf-8")  # an underline
+    assert worktree_merge.commit_worktree(repo, wid, "settled")["committed"]

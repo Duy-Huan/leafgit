@@ -136,7 +136,10 @@ def running() -> dict[str, Any] | None:
 
 
 def up(port: int | None = None) -> int:
-    """Start the server in the background (localhost only); return its port."""
+    """Start the server in the background; return its port.
+
+    It listens on all addresses: `mesh_share.Gate` decides which networks may come in.
+    """
     app_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
     # Two at once would both find the port free, and the one that fails to get it would be
     # remembered: `lgit down` could then not stop the other.
