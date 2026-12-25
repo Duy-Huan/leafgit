@@ -130,3 +130,39 @@ test("runLeafgit forwards args and exit status", () => {
   assert.equal(seen.cmd, venvPythonPath(venvPath));
   assert.deepEqual(seen.args, ["-P", path.join(pkgRoot, "lib", "lgit.py"), "--version"]);
 });
+
+test("a system upgrade to another Python sets the environment up again (BH269)", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lg-npm-hunt-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const pkgRoot = path.join(tmp, "pkg");
+  const venvPath = path.join(tmp, "venv");
+  fs.mkdirSync(path.join(pkgRoot, "lib"), { recursive: true });
+  fs.writeFileSync(path.join(pkgRoot, "lib", "requirements.txt"), "");
+  let installs = 0;
+  const setUp = () =>
+    ensureVenv({
+      pkgRoot,
+      version: "1.0.0",
+      venvPath,
+      run: (cmd, args) => {
+        if (args[1] === "venv") return require("node:child_process").spawnSync(cmd, [...args, "--without-pip"]);
+        installs += 1;
+        return { status: 0 };
+      },
+      log: () => {},
+      findPythonFn: () => "python3",
+    });
+  setUp();
+  setUp();
+  assert.equal(installs, 1);
+  // What the upgrade leaves: bin/python runs the new version, the libraries are the old one's.
+  const lib = path.join(venvPath, "lib");
+  const [now] = fs.readdirSync(lib).filter((name) => name.startsWith("python3."));
+  fs.renameSync(path.join(lib, now), path.join(lib, "python3.10"));
+  const python = setUp();
+  assert.equal(installs, 2);
+  assert.equal(python, venvPythonPath(venvPath));
+  assert.ok(fs.existsSync(path.join(lib, now)));
+  setUp();
+  assert.equal(installs, 2);
+});

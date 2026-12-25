@@ -52,22 +52,20 @@ def refuse_if_locked(proj: ProjectConfig, rel: str) -> None:
 
 def lock(registry: ProjectRegistry, project: str, rel: str) -> ProjectConfig:
     """Lock a file of the project (idempotent)."""
-    proj = registry.get_project(project)
     name = normalize(rel)
-    if name in proj.locked_files:
-        return proj
-    return registry.update_project(proj.name, locked_files=sorted({*proj.locked_files, name}))
+    with registry.changing():
+        proj = registry.get_project(project)
+        return registry.update_project(proj.name, locked_files=sorted({*proj.locked_files, name}))
 
 
 def unlock(registry: ProjectRegistry, project: str, rel: str) -> ProjectConfig:
     """Unlock a file of the project (idempotent). Callers must be a person, never an agent."""
-    proj = registry.get_project(project)
     name = normalize(rel)
-    if name not in proj.locked_files:
-        return proj
-    return registry.update_project(
-        proj.name, locked_files=[f for f in proj.locked_files if f != name]
-    )
+    with registry.changing():
+        proj = registry.get_project(project)
+        return registry.update_project(
+            proj.name, locked_files=[f for f in proj.locked_files if f != name]
+        )
 
 
 def workspace_roots(proj: ProjectConfig) -> list[Path]:

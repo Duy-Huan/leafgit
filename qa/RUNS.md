@@ -339,7 +339,7 @@ New in this run: native Git worktree management (`.leafgit/worktrees/`, `.git/in
 
 - **Installed RPM (`/usr/bin/lgit` `leafgit-1.26.1-1.noarch` via `lgit update --no-plugins`)**:
   - **7-Pillar UX Certification (`qa/run_installed_qa.py --expected-version 1.26.1`)**: **50 PASSED, 0 FAILED (50) | UX SCORE: 100.0/100 | VERDICT: CERTIFIED**.
-  - Verified live `lgit serve share` detects Tailscale (`100.92.51.103:8765`), ZeroTier (`10.112.71.36:8765`), and Local LAN (`192.168.80.183:8765`) with zero token and zero server restart.
+  - Verified live `lgit serve share` detects Tailscale (`100.x.y.z:8765`), ZeroTier (`10.x.y.z:8765`), and Local LAN (`192.168.x.y:8765`) with zero token and zero server restart.
   - Verified `[V26-04]` (`no_token=True, http=200`), `[V26-05]` (direct Tailscale IP `Host` access to `/api/projects` returns HTTP `200`, zero `401`/`403`), `[V26-01]` (`has_cdn=False, vendor_ok=True`, Web IDE load **`635ms`**), `[V26-02]` (Simple/Pro Mode), `[V26-03]` (Advisor Pack ZIP), scoped-edit WebSocket race fix (`55b111d`), and Zero Errors Gate (`0`/`0`/`0`).
 - **Real Fedora 45 RPM Clean Uninstall & Reinstall QA (`bash qa/podman_lifecycle_qa.sh`)**: **ALL PASSED** on `leafgit-1.26.1-1.noarch.rpm` (`RPM_INSTALL_1: LeafGit 1.26.1`, `RPM_UNINSTALL_CLEAN_OK`, `RPM_REINSTALL_2: LeafGit 1.26.1`, `RPM_REINSTALL_DATA_INTACT_OK`).
 - **npm package (`@winxkin/leafgit@1.26.1`)**: published live on npmjs.org.
@@ -926,3 +926,46 @@ Closing review comments, `/compact` and the context ring in the chat, idle termi
 | ruff, `ruff format --check`, `mypy leafgit` | venv | - | clean |
 | `/compact` with the real Claude, through LeafGit's code | scratch folder | 3 turns | 7,987 to about 933 tokens, window of 1,000,000 learned, the next turn still knew the conversation |
 | `resolve_review_item` with a real agent | scratch paper of 1.36 with 11 comments, one sentence planted that takes a claim back | 1 run | It closed 6 with quotes. It left 5 open: 3 for the planted sentence, which `review_check` does not see, 1 whose experiment was never run and 1 for which the author has to give data |
+
+## v1.37.0: installed package (`ai-agents` toolbox, 2026-12-24)
+
+PR #55 was merged, release run 51546692324 was green. GitHub has the 5 files, npm has `@winxkin/leafgit@1.37.0` (npm showed it some minutes after the job had published it).
+
+| Part | Ran | Result |
+|---|---|---|
+| `qa/run_installed_qa.py` | real `/usr/bin/lgit`, isolated config | 60 passed, 0 failed, UX 100/100, CERTIFIED |
+| `qa/run_stress_qa.py --lgit-bin /usr/bin/lgit` | S01-S08 | 8 passed, CERTIFIED |
+| `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.37.0`. The base image was removed |
+| Matrix against the installed library, with M5a | cli 421, api 891, ui 578, combo 2602, audit 4, minor 286 | 0 failed, 0 gaps, in one pass |
+| M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+
+## v1.38.0: the thesis skills against their first draft (from source, 2026-12-25)
+
+Same task for all: the opening and results of a chapter made from a paper, and the conclusion of the thesis, in Vietnamese, from an invented paper with logs. Two runs each with Opus and Sonnet, with the author's draft and with `10-leafgit-thesis`. Opus and Sonnet compared every pair blind, 16 verdicts.
+
+| Criterion | New | Draft | Tie |
+|---|---|---|---|
+| Natural Vietnamese, no template | 14 | 2 | 0 |
+| One thesis, a conclusion that concludes | 14 | 1 | 1 |
+| Explains instead of reporting | 14 | 2 | 0 |
+| Claims only what the material holds | 11 | 0 | 5 |
+| Overall | 14 | 2 | 0 |
+
+The judges found two faults that the new text had caused: the thesis argued with its own paper, and told of a belief that the author never stated. Both passages were changed; four further runs show neither. These four were read, not judged again. Only four of the eleven skills were tried; no real thesis was used.
+
+## 1.38.0 before release (2026-12-26, merged tree, Linux, from source)
+
+| Check | Result |
+|---|---|
+| ruff check, ruff format --check, mypy | clean |
+| pytest (four parts) | 5,125 passed, 0 failed; 100% of lines and branches |
+| Matrix | 5,077 cases, 0 failed, 0 gaps (CLI 434, API+MCP 915, UI 821, combo 2,613, audit 4, minor 290) |
+| E2E | 24 steps passed |
+| Stress | 8 of 8 passed |
+| 1.37.0's tests on the new code | 4,705 ran, 13 fail and one module does not import: all from intended changes (internal names, the thesis skills, the Skill auto setting, three fixed behaviours) |
+| 1.37.0's CLI and API cases on the new code | 1 fail (web shell terminals are named per paper now); the gaps are the new commands and routes |
+
+Bug hunt: 233 bugs found and fixed (83 A, 107 B, 43 C), BH series in `BUGS.md`. Joining the four branches of the last round, the matrix found four more (BH270 to BH273, the last one in the first CI run, which also showed a missing type annotation that only CI's mypy asks for) and several cases that leaned on what earlier flows left behind; those cases now set up their own state.
+
+Not run: the installed package (after the release), Firefox or Safari for the whole matrix, a real phone for the small screens, real NotebookLM, Overleaf and GitHub.
+

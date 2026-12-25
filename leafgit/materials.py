@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -12,7 +13,12 @@ from leafgit.fsutil import atomic_write_bytes, atomic_write_text
 
 MATERIALS_DIR_NAME = ".paper_materials"
 
+MAX_EDIT_BYTES = 5_000_000  # what the page still lets the author edit
+
 MaterialKind = Literal["idea", "experiment", "template", "guideline"]
+IDEA_SKELETON = "# Idea Summary & Contributions\n"
+GUIDE_SKELETON = "# Conference Guideline\n- Page limit: 8 pages\n- Double-blind: true\n"
+SKELETONS = (IDEA_SKELETON, GUIDE_SKELETON)
 SUPPORTED_KINDS = {"idea", "experiment", "template", "guideline"}
 
 
@@ -39,13 +45,10 @@ class MaterialsManager:
         (self.base_dir / "03_latex_template").mkdir(exist_ok=True)
         idea_file = self.base_dir / "01_idea_summary.md"
         if not idea_file.exists():
-            atomic_write_text(idea_file, "# Idea Summary & Contributions\n")
+            atomic_write_text(idea_file, IDEA_SKELETON)
         guide_file = self.base_dir / "04_conference_guideline.md"
         if not guide_file.exists():
-            atomic_write_text(
-                guide_file,
-                "# Conference Guideline\n- Page limit: 8 pages\n- Double-blind: true\n",
-            )
+            atomic_write_text(guide_file, GUIDE_SKELETON)
         return self.base_dir
 
     def _validate_kind(self, kind: str) -> MaterialKind:
@@ -99,6 +102,35 @@ class MaterialsManager:
         target = self._resolve_target(valid_kind, filename)
         atomic_write_text(target, content)
         return self._make_item(valid_kind, target)
+
+    def for_editing(self, kind: str, filename: str) -> dict[str, Any]:
+        """A material for the author's editor: all of its text, or `editable` false when saving
+        what is shown would lose something (a PDF, a file that is no text, a very long log)."""
+        target = self._resolve_target(kind, filename)
+        if not target.is_file():
+            raise FileNotFoundError(f"Material not found: {kind}/{filename}")
+        data = target.read_bytes()
+        shown = {"hash": hashlib.sha256(data).hexdigest(), "editable": False}
+        if len(data) <= MAX_EDIT_BYTES and target.suffix.lower() != ".pdf" and b"\0" not in data:
+            try:
+                return {**shown, "content": data.decode("utf-8"), "editable": True}
+            except UnicodeDecodeError:
+                pass
+        return {**shown, "content": self.read_material(kind, filename)}
+
+    def changed_since(self, kind: str, filename: str, base: str) -> bool:
+        """Whether a material is another one on disk than the one with this hash."""
+        target = self._resolve_target(kind, filename)
+        now = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
+        return now != base
+
+    def replaces(self, kind: str, filename: str, data: bytes) -> str:
+        """The path of the material that an upload would write over, when it says something else."""
+        target = self._resolve_target(kind, filename)
+        old = target.read_bytes() if target.is_file() else b""
+        if old in (b"", data) or old.decode("utf-8", "replace") in SKELETONS:
+            return ""
+        return target.relative_to(self.repo_path).as_posix()
 
     def import_bytes(self, kind: str, filename: str, data: bytes) -> MaterialItem:
         """Save binary or uploaded file bytes into .paper_materials/."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import difflib
 import json
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.claim_check import VERDICTS_DIR, is_ours
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text
 
 MAX_FILE = 1_000_000  # larger files are compared by size and time only, and cannot be undone
 MAX_DIFF_LINES = 400
@@ -59,8 +60,7 @@ def _put(repo: Path, name: str, content: bytes | None) -> None:
     if content is None:
         path.unlink(missing_ok=True)
     else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        atomic_write_bytes(path, content)
 
 
 def _diff(name: str, before: bytes | str | None, after: bytes | str | None) -> str:
@@ -267,6 +267,14 @@ def load(repo: Path, change_id: str) -> dict[str, Any]:
         raise KeyError(f"Unknown change: {change_id}")
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return data
+
+
+def is_undone(roots: Collection[Path], change_id: str) -> bool | None:
+    """Whether a change was undone; None when no folder has it any more."""
+    for root in roots:
+        with contextlib.suppress(KeyError, OSError, ValueError):
+            return bool(load(root, change_id)["undone"])
+    return None
 
 
 def undo(repo: Path, change_id: str) -> dict[str, Any]:

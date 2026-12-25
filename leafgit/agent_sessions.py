@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 from leafgit.registry import get_default_config_dir
 
 current_agent_source: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -877,6 +877,7 @@ def _synced_url(url: object) -> str | None:
         return None
 
 
+@one_writer(lambda repo_path, *_a, **_k: repo_path)
 def save_active_remote(
     repo_path: Path,
     provider: str,

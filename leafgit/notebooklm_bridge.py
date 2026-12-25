@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from leafgit.event_bus import FileLock
 from leafgit.export import local_references
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_bytes, atomic_write_text, one_writer, save_json, writing
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.registry import get_default_config_dir
 
@@ -264,8 +264,9 @@ class NotebookLMBridge:
             return []
 
     def _save_notes(self, notes: list[dict[str, str]]) -> None:
-        atomic_write_text(self.notes_path, json.dumps(notes[-50:], indent=2) + "\n")
+        save_json(self.notes_path, json.dumps(notes, indent=2) + "\n")
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def save_note(self, title: str, content: str, kind: str = "note") -> dict[str, str]:
         """Save a grounded Studio Note in .paper_materials/notebooklm_studio_notes.json."""
         import uuid
@@ -285,6 +286,7 @@ class NotebookLMBridge:
         self._save_notes(notes)
         return note
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def delete_note(self, note_id: str) -> bool:
         """Delete a Studio Note by ID."""
         notes = self._load_notes()
@@ -307,7 +309,7 @@ class NotebookLMBridge:
 
     def _save_config(self, cfg: NotebookLMConfig) -> None:
         cfg.updated_at = datetime.now(UTC).isoformat()
-        atomic_write_text(self.config_path, json.dumps(cfg.model_dump(), indent=2) + "\n")
+        save_json(self.config_path, json.dumps(cfg.model_dump(), indent=2) + "\n")
 
     def _load_cache(self) -> list[NotebookLMQueryResult]:
         if not self.cache_path.is_file():
@@ -332,8 +334,14 @@ class NotebookLMBridge:
         return FileLock(get_default_config_dir() / "status" / f"notebooklm-{name}{kind}.lock")
 
     def _save_sources(self, cfg: NotebookLMConfig) -> None:
-        self._save_config(cfg)
-        self._write_sources_index(cfg.synced_sources)
+        """Record the sources. The author may have locked or changed the notebook meanwhile."""
+        with writing(self.repo_path):
+            now = self._load_config()
+            if now.notebook_id != cfg.notebook_id:
+                return  # these belong to the notebook before
+            now.synced_sources = cfg.synced_sources
+            self._save_config(now)
+            self._write_sources_index(cfg.synced_sources)
 
     def refresh_sources(self) -> list[dict[str, str]]:
         """Read the notebook's sources again; raise when NotebookLM cannot be asked."""
@@ -471,6 +479,7 @@ class NotebookLMBridge:
             "studio_notes": list(reversed(notes)),
         }
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def bind_notebook(
         self,
         notebook_id: str,
@@ -496,6 +505,7 @@ class NotebookLMBridge:
         self._save_config(cfg)
         return self.status()
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def set_lock(self, locked: bool) -> None:
         cfg = self._load_config()
         cfg.locked = locked
@@ -556,6 +566,7 @@ class NotebookLMBridge:
             )
         return normalized
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def _append_remote_url_to_bib(self, title: str, url: str, remote_id: str) -> bool:
         """Append a remote NotebookLM web URL into refs.bib if not already present."""
         clean_url = url.strip().replace("\r", "").replace("\n", "")
@@ -565,7 +576,8 @@ class NotebookLMBridge:
         if clean_url in existing_urls:
             return False
         bib_path = self.repo_path / "refs.bib"
-        prev = bib_path.read_text(encoding="utf-8", errors="replace") if bib_path.is_file() else ""
+        before = bib_path.read_bytes() if bib_path.is_file() else b""
+        prev = before.decode("utf-8", "replace")
         safe_title = (
             title.replace("{", "").replace("}", "").replace("\r", " ").replace("\n", " ").strip()
         )
@@ -583,7 +595,7 @@ class NotebookLMBridge:
             f"  note = {{Synced from NotebookLM}}\n"
             f"}}\n"
         )
-        atomic_write_text(bib_path, prev + entry)
+        atomic_write_bytes(bib_path.resolve(), before + entry.encode())  # its own bytes stay
         return True
 
     def _write_sources_index(self, synced_sources: list[dict[str, str]]) -> None:
@@ -990,10 +1002,23 @@ class NotebookLMBridge:
                     # chat shows it where the user just typed instead of far above.
                     now = datetime.now(UTC).isoformat()
                     hit = item.model_copy(update={"timestamp": now, "id": item.id or _new_id()})
+                    hit = self._with_new_keys(hit)
                     cache.remove(item)
                     self._save_cache([*cache, hit])
                     return hit.model_copy(update={"cached": True})
         return None
+
+    def _with_new_keys(self, hit: NotebookLMQueryResult) -> NotebookLMQueryResult:
+        """An earlier answer, naming its papers by the citation keys they have now."""
+        from leafgit.bib_manager import BibManager, load_renames
+        from leafgit.ref_query import _with_keys
+
+        bibs = self.repo_path.glob("*.bib")
+        here = {e.cite_key for bib in bibs for e in BibManager().list_entries(bib)}
+        new = {o: n for o, n in load_renames(self.repo_path).items() if o not in here}
+        names = {n: new.get(name, name) for n, name in hit.names.items()}
+        evidence = [_with_keys(text, new, 1) for text in hit.evidence]
+        return hit.model_copy(update={"names": names, "evidence": evidence})
 
     def _turns(self, last: str) -> list[NotebookLMQueryResult]:
         """The answer with this ID and those it went on from, oldest first."""

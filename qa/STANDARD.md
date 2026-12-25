@@ -15,6 +15,8 @@ Statuses used in the tables: `PASS`, `FAIL` (with the Q code), `WAIT` (needs the
 |---|---|---|---|
 | Lint, types | `ruff check .`, `ruff format --check .`, `mypy leafgit` | Style, types | Clean |
 | Unit and integration tests | `pytest` (use `--no-cov` when running only a part) | Lines and branches of `leafgit/` (`branch = true`) | 100% of lines and 100% of branches |
+| Random input (from 1.38.0; part of `pytest`) | `pytest tests/test_random_skills.py tests/test_random_merges.py tests/test_random_parsers.py tests/test_fuzz_api.py --no-cov` (under a minute). Longer: `FUZZ_ROUNDS=20` for the last one, more seeds in the others | Fixed seeds. Any order of changes to skills, and of edits, updates and merges of a worktree, loses nothing; random `.bib`, LaTeX and review text, odd names, bytes and line ends survive reading and writing; no HTTP route answers 500 to odd input | Every seed passes. A failing seed is a bug: fix it and keep the seed |
+| Stress (from 1.38.0; part of `pytest`) | `pytest tests/test_many_writers.py tests/test_random_sync.py tests/test_random_chat.py tests/test_broken_state.py tests/test_same_answer.py --no-cov` (about a minute). Longer: `STRESS_ROUNDS=100` for the first three, `FUZZ_ROUNDS=20` for `test_fuzz_api.py` | Four processes writing the same files lose nothing; random syncs with failures and kills lose no text of either side; queued messages survive Stop, Steer and a killed server; broken state, no Git, a read-only folder or a full disk give a reason and keep the files; terminal, MCP and page give the same answer | Every seed passes. A failing seed is a bug: fix it and keep the seed |
 | Web IDE E2E | `python tests/e2e_playwright.py --screenshots-dir <dir>` (needs `pdflatex`, `playwright install chromium`) | The main flows in a real browser | Every step PASS |
 | Matrix | `python tests/qa/run_matrix.py --out matrix-report --doc qa/TEST_MATRIX.md` | Every `lgit` command, HTTP/WS route, MCP tool and page `on*` handler/listener is reached by at least one case (measured by running), and every spec criterion of the `combo` surface by its combination matrix | 0 failing cases, 0 missing items. A missing item fails the job |
 | Minor errors (`minor` surface, from 1.32.0; [MINOR.md](MINOR.md)) | `python tests/qa/run_matrix.py --out D --only minor` (part of the whole matrix); on the author's machine `python3 tests/qa/minor_real.py --lgit-bin /usr/bin/lgit` | Details a reached handler can still get wrong: the right menu for each trigger, place and agent (M1), late answers never undoing a change (M2), no raw error text (M3), read-only commands and routes on degraded states (M4); the same on the installed package (M5a) and read-only with the author's real configuration (M5b) | 0 failing cases, 0 classes without a case; M5b no finding |
@@ -105,3 +107,18 @@ No measurement proves that "no combination of actions was missed" or that "no bu
 3. Push `dev`, wait for CI to be green, propose a release.
 4. After `lgit update`, run that case again and the **whole** "Installed" column on the same version.
 5. Done when every case is `PASS` on the same release and no bug remains open.
+
+## 8. Hunting bugs before a release (from 1.38.0)
+
+Tests say that what somebody thought of still works. A hunt looks for the rest, one method per round; it ends after two rounds in a row, with different methods, that find no level A or B bug.
+
+| Method | Finds |
+|---|---|
+| One area per worker, reading the code and reproducing each suspicion | wrong assumptions inside one module |
+| Two writers at once, kill at any moment, full disk, broken state files | lost updates, half-written files |
+| The same request through page, MCP and terminal, in main and in a worktree | front ends that disagree |
+| Random sequences of actions with a model of what must hold | orders nobody thought of |
+| **The last release's tests, unchanged, on the new code** (unit, CLI, API, browser) | fixes that changed a stable feature |
+| **State made by the last release, read by both versions**, every GET answer compared | upgrades that lose or change data |
+
+Rules: no fix without a reproduced failure; old tests stay as they are, and one that has to change is explained in the commit; each fix is read by somebody else before it is merged; workers own separate files.

@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from leafgit.git_ops import GitError, GitManager, _parse_porcelain_z
+from leafgit.fsutil import atomic_write_bytes
+from leafgit.git_ops import GitError, GitManager, parse_porcelain_z
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 WORKTREE = "WORKTREE"  # the pseudo ref for the files as they are on disk now
@@ -67,7 +68,7 @@ def read_file(gm: GitManager, ref: str, path: str) -> str:
 def changes(gm: GitManager) -> list[dict[str, object]]:
     """Files that differ from HEAD: path, status word, and whether the change is staged."""
     out: list[dict[str, object]] = []
-    for xy, path in _parse_porcelain_z(gm._checked(["status", "--porcelain", "-z"])):
+    for xy, path in parse_porcelain_z(gm._checked(["status", "--porcelain", "-z"])):
         if xy == "??":
             out.append({"path": path, "status": "untracked", "staged": False})
             continue
@@ -98,10 +99,13 @@ def switch_branch(gm: GitManager, name: str, *, stash: bool = False) -> str:
         sub_file = gm.repo_path / ".agents" / "submissions.yaml"
         sub_backup = sub_file.read_bytes() if sub_file.is_file() else None
         gm._run(["stash", "push", "-u", "-m", f"leafgit: auto-stash before switching to {name}"])
-        gm._run(["checkout", name, "--"])
+        try:
+            gm._run(["checkout", name, "--"])
+        except GitError:  # e.g. a worktree has that branch: the work comes back
+            gm._run(["stash", "pop", "--index"])
+            raise
         if sub_backup is not None:
-            sub_file.parent.mkdir(parents=True, exist_ok=True)
-            sub_file.write_bytes(sub_backup)
+            atomic_write_bytes(sub_file, sub_backup)
         return name
     gm._run(["checkout", name, "--"])
     return name
@@ -124,12 +128,12 @@ def history(
     """Commits reachable from `ref`, newest first, optionally only those touching `path`."""
     sha = resolve_ref(gm, ref)
     fmt = "%H%x1f%h%x1f%an%x1f%ad%x1f%s"
-    args = ["log", sha, f"--skip={max(skip, 0)}", f"-n{min(max(limit, 1), 200)}"]
+    args = ["log", "-z", sha, f"--skip={max(skip, 0)}", f"-n{min(max(limit, 1), 200)}"]
     args += ["--date=short", f"--pretty=format:{fmt}"]
     if path:
         args += ["--", clean_path(path)]
     entries = []
-    for line in gm._checked(args).splitlines():
+    for line in filter(None, gm._checked(args).split("\0")):
         full, short, author, date, subject = line.split("\x1f", 4)
         entries.append(
             {"sha": full, "short": short, "author": author, "date": date, "message": subject}

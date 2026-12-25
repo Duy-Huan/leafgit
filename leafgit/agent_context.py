@@ -125,18 +125,11 @@ def ensure_chat_worktree(
     )
 
 
-def list_project_skills(repo_path: Path) -> list[str]:
-    """Return names of local project skills under ``skills/`` (sorted, up to 20)."""
-    skills_dir = repo_path / "skills"
-    if not skills_dir.is_dir():
-        return []
-    found: list[str] = []
-    for entry in sorted(skills_dir.iterdir()):
-        if entry.is_dir() and (entry / "SKILL.md").is_file():
-            found.append(entry.name)
-        elif entry.is_file() and entry.suffix.lower() == ".md":
-            found.append(entry.stem)
-    return found[:20]
+def list_project_skills(repo_path: Path, worktree_id: str = "main") -> list[str]:
+    """The names of the paper's own skills as the turn sees them (at any depth, up to 20)."""
+    from leafgit.skills_manager import SkillsManager
+
+    return sorted(SkillsManager.at(repo_path, worktree_id).repo_skills())[:20]
 
 
 def build_agent_context(
@@ -182,9 +175,9 @@ def build_agent_context(
     )
     if locked:
         lines.append(file_locks.context_notice(locked))
-    skills = list_project_skills(allowed) or list_project_skills(root)
+    skills = list_project_skills(root, resolution.worktree_id)
     if skills:
-        lines.append(f"- Local paper skills: {', '.join(skills)}")
+        lines.append(f"- This paper's own skills (`get_paper_skill`): {', '.join(skills)}")
     return "\n".join(lines)
 
 
@@ -204,6 +197,7 @@ class MainWatch:
     repo: Path
     before: chat_changes.Snapshot
     head: str
+    turn: bool = False  # the turn's own workspace: see `watch_turn`
     _key: Path = field(init=False)
 
     def __post_init__(self) -> None:
@@ -233,16 +227,25 @@ def watch_main(repo: Path) -> MainWatch:
     return watch
 
 
+def watch_turn(workspace: Path, before: chat_changes.Snapshot) -> MainWatch:
+    """Watch the folder a turn works in: a file the author saves there through the Web IDE
+    meanwhile is not the turn's change, so undoing the turn leaves it alone."""
+    watch = MainWatch(workspace, before, "", turn=True)
+    with _WATCH_LOCK:
+        _WATCHES.append(watch)
+    return watch
+
+
 def unwatch_main(watch: MainWatch | None) -> None:
     with _WATCH_LOCK:
         if watch in _WATCHES:
             _WATCHES.remove(watch)
 
 
-def watched_mains() -> list[Path]:
-    """The main folders a running turn watches, each once."""
+def watched_mains(*, turns: bool = False) -> list[Path]:
+    """The main folders a running turn watches, each once; with `turns` also their workspaces."""
     with _WATCH_LOCK:
-        return list(dict.fromkeys(w.repo for w in _WATCHES))
+        return list(dict.fromkeys(w.repo for w in _WATCHES if turns or not w.turn))
 
 
 def author_changed(
@@ -280,9 +283,14 @@ def _moved_paths(repo: Path, head_before: str) -> set[str]:
 
 
 def revert_main_leaks(
-    repo_path: Path, before_main: chat_changes.Snapshot, head_before: str = ""
+    repo_path: Path,
+    before_main: chat_changes.Snapshot,
+    head_before: str = "",
+    copies: Path | None = None,
 ) -> list[str]:
     """Put back the files an agent changed on protected ``main`` during its turn.
+
+    What they held goes to ``copies``: it may be the author's, from another editor or a terminal.
 
     Not put back: LeafGit's own state (`LEAFGIT_STATE`), what the author changed through the
     Web IDE meanwhile (already in ``before_main``, see `MainWatch`), and the files a commit
@@ -296,12 +304,15 @@ def revert_main_leaks(
         if old == new or name.startswith(LEAFGIT_STATE) or name in moved:
             continue
         if not isinstance(old, str):
+            if copies is not None and new is not None:
+                (copies / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo_path / name).replace(copies / name)
             chat_changes._put(repo_path, name, old)
         reverted.append(name)
     return reverted
 
 
-def format_main_leak_warning(leaked_paths: list[str]) -> str:
+def format_main_leak_warning(leaked_paths: list[str], copies: str = "") -> str:
     """Format a warning appended to the chat turn when protected ``main`` edits were reverted."""
     if not leaked_paths:
         return ""
@@ -309,4 +320,5 @@ def format_main_leak_warning(leaked_paths: list[str]) -> str:
     return (
         f"\n\n> ⚠️ **Protect main guard:** Unauthorized edits on `main` were reverted ({listed}). "
         "Work stays isolated in the chat worktree."
+        + (f" If a change was yours, its text is in `{copies}`." if copies else "")
     )

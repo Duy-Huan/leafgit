@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any
 
 import fake_code_server
-from sandbox import OL_ID, OTHER_ID, git, make_paper
+from sandbox import OL_ID, OTHER_ID, git, link_notebook, make_paper
 from tiny_pdf import paper as pdf_paper
+from tiny_pdf import write_pdf
 from ui_kit import NO, STUB, UI
 
 Paths = dict[str, Path]
@@ -75,6 +76,8 @@ def navigation(ui: UI, paths: Paths) -> None:
         "Bib",
         "Agents",
         "Orchestra",
+        "Skills",
+        "Reviews",
         "NotebookLM",
         "Memory",
         "Issues",
@@ -666,6 +669,10 @@ def editor_and_pdf(ui: UI, paths: Paths) -> None:
         ui.click("#btnCompile")
         ui.has("#compileStatusLabel", "Compiled in", 90)
     with ui.case("Compile", "Ctrl+S saves and compiles", listener="key: Ctrl+S saves and compiles"):
+        ui.js(
+            "window.cmView.dispatch({changes: "
+            "{from: window.cmView.state.doc.length, insert: '% typed\\n'}})"
+        )
         ui.page.keyboard.press("Control+s")
         ui.api("PUT", "/api/files/content")
         ui.api("POST", "/api/compile", 200, 90)
@@ -1621,6 +1628,10 @@ def ai_popup(ui: UI, paths: Paths) -> None:
     ui.home()
     with ui.case("AI edit", "if the file cannot be saved, nothing is sent", NO):
         stub(ui, "**/api/files/content", {"detail": "disk full"}, 500)
+        ui.js(
+            "window.cmView.dispatch({changes: "
+            "{from: window.cmView.state.doc.length, insert: '% typed\\n'}})"
+        )
         select_text(ui, "We study it here.")
         ui.click("#btnOpenInlineAi")
         before = len(ui.responses)
@@ -3069,6 +3080,22 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
         ui.gone('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
         ui.fill(composer, "")
+    with ui.case("Chat", "Skill auto shows what it picks, follows the text and stays on"):
+        auto = "document.getElementById('btnSkillAuto').getAttribute('aria-checked')"
+        assert ui.js(auto) == "false"
+        ui.click("#btnSkillAuto")
+        ui.true(f"{auto} === 'true'")
+        ui.fill(composer, "vẽ sơ đồ kiến trúc hệ thống")
+        ui.shown('#skillSuggestStrip [data-skill-auto="ieee-tikz-design-system"]')
+        ui.fill(composer, "cảm ơn")
+        ui.gone("#skillSuggestStrip [data-skill-auto]")
+        ui.js(
+            "fetch('/api/settings/ai').then(r => r.json()).then(d => { window.savedAuto = d.skill_auto; })"
+        )
+        ui.true("window.savedAuto === true")
+        ui.click("#btnSkillAuto")
+        ui.true(f"{auto} === 'false'")
+        ui.fill(composer, "")
     with ui.case("Chat", "a skill is attached once; Escape closes the menu and typing stays"):
         ui.fill(composer, "@tikz")
         ui.shown("#skillMenu")
@@ -4089,6 +4116,25 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click(ui.on("resetOrchestra()"))
         ui.toast("reset")
 
+
+@flow
+def skills(ui: UI, paths: Paths) -> None:
+    paper = paths["paper"]
+    own = "#skillsPillList"
+    top = paper / "skills"
+
+    def write(rel: str, text: str) -> Path:
+        (top / rel).parent.mkdir(parents=True, exist_ok=True)
+        (top / rel).write_text(text, "utf-8")
+        return top / rel
+
+    def text() -> str:
+        return str(ui.page.locator("#skillEditorText").input_value())
+
+    def in_menu(name: str) -> bool:
+        return bool(ui.page.locator(f'#skillMenu [data-skill-pick="{name}"]').count())
+
+    tab(ui, "Skills")
     with ui.case("Skills", "open the form and Cancel"):
         ui.click("#btnToggleAddSkill")
         ui.shown("#addRepoSkillBox")
@@ -4098,18 +4144,185 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.click("#btnToggleAddSkill")
         ui.click("#btnCreateRepoSkill")
         ui.toast("skill name")
-    with ui.case("Skills", "create, save and delete a repository skill"):
-        ui.fill("#newRepoSkillName", "matrix_skill")
-        ui.fill("#newRepoSkillContent", "# Rule\n")
+    with ui.case("Skills", "the name of a Core skill is refused", NO):
+        ui.fill("#newRepoSkillName", "tikz_diagram")
         ui.click("#btnCreateRepoSkill")
-        ui.toast("Created repo custom skill")
-        ui.click('#skillsPillList [onclick*="matrix_skill"]')
-        ui.until(lambda: "Rule" in ui.page.locator("#skillEditorText").input_value(), "content")
-        ui.fill("#skillEditorText", "# Rule 2\n")
+        ui.toast("name of a Core skill")
+    with ui.case("Skills", "create a skill in a folder, with a description"):
+        ui.fill("#newRepoSkillName", "matrix_skill")
+        ui.fill("#newRepoSkillFolder", "writing")
+        ui.fill("#newRepoSkillDescription", "Our rules")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created skills/writing/matrix_skill/SKILL.md")
+        ui.shown(f'{own} [data-skill="matrix_skill"]')
+        assert 'description: "Our rules"' in (top / "writing/matrix_skill/SKILL.md").read_text()
+    with ui.case("Skills", "edit, save and preview it"):
+        ui.fill("#skillEditorText", "---\ndescription: Our rules\n---\n# Rule\n- keep it short\n")
+        ui.shown("#skillDirtyBadge")
+        ui.fill("#skillDescriptionInput", "Short rules")
+        ui.page.locator("#skillDescriptionInput").press("Control+s")
+        ui.toast("Saved skills/writing/matrix_skill/SKILL.md")
+        ui.gone("#skillDirtyBadge")
+        ui.until(lambda: 'description: "Short rules"' in text(), "description in the text")
+        ui.click("#btnSkillPreviewToggle")
+        ui.has("#skillPreview", "keep it short")
+        ui.click("#btnSkillPreviewToggle")
+        ui.shown("#skillEditorText")
+    with ui.case("Skills", "a file that belongs to a skill"):
+        ui.answer = "references/symbols.md"
+        ui.click("#btnAddSkillFile")
+        ui.answer = ""
+        ui.toast("Created skills/writing/matrix_skill/references/symbols.md")
+        ui.shown(f'{own} [data-skill-file$="symbols.md"]')
+        ui.fill("#skillEditorText", "x is a vector")
         ui.click("#btnSaveRepoSkill")
-        ui.toast("Saved repo skill")
+        ui.toast("Saved")
+    with ui.case("Skills", "Rename / Move takes the skill and its files along"):
+        ui.click(f'{own} [data-skill="matrix_skill"]')
+        ui.click("#btnRenameSkill")
+        ui.click('#skillMoveBox button:has-text("Cancel")')
+        ui.gone("#skillMoveBox")
+        ui.click("#btnRenameSkill")
+        ui.fill("#skillMoveName", "house_rules")
+        ui.fill("#skillMoveFolder", "style/deep")
+        ui.click("#btnMoveSkill")
+        ui.toast("Moved to skills/style/deep/house_rules")
+        ui.shown(f'{own} [data-skill="house_rules"]')
+        assert (top / "style/deep/house_rules/references/symbols.md").is_file()
+    with ui.case("Skills", "a late answer opens no skill that the author left"):
+        house = "skills/style/deep/house_rules"
+        ui.js(
+            """house => { const real = window.fetch;
+            window.fetch = async (url, how) => {
+              if (decodeURIComponent(url).endsWith('SKILL.md')) await new Promise(r => setTimeout(r, 1000));
+              return real(url, how); };
+            openSkillFile(`${house}/SKILL.md`); openSkillFile(`${house}/references/symbols.md`);
+            setTimeout(() => { window.fetch = real; }, 500); }""",
+            house,
+        )
+        ui.until(lambda: "x is a vector" in text(), "the file that was opened last")
+        ui.page.wait_for_timeout(1500)
+        assert "x is a vector" in text() and ui.js("skillDoc.path").endswith("symbols.md")
+    with ui.case("Skills", "+ Folder, and a folder that holds something is not deleted", NO):
+        ui.click("#btnNewSkillFolder")
+        ui.click('#skillFolderBox button:has-text("Cancel")')
+        ui.click("#btnNewSkillFolder")
+        ui.click("#btnCreateSkillFolder")
+        ui.toast("folder name")
+        ui.fill("#newSkillFolderPath", "later")
+        ui.click("#btnCreateSkillFolder")
+        ui.toast("Created skills/later/")
+        ui.has(own, "later/")
+        ui.js("deleteSkillEntry('skills/style')")
+        ui.toast("not empty")
+        ui.page.locator(f'{own} [title="Rename or move skills/later"]').click(force=True)
+        ui.fill("#skillMoveName", "soon")
+        ui.click("#btnMoveSkill")
+        ui.toast("Moved to skills/soon")
+        ui.page.locator(f'{own} [title="New skill in skills/soon"]').click(force=True)
+        ui.until(
+            lambda: ui.page.locator("#newRepoSkillFolder").input_value() == "soon", "the folder"
+        )
+        ui.js("toggleAddRepoSkillForm(false)")
+        ui.page.locator(f'{own} [title="Delete skills/soon"]').click(force=True)
+        ui.toast("Deleted skills/soon")
+    with ui.case("Skills", "delete a skill with all its files"):
+        ui.click(f'{own} [data-skill="house_rules"]')
         ui.click("#btnDeleteRepoSkill")
-        ui.toast("Deleted repo skill")
+        ui.toast("Deleted skills/style/deep/house_rules")
+        ui.gone(f'{own} [data-skill="house_rules"]')
+        assert not (top / "style/deep/house_rules").exists()
+
+    # The case of the author: files come, change and go outside the page.
+    with ui.case("Live skills", "skill.md written by an editor appears without a reload"):
+        path = write("live/abc/skill.md", "---\ndescription: Live one\n---\n# First text\n")
+        ui.has(own, "live/", 8)
+        ui.fill("#skillFilterInput", "abc")
+        ui.click(f'{own} [data-skill="abc"]')
+        ui.fill("#skillFilterInput", "")
+        ui.until(lambda: "First text" in text(), "content")
+    with ui.case("Live skills", "a change on disk shows in the open editor"):
+        path.write_text("---\ndescription: Live one\n---\n# Second text\n", "utf-8")
+        ui.until(lambda: "Second text" in text(), "the new text", 8)
+    with ui.case("Live skills", "text being written is kept when the file changes", NO):
+        ui.fill("#skillEditorText", "mine")
+        path.write_text("# Third text\n", "utf-8")
+        ui.has("#skillDiskText", "changed on disk", 8)
+        assert text() == "mine"
+        ui.click("#btnSaveRepoSkill")
+        ui.toast("changed since you opened it")
+        assert path.read_text("utf-8") == "# Third text\n"
+    with ui.case("Live skills", "Show the new version, or Keep mine and save"):
+        ui.click("#btnSkillTakeDisk")
+        ui.until(lambda: "Third text" in text(), "the version of the disk")
+        ui.fill("#skillEditorText", "# Mine again")
+        path.write_text("# Fourth text\n", "utf-8")
+        ui.has("#skillDiskText", "changed on disk", 8)
+        ui.click("#btnSkillKeepMine")
+        ui.gone("#skillDiskNotice")
+        ui.click("#btnSaveRepoSkill")
+        ui.toast("Saved")
+        assert path.read_text("utf-8") == "# Mine again"
+    with ui.case("Live skills", "the @ menu follows the files while it is open"):
+        tab(ui, "Agents")
+        ui.fill("#chatComposerInput", "@zz-live")
+        ui.page.wait_for_timeout(300)
+        write("zz-live.md", "# Z\n")
+        ui.fill("#chatComposerInput", "")
+        ui.page.wait_for_timeout(2100)
+        ui.fill("#chatComposerInput", "@zz-live")
+        ui.until(lambda: in_menu("zz-live"), "the new skill in the menu", 8)
+        write("zz-live-two.md", "# Z\n")
+        ui.until(lambda: in_menu("zz-live-two"), "a skill written while the menu is open", 8)
+        (top / "zz-live-two.md").unlink()
+        ui.until(lambda: not in_menu("zz-live-two"), "it went", 8)
+        ui.fill("#chatComposerInput", "")
+        (top / "zz-live.md").unlink()
+        tab(ui, "Skills")
+    with ui.case("Live skills", "a skill of the chat's worktree has its name on it"):
+        made = ui.js(
+            "fetch('/api/worktrees', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+            " body: JSON.stringify({name: 'skilltest'})}).then(r => r.json())"
+        )
+        wid = made.get("worktree_id") or made["worktree"]["worktree_id"]
+        folder = paper / ".leafgit" / "worktrees" / "skilltest"
+        ui.js(f"window.skillTestWas = window.v17ActiveWorktree; window.v17ActiveWorktree = '{wid}'")
+        (folder / "skills").mkdir(exist_ok=True)
+        (folder / "skills" / "agent_made.md").write_text("# Agent\n", "utf-8")
+        ui.has(own, "agent_made", 10)
+        ui.has(own, "skilltest")
+        ui.has("#skillWorktreeNote", "skilltest")
+        ui.click(f'{own} [data-skill="agent_made"]')
+        ui.has("#skillLockBadge", "WORKTREE skilltest")
+        ui.click("#btnToggleAddSkill")  # the author's own go there as well, until the merge
+        ui.fill("#newRepoSkillName", "author_made")
+        ui.click("#btnCreateRepoSkill")
+        ui.toast("Created skills/author_made/SKILL.md")
+        ui.has("#skillLockNotice", "when you merge it")
+        assert (folder / "skills/author_made/SKILL.md").is_file()
+        assert not (top / "author_made").exists()
+        ui.js("window.v17ActiveWorktree = 'main'")
+        ui.until(
+            lambda: not ui.page.locator(f'{own} [data-skill="agent_made"]').count(),
+            "main does not have it",
+            8,
+        )
+        ui.js(f"fetch('/api/worktrees/{wid}?force=true', {{method: 'DELETE'}}).then(r => r.status)")
+    with ui.case("Live skills", "a skill deleted on disk leaves the tree"):
+        ui.fill("#skillFilterInput", "abc")
+        ui.click(f'{own} [data-skill="abc"]')
+        path.unlink()
+        ui.gone(f'{own} [data-skill="abc"]')
+        ui.fill("#skillFilterInput", "")
+        ui.has("#skillInspectorName", "No skill selected", 8)
+    with ui.case("Skills", "a file with a Core name says why it is not used", NO):
+        write("acm_sigconf.md", "# Copy\n")
+        ui.has(own, "acm_sigconf", 8)
+        ui.click(f'{own} [data-skill-file$="acm_sigconf.md"]')
+        ui.has("#skillProblem", "Not used")
+        ui.gone("#btnInsertSkillRef")
+        (top / "acm_sigconf.md").unlink()
+
     with ui.case("Skills", "the filter opens matching folders and marks the match"):
         ui.fill("#skillFilterInput", "tikz")
         ui.shown('#coreSkillsPillList [data-skill="ieee-tikz-design-system"]')
@@ -4129,7 +4342,7 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.has("#skillBreadcrumb", "core / 03-visuals-tikz")
         ui.shown("#skillPreview")
         ui.has("#skillInspectorName", "ieee-tikz-design-system")
-        ui.has("#skillLockNotice", "ock")
+        ui.has("#skillLockNotice", "cannot be changed")
         ui.true(
             "document.getElementById('skillEditorText').readOnly || document.getElementById('btnSaveRepoSkill').disabled || document.getElementById('btnSaveRepoSkill').classList.contains('hidden')"
         )
@@ -4145,23 +4358,23 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.shown("#tabAgents")
         ui.shown('#skillChipStrip [data-skill-chip="ieee-tikz-design-system"]')
         ui.js("removeSkillChip('ieee-tikz-design-system')")
-        tab(ui, "Orchestra")
-    with ui.case("Skills", "a repository skill previews and edits"):
-        ui.click("#btnToggleAddSkill")
-        ui.fill("#newRepoSkillName", "preview_skill")
-        ui.fill("#newRepoSkillContent", "# Preview Skill\n- keep it short\n")
+        tab(ui, "Skills")
+    with ui.case("Skills", "a Core skill is copied under a new name"):
+        ui.fill("#skillFilterInput", "")
+        ui.js("openSkill('ieee-tikz-design-system')")
+        ui.click("#btnCopyCoreSkill")
+        ui.fill("#newRepoSkillName", "our-tikz")
         ui.click("#btnCreateRepoSkill")
-        ui.toast("Created repo custom skill")
-        ui.click('#skillsPillList [data-skill="preview_skill"]')
-        ui.shown("#skillEditorText")
-        ui.click("#btnSkillPreviewToggle")
-        ui.shown("#skillPreview")
-        ui.has("#skillPreview", "keep it short")
-        ui.click("#btnSkillPreviewToggle")
-        ui.shown("#skillEditorText")
+        ui.toast("Created skills/our-tikz/SKILL.md")
+        ui.until(lambda: 'name: "our-tikz"' in text(), "the copy")
         ui.click("#btnDeleteRepoSkill")
-        ui.toast("Deleted repo skill")
+        ui.toast("Deleted skills/our-tikz")
 
+
+@flow
+def reviews(ui: UI, paths: Paths) -> None:
+    paper = paths["paper"]
+    tab(ui, "Reviews")
     with ui.case("Reviews", "check without a file is refused", NO):
         ui.click("#btnCheckReview")
         ui.toast("Select or upload")
@@ -4240,7 +4453,7 @@ def orchestra(ui: UI, paths: Paths) -> None:
         ui.api("POST", "/api/remote-sync/dispatch", 200, 30)
         ui.shown('[onclick^="undoChatChange"]', 40)
     git(paper, "checkout", "-q", "--", "main.tex")
-    tab(ui, "Orchestra")
+    tab(ui, "Reviews")
     row, state = '#revisionMatrixBody [data-review-item="ROUND1-C1"]', "[data-review-state='{}']"
     with ui.case("Reviews", "Resolve ends a comment and Reopen takes it back"):
         ui.has("#reviewProgress", "0 of 2 comments finished")
@@ -5582,9 +5795,26 @@ def v126_features(ui: UI, _paths: Paths) -> None:
             " url: 'http://100.64.0.1:8765' }] })"
         )
         ui.page.locator("#remoteShareLinks button").first.click()
+        lan = (
+            "{ network: 'lan', label: 'Local LAN', interface: 'wlan0', ip: '192.168.1.5',"
+            " url: '%s', qr: '%s' }"
+        )
+        show = "() => renderRemoteShareState({ lan_shared: %s, port: 8765, links: [" + lan + "] })"
+        ui.js(show % ("false", "", ""))
+        assert ui.page.locator("#remoteShareLinks img").count() == 0
+        ui.mark = len(ui.responses)
+        ui.click("#remoteShareLinks button")  # Share on this Wi-Fi / LAN
+        ui.api("POST", "/api/remote/share")
+        picture = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'
+        for button in ("New link", "Stop sharing"):
+            ui.js(show % ("true", "http://192.168.1.5:8765/?token=t", picture))
+            ui.shown("#remoteShareLinks img")
+            ui.mark = len(ui.responses)
+            ui.click(f"#remoteShareLinks button:has-text('{button}')")
+            ui.api("POST", "/api/remote/share")
         ui.click('#authModal button[onclick="closeAuthModal()"]')
 
-        tab(ui, "Orchestra")
+        tab(ui, "Reviews")
         ui.mark = len(ui.responses)
         with ui.page.expect_file_chooser() as pdf_chooser:
             ui.click("#btnImportAdvisorPdf")
@@ -5987,3 +6217,1753 @@ def regression_audit(ui: UI, paths: Paths) -> None:
             "frame shown",
         )
         ui.gone("#issuePdfEmpty")
+
+
+@flow
+def unsaved_text(ui: UI, paths: Paths) -> None:
+    """BH series: what was typed is never dropped, and what was only read is never written back."""
+    paper = paths["paper"]
+    main, intro = paper / "main.tex", paper / "sections" / "intro.tex"
+
+    def type_text(text: str) -> None:
+        ui.js(
+            "t => window.cmView.dispatch({changes: {from: window.cmView.state.doc.length, insert: t}})",
+            text,
+        )
+
+    def shown() -> str:
+        return str(ui.js("window.getEditorValue()"))
+
+    ui.js("revealFolder('sections'); loadFiles()")
+    with ui.case("Unsaved text", "opening another file saves what was typed"):
+        ui.js("openFile('main.tex')")
+        ui.until(lambda: "\\documentclass" in shown(), "main.tex")
+        type_text("% typed one\n")
+        open_file(ui, "sections/intro.tex")
+        assert "% typed one" in main.read_text("utf-8")
+    with ui.case("Unsaved text", "compiling does not undo a change made on disk"):
+        intro.write_text("Written by an agent.\n", "utf-8")
+        ui.click("#btnCompile")
+        ui.api("POST", "/api/compile", timeout=60)
+        assert intro.read_text("utf-8") == "Written by an agent.\n"
+        ui.until(lambda: "Written by an agent." in shown(), "the new text in the editor")
+    with ui.case("Unsaved text", "searching does not undo it either"):
+        intro.write_text("Written by git pull.\n", "utf-8")
+        ui.js("document.getElementById('findQueryInput').value = 'git pull'")
+        ui.js("runSearch(false)")
+        ui.api("POST", "/api/search/grep")
+        assert intro.read_text("utf-8") == "Written by git pull.\n"
+        ui.until(lambda: "git pull" in shown(), "the new text in the editor")
+        ui.js("toggleFindBar(false)")
+    with ui.case("Unsaved text", "both sides changed: Cancel keeps both", NO):
+        type_text("% mine\n")
+        intro.write_text("Theirs.\n", "utf-8")
+        ui.accept_dialogs = False
+        ui.js("saveAndCompile()")
+        ui.toast("changed on disk")
+        ui.accept_dialogs = True
+        assert "changed on disk while you were writing" in ui.dialogs[-1]
+        assert intro.read_text("utf-8") == "Theirs.\n" and "% mine" in shown()
+    with ui.case("Unsaved text", "closing or reloading the tab asks while text is unsaved", NO):
+        ui.page.mouse.click(700, 400)  # browsers ask only where the author did something
+        seen: list[str] = []
+
+        def stay(dialog: Any) -> None:
+            seen.append(dialog.type)
+
+        ui.page.on("dialog", stay)
+        ui.accept_dialogs = False
+        ui.js("setTimeout(() => location.reload(), 0)")
+        ui.until(lambda: "beforeunload" in seen, "the browser's question")
+        ui.accept_dialogs = True
+        ui.page.remove_listener("dialog", stay)
+        assert "% mine" in shown()
+    with ui.case("Unsaved text", "both sides changed: OK saves the author's text"):
+        ui.js("saveAndCompile()")
+        ui.until(lambda: "% mine" in intro.read_text("utf-8"), "the author's text on disk")
+    with ui.case("Unsaved text", "nothing is asked once the text is saved"):
+        assert ui.js(
+            "() => { const e = new Event('beforeunload', {cancelable: true});"
+            " window.dispatchEvent(e); return !e.defaultPrevented; }"
+        )
+    with ui.case("Unsaved text", "a late answer opens no file that the author left"):
+        ui.js(
+            """() => { const real = window.fetch;
+            window.fetch = async (url, how) => {
+              if (String(url).endsWith('content?path=main.tex')) await new Promise(r => setTimeout(r, 1000));
+              return real(url, how); };
+            openFile('main.tex'); openFile('refs.bib');
+            setTimeout(() => { window.fetch = real; }, 500); }"""
+        )
+        ui.until(lambda: "@article" in shown(), "refs.bib")
+        ui.page.wait_for_timeout(1500)
+        assert "@article" in shown() and ui.js("currentFile") == "refs.bib"
+    with ui.case("Unsaved text", "switching the paper saves what was typed"):
+        type_text("% typed two\n")
+        ui.js("switchProject('other')")
+        ui.until(lambda: "% typed two" in (paper / "refs.bib").read_text("utf-8"), "saved")
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "the other paper")
+        ui.js("switchProject('matrix')")
+        ui.has("#projectPickerName", "matrix")
+        ui.page.wait_for_timeout(500)
+    with ui.case("Unsaved text", "a file that is not UTF-8 keeps its letters", NO, allow="400"):
+        old = b"caf\xe9\n"
+        (paper / "old.tex").write_bytes(old)
+        ui.js("openFile('old.tex')")
+        ui.until(lambda: "caf" in shown(), "old.tex")
+        ui.js("saveAndCompile()")
+        ui.page.wait_for_timeout(500)
+        type_text("more\n")
+        ui.js("saveAndCompile()")
+        ui.toast("not UTF-8")
+        assert (paper / "old.tex").read_bytes() == old
+        ui.js("window.setEditorValue(window.ideBaseline)")
+    with ui.case("Skills", "a skill with accents is found in the @ menu while its name is typed"):
+        (paper / "skills").mkdir(exist_ok=True)
+        (paper / "skills" / "viết-luận.md").write_text("# Viết\n", "utf-8")
+        tab(ui, "Agents")
+        ui.page.wait_for_timeout(2100)
+        ui.fill("#chatComposerInput", "@viết-l")
+        ui.shown('#skillMenu [data-skill-pick="viết-luận"]')
+        ui.fill("#chatComposerInput", "")
+    (paper / "skills" / "viết-luận.md").unlink()
+    (paper / "old.tex").unlink()
+    git(paper, "checkout", "-q", "--", "main.tex", "refs.bib", "sections/intro.tex")
+
+
+@flow
+def hostile_names(ui: UI, paths: Paths) -> None:
+    """A collaborator's names and texts are shown as they are: none of them runs as HTML or code."""
+    paper = paths["paper"]
+    bad = "<img src=x onerror=hit()>\"');hit();('"
+    ui.js("() => { window.ran = 0; window.hit = () => { window.ran += 1; }; }")
+    folder, tex = paper / f"dir {bad}", f"text {bad}.tex"
+    folder.mkdir()
+    branch = "x<img/src=x/onerror=hit()>\"');hit();('"
+    held = [
+        (folder / tex, f"\\section{{{bad}}}\nWords {bad} \\cite{{none}}.\n"),
+        (paper / f"new {bad}.tex", "New.\n"),
+        (paper / "more.bib", f"@misc{{bad1, title={{{bad}}}, author={{{bad}}}, note={{{bad}}}}}\n"),
+        (
+            paper / "skills" / f"skill {bad}.md",
+            f"---\ndescription: {bad}\n---\n# {bad}\n[a](javascript:hit())\n",
+        ),
+        (paper / ".paper_materials" / "reviews" / f"R {bad}.md", f"# Reviewer 1\n1. Why {bad}?\n"),
+        (paper / ".agents" / "memory" / f"NOTE {bad}.md", f"## {bad}\n{bad}\n"),
+    ]
+    for path, text in held:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+    git(paper, "branch", branch)
+    main = (paper / "main.tex").read_text("utf-8")
+    (paper / "main.tex").write_text(f"{main}% \\section{{{bad}}}\n", "utf-8")
+
+    def quiet() -> None:
+        ui.page.wait_for_timeout(600)
+        assert not ui.js("window.ran"), "a name or a text ran as code"
+        assert not ui.js("document.querySelectorAll('img[onerror^=hit]').length")
+
+    with ui.case("Escaping", "files and folders", allow="4"):
+        ui.js("d => { revealFolder(d); return loadFiles(); }", folder.name)
+        ui.has("#fileList", "onerror=hit()")
+        ui.js("p => openFile(p)", f"{folder.name}/{tex}")
+        ui.has("#currentFileLabel", "onerror=hit()")
+        quiet()
+    for name, shown in (
+        ("Sync", "onerror=hit()"),
+        ("Worktrees", ""),
+        ("Bib", ""),
+        ("Agents", ""),
+        ("Orchestra", ""),
+        ("Skills", "onerror=hit()"),
+        ("Reviews", "onerror=hit()"),
+        ("NotebookLM", ""),
+        ("Issues", ""),
+        ("Memory", ""),
+    ):
+        with ui.case("Escaping", f"tab {name}"):
+            ui.js("t => switchTab(t)", name.lower())
+            ui.has(f"#tab{name}", shown)
+            quiet()
+    with ui.case("Escaping", "a skill and its preview"):
+        ui.js("switchTab('skills')")
+        ui.js("p => openSkillFile(p)", f"skills/skill {bad}.md")
+        ui.until(lambda: "onerror" in ui.page.locator("#skillEditorText").input_value(), "skill")
+        ui.click("#btnSkillPreviewToggle")
+        ui.has("#skillPreview", "onerror=hit()")
+        assert not ui.js("document.querySelectorAll('#skillPreview a[href^=javascript]').length")
+        quiet()
+    with ui.case("Escaping", "the comments of a review"):
+        ui.js("switchTab('reviews')")
+        ui.js(
+            "f => fetch(`/api/reviews/${encodeURIComponent(f)}/parse`, {method: 'POST'})",
+            f"R {bad}.md",
+        )
+        ui.js("loadReviews()")
+        quiet()
+    with ui.case("Escaping", "a revision ticket"):
+        body = {
+            "source": f"Reviewer {bad}",
+            "type": "figure",
+            "target": f"main.tex {bad}",
+            "request": bad,
+        }
+        ui.js(
+            "b => fetch('/api/issues', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)})",
+            body,
+        )
+        ui.js("switchTab('issues')")
+        ui.has("#tabIssues", "onerror=hit()")
+        quiet()
+    with ui.case("Escaping", "a message, the agent's answer and its links"):
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", f"{bad} `{bad}` **{bad}** [a](javascript:hit()) ${bad}$")
+        ui.click("#btnSendChatMessage")
+        ui.has("#agentChatTimeline", "onerror=hit()")
+        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        assert not ui.js(
+            "document.querySelectorAll('#agentChatTimeline a[href^=javascript]').length"
+        )
+        quiet()
+    with ui.case("Escaping", "errors and the list of branches", allow="4"):
+        ui.js("b => { showToast(b, true); return openFile(b); }", bad)
+        ui.js("loadHeaderBranches()")
+        quiet()
+    for path, _text in held:
+        path.unlink(missing_ok=True)
+    folder.rmdir()
+    git(paper, "branch", "-D", branch)
+    git(paper, "checkout", "-q", "--", "main.tex")
+
+
+PNG_DOT = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000d49444154789c6360000002000001e221bc330000000049454e44ae426082"
+)
+
+
+def add_text(ui: UI, text: str) -> None:
+    ui.js(
+        "t => window.cmView.dispatch({changes: {from: window.cmView.state.doc.length, insert: t}})",
+        text,
+    )
+
+
+def editor(ui: UI) -> str:
+    return str(ui.js("window.getEditorValue()"))
+
+
+def slow(ui: UI, pattern: str, ms: int, method: str = "GET") -> None:
+    """Answers to these requests of the page come late, until `fast`."""
+    ui.js(
+        """([re, ms, method]) => {
+          const now = window.fetch;
+          window.fastFetch = window.fastFetch || now;
+          window.fetch = async (url, how) => {
+            if (new RegExp(re).test(String(url)) && ((how && how.method) || 'GET') === method) await new Promise(r => setTimeout(r, ms));
+            return now(url, how);
+          };
+        }""",
+        [pattern, ms, method],
+    )
+
+
+def fast(ui: UI) -> None:
+    ui.js(
+        "() => { if (window.fastFetch) window.fetch = window.fastFetch; window.fastFetch = null; }"
+    )
+
+
+OVERLEAF_ID = """fetch('/api/projects').then(r => r.json()).then(d =>
+  d.projects.find(p => p.name === d.active_project).overleaf_id)"""
+
+
+def second_tab(ui: UI) -> UI:
+    """The same LeafGit in another tab of the browser."""
+    context = ui.page.context.browser.new_context(viewport={"width": 1600, "height": 950})
+    other = UI(context.new_page(), ui.url, ui.shots)
+    other.home()
+    return other
+
+
+@flow
+def two_papers(ui: UI, paths: Paths) -> None:
+    """BH40, BH41, BH51, BH52: a page works on the paper that it shows, whatever another tab opened."""
+    paper, other = paths["paper"], paths["other"]
+    main, main_other = paper / "main.tex", other / "main.tex"
+    before = main_other.read_text("utf-8")
+    side = second_tab(ui)
+    with ui.case("Two papers", "saving in one tab never writes into the paper of the other"):
+        side.js("switchProject('other')")
+        side.has("#projectPickerName", "other")
+        side.page.wait_for_timeout(500)
+        add_text(ui, "% typed in tab A\n")
+        ui.js("saveOpenFile()")
+        ui.until(lambda: "typed in tab A" in main.read_text("utf-8"), "the text in its paper")
+        assert main_other.read_text("utf-8") == before
+    with ui.case("Two papers", "a proposal for the other paper opens nothing here"):
+        side.js("switchTab('ide')")
+        side.js(
+            "() => { window.cmView.dispatch({selection: {anchor: 0, head: 20}}); openInlineAiFromEditorSelection(); }"
+        )
+        side.fill("#inlineAiPromptInput", "shorter")
+        side.js("submitInlineAiEdit()")
+        side.shown("#inlineAiDiffBox", 40)
+        ui.page.wait_for_timeout(500)
+        assert not ui.page.locator("#inlineAiPopup").is_visible()
+    side.page.context.close()
+    ui.js("switchProject('matrix')")
+    ui.page.wait_for_timeout(500)
+    with ui.case("Two papers", "a chat list answered after a switch selects nothing (BH273)"):
+        tab(ui, "Agents")
+        mine = ui.js(  # the newest chat of this paper: the one the late list would choose
+            """async () => (await (await fetch('/api/agent/sessions', {method: 'POST',
+              headers: {'Content-Type': 'application/json'}, body: JSON.stringify(
+                {agent_name: 'claude', session_title: 'late list', user_intent: 'x', agent_response_summary: 'y'})})).json()).id"""
+        )
+        ui.js("startNewAgentChat(false)")
+        ui.page.wait_for_timeout(700)
+        ui.js(  # the list is asked for in this paper and answered in the other one
+            """() => { const real = window.fetch; let go; const held = new Promise(r => { go = r; });
+              window.releaseList = () => go();
+              window.fetch = async (url, how) => { const late = String(url)
+                  .includes('/api/agent/sessions?'); if (late) window.fetch = real;
+                const answer = await real(url, how); if (late) await held; return answer; };
+              window.lateList = loadAgentSessions(); }"""
+        )
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.page.wait_for_timeout(700)
+        ui.js("startNewAgentChat(false)")
+        ui.js("() => { window.releaseList(); return window.lateList; }")
+        ui.page.wait_for_timeout(500)
+        assert ui.js("selectedAgentSessionId") != mine, mine
+    ui.js("switchProject('matrix')")
+    ui.has("#projectPickerName", "matrix")
+    with ui.case("Two papers", "a message after a switch starts a chat in the paper on screen"):
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", "chat of matrix")
+        ui.click("#btnSendChatMessage")
+        ui.true("selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)", 40)
+        first = ui.js("selectedAgentSessionId")
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.true(f"selectedAgentSessionId !== {first}")
+        ui.fill("#chatComposerInput", "chat of other")
+        ui.click("#btnSendChatMessage")
+        ui.true("selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)", 40)
+        said = "fetch('/api/agent/sessions/' + selectedAgentSessionId).then(r => r.json()).then(d => d.session.project)"
+        assert ui.js(said) == "other"
+    with ui.case("Two papers", "each paper has its own terminal"):
+        read = """() => { const b = ptyTerm.buffer.active; let s = '';
+          for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true); return s; }"""
+        ui.js("switchProject('matrix')")
+        ui.has("#projectPickerName", "matrix")
+        ui.js("connectPty('sh')")
+        ui.has("#ptyStatusBadge", "live")
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.js("connectPty('sh')")
+        ui.has("#ptyStatusBadge", "live")
+        ui.page.wait_for_timeout(500)
+        ui.js("ptySocket.send('pwd\\n')")
+        ui.until(
+            lambda: "/papers/other" in ui.js(read).replace("\n", ""), "the folder of the paper"
+        )
+        ui.js("killPty()")
+        ui.page.wait_for_timeout(300)
+    with ui.case("Two papers", "a picture of the paper before does not stay open"):
+        (other / "dot.png").write_bytes(PNG_DOT)
+        ui.js("switchTab('ide'); loadFiles().then(() => openFile('dot.png'))")
+        ui.true("currentAssetPath === 'dot.png'")
+        ui.js("switchProject('matrix')")
+        ui.true("currentAssetPath === null && currentFile === 'main.tex'")
+    (other / "dot.png").unlink()
+    git(paper, "checkout", "-q", "--", "main.tex")
+    git(other, "checkout", "-q", "--", "main.tex")
+
+
+@flow
+def typed_text_stays(ui: UI, paths: Paths) -> None:
+    """BH42 to BH45, BH53, BH54: what is typed is neither dropped nor written over someone else's text."""
+    paper = paths["paper"]
+    main, intro = paper / "main.tex", paper / "sections" / "intro.tex"
+    with ui.case("Typed text", "a click on the open file keeps it"):
+        add_text(ui, "% typed one\n")
+        ui.click('#fileList button[data-file="main.tex"]')
+        ui.page.wait_for_timeout(500)
+        assert "% typed one" in editor(ui)
+    with ui.case("Typed text", "a change on disk at the end of a turn keeps it"):
+        ui.js("saveOpenFile()")
+        ui.until(lambda: "typed one" in main.read_text("utf-8"), "saved")
+        add_text(ui, "% typed two\n")
+        main.write_text(main.read_text("utf-8") + "% by an agent\n", "utf-8")
+        ui.js("reloadChangedFile(['main.tex'])")
+        ui.toast("Your unsaved text stays")
+        assert "% typed two" in editor(ui)
+    with ui.case("Typed text", "opening VS Code asks before it writes over a change on disk"):
+        ui.accept_dialogs, asked = False, len(ui.dialogs)
+        ui.js("switchTab('vscode')")
+        ui.page.wait_for_timeout(1000)
+        ui.accept_dialogs = True
+        assert "% by an agent" in main.read_text("utf-8")
+        assert any("changed on disk" in text for text in ui.dialogs[asked:])
+    git(paper, "checkout", "-q", "--", "main.tex")
+    ui.js("window.ideBaseline = window.getEditorValue()")
+    ui.home()
+    with ui.case("Typed text", "a second save during the first asks nothing"):
+        asked = len(ui.dialogs)
+        slow(ui, "api/files/content", 500, "PUT")
+        add_text(ui, "% first\n")
+        ui.js("() => { saveOpenFile(); }")
+        add_text(ui, "% second\n")
+        ui.js("saveOpenFile()")
+        fast(ui)
+        ui.until(lambda: "% second" in main.read_text("utf-8"), "saved")
+        assert len(ui.dialogs) == asked, ui.dialogs[asked:]
+    with ui.case("Typed text", "words typed while the file before is being saved are saved too"):
+        add_text(ui, "% third\n")
+        slow(ui, "api/files/content", 400, "PUT")
+        ui.js("() => { openFile('sections/intro.tex'); }")
+        ui.page.wait_for_timeout(200)
+        add_text(ui, "% fourth\n")
+        ui.page.wait_for_timeout(450)
+        add_text(ui, "% fifth\n")
+        ui.has("#currentFileLabel", "sections/intro.tex")
+        fast(ui)
+        assert "% fourth\n% fifth" in main.read_text("utf-8")
+    with ui.case(
+        "Typed text", "Replace in this file leaves the paper alone while a picture is open"
+    ):
+        (paper / "dot.png").write_bytes(PNG_DOT)
+        text = intro.read_text("utf-8")
+        ui.js("loadFiles().then(() => openFile('dot.png'))")
+        ui.true("currentAssetPath === 'dot.png'")
+        ui.js("toggleFindBar(true)")
+        ui.fill("#findQueryInput", text.split()[0])
+        ui.fill("#replaceValueInput", "REPLACED")
+        ui.js("runReplace(true)")
+        ui.page.wait_for_timeout(500)
+        assert intro.read_text("utf-8") == text
+        ui.toast("Open a text file first")
+    with ui.case("Typed text", "a picture that is moved or deleted does not stay open"):
+        ui.js("moveEntry('dot.png', 'point.png')")
+        ui.true("currentAssetPath === 'point.png'")
+        ui.js("deleteEntry('point.png')")
+        ui.true("currentAssetPath === null")
+    ui.home()
+    with ui.case("Typed text", "an upload over the open file shows the new text"):
+        ui.js("uploadFiles([new File(['Uploaded text.\\n'], 'main.tex')], '')")
+        ui.until(lambda: editor(ui) == "Uploaded text.\n", "the uploaded text")
+    git(paper, "checkout", "-q", "--", "main.tex")
+    ui.home()
+    with ui.case("Typed text", "a new worktree leaves it in the files it was typed in"):
+        add_text(ui, "% typed in main\n")
+        ui.answer = "typed text"
+        ui.js("createNewWorktreePrompt()")
+        ui.toast("Created worktree")
+        ui.answer = ""
+        assert "% typed in main" in main.read_text("utf-8")
+    with ui.case("Typed text", "a worktree deleted elsewhere: the editor goes back to main"):
+        wid = "fetch('/api/worktrees').then(r => r.json()).then(d => d.active_worktree_id)"
+        ui.js(f"{wid}.then(id => switchActiveWorktree(id))")
+        ui.toast("Switched workspace")
+        ui.js(f"{wid}.then(id => fetch(`/api/worktrees/${{id}}?force=true`, {{method: 'DELETE'}}))")
+        ui.until(lambda: "% typed in main" in editor(ui), "the text of main")
+    with ui.case("Typed text", "deleting a worktree tells how to bring its work back"):
+        made = """n => fetch('/api/worktrees', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({name: n, activate: false})}).then(r => r.json()).then(d => d.worktree)"""
+        record = ui.js(made, "kept one")
+        folder = paper / record["rel_path"]
+        (folder / "main.tex").write_text("only in this worktree\n", "utf-8")
+        ui.js("id => deleteWorktreeFromHeader(id)", record["worktree_id"])
+        ui.toast(f"Bring it back: git branch {record['branch']} ")
+        assert "are kept in Git" in ui.dialogs[-1]
+        command = next(t for t in ui.toasts() if "Bring it back" in t).split(": git ")[1]
+        git(paper, *command.split())
+        assert git(paper, "show", f"{record['branch']}:main.tex") == "only in this worktree"
+        git(paper, "branch", "-D", record["branch"])
+    git(paper, "checkout", "-q", "--", "main.tex")
+    with ui.case("Typed text", "a sync in another tab shows the new text of the open file"):
+        ui.home()
+        side = second_tab(ui)
+        remote = paths["base"] / "overleaf" / ui.js(OVERLEAF_ID) / "main.tex"
+        remote.write_text(main.read_text("utf-8"), "utf-8")
+        side.js("run3WaySync(false)")  # the first sync: both sides hold the same text
+        ui.page.wait_for_timeout(1500)
+        remote.write_text(main.read_text("utf-8") + "% from Overleaf\n", "utf-8")
+        side.js("run3WaySync(false)")
+        ui.until(lambda: "% from Overleaf" in editor(ui), "the synced text", 60)
+        side.page.context.close()
+    with ui.case("Typed text", "a pull from GitHub shows the new text of the open file"):
+        git(paper, "push", "-q", "origin", "HEAD:main")
+        git(paper, "reset", "-q", "--hard", "HEAD~1")
+        ui.home()
+        assert "% from Overleaf" not in editor(ui)
+        ui.js("gitPull()")
+        ui.until(lambda: "% from Overleaf" in editor(ui), "the pulled text")
+    with ui.case("Typed text", "another PaperOrchestra material does not take its place"):
+        put = """([kind, name, content]) => fetch('/api/materials/text', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind, name, content})})"""
+        idea, venue = ("idea", "01_idea_summary.md"), ("guideline", "04_conference_guideline.md")
+        ui.js(put, [*idea, "an idea"])
+        ui.js(put, [*venue, "a venue"])
+        tab(ui, "Orchestra")
+        ui.true("document.getElementById('orchestraOutlineEditor').value.startsWith('{')")
+        ui.fill("#orchestraOutlineEditor", '{"typed": "outline"}')
+        ui.js("switchTab('ide'); switchTab('orchestra')")
+        ui.page.wait_for_timeout(700)
+        kept = ui.js("document.getElementById('orchestraOutlineEditor').value")
+        assert "typed" in kept, kept
+        ui.js("resetOrchestra()")
+        ui.toast("pipeline reset")
+        ui.js("m => openMaterial(...m)", list(idea))
+        ui.has("#materialEditorLabel", idea[1])
+        ui.fill("#materialEditorText", "typed material")
+        ui.js("m => openMaterial(...m)", list(venue))
+        ui.has("#materialEditorLabel", venue[1])
+        text = (paper / ".paper_materials" / idea[1]).read_text("utf-8")
+        assert text == "typed material", text
+
+    with ui.case("Typed text", "BibTeX that is not saved stays, and another reference asks"):
+        bib = paper / "refs.bib"
+        bib.write_text(bib.read_text("utf-8") + "@misc{two, title={Two}}\n", "utf-8")
+        tab(ui, "Bib")
+        raw = "document.getElementById('bibRawEditor').value"
+        ui.click('[data-bib-key="vaswani2017"]')
+        ui.true(f"{raw}.includes('vaswani2017')")
+        ui.fill("#bibRawEditor", "@misc{vaswani2017, title={Typed}}")
+        ui.js("switchTab('ide'); switchTab('bib')")
+        ui.page.wait_for_timeout(700)
+        assert "Typed" in ui.js(raw)
+        ui.accept_dialogs = False
+        ui.click('[data-bib-key="two"]')
+        assert "Typed" in ui.js(raw)
+        ui.accept_dialogs = True
+        ui.click('[data-bib-key="two"]')
+        ui.true(f"{raw}.includes('Two')")
+    git(paper, "checkout", "-q", "--", "refs.bib")
+
+
+@flow
+def chat_races(ui: UI, _paths: Paths) -> None:
+    """BH46 to BH48: a message and its answer stay in their chat, whatever is pressed meanwhile."""
+    tab(ui, "Agents")
+    said = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages.map(m => m.role + ':' + m.content))"
+    count = "fetch('/api/agent/sessions').then(r => r.json()).then(d => d.sessions.length)"
+    idle = "selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)"
+    ids: list[int] = []
+    for text in ("race one", "race two"):
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", text)
+        ui.click("#btnSendChatMessage")
+        ui.true(idle, 40)
+        ids.append(ui.js("selectedAgentSessionId"))
+    one, two = ids
+    with ui.case("Chat races", "a message on its way stays in its chat when another one is opened"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.has("#agentDetailTitle", "race one")
+        slow(ui, "/messages$", 600, "POST")
+        ui.fill("#chatComposerInput", "for chat one")
+        ui.js("() => { sendChatMessage(); }")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.until(lambda: len(ui.js(said, one)) == 4, "the answer in the first chat", 40)
+        fast(ui)
+        assert len(ui.js(said, two)) == 2
+        assert ui.js("selectedAgentSessionId") == two
+    with ui.case("Chat races", "a late answer does not show another chat"):
+        slow(ui, f"/api/agent/sessions/{one}$", 600)
+        ui.js("([a, b]) => { selectAgentSession(a); selectAgentSession(b); }", [one, two])
+        ui.page.wait_for_timeout(1000)
+        fast(ui)
+        ui.has("#agentDetailTitle", "race two")
+    with ui.case("Chat races", "New Chat stays open while another chat ends"):
+        ui.fill("#chatComposerInput", "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.click("#btnNewAgentChat")
+        ui.gone("#btnStopChatTurn", 2)
+        ui.fill("#chatComposerInput", "not sent yet")
+        ui.js("i => stopChatTurn(i)", two)
+        ui.true(f"!chatWaiting.has({two})", 20)
+        ui.page.wait_for_timeout(500)
+        assert ui.js("selectedAgentSessionId") is None
+    with ui.case("Chat races", "two presses of Enter during a turn queue one message"):
+        ui.js("i => selectAgentSession(i)", two)
+        ui.has("#agentDetailTitle", "race two")
+        ui.fill("#chatComposerInput", "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.fill("#chatComposerInput", "queued once")
+        ui.js("() => { sendChatMessage(); sendChatMessage(); }")
+        ui.true(f"(chatQueues.get({two}) || []).length > 0")
+        ui.page.wait_for_timeout(500)
+        assert ui.js(f"chatQueues.get({two}).length") == 1
+    with ui.case("Chat races", "the queue of a chat never shows in another one"):
+        ui.js("i => selectAgentSession(i)", two)
+        for text in ("queued two", "queued three"):
+            ui.fill("#chatComposerInput", text)
+            ui.click("#btnSendChatMessage")
+            ui.true(f"(chatQueues.get({two}) || []).some(q => q.prompt === '{text}')")
+        slow(ui, "/queue/", 400, "DELETE")
+        ui.js("() => { chatQueueRemove(chatQueues.get(selectedAgentSessionId)[0].id); }")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.page.wait_for_timeout(1000)
+        fast(ui)
+        assert not ui.js(f"(chatQueues.get({one}) || []).length")
+    ui.js("i => stopChatTurn(i)", two)
+    ui.page.wait_for_timeout(500)
+    with ui.case("Chat races", "a turn that died with the server does not wait for ever"):
+        ui.js("i => { chatWaiting.set(i, 'claude'); showChatWaiting(i); connectWs(); }", one)
+        ui.true(f"!chatWaiting.has({one})")
+        ui.gone("#btnStopChatTurn")
+
+    with ui.case("Chat races", "Retry leaves what is typed in the box"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.has("#agentDetailTitle", "race one")
+        ui.fill("#chatComposerInput", "my draft")
+        before = len(ui.js(said, one))
+        ui.js("retryWithFullAccess('once more')")
+        ui.until(lambda: len(ui.js(said, one)) == before + 2, "the answer", 40)
+        assert ui.js("document.getElementById('chatComposerInput').value") == "my draft"
+        ui.fill("#chatComposerInput", "")
+    with ui.case("Chat races", "two presses of Enter in a new chat make one chat"):
+        before = ui.js(count)
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", "race three")
+        ui.js("() => { sendChatMessage(); sendChatMessage(); }")
+        ui.true(idle, 40)
+        ui.page.wait_for_timeout(500)
+        assert ui.js(count) == before + 1
+
+
+@flow
+def server_says_no(ui: UI, paths: Paths) -> None:
+    """BH49, BH50: a failed request is told, no button stays off, no PDF worker stays behind."""
+
+    def refuse(route: Any) -> None:
+        if route.request.method == "GET":
+            return route.continue_()
+        route.fulfill(status=400, content_type="application/json", body='{"detail": "Not now."}')
+
+    def drop(route: Any) -> None:
+        route.continue_() if route.request.method == "GET" else route.abort()
+
+    for how in ("no answer", "refused"):
+        told = "Not now." if how == "refused" else "did not answer"
+
+        def broken(how: str = how) -> None:
+            ui.page.unroute_all()
+            ui.page.route("**/api/**", refuse if how == "refused" else drop)
+
+        for call in (
+            "saveAndCompile()",
+            "resetOrchestra()",
+            "deleteMaterial('reference', 'none.md')",
+            "disconnectGithubAuth()",
+            "toggleDaemon()",
+        ):
+            with ui.case("Server errors", f"{call}: {how}", NO):
+                broken()
+                ui.js(f"() => {{ {call}; }}")
+                ui.toast(told)
+        with ui.case("Server errors", f"the AI popup can send again: {how}", NO):
+            broken()
+            ui.js("switchTab('ide')")
+            ui.js(
+                "() => { window.cmView.dispatch({selection: {anchor: 0, head: 20}}); openInlineAiFromEditorSelection(); }"
+            )
+            ui.fill("#inlineAiPromptInput", "shorter")
+            ui.js("() => { submitInlineAiEdit(); }")
+            ui.page.wait_for_timeout(400)
+            ui.true("!document.getElementById('btnSendInlineAi').disabled")
+        ui.js("closeInlineAiPopup()")
+        with ui.case("Server errors", f"a clone from GitHub can be tried again: {how}", NO):
+            broken()
+            ui.js(
+                "() => { document.getElementById('importGithubUrl').value = 'https://github.com/a/b'; submitImportGithub(); }"
+            )
+            ui.page.wait_for_timeout(300)
+            ui.true("!document.getElementById('btnImportGithubSubmit').disabled")
+        with ui.case("Server errors", f"the connection test ends: {how}", NO):
+            broken()
+            ui.js("() => { testAuthConnections(); }")
+            ui.has("#authTestResult", "Test failed")
+        ui.page.unroute_all()
+    ui.home()
+    with ui.case("PDF", "opening the PDF again leaves no worker behind"):
+        ui.js("saveAndCompile()")
+        ui.until(lambda: len(ui.page.workers) == 1, "one worker", 60)
+        for _ in range(3):
+            ui.js("refreshPdf()")
+        ui.page.route(
+            "**/api/pdf?*",
+            lambda route: route.fulfill(body="%PDF-1.5 half", content_type="application/pdf"),
+        )
+        ui.js("refreshPdf()")
+        ui.page.unroute_all()
+        ui.js("refreshPdf()")
+        ui.until(lambda: len(ui.page.workers) == 1, "one worker", 3)
+    paper = paths["paper"]
+    with ui.case("PDF", "a slow file does not take the place of the one opened after it"):
+        write_pdf(paper / "one.pdf", [(12, "a")])
+        write_pdf(paper / "two.pdf", [(12, "b")], [(12, "c")])
+        ui.js("loadFiles()")
+        slow(ui, "one\\.pdf", 700)
+        ui.js("() => { openFile('one.pdf'); setTimeout(() => openFile('two.pdf'), 100); }")
+        ui.page.wait_for_timeout(1800)
+        fast(ui)
+        assert ui.js("[currentAssetPath, assetPdfDoc.numPages]") == ["two.pdf", 2]
+        ui.js("openFile('main.tex')")
+    for name in ("one.pdf", "two.pdf"):
+        (paper / name).unlink()
+
+
+COMPOSER = "#chatComposerInput"
+IDLE = """selectedAgentSessionId && !chatSending.size
+  && !chatWaiting.has(selectedAgentSessionId)"""
+SAID = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages)"
+PROTECT = """on => fetch('/api/projects/matrix/protect-main', {method: 'POST',
+  headers: {'Content-Type': 'application/json'}, body: JSON.stringify({protect_main_branch: on})})"""
+PINNED = "composerSkills.map(c => c.id + ':' + c.mode)"
+
+
+def typed(ui: UI) -> str:
+    return str(ui.js("document.getElementById('chatComposerInput').value"))
+
+
+def new_chat(ui: UI, text: str) -> int:
+    ui.click("#btnNewAgentChat")
+    ui.fill(COMPOSER, text)
+    ui.click("#btnSendChatMessage")
+    ui.true("selectedAgentSessionId", 20)
+    return int(ui.js("selectedAgentSessionId"))
+
+
+@flow
+def chat_draft(ui: UI, _paths: Paths) -> None:
+    """BH145, BH146, BH148, BH149: what the author has written, attached or changed is not lost."""
+    tab(ui, "Agents")
+    quick = "Polish the abstract."
+    with ui.case(
+        "Chat draft", "a quick prompt goes behind what is typed; the next one replaces it"
+    ):
+        ui.click("#btnNewAgentChat")
+        ui.fill(COMPOSER, "my own words")
+        ui.js("t => fillQuickPrompt(t)", quick)
+        assert typed(ui) == f"my own words\n\n{quick}"
+        ui.js("fillQuickPrompt('Another.')")
+        assert typed(ui) == "my own words\n\nAnother."
+    with ui.case("Chat draft", "the / button opens the menu in front of what is typed"):
+        ui.js("selectScannerModel('claude', '', 'Auto')")
+        ui.fill(COMPOSER, "why is this so")
+        ui.js("openSlashPalette()")
+        ui.shown("#slashCommandMenu")
+        ui.click('[data-slash-cmd="/leafgit-ask"]')
+        assert typed(ui) == "/leafgit-ask why is this so"
+    with ui.case("Chat draft", "a terminal command that does not open gives the text back", NO):
+        stub(ui, "**/api/chat-terminal/run", {"detail": "The chat is still working."}, 409)
+        ui.fill(COMPOSER, "keep these words")
+        ui.js("openSlashPalette()")
+        ui.click('[data-slash-cmd="/model"]')
+        ui.toast("still working")
+        assert typed(ui) == "keep these words"
+        ui.fill(COMPOSER, "/model opus")
+        ui.js("hideSlashMenu()")
+        ui.js("sendChatMessage()")
+        assert typed(ui) == "/model opus"
+        ui.page.unroute_all()
+    upload = """name => { const d = new DataTransfer(); d.items.add(new File(['x'], name));
+      const i = document.getElementById('chatFileInput'); i.files = d.files;
+      i.dispatchEvent(new Event('change')); }"""
+    with ui.case("Chat draft", "Send waits for a file that is still on its way"):
+        ui.click("#btnNewAgentChat")
+        slow(ui, "/attachments$", 700, "POST")
+        ui.fill(COMPOSER, "see the file")
+        ui.js(upload, "late.txt")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        fast(ui)
+        first = ui.js(SAID, ui.js("selectedAgentSessionId"))[0]
+        assert [a["original_name"] for a in first["attachments"]] == ["late.txt"]
+        assert ui.js("pendingAttachments.length") == 0
+    with ui.case("Chat draft", "a file that does not arrive keeps the message in the box", NO):
+        stub(ui, "**/api/agent/attachments", {"detail": "The disk is full."}, 507)
+        ui.fill(COMPOSER, "without it")
+        ui.js(f"() => {{ ({upload})('no.txt'); sendChatMessage(); }}")
+        ui.toast("The disk is full.")
+        ui.page.wait_for_timeout(300)
+        assert typed(ui) == "without it"
+        ui.page.unroute_all()
+    with ui.case("Chat draft", "New Chat and Retry leave the attached file in the draft"):
+        ui.js(upload, "draft.txt")
+        ui.true("pendingAttachments.length === 1")
+        ui.click("#btnNewAgentChat")
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("retryWithFullAccess('the old question')")
+        ui.true(IDLE, 40)
+        assert not ui.js(SAID, ui.js("selectedAgentSessionId"))[0]["attachments"]
+        assert ui.js("pendingAttachments.length") == 1 and typed(ui) == "without it"
+        ui.js("removePendingAttachment(0)")
+    with ui.case("Chat draft", "a change to a queued message is kept when the message is sent"):
+        one = new_chat(ui, "HOLDTURN")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.fill(COMPOSER, "first wording")
+        ui.click("#btnSendChatMessage")
+        ui.click('[data-queue-act="edit"]')
+        ui.fill("textarea[data-queue-edit]", "better wording")
+        ui.js("i => selectAgentSession(i)", one - 1)
+        ui.gone("textarea[data-queue-edit]")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true("document.querySelector('textarea[data-queue-edit]')?.value === 'better wording'")
+        ui.js("chatQueueSteer(chatQueues.get(selectedAgentSessionId)[0].id)")
+        ui.toast("left the queue before")
+        assert typed(ui) == "better wording"
+        ui.fill(COMPOSER, "")
+        ui.true(IDLE, 40)
+
+
+@flow
+def chat_reading(ui: UI, paths: Paths) -> None:
+    """BH147, BH150, BH152, BH153: the page shows the chat as it is and tells what failed."""
+    tab(ui, "Agents")
+    sid = new_chat(ui, "first turn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a skill pinned before the first turn is still pinned after it"):
+        ui.home()
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        skill = ui.js("ensureSkillCatalog(true).then(c => c[0].id)")
+        ui.js(
+            "id => { composerSkills = [{ id, mode: 'pinned' }]; savePinnedSkills(); renderSkillChips(); }",
+            skill,
+        )
+        ui.fill(COMPOSER, "with a skill")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        ui.page.wait_for_timeout(1500)
+        assert ui.js(PINNED) == [f"{skill}:pinned"]
+    with ui.case("Chat page", "another chat never has the skills of the one before"):
+        assert ui.js("i => { selectAgentSession(i); return composerSkills.length; }", sid) == 0
+        assert ui.js("() => { startNewAgentChat(); return composerSkills.length; }") == 0
+    with ui.case("Chat page", "a new chat does not show the context of the one before"):
+        ui.js("i => selectAgentSession(i)", sid)
+        ui.true("/\\d/.test(document.getElementById('usageRingPct').textContent)")
+        ui.click("#btnNewAgentChat")
+        ui.has("#usageRingPct", "—", 2)
+    with ui.case("Chat page", "reading older messages is not interrupted by the running turn"):
+        ui.js(
+            """i => fetch(`/api/agent/sessions/${i}/messages`, {method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({role: 'assistant', content: 'line\\n\\n'.repeat(400)})})""",
+            sid,
+        )
+        ui.js("i => selectAgentSession(i)", sid)
+        area = "document.getElementById('agentChatScrollArea')"
+        ui.true(f"{area}.scrollTop > 1000")
+        ui.fill(COMPOSER, "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.page.wait_for_timeout(3000)  # the answers to the send are in: they go to the end
+        ui.true("chatAtEnd()")
+        ui.js(f"{area}.scrollTop = 100")
+        ui.js(
+            "i => handleAgentStreamEvent({session_id: i, kind: 'text', text: 'more', provider: 'claude'})",
+            sid,
+        )
+        look = f"[{area}.scrollTop, {area}.scrollHeight, {area}.clientHeight, chatSending.size]"
+        assert ui.js(f"{area}.scrollTop") == 100, ("after text", ui.js(look))
+        ui.js("i => selectAgentSession(i)", sid)
+        assert ui.js(f"{area}.scrollTop") == 100, ("after select", ui.js(look))
+    with ui.case("Chat page", "a Stop that fails says so", NO):
+        stub(ui, "**/stop", {"detail": "Not now."}, 500)
+        ui.errors.clear()
+        ui.click("#btnStopChatTurn")
+        ui.toast("Could not stop it: Not now.")
+        assert "Stopping" not in ui.js("chatStreamState.get(selectedAgentSessionId).status")
+        ui.page.unroute_all()
+        ui.errors.clear()  # the answer 500 above was made here
+    ui.click("#btnStopChatTurn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a late rename does not change the title of another chat"):
+        slow(ui, "/title$", 600, "PATCH")
+        ui.js(
+            """i => { startRenameActiveSession();
+              document.getElementById('agentDetailTitleInput').value = 'Renamed late';
+              commitRenameActiveSession(); selectAgentSession(i); }""",
+            sid + 1,
+        )
+        ui.toast("Session renamed")
+        fast(ui)
+        ui.has("#agentDetailTitle", "with a skill")
+        ui.has(f'[data-session-id="{sid}"]', "Renamed late")
+    with ui.case("Chat page", "a refused web address is not called connected", NO):
+        ui.js("openRemoteConnectModal('claude')")
+        ui.fill("#remoteUrlInput", "javascript:alert(1)")
+        ui.js("saveRemoteSessionUrl()")
+        ui.toast("Could not connect it")
+        assert not any("connected!" in t for t in ui.toasts())
+        ui.js("closeRemoteConnectModal()")
+    with ui.case("Chat page", "a message is given back when the terminal keeps the chat", NO):
+        stub(ui, "**/api/remote-sync/dispatch", {"detail": "open in the CLI Terminal"}, 409)
+        ui.accept_dialogs = False
+        ui.fill(COMPOSER, "not lost")
+        ui.click("#btnSendChatMessage")
+        ui.toast("open in the CLI Terminal")
+        ui.accept_dialogs = True
+        ui.page.unroute_all()
+        assert typed(ui) == "not lost"
+        ui.fill(COMPOSER, "")
+    with ui.case("Chat page", "more than fifty chats are listed"):
+        ui.js(
+            """async () => { for (let n = 0; n < 55; n++) await fetch('/api/agent/sessions', {method: 'POST',
+              headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent_name: 'claude',
+              session_title: `many ${n}`, user_intent: '', agent_response_summary: ''})});
+              await loadAgentSessions(false); }"""
+        )
+        assert ui.js("document.querySelectorAll('#agentSessionList [data-session-id]').length") > 55
+    main = paths["paper"] / "main.tex"
+    ui.js("switchTab('ide')")
+    open_file(ui, "main.tex")
+    with ui.case("Popup chat", "the editor's text is saved before the agent reads it"):
+        ui.js("togglePopupChat()")
+        add_text(ui, "% typed before asking\n")
+        ui.fill("#popupChatInput", "what is new?")
+        ui.js("sendPopupChatMessage()")
+        assert "typed before asking" in main.read_text("utf-8")
+        ui.has("#popupChatTimeline", "what is new?", 40)
+        git(paths["paper"], "checkout", "-q", "--", "main.tex")
+        ui.js("openFile('main.tex')")
+    with ui.case("Popup chat", "question and answer show, and /leafgit-ask changes nothing"):
+        ui.home()
+        ui.js("switchTab('ide')")
+        open_file(ui, "main.tex")
+        ui.js("togglePopupChat()")
+        ui.fill("#popupChatInput", "asked in the popup")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "Reply from the fake agent", 40)
+        ui.has("#popupChatTimeline", "asked in the popup")
+        folder = paths["paper"] / ".leafgit" / "worktrees"
+        there = len(list(folder.iterdir()))
+        ui.fill("#popupChatInput", "/leafgit-ask please add a comment?")
+        ui.js("sendPopupChatMessage()")
+        ui.has("#popupChatTimeline", "please add a comment?", 40)
+        assert len(list(folder.iterdir())) == there  # an answer needs no worktree
+    with ui.case("Popup chat", "a question that is not sent stays in the box", NO):
+        ui.page.route("**/api/agent/sessions", lambda route: route.abort())
+        ui.fill("#popupChatInput", "do not lose me")
+        ui.js("sendPopupChatMessage()")
+        ui.toast("did not answer")
+        assert ui.js("document.getElementById('popupChatInput').value") == "do not lose me"
+        ui.page.unroute_all()
+    with ui.case("Popup chat", "a failed answer is told when the popup is closed", NO):
+        ui.fill("#popupChatInput", "boom")
+        ui.js("sendPopupChatMessage()")
+        ui.js("togglePopupChat()")
+        ui.toast("fake agent failure", 40)
+
+
+@flow
+def chat_worktrees(ui: UI, paths: Paths) -> None:
+    """BH155: every chat works in its own worktree, also when several are used in one visit."""
+    tab(ui, "Agents")
+    folder = paths["paper"] / ".leafgit" / "worktrees"
+    with ui.case("Chat worktrees", "a second chat does not write into the worktree of the first"):
+        one = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        two = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        for chat in (one, two):
+            text = (folder / f"chat-{chat}" / "main.tex").read_text("utf-8")
+            assert text.count("fixed by") == 1, chat
+    with ui.case("Chat worktrees", "going back to a chat shows its worktree again"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{one}'")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{two}'")
+    with ui.case("Chat worktrees", "a message on its way keeps the worktree of its chat"):
+        slow(ui, "/messages$", 500, "POST")
+        ui.fill(COMPOSER, "please add a comment")
+        ui.js("() => { sendChatMessage(); }")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.until(lambda: len(ui.js(SAID, two)) == 4, "the answer", 40)
+        fast(ui)
+        text = (folder / f"chat-{one}" / "main.tex").read_text("utf-8")
+        assert text.count("fixed by") == 1
+    with ui.case("Chat worktrees", "a chat whose worktree was deleted shows main"):
+        ui.js("i => selectAgentSession(i)", two)
+        ui.js(f"fetch('/api/worktrees/wt-chat-{one}?force=true', {{method: 'DELETE'}})")
+        ui.js("loadNativeWorktrees()")
+        ui.js("i => selectAgentSession(i)", one)
+        assert ui.js("document.getElementById('worktreeSelect').value") == "main"
+    with ui.case("Chat worktrees", "what was undone still says so after a reload"):
+        ui.js("i => selectAgentSession(i)", two)
+        cards = ui.page.locator("#agentChatTimeline [data-undo]")
+        ui.until(lambda: cards.count() == 2, "both changes")
+        cards.last.click()
+        ui.has("#agentChatTimeline", "Undone.")
+        ui.home()
+        tab(ui, "Agents")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.has("#agentChatTimeline", "Undone.")
+        assert cards.count() == 1
+
+
+@flow
+def direct_mode(ui: UI, paths: Paths) -> None:
+    """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
+    main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"
+    before, intro_before = main.read_text("utf-8"), intro.read_text("utf-8")
+    box = "document.getElementById('chkProtectMainBranch').checked"
+    with ui.case("Direct Mode", "the page shows the protection the paper has"):
+        ui.js(PROTECT, False)
+        ui.home()
+        ui.true("window.v17ProtectMain === false")
+        settings(ui, "paper")
+        ui.true(f"!{box}")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(box)
+        ui.page.locator("#chkProtectMainBranch").uncheck()
+        ui.toast("Direct AI Edit enabled")
+        ui.page.locator("#chkProtectMainBranch").check()
+        ui.toast("main branch protected")
+        assert ui.js("window.v17ProtectMain") is False  # the open paper is another one
+    with ui.case("Revise Mode", "the settings of another paper change that paper only"):
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.page.wait_for_timeout(500)
+        ui.js(  # a colour the open paper does not have, or the two could not be told apart
+            """() => { const rgb = c => { const x = document.createElement('i'); x.style.color = c;
+                return x.style.color; };
+              const open = rgb(document.getElementById('subReviseColor').value);
+              [...document.querySelectorAll('#settingsReviseSwatches button')]
+                .find(b => b.style.backgroundColor !== open).click(); }"""
+        )
+        ui.toast("Revise color set to")
+        color = ui.js("document.getElementById('settingsReviseColor').value")
+        saved = {
+            name: ui.js(
+                """async name => (await (await plainFetch('/api/submissions',
+                  {headers: {'X-LeafGit-Paper': name}})).json()).revise.color_hex""",
+                name,
+            )
+            for name in ("other", "matrix")
+        }
+        assert saved["other"] == color != saved["matrix"], (saved, color)
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
+        ui.page.locator("#settingsProject").select_option("matrix")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{saved['matrix']}'")
+        ui.page.locator("#settingsProject").select_option("other")
+        ui.true(f"document.getElementById('settingsReviseColor').value === '{color}'")
+        assert ui.js("document.getElementById('subReviseColor').value") == saved["matrix"]
+    with ui.case("Direct Mode", "a refused change puts the box back", NO):
+        stub(ui, "**/protect-main", {"detail": "Not now."}, 409)
+        ui.page.locator("#chkProtectMainBranch").click()
+        ui.toast("Not now.")
+        ui.true(box)
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Direct Mode", "Undo Run without a run leaves the author's work"):
+        tab(ui, "Agents")
+        main.write_text(before + "% not committed\n", "utf-8")
+        ui.click("#btnNewAgentChat")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("No agent run to undo")
+        assert "% not committed" in main.read_text("utf-8")
+    with ui.case("Direct Mode", "Undo Run leaves what was typed in another file since"):
+        new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        assert main.read_text("utf-8") != before + "% not committed\n"
+        intro.write_text(intro_before + "typed after the run\n", "utf-8")
+        ui.click("#btnUndoDirectRun")
+        ui.toast("Restored main")
+        assert main.read_text("utf-8") == before + "% not committed\n"
+        assert "typed after the run" in intro.read_text("utf-8")
+    main.write_text(before, "utf-8")
+    intro.write_text(intro_before, "utf-8")
+    ui.js(PROTECT, True)
+    ui.home()
+
+
+@flow
+def settings_failures(ui: UI, paths: Paths) -> None:
+    """BH154: Settings, the MCP page and Memory say what went wrong."""
+    with ui.case("Settings failures", "a refused AI setting gives its reason", NO):
+        settings(ui, "agents")
+        ui.true("document.getElementById('aiIdleTimeoutInput').value")
+        ui.fill("#aiOllamaUrlInput", "ftp://x")
+        ui.js("saveAiSettings()")
+        ui.toast("must look like")
+        ui.fill("#aiOllamaUrlInput", "")
+    with ui.case("Settings failures", "an update check without an answer ends", NO):
+        settings(ui, "updates")
+        ui.page.wait_for_timeout(1500)  # the answer the tab asked for on opening is in
+        ui.page.route("**/api/system/**", lambda route: route.abort())
+        ui.js("checkForUpdate()")
+        ui.has("#updMessage", "Could not check")
+        settings(ui, "info")
+        ui.has("#systemInfo", "Could not read")
+        ui.page.unroute_all()
+    with ui.case("Settings failures", "a refused interval says which values are fine", NO):
+        settings(ui, "sync")
+        ui.fill("#daemonInterval", "0")
+        ui.click("#btnToggleDaemon")
+        ui.toast("greater than")
+        ui.fill("#daemonInterval", "300")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Settings failures", "a refused language is not shown as chosen", NO):
+        settings(ui, "paper")
+        ui.page.route(
+            "**/api/project/language*",
+            lambda route: (
+                route.continue_()
+                if route.request.method == "GET"
+                else route.fulfill(
+                    status=409, content_type="application/json", body='{"detail": "No."}'
+                )
+            ),
+        )
+        ui.page.wait_for_timeout(800)  # the section has read the language by then
+        saved = ui.js("document.getElementById('paperLanguage').value")
+        ui.page.locator("#paperLanguage").select_option("vi" if saved == "en" else "en")
+        ui.toast("No.")
+        ui.true(f"document.getElementById('paperLanguage').value === '{saved}'")
+        ui.page.unroute_all()
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Accounts", "a sign-in begun before a reload shows its code again", STUB):
+        settings(ui, "accounts")
+        code = {"state": "waiting", "message": "Type this code", "user_code": "AB12-CD34"}
+        stub(ui, "**/api/auth/browser-login/github", code)
+        stub(ui, "**/api/auth/browser-login", {"detail": "This is already in progress."}, 503)
+        ui.errors.clear()
+        ui.click("#btnLoginGithub")
+        ui.has("#loginStatusGithub", "AB12-CD34")
+        ui.page.unroute_all()
+        ui.js("stopBrowserLoginPoll('github')")
+        ui.errors.clear()  # the answer 503 above was made here
+    with ui.case("Accounts", "a refused cookie gives its reason", NO):
+        ui.fill("#authOlCookieInput", "wrong")
+        ui.click("#btnSaveOverleafAuth")
+        ui.toast("Overleaf rejected this cookie")
+        ui.fill("#authOlCookieInput", "")
+    with ui.case("Accounts", "the connection test names the account"):
+        ui.click("#btnTestAuth")
+        ui.has("#authTestResult", "GitHub: ✓ (matrix)", 20)
+    with ui.case("Accounts", "after signing out, the last sign-in is not shown as valid"):
+        ui.js("renderBrowserLoginStatus('github', 'success', 'Signed in as matrix.', null)")
+        ui.shown("#loginStatusGithub")
+        ui.click(ui.on("disconnectGithubAuth()"))
+        ui.toast("Signed out of GitHub")
+        ui.gone("#loginStatusGithub")
+    with ui.case("Templates", "a template without a name is refused in words", NO):
+        settings(ui, "templates")
+        ui.click("#btnTemplateAdd")
+        ui.toast("Enter a name")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Appearance", "the compile menu keeps its text inside"):
+        ui.click("#btnCompileMenu")
+        menu = "document.getElementById('compileDropdownMenu')"
+        assert ui.js(f"{menu}.scrollWidth <= {menu}.clientWidth")
+        ui.click("#btnCompileMenu")
+    with ui.case("Appearance", "a blue button keeps white text in the light theme"):
+        ui.js("toggleThemeMode()")
+        color = "getComputedStyle(document.getElementById('btnSubmitLock')).color"
+        assert ui.js(color) == "rgb(255, 255, 255)"
+        ui.js("toggleThemeMode()")
+    with ui.case("Appearance", "the terminal's status line can be read in the light theme"):
+        ui.js("document.documentElement.classList.contains('light') || toggleThemeMode()")
+        for part in ("terminalStatus", "ptyFallbackInput"):
+            back = f"getComputedStyle(document.getElementById('{part}')).backgroundColor"
+            assert ui.js(back) == "rgb(255, 255, 255)", (part, ui.js(back))
+        ui.js("toggleThemeMode()")
+    with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
+        tab(ui, "Agents")
+        ui.js("toggleModelPicker()")
+        ui.fill("#modelPickerSearch", "no such model")
+        ui.true("document.body.innerText.includes('No model with this name')")
+        ui.page.route("**/api/agent/scanner*", lambda route: route.abort())
+        ui.js("scanAgentModels(true)")
+        ui.toast("Could not refresh the models")
+        ui.page.unroute_all()
+        ui.home()
+    with ui.case("MCP page", "wrong arguments and a silent server are told", NO):
+        tab(ui, "Mcp")
+        ui.click("#mcpToolList button")
+        ui.fill("#mcpArgsInput", "[]")
+        ui.click("#btnRunMcpTool")
+        ui.toast("MCP tool call failed")
+        assert not any("[object" in t for t in ui.toasts())
+        ui.fill("#mcpArgsInput", "{}")
+        ui.page.route("**/api/mcp/call", lambda route: route.abort())
+        ui.click("#btnRunMcpTool")
+        ui.has("#mcpToolOutput", "did not answer")
+        ui.page.unroute_all()
+    note = paths["paper"] / ".agents" / "memory" / "windows.md"
+    with ui.case("Memory", "a file from a Windows editor shows its entries"):
+        note.write_bytes(b"\xef\xbb\xbf## 2026-01-02 Kept\r\ntext\r\n")
+        tab(ui, "Memory")
+        ui.has("#memoryFiles", "2026-01-02 Kept")
+        note.unlink()
+    with ui.case("Memory", "a server that does not answer is not an empty memory", NO):
+        ui.page.route("**/api/memory", lambda route: route.abort())
+        ui.js("loadMemory()")
+        ui.has("#memoryFiles", "Could not read the memory")
+        ui.page.unroute_all()
+
+
+@flow
+def papers_round5(ui: UI, paths: Paths) -> None:
+    """BH180 to BH199: references, reviews, skills, materials and tickets."""
+    paper = paths["paper"]
+    bib = paper / "round5.bib"
+    slash = "DBLP:conf/nips/X17"
+    bib.write_text(
+        f"@article{{{slash}, title={{A Paper About Gates}}, year={{2017}}}}\n"
+        "@misc{two, title={Second thing}, year={2022}}\n"
+        "@misc{three, title={Third thing}, year={2023}}\n",
+        "utf-8",
+    )
+    ui.home()
+    tab(ui, "Bib")
+    ui.page.locator("#bibFileSelect").select_option("round5.bib")
+    ui.has("#bibCardList", slash)
+    raw = "document.getElementById('bibRawEditor').value"
+
+    def asked(what: str) -> bool:
+        return any(what in d for d in ui.dialogs)
+
+    with ui.case("References", "delete asks first, so that a second click deletes no other", NO):
+        ui.js("selectBibByKey('two')")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibDelete")
+        ui.until(lambda: asked("Delete 'two'"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert "{two," in bib.read_text("utf-8")
+    with ui.case("References", "a key with a slash is deleted"):
+        ui.js("k => selectBibByKey(k)", slash)
+        ui.click("#btnBibDelete")
+        ui.until(lambda: slash not in bib.read_text("utf-8"), "the entry gone")
+    with ui.case("References", "an entry that changed on disk is not overwritten unasked", NO):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{two, title={Second thing}, year={2024}}")
+        text = bib.read_text("utf-8").replace("Third thing", "Third")
+        bib.write_text(text.replace("year={2022}", "year={2022}, note={By the agent}"), "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        ui.accept_dialogs = True
+        assert "By the agent" in bib.read_text("utf-8") and "2024" in ui.js(raw)
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: "2024" in bib.read_text("utf-8"), "saved over it")
+    with ui.case("References", "a second press of Save adds no second entry"):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{cats, title={A Whole New Work On Cats}, year={2021}}")
+        ui.js("() => { saveBibEntry(); saveBibEntry(); }")
+        ui.toast("another paper than 'two'")
+        ui.page.wait_for_timeout(500)
+        assert bib.read_text("utf-8").count("Cats}") == 1
+    with ui.case("References", "a lookup never replaces typed text unasked", NO):
+        found = {"title": "Found", "bibtex": "@misc{found, title={Found}}", "source": "crossref"}
+        stub(ui, "**/api/bib/search", found)
+        slow(ui, "/api/bib/search", 600, "POST")
+        ui.js("selectBibByKey('two')")
+        ui.fill("#scholarQueryInput", "10.1000/x")
+        ui.accept_dialogs = False
+        ui.js("() => { fetchScholarBibtex(); }")
+        ui.fill("#bibRawEditor", "typed meanwhile")
+        ui.page.wait_for_timeout(1200)
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("fetchScholarBibtex()")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("selectBibByKey('three')")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.accept_dialogs = True
+        ui.js("fetchScholarBibtex()")
+        ui.true(f"{raw}.includes('{{found,')")
+        fast(ui)
+        ui.page.unroute_all()
+    ui.fill("#bibRawEditor", "")
+    bib.unlink()
+    notebooks = paths["base"] / "notebooks"
+    signed_in = notebooks / "signed-in"
+    config = paper / ".paper_materials" / "notebooklm_config.json"
+    kept = config.read_text("utf-8") if config.is_file() else ""
+    link_notebook(paper)
+    sources = notebooks / "sources-nb-old.json"
+    before = sources.read_text("utf-8") if sources.is_file() else ""
+    sources.write_text(
+        '[{"id": "s1", "title": "One", "url": "https://ex.org/1"},'
+        ' {"id": "s2", "title": "Two", "url": "https://ex.org/2"}]'
+    )
+    tab(ui, "NotebookLM")
+    with ui.case("NotebookLM", "a sync that failed says why and keeps the typed source", NO):
+        signed_in.unlink(missing_ok=True)
+        ui.js(
+            "() => { document.getElementById('nlmManualSourceInput').value = 'https://ex.org/3'; }"
+        )
+        ui.js("syncNotebookLMSources(true)")
+        ui.toast("NotebookLM is not signed in")
+        assert ui.js("document.getElementById('nlmManualSourceInput').value")
+        ui.js("() => { document.getElementById('nlmManualSourceInput').value = ''; }")
+        signed_in.touch()
+    with ui.case("NotebookLM", "removing a source or a note asks first", NO):
+        ui.js("() => { document.getElementById('nlmPullToBibCheck').checked = false; }")
+        ui.js("syncNotebookLMSources(false)")
+        ui.has("#nlmSourcesList", "Two")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#nlmSourcesList button")
+        ui.until(lambda: asked("Remove this source"), "the question")
+        ui.js("deleteStudioNote('x')")
+        ui.accept_dialogs = True
+        assert asked("Delete this note") and '"s1"' in sources.read_text("utf-8")
+    with ui.case("NotebookLM", "a question belongs to the paper it was asked in"):
+        ui.js(
+            "() => ['first', 'second'].forEach(q => { askNotebookLMPreset(q + ' of this paper'); })"
+        )
+        ui.js("switchProject('other')")
+        ui.true("nlmPending.length && nlmPending.every(x => x.state === 'done')", 30)
+        ui.js("switchTab('notebooklm')")
+        ui.page.wait_for_timeout(300)
+        assert "of this paper" not in (ui.page.locator("#nlmQaHistory").text_content() or "")
+        assert ui.js("document.getElementById('nlmNotebookIdInput').value") == ""
+        assert ui.js("document.getElementById('nlmOpenLink').classList.contains('hidden')")
+        assert ui.js("nlmPending.every(x => x.paper === 'matrix')")
+        ui.js("switchProject('matrix')")
+        ui.has("#nlmQaHistory", "second of this paper")
+    if kept:
+        config.write_text(kept, "utf-8")
+    else:
+        config.unlink()
+    if before:
+        sources.write_text(before, "utf-8")
+    else:
+        sources.unlink()
+    # --- reviews ---
+    from pypdf import PdfWriter
+    from pypdf.annotations import Text
+
+    from leafgit.reviews_manager import ReviewsManager
+
+    kept = paper / ".paper_materials" / "reviews"
+    aside = paper.with_name("round5-reviews")
+    if kept.exists():
+        kept.rename(aside)
+    reviews = ReviewsManager(paper)
+    reviews.save_review(
+        "r5a.md",
+        "# Associate Editor\n\n1. Shorten the paper 🙂.\n\n# Reviewer 1\n\n1. 请解释方法 of the paper.\n",
+    )
+    reviews.parse_review_markdown("r5a.md")
+    reviews.save_review(
+        "r5b.md", "# Reviewer 8\n\n1. Add a figure.\n\n# Reviewer 9\n\n1. Add it.\n"
+    )
+    reviews.parse_review_markdown("r5b.md")
+    for ident in ("AE-C1", "R1-C1"):
+        reviews.update_item(
+            "r5a.md",
+            ident,
+            concern="Worry",
+            severity="Minor",
+            action_type="text_edit",
+            rebuttal_response="An answer",
+        )
+    tab(ui, "Reviews")
+    ui.has("#revisionMatrixBody", "AE-C1")
+    with ui.case(
+        "Reviews", "a typed place and an open answer stay when an agent changes the table"
+    ):
+        ui.fill('[data-span-input="AE-C1"]', "main.tex:L1-L2")
+        unfolded = "document.querySelector('[data-review-item=\"R1-C1\"] details').open"
+        ui.js(f"() => {{ {unfolded} = true; }}")
+        reviews.update_item("r5a.md", "R1-C1", concern="Another worry")
+        ui.js("openReviewMatrix(activeReviewFile)")
+        ui.has("#revisionMatrixBody", "Another worry")
+        assert ui.page.locator('[data-span-input="AE-C1"]').input_value() == "main.tex:L1-L2"
+        assert ui.js(unfolded)
+    with ui.case("Reviews", "while another review is read no button of the last one is left", NO):
+        slow(ui, "/api/reviews/r5b.md/matrix", 700)
+        ui.js("() => { openReviewMatrix('r5b.md'); }")
+        ui.gone("#btnResolveReview")
+        assert "AE-C1" not in ui.page.locator("#revisionMatrixBody").inner_text()
+        ui.has("#revisionMatrixBody", "R8-C1")
+        fast(ui)
+    with ui.case(
+        "Reviews", "Agree saves the way that was chosen, and nothing that changed since", NO
+    ):
+        manager = ReviewsManager(paper)
+        body = "".join(f"{n}. Please explain point {n}.\n\n" for n in (1, 2))
+        manager.save_review("r5c.md", "# Reviewer 7\n\n" + body)
+        manager.parse_review_markdown("r5c.md")
+        one, two = (row["item_id"] for row in manager.get_matrix("r5c.md"))
+        for ident in (one, two):
+            manager.update_item(
+                "r5c.md",
+                ident,
+                concern="c",
+                severity="Major",
+                action_type="text_edit",
+                response_plan="Plan A",
+            )
+        ui.js("loadReviews()")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan A")
+        box = f'[data-approve="{one}"]'
+        ui.page.locator(f"{box} select").select_option("rebuttal_only")
+        ui.page.locator(f'[data-approve="{two}"] select').focus()
+        manager.update_item("r5c.md", two, response_plan="Plan B")
+        ui.js("openReviewMatrix('r5c.md')")
+        ui.has("#revisionMatrixBody", "Plan B")
+        assert ui.page.locator(f"{box} select").input_value() == "rebuttal_only"
+        ui.click("#reviewWaiting button")
+        ui.toast("press its own Agree first")
+        ui.click(f"{box} button")
+        ui.toast(f"Agreed: {one}")
+        manager.update_item("r5c.md", two, response_plan="Plan C")
+        ui.click("#reviewWaiting button")
+        ui.toast("changed while you read")
+        ui.has("#revisionMatrixBody", "Plan C")
+        done = {row["item_id"]: row for row in manager.get_matrix("r5c.md")}
+        assert done[one]["action_type"] == "rebuttal_only" and not done[two].get("approved")
+        manager.delete_review("r5c.md")
+        ui.js("openReviewMatrix('r5b.md')")
+        ui.has("#revisionMatrixBody", "R8-C1")
+    with ui.case("Reviews", "comments of an advisor's PDF show at once; a wrong file says so"):
+        annotated = paths["base"] / "advisor r5.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(600, 800)
+        writer.add_annotation(0, Text(rect=(50, 50, 70, 70), text="Làm rõ câu này"))
+        writer.write(annotated)
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.has("#revisionMatrixBody", "Làm rõ câu này")
+        annotated.write_bytes(b"no pdf")
+        ui.page.locator("#advisorPdfInput").set_input_files(str(annotated))
+        ui.until(
+            lambda: "bg-rose-950" in ui.js("document.getElementById('toast').className"), "red"
+        )
+    with ui.case("Reviews", "a letter with emoji and Chinese has a PDF, and says what it lacks"):
+        ui.click("#btnExportRebuttal")
+        ui.until(lambda: any("[?] for: " in t and "🙂" in t for t in ui.toasts()), "toast", 40)
+        ui.shown("#btnDownloadRebuttalPdf")
+    with ui.case("Reviews", "another paper shows no letter of this one", NO):
+        ui.js("switchProject('other')")
+        ui.gone("#rebuttalExportPreview")
+        ui.gone("#btnDownloadRebuttalPdf")
+        ui.js("switchProject('matrix')")
+        ui.toast("Switched to matrix")
+    shutil.rmtree(kept, ignore_errors=True)
+    if aside.exists():
+        aside.rename(kept)
+    # --- materials ---
+    logs = paper / ".paper_materials" / "02_experimental_logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    for name in ("r5a.csv", "r5b.csv"):
+        (logs / name).write_text("step,loss\n" * 3000, "utf-8")
+    pdf_paper(logs / "r5c.pdf", "A Log")
+    tab(ui, "Orchestra")
+    ui.has("#materialsList", "r5a.csv")
+    with ui.case("PaperOrchestra", "a long log is saved whole, a PDF is shown read only"):
+        ui.js("openMaterial('experiment', 'r5a.csv')")
+        ui.until(lambda: len(ui.js("materialText()")) == 30000, "the whole log")
+        ui.js("() => { document.getElementById('materialEditorText').value += 'end\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5a.csv").read_text("utf-8").endswith("end\n"), "saved")
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        before = (logs / "r5c.pdf").read_bytes()
+        ui.js("openMaterial('experiment', 'r5c.pdf')")
+        ui.has("#materialEditorLabel", "read only")
+        ui.click("#btnSaveMaterial")
+        ui.toast("shown read only")
+        assert (logs / "r5c.pdf").read_bytes() == before
+    with ui.case("PaperOrchestra", "a log with Windows line ends keeps them"):
+        (logs / "r5d.csv").write_bytes(b"step,loss\r\n1,2\r\n")
+        ui.js("openMaterial('experiment', 'r5d.csv')")
+        ui.has("#materialEditorLabel", "r5d.csv")
+        ui.js("() => { document.getElementById('materialEditorText').value += '2,1\\n'; }")
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: (logs / "r5d.csv").read_bytes() == b"step,loss\r\n1,2\r\n2,1\r\n", "saved")
+        (logs / "r5d.csv").unlink()
+    with ui.case("PaperOrchestra", "a material and an outline that an agent changed: asks", NO):
+        ui.js("openMaterial('experiment', 'r5b.csv')")
+        ui.has("#materialEditorLabel", "r5b.csv")
+        ui.fill("#materialEditorText", "mine")
+        (logs / "r5b.csv").write_text("by the agent", "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnSaveMaterial")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        assert (logs / "r5b.csv").read_text("utf-8") == "by the agent"
+        assert ui.js("materialText()") == "mine"
+        from leafgit.orchestra import PaperOrchestra
+
+        ui.fill("#orchestraOutlineEditor", '{"mine": 1}')
+        PaperOrchestra(paper).save_outline({"agent": 1})
+        ui.dialogs.clear()
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: asked("The outline changed"), "the question")
+        ui.page.wait_for_timeout(300)
+        assert PaperOrchestra(paper).status().outline_json == {"agent": 1}
+        ui.accept_dialogs = True
+        ui.js("() => { saveMaterialText(); saveMaterialText(); }")
+        ui.until(lambda: (logs / "r5b.csv").read_text("utf-8") == "mine", "saved over it")
+        ui.click(ui.on("saveOrchestraOutline()"))
+        ui.until(lambda: PaperOrchestra(paper).status().outline_json == {"mine": 1}, "saved")
+    with ui.case("PaperOrchestra", "delete, reset and an upload over a log ask first", NO):
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click('li:has-text("r5a.csv") [onclick^="deleteMaterial"]')
+        ui.until(lambda: asked("Delete experiment/r5a.csv"), "the question")
+        ui.click(ui.on("resetOrchestra()"))
+        ui.until(lambda: asked("Reset the pipeline"), "the question")
+        (paths["base"] / "r5a.csv").write_text("other", "utf-8")
+        ui.page.locator("#materialKindSelect").select_option("experiment")
+        ui.page.locator("#materialFileInput").set_input_files(str(paths["base"] / "r5a.csv"))
+        ui.click(ui.on("uploadMaterialFile()"))
+        ui.until(lambda: asked("r5a.csv is there already"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert len((logs / "r5a.csv").read_text("utf-8")) == 30004
+        assert PaperOrchestra(paper).status().outline_json == {"mine": 1}
+        ui.js("resetOrchestra()")
+        ui.until(lambda: not PaperOrchestra(paper).status().outline_json, "reset")
+    # --- tickets ---
+    from leafgit.issues import IssueStore
+
+    store = IssueStore(paper)
+    head = git(paper, "rev-parse", "HEAD")
+    one = store.create("Reviewer 7", "minor-wording", "main.tex", "Reword it").id
+    two = store.create("Reviewer 7", "minor-wording", "main.tex", "Another one").id
+    for ident in (one, two):
+        store.submit_fix(ident, head, f"Done {ident}")
+    tab(ui, "Issues")
+    ui.has("#issueList", two)
+    with ui.case("Tickets", "typed guidance and notes stay with their ticket"):
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        ui.fill("#issueGuidance", "Keep it short")
+        ui.fill("#issueRejectNote", "Still too long")
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        tab(ui, "Ide")
+        tab(ui, "Issues")
+        ui.js("id => selectIssue(id)", one)
+        ui.has("#issueDetail", "Reword it")
+        assert ui.page.locator("#issueGuidance").input_value() == "Keep it short"
+        ui.js("saveIssueGuidance()")
+        ui.toast("Guidance saved")
+        ui.until(lambda: store.get(one).guidance == "Keep it short", "saved")
+        ui.page.wait_for_timeout(400)
+        assert ui.page.locator("#issueRejectNote").input_value() == "Still too long"
+        ui.js("requestIssueChanges()")
+        ui.until(lambda: store.get(one).note == "Still too long", "sent back")
+    with ui.case("Tickets", "while a ticket is read no button of the last one is left", NO):
+        ui.js("id => selectIssue(id)", two)
+        ui.has("#issueDetail", "Another one")
+        slow(ui, f"/api/issues/{one}", 700)
+        ui.js("id => { selectIssue(id); }", one)
+        ui.gone("#issueDetail button:has-text('Approve')")
+        ui.has("#issueDetail", "Reword it")
+        fast(ui)
+    with ui.case("Tickets", "a second click makes no second ticket", NO):
+        ui.js("showIssueForm()")
+        ui.fill("#issueFormSource", "Reviewer 8")
+        ui.fill("#issueFormTarget", "main.tex")
+        ui.js(
+            "() => { for (const _ of [1, 2]) document.getElementById('issueForm').requestSubmit(); }"
+        )
+        ui.toast("Created REV-")
+        ui.page.wait_for_timeout(500)
+        assert len(store.list(source="Reviewer 8")) == 1
+    for ticket in store.list(source="Reviewer"):
+        store.path(ticket.id).unlink()
+    # --- small ones ---
+    with ui.case("References", "a reference that another tab adds shows at once"):
+        bib.write_text("@misc{two, title={Second thing}, year={2022}}\n", "utf-8")
+        ui.home()  # nothing typed is left from the cases above
+        tab(ui, "Bib")
+        ui.page.locator("#bibFileSelect").select_option("round5.bib")
+        ui.has("#bibCountBadge", "entries")
+        add = """bibtex => fetch('/api/bib/add', {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({raw_bibtex: bibtex, bib_file: 'round5.bib'})}).then(r => r.status)"""
+        assert ui.js(add, "@misc{fromtab, title={From Another Tab}, year={2020}}") == 200
+        ui.has("#bibCardList", "fromtab")
+        gone = (
+            "fetch('/api/bib/fromtab?bib_file=round5.bib', {method: 'DELETE'}).then(r => r.status)"
+        )
+        assert ui.js(gone) == 200
+        ui.true("!document.getElementById('bibCardList').innerText.includes('fromtab')")
+    with ui.case("Language", "the box shows the saved language when the server is silent", NO):
+        settings(ui, "paper")
+        ui.until(lambda: ui.js("document.getElementById('paperLanguage').dataset.saved"), "saved")
+        saved = ui.js("document.getElementById('paperLanguage').dataset.saved")
+        away = "**/api/project/language*"
+        ui.page.route(away, lambda r: r.abort() if r.request.method == "PUT" else r.continue_())
+        ui.page.select_option("#paperLanguage", "vi" if saved == "en" else "en")
+        ui.toast("Could not reach LeafGit")
+        ui.true(f"document.getElementById('paperLanguage').value === '{saved}'")
+        ui.page.unroute(away)
+        ui.js("closeAuthModal()")
+    with ui.case("Skills", "text typed while a skill moves or another is made stays", NO):
+        for name in ("r5-one", "r5-two"):
+            (paper / "skills" / name).mkdir(parents=True)
+            (paper / "skills" / name / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: d\n---\nBody\n", "utf-8"
+            )
+        ui.home()
+        tab(ui, "Skills")
+        ui.until(
+            lambda: ui.js("skillTreeData.files.some(f => f.path === 'skills/r5-one/SKILL.md')"),
+            "listed",
+        )
+        ui.js("openSkillFile('skills/r5-one/SKILL.md')")
+        ui.has("#skillBreadcrumb", "r5-one")
+        ui.js("() => { skillPreviewMode = false; showSkillBody(); }")
+        value = "document.getElementById('skillEditorText').value"
+        slow(ui, "/api/skill-files/", 900, "POST")
+        ui.js("openSkillMove('skills/r5-one')")
+        ui.fill("#skillMoveName", "r5-new")
+        ui.js("() => { moveSkillEntry(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed on")
+        ui.has("#skillBreadcrumb", "r5-new")
+        ui.true(f"{value}.includes('typed on')")
+        ui.js("saveSelectedSkill()")
+        assert "typed on" in (paper / "skills" / "r5-new" / "SKILL.md").read_text("utf-8")
+        ui.js("toggleAddRepoSkillForm(true)")
+        ui.fill("#newRepoSkillName", "r5-made")
+        ui.js("() => { createRepoCustomSkill(); }")
+        ui.page.locator("#skillEditorText").press("Control+End")
+        ui.page.locator("#skillEditorText").type("typed more")
+        ui.toast("Created skills/r5-made")
+        ui.true(f"{value}.includes('typed more')")
+        fast(ui)
+        for name in ("r5-new", "r5-two", "r5-made"):
+            shutil.rmtree(paper / "skills" / name)
+        ui.home()
+    with ui.case("Links", "a late answer of the paper picked before does not show", NO):
+        settings(ui, "paper")
+        ui.has("#linkRow-notebooklm", "Link & lock", 20)
+        first, second = ui.js(
+            """() => { const s = document.getElementById('settingsProject');
+            return [s.value, [...s.options].map(o => o.value).find(v => v !== s.value)]; }"""
+        )
+        slow(ui, f"links/notebooklm\\?project={first}", 1500)
+        slow(ui, f"project/language\\?project={first}", 1500)
+        ui.js("name => { loadProjectLinks(name); }", first)
+        ui.page.wait_for_timeout(300)
+        ui.js("name => { loadProjectLinks(name); }", second)
+        ui.page.wait_for_timeout(2500)
+        fast(ui)
+        assert ui.page.locator("#settingsProject").input_value() == second
+        assert ui.page.locator("#linksProject").inner_text() == second
+        ui.js("closeAuthModal()")
+    with ui.case("NotebookLM", "a note that the server refuses is told", NO):
+        tab(ui, "NotebookLM")
+        full = {"detail": "Disk is full."}
+        stub(ui, "**/api/notebooklm/notes**", full, 400)
+        ui.js("() => { deleteStudioNote('x'); }")
+        ui.toast("Could not delete the note")
+        ui.js("() => { window._nlmRecentQa = [{question: 'q', answer: 'a'}]; }")
+        ui.js("() => { saveAnswerToStudioNote(0); }")
+        ui.toast("Could not save Studio Note")
+        ui.js("() => showToast('')")
+        ui.js("() => { runStudioPreset('faq', 'FAQ', 'attention?'); }")
+        ui.toast("Could not save Studio Note", 30)
+        ui.page.unroute("**/api/notebooklm/notes**")
+    with ui.case("Papers", "a late answer of the paper left does not show in the next one", NO):
+        ui.home()
+        ui.js(
+            """paper => { const now = window.fetch; window.fetch = async (url, how) => {
+              const [mine, res] = [shownPaper === paper, await now(url, how)];
+              const read = /^.api.(bib|reviews|materials|orchestra|notebooklm.status)/.test(url);
+              if (mine && read) await new Promise(r => setTimeout(r, 2500));
+              return res; }; }""",
+            paths["paper"].name,
+        )
+        ui.js(
+            """() => { loadBibEntries(); loadReviews(); loadOrchestraAndMaterials();
+            loadNotebookLMStatus(); switchProject('other'); }"""
+        )
+        ui.true("shownPaper === 'other'", 15)
+        for load in ("loadBibEntries", "loadReviews", "loadOrchestraAndMaterials"):
+            ui.js(f"{load}()")
+        shown = """['bibCardList', 'reviewRoundList', 'materialsList', 'nlmQaHistory']
+          .map(id => document.getElementById(id).innerHTML).join('|')"""
+        before = ui.js(shown)
+        ui.page.wait_for_timeout(3500)
+        assert ui.js(shown) == before
+        ui.home()
+        ui.js(f"switchProject('{paths['paper'].name}')")
+        ui.true(f"shownPaper === '{paths['paper'].name}'", 15)
+    # --- small screens ---
+    with ui.case(
+        "Layout", "on a phone and a tablet the chat has room, and its list opens and closes"
+    ):
+        shown_size = ui.page.viewport_size
+        try:
+            for width, height in ((360, 740), (768, 1024), (820, 1180)):
+                ui.page.set_viewport_size({"width": width, "height": height})
+                ui.home()
+                for opener, menu, inside in (
+                    ("#btnProjectPicker", "#projectPicker", "#btnNewProject"),
+                    ("#btnCompileMenu", "#compileDropdownMenu", "#btnClearCache"),
+                ):
+                    ui.click(opener)
+                    ui.shown(menu)
+                    # On top at both ends: nothing cuts the menu or covers it
+                    ui.true(
+                        f"""(() => {{ const e = document.querySelector('{inside}');
+                        const r = e.getBoundingClientRect(), y = r.top + r.height / 2;
+                        return [r.left + 3, r.right - 3].every(x => e.contains(document.elementFromPoint(x, y)));
+                        }})()"""
+                    )
+                    ui.click(opener)
+                    ui.gone(menu)
+                ui.js("switchTab('agents')")
+                box = "document.getElementById('chatComposerInput').getBoundingClientRect().width"
+                ui.true(f"{box} > {width * 0.7}")
+                ui.fill("#chatComposerInput", f"Hello at {width}")
+                ui.click("[onclick='sendChatMessage()']")
+                ui.has("#agentDetailLinks", "Bind Remote")
+                ui.click("#btnToggleChatSidebar")
+                ui.shown("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnToggleChatSidebar")
+                ui.click("#agentSidebarPanel [data-session-id]")
+                ui.gone("#agentSidebarPanel")
+                ui.click("#btnTogglePtyDrawer")
+                ui.shown("#ptyDrawerPanel")
+                ui.click("#ptyDrawerPanel [title='Hide inspector drawer']")
+                ui.gone("#ptyDrawerPanel")
+                ui.true(
+                    """(() => { const [left, right] = document.querySelector('body > header').children;
+                    return innerWidth < 640 || [...left.children].every(e => e.getBoundingClientRect().right
+                      <= right.getBoundingClientRect().left + 1); })()"""
+                )
+        finally:
+            ui.page.set_viewport_size(shown_size)
+            ui.home()
+    with ui.case("Layout", "Fit width shows the whole width of a page on a phone"):
+        ui.page.set_viewport_size({"width": 360, "height": 740})
+        try:
+            tab(ui, "Ide")
+            ui.click("#btnCompile")
+            ui.toast("Compiled successfully", 60)
+            ui.click("#layoutModePdf")
+            ui.true(
+                """(() => { const page = document.querySelector('#pdfCanvasContainer canvas');
+                const pane = document.getElementById('pdfViewport');
+                return page && page.getBoundingClientRect().width > 100
+                  && pane.scrollWidth <= pane.clientWidth; })()""",
+                20,
+            )
+        finally:
+            ui.page.set_viewport_size(shown_size)
+            ui.click("#layoutModeBoth")  # the layout is remembered: later flows need the PDF
+            ui.home()

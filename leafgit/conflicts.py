@@ -40,6 +40,7 @@ Take = Literal["local", "remote", "local-remote", "remote-local", "edit"]
 _MARKER = 40  # long enough that no line of a paper is taken for one
 _LINES = re.compile(rb"[^\n]*\n|[^\n]+$")
 _REGULAR = {"100644", "100755"}
+_OURS, _THEIRS = "~HEAD", "~theirs"
 _DRAFT = Path(".leafgit") / "resolve_draft.json"
 
 
@@ -129,6 +130,10 @@ def _check_repo(engine: SyncEngine) -> str:
     branch = engine.git.current_branch()
     if branch in ("HEAD", OVERLEAF_BRANCH):
         raise ConflictError(f"Check out your working branch first (now on {branch}).")
+    try:
+        engine.git.refuse_half_merge()
+    except GitError as exc:
+        raise ConflictError(str(exc)) from exc
     if _ref(engine, "MERGE_HEAD") or engine.git.run_raw(["ls-files", "-u"]).stdout:
         raise ConflictError("A Git merge is half done here: finish it or `git merge --abort`.")
     if _ref(engine, "HEAD") is None:
@@ -174,7 +179,9 @@ def _merge_tree(engine: SyncEngine, ours: str, theirs: str) -> tuple[str, dict[s
         for entry in takewhile(bool, fields[1:]):  # informational messages follow
             meta, path = entry.split(b"\t", 1)
             mode, oid, stage = meta.decode().split()
-            stages.setdefault(os.fsdecode(path), {})[int(stage)] = (mode, oid)
+            # A file in the way of a folder is listed as "name~<commit>", another one every time.
+            name = os.fsdecode(path).replace(f"~{ours}", _OURS).replace(f"~{theirs}", _THEIRS)
+            stages.setdefault(name, {})[int(stage)] = (mode, oid)
         if not stages:
             raise ConflictError("Git cannot merge these histories file by file; use Git.")
     return fields[0].decode(), stages
@@ -466,6 +473,11 @@ def save_draft(engine: SyncEngine, choices: Mapping[str, Choice]) -> None:
 # Applying ---------------------------------------------------------------------------
 
 
+def _in_index(engine: SyncEngine, index: Path, path: str) -> bool:
+    """Whether the index holds this file, or a folder of this name."""
+    return bool(engine._git_with_index(index, ["--literal-pathspecs", "ls-files", "--", path]))
+
+
 def _merge_commit(
     engine: SyncEngine, found: ConflictSet, resolved: dict[str, tuple[str, bytes | None]]
 ) -> str:
@@ -478,10 +490,17 @@ def _merge_commit(
         index = Path(tmp) / "index"
         engine._git_with_index(index, ["read-tree", tree])
         # Removals first, so a file can take the place of a folder.
-        for path, (mode, data) in sorted(resolved.items(), key=lambda item: item[1][1] is not None):
-            if data is None:
+        for name, (mode, data) in sorted(resolved.items(), key=lambda item: item[1][1] is not None):
+            path = name.replace(_OURS, f"~{local}").replace(_THEIRS, f"~{found.theirs}")
+            moved = path != name and _in_index(engine, index, path)
+            path = path if moved else name
+            if data is None or moved:
                 engine._git_with_index(index, ["update-index", "--force-remove", "--", path])
+            if data is None:
                 continue
+            if moved:  # its own name again, unless the folder in its way stays
+                plain = name.removesuffix(_OURS).removesuffix(_THEIRS)
+                path = name if _in_index(engine, index, plain) else plain
             oid = _git(engine, ["hash-object", "-w", "--stdin"], data).decode().strip()
             engine._git_with_index(
                 index, ["update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}"]
@@ -506,7 +525,7 @@ def _refresh_remote(engine: SyncEngine, found: ConflictSet) -> None:
         return
     tree = ["rev-parse", f"{OVERLEAF_BRANCH}^{{tree}}"]
     before = engine.git._run(tree)
-    engine._pull_snapshot(found.branch)
+    engine._pull_snapshot()
     if engine.git._run(tree) != before:
         raise ConflictMoved(moved)
     found.theirs = engine.git._run(["rev-parse", OVERLEAF_BRANCH])

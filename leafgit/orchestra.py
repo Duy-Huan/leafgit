@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from leafgit.claim_check import GATE_SECONDS, literature_gate
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import one_writer, save_json, writing
 from leafgit.git_ops import GitManager
 from leafgit.materials import MATERIALS_DIR_NAME, MaterialsManager
 from leafgit.overleaf_wrapper import DATA_DIR
@@ -72,7 +72,7 @@ class PaperOrchestra:
         self.patience = patience  # seconds to wait for the check of the citations
         self.materials = MaterialsManager(self.repo_path)
         self.state_path = self.repo_path / MATERIALS_DIR_NAME / "orchestra_state.json"
-        self.git = GitManager(self.repo_path)
+        self.git = GitManager(self.root)
 
     def _load(self) -> OrchestraState:
         if not self.state_path.exists():
@@ -86,7 +86,7 @@ class PaperOrchestra:
     def _save(self, state: OrchestraState) -> OrchestraState:
         self.materials.ensure_structure()
         state.updated_at = datetime.now(UTC).isoformat()
-        atomic_write_text(self.state_path, state.model_dump_json(indent=2))
+        save_json(self.state_path, state.model_dump_json(indent=2))
         return state
 
     @staticmethod
@@ -101,10 +101,12 @@ class PaperOrchestra:
         """Return current PaperOrchestra workflow state."""
         return self._load()
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def reset(self) -> OrchestraState:
         """Reset PaperOrchestra workflow state back to materials stage."""
         return self._save(OrchestraState())
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def save_outline(self, outline_json: dict[str, Any]) -> OrchestraState:
         """Step 1 (Outline Agent): persist structured JSON outline and advance stage."""
         if not isinstance(outline_json, dict):
@@ -114,6 +116,7 @@ class PaperOrchestra:
         self._advance(state, "plotting_and_lit")
         return self._save(state)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def register_figure(
         self, path: str, caption: str, source_script: str | None = None
     ) -> OrchestraState:
@@ -189,11 +192,19 @@ class PaperOrchestra:
             ),
         }
         if started:
-            self._save(state)
+            with writing(self.repo_path):  # a figure may have come in between
+                state = self._load()
+                self._advance(state, _STAGE_OF_PROMPT[stage])
+                self._save(state)
         return prompts[stage] + unchecked
 
     def _literature_done(self) -> str:
         return literature_gate(self.repo_path, self.root, self.main_tex, self.patience)
+
+    def _is_of_this_draft(self, sha: str) -> bool:
+        """Whether a checkpoint is in the history of this folder. The main folder and every
+        worktree share the state, and the text of one must not replace that of another."""
+        return self.git.run_raw(["merge-base", "--is-ancestor", sha, "HEAD"]).returncode == 0
 
     def _restore_checkpoint(self, sha: str) -> str:
         """Bring the paper back to a checkpoint as a new commit; return the discarded state.
@@ -203,8 +214,9 @@ class PaperOrchestra:
         """
         self.git.auto_backup("pre-rollback")
         discarded = self.git._run(["rev-parse", "--short", "HEAD"])
-        # Inputs and data are not part of the draft being judged.
-        keep = [f":(exclude){name}" for name in (".paper_materials", ".leafgit", DATA_DIR)]
+        # Inputs, data, submissions and tickets are not part of the draft being judged.
+        others = (".paper_materials", ".leafgit", ".agents", DATA_DIR)
+        keep = [f":(exclude){name}" for name in others]
         self.git._run(["restore", f"--source={sha}", "--staged", "--worktree", "--", ".", *keep])
         self.git.commit(f"chore(orchestra): roll back to {sha}", add_all=False)
         return discarded
@@ -222,10 +234,17 @@ class PaperOrchestra:
                 f"Invalid verdict: {verdict}. Expected one of: improvement, neutral, degradation."
             )
 
-        state = self._load()
-        if verdict == "improvement" and state.current_stage not in ("refinement", "ready"):
+        stage = self._load().current_stage
+        if verdict == "improvement" and stage not in ("refinement", "ready"):
             self._literature_done()  # an improvement moves the paper to Refinement
-        rolled_back = False
+        with writing(self.repo_path):
+            return self._judge(verdict, feedback, score, auto_rollback)
+
+    def _judge(
+        self, verdict: str, feedback: str, score: float | None, auto_rollback: bool
+    ) -> dict[str, Any]:
+        state = self._load()
+        rolled_back, note = False, ""
         backup_sha: str | None = None
         checkpoint_sha: str | None = None
 
@@ -249,8 +268,11 @@ class PaperOrchestra:
         ):
             if not _GIT_SHA_RE.match(state.last_good_checkpoint):
                 raise ValueError(f"Invalid checkpoint SHA: {state.last_good_checkpoint!r}")
-            backup_sha = self._restore_checkpoint(state.last_good_checkpoint)
-            rolled_back = True
+            if self._is_of_this_draft(state.last_good_checkpoint):
+                backup_sha = self._restore_checkpoint(state.last_good_checkpoint)
+                rolled_back = True
+            else:
+                note = "The last good checkpoint is of another worktree: nothing was rolled back."
 
         entry: dict[str, Any] = {
             "round": len(state.review_history) + 1,
@@ -262,6 +284,8 @@ class PaperOrchestra:
             "backup_sha": backup_sha,
             "timestamp": datetime.now(UTC).isoformat(),
         }
+        if note:
+            entry["note"] = note
         state.review_history.append(entry)
         self._save(state)
         return entry

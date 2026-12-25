@@ -12,8 +12,8 @@ from leafgit.bib_manager import (
     BibManager,
     ScholarBibClient,
     ScholarRateLimitError,
+    format_bibtex_entry,
     parse_bibtex,
-    serialize_bibtex,
 )
 
 SAMPLE_BIB = """@article{smith2025,
@@ -46,7 +46,7 @@ def test_parse_and_serialize_bibtex_roundtrip() -> None:
     assert entries[1].cite_key == "huan2026leafgit"
     assert entries[1].venue == "ICML"
 
-    serialized = serialize_bibtex(entries)
+    serialized = "\n\n".join(format_bibtex_entry(e) for e in entries)
     reparsed = parse_bibtex(serialized)
     assert [e.cite_key for e in reparsed] == ["smith2025", "huan2026leafgit"]
 

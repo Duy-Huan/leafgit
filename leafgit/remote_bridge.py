@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import json
 import re
+import shutil
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -121,6 +122,7 @@ def main() -> None:
         "assistant_message": assistant_text,
         "model_name": model_name,
         "is_compaction": event == "PreCompact",
+        "repo": str(Path(__file__).resolve().parents[2]),
     }
     base_url = os.environ.get("LEAFGIT_URL", __LEAFGIT_URL_JSON__).rstrip("/")
     req = urllib.request.Request(
@@ -270,7 +272,8 @@ def install_remote_command_and_hooks(
             if isinstance(loaded, dict):
                 existing_cfg = loaded
         except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            existing_cfg = {}
+            # Often one comma too many: the author's permissions in it must not be lost.
+            shutil.copy2(settings_file, settings_file.with_name(f"{settings_file.name}.bak"))
 
     hooks = existing_cfg.get("hooks")
     if not isinstance(hooks, dict):
@@ -317,6 +320,10 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
+
+# the paper this script was written into; none when the text is run without a file
+REPO = str(Path(__file__).resolve().parents[2]) if "__file__" in globals() else ""
 
 
 def _api_request(base_url: str, path: str, payload: dict | None = None) -> dict:
@@ -416,7 +423,9 @@ def _run_native_cli(provider: str, prompt: str, session_uid: str, model: str | N
 
 
 def run_once(base_url: str, provider: str | None = None) -> int:
-    q = f"?provider={urllib.parse.quote(provider)}" if provider else ""
+    q = f"?repo={urllib.parse.quote(REPO)}"
+    if provider:
+        q += f"&provider={urllib.parse.quote(provider)}"
     data = _api_request(base_url, f"/api/remote-sync/pending{q}")
     items = data.get("prompts") or []
     for item in items:
@@ -434,6 +443,7 @@ def run_once(base_url: str, provider: str | None = None) -> int:
                 "native_session_id": item.get("session_uid", ""),
                 "assistant_message": reply,
                 "model_name": item.get("model_name"),
+                "repo": REPO,
             },
         )
     return len(items)

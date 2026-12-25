@@ -131,7 +131,9 @@ def test_a_remark_can_become_a_comment_and_a_comment_several(repo: Path) -> None
             mcp_server.update_review_item(FILE, "R1-C2", parts=wrong)
     # Reading the review again keeps what is known, in the order of the review.
     rows = ReviewsManager(repo).parse_review_markdown(FILE)["rows"]
-    assert [r["item_id"] for r in rows] == ["R1-N1", "R1-C1b", "R1-C2", "R2-C1", "R2-C2"]
+    # R1-C1a too, which nobody answered yet: without it the reviewer's words would be lost.
+    ids = ["R1-N1", "R1-C1a", "R1-C1b", "R1-C2", "R2-C1", "R2-C2"]
+    assert [r["item_id"] for r in rows] == ids
 
 
 def test_what_was_worked_on_survives_a_new_reading(repo: Path) -> None:

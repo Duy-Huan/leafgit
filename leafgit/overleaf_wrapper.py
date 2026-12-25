@@ -97,7 +97,8 @@ def _is_private(parts: tuple[str, ...]) -> bool:
     return bool(parts) and (parts[0] == DATA_DIR or any(part in IGNORED_DIRS for part in parts))
 
 
-_GRAPHICS_RE = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+_GRAPHICS_RE = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})+)\}")
+_PICTURES = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
 _GRAPHICSPATH_RE = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^}]*\})+)\s*\}")
 _COMMENT_RE = re.compile(r"(?<!\\)%.*")
 
@@ -147,7 +148,9 @@ def referenced_pdfs(root: Path) -> set[str]:
     found: set[str] = set()
     for source, text in sources:
         for name in _GRAPHICS_RE.findall(text):
-            wanted = name.strip() if Path(name.strip()).suffix else f"{name.strip()}.pdf"
+            wanted = re.sub(r"[{}]", "", name).strip()  # `{{plot.v1}.pdf}`
+            if not wanted.lower().endswith(_PICTURES):
+                wanted += ".pdf"
             if not wanted.lower().endswith(".pdf"):
                 continue
             for base in (root, source.parent):
@@ -158,6 +161,19 @@ def referenced_pdfs(root: Path) -> set[str]:
                         if not _is_private(rel.parts):
                             found.add(rel.as_posix())
     return found
+
+
+def prune_empty_dirs(root: Path, keep: set[str] | None = None) -> None:
+    for directory in sorted(
+        (p for p in root.rglob("*") if p.is_dir() and not p.is_symlink()),
+        key=lambda p: len(p.parts),
+        reverse=True,
+    ):
+        rel_parts = directory.relative_to(root).parts
+        if _is_private(rel_parts) or "/".join(rel_parts) in (keep or ()):
+            continue
+        if not any(directory.iterdir()):
+            directory.rmdir()
 
 
 def withheld_files(root: Path) -> set[str]:
@@ -213,9 +229,9 @@ def is_local_only(rel_posix: str) -> bool:
 
 def _validate_project_id(project_id: str) -> str:
     clean = project_id.strip()
-    if clean == "local_only":
+    if clean in ("", "local_only"):
         raise OverleafCommandError("This project is not linked to an Overleaf project.")
-    if not clean or clean.startswith("-") or any(ch.isspace() for ch in clean):
+    if clean.startswith("-") or any(ch.isspace() for ch in clean):
         raise ValueError(f"Invalid Overleaf project ID: {project_id!r}")
     return clean
 
@@ -390,18 +406,6 @@ class OverleafClient:
         command = "delete-file" if item.get("type") == "file" else "delete-doc"
         return [command, project_id, entity_id]
 
-    def _prune_empty_dirs(self, root: Path) -> None:
-        for directory in sorted(
-            (p for p in root.rglob("*") if p.is_dir()),
-            key=lambda p: len(p.parts),
-            reverse=True,
-        ):
-            rel_parts = directory.relative_to(root).parts
-            if _is_private(rel_parts):
-                continue
-            if not any(directory.iterdir()):
-                directory.rmdir()
-
     def pull(self, project_id: str, dest_dir: Path, mirror: bool = True) -> list[str]:
         """Download Overleaf project archive and mirror it into dest_dir for worktree parity."""
         clean_id = _validate_project_id(project_id)
@@ -440,7 +444,7 @@ class OverleafClient:
                 rel_posix = existing.relative_to(dest_root).as_posix()
                 if rel_posix not in extracted and not is_local_only(rel_posix):
                     existing.unlink()
-            self._prune_empty_dirs(dest_root)
+            prune_empty_dirs(dest_root)
 
         return sorted(extracted)
 
@@ -581,6 +585,14 @@ class OverleafClient:
             exists = rel_posix in remote_by_path
             if expected is not None and not exists and rel_posix in expected:
                 self.stale.append(rel_posix)  # deleted there: do not bring it back
+                continue
+            places = {parent.as_posix() for parent in Path(rel_posix).parents}
+            if (
+                rel_posix in self.folders
+                or not places.isdisjoint(remote_by_path)
+                or any(path.startswith(f"{rel_posix}/") for path in remote_by_path)
+            ):
+                self.skipped.append(rel_posix)  # a file there where this needs a folder, or so
                 continue
             # A document the caller has not seen must still be empty.
             known = None if expected is None else expected.get(rel_posix, b"")

@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import hmac
+import inspect
 import ipaddress
 import logging
 import mimetypes
@@ -14,10 +15,12 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -31,6 +34,15 @@ from leafgit import file_locks
 from leafgit.chat_queue import ChatQueue, QueueError
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
+from leafgit.fsutil import (
+    atomic_write_bytes,
+    atomic_write_text,
+    lines_of,
+    one_writer,
+    os_error_text,
+    save_source,
+    writing,
+)
 from leafgit.git_ops import GitError, GitManager
 from leafgit.overleaf_wrapper import IGNORED_DIRS, OverleafAuthError, OverleafClient, OverleafError
 from leafgit.registry import (
@@ -42,6 +54,7 @@ from leafgit.registry import (
     ProjectRegistry,
     RegistryError,
 )
+from leafgit.worktree_registry import WorktreeRegistryError
 
 STATIC_DIR = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
@@ -58,6 +71,12 @@ class AddProjectRequest(BaseModel):
 class SaveFileRequest(BaseModel):
     path: str
     content: str
+    # The text as it was opened: when the file on disk is another one by now, nothing is written.
+    base: str | None = None
+
+
+class ShareRequest(BaseModel):
+    on: bool
 
 
 class CreateEntryRequest(BaseModel):
@@ -147,6 +166,7 @@ class BibAddRequest(BaseModel):
     bib_file: str = "refs.bib"
     raw_bibtex: str
     replace_cite_key: str | None = None
+    base: str | None = None  # the entry as the author saw it: 409 when the file has another one
     sync_tex: bool = True
 
 
@@ -215,6 +235,7 @@ class RemoteSyncEventRequest(BaseModel):
     remote_url: str | None = None
     model_name: str | None = None
     is_compaction: bool = False
+    repo: str = ""
 
 
 class RemoteSyncInstallRequest(BaseModel):
@@ -245,6 +266,7 @@ class RemoteDispatchRequest(BaseModel):
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
     refs: list[ChatRef] = Field(default_factory=list, max_length=24)
+    skill_auto: bool = False  # a chat message: LeafGit may add skills when Skill auto is on
 
 
 class ChatQueueRequest(BaseModel):
@@ -260,6 +282,7 @@ class ChatQueueRequest(BaseModel):
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
     refs: list[ChatRef] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    skill_auto: bool = False
 
 
 class ChatQueuePatch(BaseModel):
@@ -284,6 +307,7 @@ class AiSettingsUpdateRequest(BaseModel):
     max_wall_seconds: int | None = None
     ollama_url: str | None = None
     ollama_num_ctx: int | None = None
+    skill_auto: bool | None = None
 
 
 class ResolveSelectionRequest(BaseModel):
@@ -385,6 +409,7 @@ class ReviewApproveRequest(BaseModel):
     action_type: str | None = None
     note: str = Field(default="", max_length=1000)
     undo: bool = False
+    seen: dict[str, str] | None = None  # the directions that the page showed
 
 
 class ReviewCloseRequest(BaseModel):
@@ -462,14 +487,19 @@ def _safe_path(root: Path, rel_path: str) -> Path:
 def _writable_path(root: Path, rel_path: str) -> Path:
     """Like _safe_path, but refuse writes into .git (hooks and config can execute code)."""
     target = _safe_path(root, rel_path)
-    if ".git" in target.relative_to(root.resolve()).parts:
+    if ".git" in target.relative_to(root.resolve()).as_posix().lower().split("/"):
         raise HTTPException(status_code=400, detail="Writing inside .git is not allowed.")
     if target.name.lower() in LATEXMK_RC_NAMES:
         raise HTTPException(status_code=400, detail="latexmkrc files cannot be changed here.")
     return target
 
 
+# The paper that the asking page shows (header X-LeafGit-Paper). Another tab or a terminal may have
+# opened another one since: what the page saves, deletes or sends must not land there.
+_page_paper: ContextVar[str] = ContextVar("page_paper", default="")
+
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+ATTACHMENTS_DIR = ".paper_materials/chat_attachments"  # files attached to a chat message
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".ts.net")
 
 
@@ -561,6 +591,19 @@ def _compile_search_pattern(query: str, regex: bool, case_sensitive: bool) -> An
         raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}") from exc
 
 
+def _replace_in_lines(pattern: Any, replacement: Any, text: str) -> tuple[str, int]:
+    """Replace what Find lists: Find looks at one line at a time, so `^` and `$` mean a line and
+    `\\s+$` leaves the line ends. Only a search that names a line break itself goes across lines."""
+    if "\n" in pattern.pattern or "\\n" in pattern.pattern:
+        return pattern.subn(replacement, text)  # type: ignore[no-any-return]
+    parts = re.split(r"(\r\n|\r|\n)", text)
+    total = 0
+    for i in range(0, len(parts), 2):
+        parts[i], count = pattern.subn(replacement, parts[i])
+        total += count
+    return "".join(parts), total
+
+
 def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     from leafgit.overleaf_wrapper import TEXT_SUFFIXES
 
@@ -609,6 +652,7 @@ def create_app(
     from leafgit.web.pty_manager import PtyManager
     from leafgit.web.ref_routes import refs_router
     from leafgit.web.scm_routes import scm_router
+    from leafgit.web.skill_routes import skills_router
     from leafgit.web.submission_routes import submission_router
     from leafgit.web.version_routes import version_router
     from leafgit.web.vscode_routes import vscode_router
@@ -644,7 +688,11 @@ def create_app(
         return f"{provider} turn could not finish ({what}). Send the message again."
 
     turn_counts: dict[int, int] = {}  # chat id -> turns started and not yet finished
-    restart_items: dict[int, dict[str, Any]] = {}  # a Steer waiting for the stopped turn to end
+    # Steers at the front of the queue that wait for the turn they stopped to end
+    queue_locks: dict[int, asyncio.Lock] = {}
+    # Chats whose next queued message is on its way: idle for nobody who asks meanwhile
+    starting: Counter[int] = Counter()
+    restarting: dict[int, int] = {}
     mcp_state = {"url": ""}  # where the agents of a turn reach LeafGit's MCP server
 
     def _turn_active(sid: int) -> bool:
@@ -690,7 +738,7 @@ def create_app(
             logger.exception("Starting the next queued message of session %s failed", sid)
 
     fastapi_app = FastAPI(
-        title="LeafGit Web IDE & Sync Dashboard", version="1.37.0", lifespan=lifespan
+        title="LeafGit Web IDE & Sync Dashboard", version="1.38.0", lifespan=lifespan
     )
     bus = EventBus(config_dir=config_dir)
     session_store = AgentSessionStore(config_dir=config_dir)
@@ -735,7 +783,9 @@ def create_app(
         from leafgit import agent_context
 
         path = request.url.path
-        mains = agent_context.watched_mains()
+        # A turn's own workspace too, but only around a quick write: the agent works there.
+        quick = path.startswith("/api/files") or path == "/api/search/replace"
+        mains = agent_context.watched_mains(turns=quick)
         if (
             not mains
             or request.method in _SAFE_METHODS
@@ -780,7 +830,16 @@ def create_app(
             )
             if not valid:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+        # An image, a frame or a download cannot send a header; its address says it.
+        paper = unquote(request.headers.get("x-leafgit-paper", ""))
+        _page_paper.set(paper or request.query_params.get("paper", ""))
         return await call_next(request)
+
+    from leafgit.mesh_share import Gate
+
+    fastapi_app.add_middleware(  # added last, so it is the first to see a request
+        Gate, config_dir=config_dir, server_token=resolved_token or "", cookie_name=_cookie_name
+    )
 
     @fastapi_app.exception_handler(GitError)
     async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
@@ -791,6 +850,10 @@ def create_app(
         # A broken projects.yaml is the author's to fix: say so, never a 500 (MN05).
         status = 404 if isinstance(exc, ProjectNotFoundError) else 409
         return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+    @fastapi_app.exception_handler(WorktreeRegistryError)
+    async def _worktree_list_error(_request: Request, exc: WorktreeRegistryError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @fastapi_app.exception_handler(OverleafError)
     async def _overleaf_error(_request: Request, exc: OverleafError) -> JSONResponse:
@@ -807,10 +870,44 @@ def create_app(
         return ProjectRegistry(config_dir=config_dir)
 
     def _active_project() -> Any:
+        """The paper of the page that asks; for everyone else the active one."""
         try:
-            return _registry().get_project()
+            return _registry().get_project(_page_paper.get() or None)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _project_of(repo: str) -> Any:
+        """The paper whose script calls (it need not be the active one)."""
+        if repo:
+            folder = Path(repo).resolve()
+            for proj in _registry().list_projects():
+                if Path(proj.path).resolve() in (folder, *folder.parents):  # also from a worktree
+                    return proj
+        return _active_project()
+
+    def _shown_project() -> Any:
+        """Like `_active_project`, or None without any paper."""
+        return _active_project() if _page_paper.get() else _registry().get_active()
+
+    def _change_roots(proj: Any) -> list[Path]:
+        """The folders that may hold a change of a chat turn."""
+        from leafgit.worktree_registry import WorktreeRegistry
+
+        records = WorktreeRegistry(proj.path).list_records()
+        return [proj.path, *(proj.path / rec.rel_path for rec in records)]
+
+    def _tell_undone(proj: Any, messages: list[dict[str, Any]]) -> None:
+        """A message keeps its change as the turn left it: say what was undone since, and offer
+        no Undo for a change that went with its worktree."""
+        from leafgit import chat_changes
+
+        cards = [a for m in messages for a in m["attachments"] if a.get("change_id")]
+        roots = _change_roots(proj) if cards else []
+        for card in cards:
+            undone = chat_changes.is_undone(roots, card["change_id"])
+            card["undone"] = bool(undone)
+            if undone is None:
+                card["files"] = [{**f, "undoable": False} for f in card["files"]]
 
     def _locked_409(proj: Any, rel: str) -> None:
         """The author locked this file against AI agents: refuse (409) to change it."""
@@ -881,12 +978,17 @@ def create_app(
 
     @fastapi_app.exception_handler(FileNotFoundError)
     def missing_file(_request: Request, exc: FileNotFoundError) -> JSONResponse:
-        from leafgit.fsutil import os_error_text
-
         return JSONResponse({"detail": os_error_text(exc)}, status_code=404)
 
+    @fastapi_app.exception_handler(OSError)
+    def disk_error(_request: Request, exc: OSError) -> JSONResponse:
+        # A full disk or a folder without write permission is the author's to know of.
+        logger.warning("The request failed on the disk", exc_info=exc)
+        return JSONResponse({"detail": os_error_text(exc)}, status_code=400)
+
+    @fastapi_app.exception_handler(OverflowError)  # a number that SQLite cannot hold
     @fastapi_app.exception_handler(ValueError)
-    def bad_value(_request: Request, exc: ValueError) -> JSONResponse:
+    def bad_value(_request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
     fastapi_app.include_router(account_router(config_dir))
@@ -898,6 +1000,11 @@ def create_app(
     fastapi_app.include_router(presentation_router(_active_project, bus))
     fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
+    fastapi_app.include_router(
+        skills_router(
+            _active_project, bus, lambda: load_ai_settings(effective_cfg_dir)["skill_auto"]
+        )
+    )
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
     vscode_proxy, stop_vscode = vscode_router(_active_project, _websocket_allowed)
     fastapi_app.include_router(vscode_proxy)
@@ -1048,7 +1155,7 @@ def create_app(
         return {"deleted": rel}
 
     @fastapi_app.post("/api/files/upload", status_code=201)
-    async def upload_entry(
+    def upload_entry(
         folder: str = Query(""),
         overwrite: bool = Query(False),
         file: UploadFile = File(...),
@@ -1058,13 +1165,12 @@ def create_app(
         name = Path(file.filename or "").name
         target = _tree_path(root, f"{folder}/{name}" if folder else name)
         rel = target.relative_to(root.resolve()).as_posix()
-        data = await file.read()
-        if target.exists() and not (overwrite and target.is_file()):
-            raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
+        data = file.file.read()
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("wb" if overwrite else "xb") as fp:
-                fp.write(data)
+            with writing(root):
+                if target.exists() and not (overwrite and target.is_file()):
+                    raise HTTPException(status_code=409, detail=f"Already exists: {rel}")
+                atomic_write_bytes(target, data)
         except OSError as exc:
             raise HTTPException(status_code=400, detail=f"Cannot upload: {exc.strerror}") from exc
         _tree_changed(proj.name, f"Uploaded {rel}", rel)
@@ -1101,12 +1207,16 @@ def create_app(
             or mimetypes.guess_type(target.name)[0]
             or "application/octet-stream"
         )
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if mime != "application/pdf":  # (its viewer does not open in a sandbox)
+            # An HTML or SVG file of the paper must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
         return FileResponse(
             path=target,
             filename=target.name,
             media_type=mime,
             content_disposition_type="inline",
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            headers=headers,
         )
 
     @fastapi_app.get("/api/files/content")
@@ -1118,11 +1228,19 @@ def create_app(
         return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
 
     @fastapi_app.put("/api/files/content")
+    @one_writer(lambda req: _active_project().path)
     def save_file(req: SaveFileRequest) -> dict[str, Any]:
         proj = _active_project()
         target = _writable_path(_workspace_root(proj), req.path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(req.content, encoding="utf-8")
+        if target.is_dir():
+            raise HTTPException(status_code=400, detail=f"{req.path or 'This'} is a folder.")
+        if req.base is not None and target.is_file():
+            now = target.read_text(encoding="utf-8", errors="replace")
+            if now not in (req.base.replace("\r\n", "\n"), req.content.replace("\r\n", "\n")):
+                raise HTTPException(
+                    status_code=409, detail=f"{req.path} changed on disk since you opened it."
+                )
+        save_source(target, req.content)
         bus.publish_sync(
             SyncEvent(
                 event_type="file_saved",
@@ -1142,7 +1260,7 @@ def create_app(
         for path in _iter_text_files(root, req.file_path):
             rel = path.relative_to(root).as_posix()
             for lineno, line in enumerate(
-                path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+                lines_of(path.read_text(encoding="utf-8", errors="replace")), start=1
             ):
                 m = pattern.search(line)
                 if m:
@@ -1157,6 +1275,7 @@ def create_app(
         return {"query": req.query, "total_matches": len(matches), "matches": matches}
 
     @fastapi_app.post("/api/search/replace")
+    @one_writer(lambda req: _active_project().path)
     def search_replace(req: ReplaceRequest) -> dict[str, Any]:
         proj = _active_project()
         root = _workspace_root(proj)
@@ -1179,13 +1298,13 @@ def create_app(
             except UnicodeDecodeError:
                 continue  # rewriting a non-UTF-8 file would destroy its characters
             try:
-                updated, count = pattern.subn(replacement, original)
+                updated, count = _replace_in_lines(pattern, replacement, original)
             except (re.error, IndexError) as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid replacement: {exc}") from exc
             if count > 0:
                 pending.append((path, updated, count))
         for path, updated, count in pending:
-            path.write_bytes(updated.encode("utf-8"))
+            atomic_write_text(path.resolve(), updated)  # a link stays a link
             files_modified.append(path.relative_to(root).as_posix())
             total_replacements += count
         if files_modified:
@@ -1327,7 +1446,7 @@ def create_app(
     @fastapi_app.post("/api/ai/suggest")
     def ai_suggest(req: AiSuggestRequest) -> dict[str, str]:
         try:
-            language = _registry().get_project(None).language
+            language = _registry().get_project(_page_paper.get() or None).language
         except RegistryError:
             language = "en"
         return suggester.suggest(req.provider, req.model, req.before, req.after, language)
@@ -1762,7 +1881,7 @@ def create_app(
         target = _safe_path(ws, bib_file)
         return PaperReader(ws).enrich_bib(target, cite_key=cite_key)
 
-    @fastapi_app.get("/api/bib/{cite_key}/read")
+    @fastapi_app.get("/api/bib/{cite_key:path}/read")  # keys such as DBLP:conf/nips/X
     def bib_read_paper_api(
         cite_key: str, bib_file: str = Query("refs.bib"), max_chars: int = Query(8000)
     ) -> dict[str, Any]:
@@ -1794,36 +1913,38 @@ def create_app(
         return {"project": proj.name, "materials": [m.model_dump() for m in items]}
 
     @fastapi_app.get("/api/materials/content")
-    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, str]:
+    def read_material_api(kind: str = Query(...), name: str = Query(...)) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
         try:
-            content = MaterialsManager(proj.path).read_material(kind, name)
+            shown = MaterialsManager(proj.path).for_editing(kind, name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"kind": kind, "name": name, "content": content}
+        return {"kind": kind, "name": name, **shown}
 
     @fastapi_app.post("/api/materials/text")
     def save_material_text_api(payload: dict[str, str]) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
 
         proj = _active_project()
+        kind = payload.get("kind", "idea")
+        name = payload.get("name", "01_idea_summary.md")
+        materials = MaterialsManager(proj.path)
         try:
-            item = MaterialsManager(proj.path).import_text(
-                payload.get("kind", "idea"),
-                payload.get("name", "01_idea_summary.md"),
-                payload.get("content", ""),
-            )
+            if "base" in payload and materials.changed_since(kind, name, payload["base"]):
+                raise HTTPException(status_code=409, detail=f"{kind}/{name} changed on disk.")
+            item = materials.import_text(kind, name, payload.get("content", ""))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return item.model_dump()
+        return {**item.model_dump(), "hash": materials.for_editing(kind, name)["hash"]}
 
     @fastapi_app.post("/api/materials/upload")
     async def upload_material_api(
         kind: str = Query("experiment"),
+        ask: bool = Query(False),
         file: UploadFile = File(...),
     ) -> dict[str, Any]:
         from leafgit.materials import MaterialsManager
@@ -1832,6 +1953,8 @@ def create_app(
         data = await file.read()
         filename = file.filename or "upload.txt"
         try:
+            if ask and (old := MaterialsManager(proj.path).replaces(kind, filename, data)):
+                raise HTTPException(status_code=409, detail=old)
             item = MaterialsManager(proj.path).import_bytes(kind, filename, data)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1881,7 +2004,7 @@ def create_app(
 
         proj = _active_project()
         try:
-            entry = PaperOrchestra(proj.path, main_tex=proj.main_tex).record_review(
+            entry = PaperOrchestra(proj.path, _workspace_root(proj), proj.main_tex).record_review(
                 verdict=str(payload.get("verdict", "")),
                 feedback=str(payload.get("feedback", "")),
                 score=payload.get("score"),
@@ -1909,7 +2032,7 @@ def create_app(
         from leafgit.help import help_groups
 
         try:
-            repo = ProjectRegistry(config_dir).get_project(None).path
+            repo = _registry().get_project(_page_paper.get() or None).path
         except (RegistryError, ValueError):
             repo = None
         return {"groups": help_groups(repo)}
@@ -1950,75 +2073,19 @@ def create_app(
         manifest.record(proj, "language")
         return {**_language_state(proj), "problem": problem}
 
-    @fastapi_app.get("/api/skills")
-    def list_skills_api() -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
-
     @fastapi_app.get("/api/agent/skills")
     def agent_skills_api(agent: str = Query("claude")) -> dict[str, Any]:
         """The agent's own skills, for the chat's `/` menu (LeafGit's skills are under `@`)."""
         from leafgit.agent_skills import list_agent_skills
 
         try:
-            repo = _registry().get_project().path
+            repo = _registry().get_project(_page_paper.get() or None).path
         except ProjectNotFoundError:
             repo = None
         try:
             return {"agent": agent, "skills": list_agent_skills(agent, repo)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @fastapi_app.get("/api/skills/suggest")
-    def suggest_skills_api(worktree: str = Query("")) -> dict[str, Any]:
-        from leafgit.orchestra import PaperOrchestra
-        from leafgit.skills_manager import suggest_skills
-
-        proj = _active_project()
-        stage = PaperOrchestra(proj.path).status().current_stage
-        return {"stage": stage, "worktree": worktree, "skills": suggest_skills(stage, worktree)}
-
-    @fastapi_app.get("/api/skills/{skill_name}")
-    def get_skill_api(skill_name: str) -> dict[str, str]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            content = SkillsManager(proj.path).get_skill(skill_name)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"name": skill_name, "content": content}
-
-    @fastapi_app.put("/api/skills/{skill_name}")
-    def save_skill_api(skill_name: str, payload: dict[str, str]) -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            return SkillsManager(proj.path).save_skill(skill_name, payload.get("content", ""))
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @fastapi_app.delete("/api/skills/{skill_name}")
-    def delete_skill_api(skill_name: str) -> dict[str, Any]:
-        from leafgit.skills_manager import SkillsManager
-
-        proj = _active_project()
-        try:
-            deleted = SkillsManager(proj.path).delete_skill(skill_name)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Repo skill '{skill_name}' not found.")
-        return {"deleted": skill_name}
 
     @fastapi_app.get("/api/reviews")
     def list_reviews_api() -> dict[str, Any]:
@@ -2046,7 +2113,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @fastapi_app.post("/api/reviews/upload")
-    async def upload_review_files_api(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    def upload_review_files_api(files: list[UploadFile] = File(...)) -> dict[str, Any]:
         from leafgit.reviews_manager import ReviewsManager
 
         proj = _active_project()
@@ -2056,7 +2123,7 @@ def create_app(
             fname = Path(uf.filename or "reviewer.md").name
             if not fname.endswith(".md"):
                 fname = f"{fname}.md"
-            raw = (await uf.read()).decode("utf-8", errors="replace")
+            raw = uf.file.read().decode("utf-8", errors="replace")
             info = mgr.save_review(fname, raw)
             parsed = mgr.parse_review_markdown(info["name"])
             saved.append({**info, "item_count": parsed["item_count"]})
@@ -2097,7 +2164,7 @@ def create_app(
         allowed, blocked = [], []
         for row in targets:
             try:
-                check_autofix(proj.path, row)
+                check_autofix(proj.path, row, paper_root=_workspace_root(proj))
                 allowed.append(row)
             except AutoFixBlocked as exc:
                 blocked.append(exc.to_dict())
@@ -2142,13 +2209,17 @@ def create_app(
 
         proj = _active_project()
         span = req.target_location.strip()
-        if not span_resolves(proj.path, span):
+        root = _workspace_root(proj)
+        if not span_resolves(root, span):
             raise HTTPException(status_code=400, detail=SPAN_HINT)
         try:
             row = ReviewsManager(proj.path).update_item(review_file, item_id, target_location=span)
         except (ValueError, FileNotFoundError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"project": proj.name, "item": {**row, "autofix": autofix_state(proj.path, row)}}
+        return {
+            "project": proj.name,
+            "item": {**row, "autofix": autofix_state(proj.path, row, root)},
+        }
 
     @fastapi_app.post("/api/reviews/{review_file}/approve")
     def approve_review_api(review_file: str, req: ReviewApproveRequest) -> dict[str, Any]:
@@ -2158,7 +2229,7 @@ def create_app(
         proj = _active_project()
         try:
             done = ReviewsManager(proj.path).approve(
-                review_file, req.item_ids, req.note, req.action_type, req.undo
+                review_file, req.item_ids, req.note, req.action_type, req.undo, req.seen
             )
         except (FileNotFoundError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
@@ -2215,7 +2286,7 @@ def create_app(
 
         proj = _active_project()
         try:
-            row = ReviewsManager(proj.path).auto_link_revise_diff(
+            row = ReviewsManager(proj.path, _workspace_root(proj)).auto_link_revise_diff(
                 req.review_file, req.item_id, file_path=req.file_path
             )
         except (ValueError, FileNotFoundError, KeyError) as exc:
@@ -2304,7 +2375,7 @@ def create_app(
 
     @fastapi_app.get("/api/reviews/{review_file}/matrix")
     def get_review_matrix_api(review_file: str) -> dict[str, Any]:
-        from leafgit.review_check import needs_approval
+        from leafgit.review_check import direction_of, needs_approval
         from leafgit.reviews_manager import ReviewsManager
         from leafgit.revision_guard import autofix_state
 
@@ -2317,11 +2388,13 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         states = manager.states(review_file)
+        root = _workspace_root(proj)
         shown: list[dict[str, Any]] = [
             {
                 **r,
-                "autofix": autofix_state(proj.path, r),
+                "autofix": autofix_state(proj.path, r, root),
                 "needs_approval": needs_approval(r),
+                "direction": direction_of(r),
                 **states[str(r.get("item_id", ""))],
             }
             for r in rows
@@ -2349,7 +2422,7 @@ def create_app(
 
     @fastapi_app.post("/api/bib/add")
     def bib_add_api(req: BibAddRequest) -> dict[str, Any]:
-        from leafgit.bib_manager import BibManager
+        from leafgit.bib_manager import BibManager, ChangedEntryError
 
         proj = _active_project()
         ws, wid, branch, _is_main = _workspace_info(proj)
@@ -2361,7 +2434,10 @@ def create_app(
                 replace_cite_key=req.replace_cite_key,
                 repo_path=ws if req.sync_tex else None,
                 log_root=ws,
+                base=req.base,
             )
+        except ChangedEntryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         bus.publish_sync(
@@ -2498,7 +2574,7 @@ def create_app(
         )
         return payload
 
-    @fastapi_app.delete("/api/bib/{cite_key}")
+    @fastapi_app.delete("/api/bib/{cite_key:path}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:
         from leafgit.bib_manager import BibManager
 
@@ -2507,14 +2583,23 @@ def create_app(
         target = _safe_path(ws, bib_file)
         if not BibManager().delete_entry(target, cite_key):
             raise HTTPException(status_code=404, detail=f"Reference '{cite_key}' not found.")
+        bus.publish_sync(
+            SyncEvent(
+                event_type="bib_updated",
+                project=proj.name,
+                message=f"Deleted reference '{cite_key}' from {bib_file}",
+                payload={"cite_key": cite_key, "bib_file": bib_file},
+            )
+        )
         return {"deleted": cite_key}
 
     @fastapi_app.get("/api/mcp/tools")
-    def mcp_tools() -> dict[str, Any]:
+    def mcp_tools(request: Request) -> dict[str, Any]:
         import json
 
         from leafgit.mcp_server import get_mcp_tools_manifest
 
+        base = f"http://127.0.0.1:{request.url.port or 8765}/mcp"
         local_cfg = {
             "mcpServers": {
                 "leafgit": {
@@ -2527,7 +2612,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=claude",
+                    "url": f"{base}?agent=claude",
                 }
             }
         }
@@ -2535,7 +2620,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=agy",
+                    "url": f"{base}?agent=agy",
                 }
             }
         }
@@ -2543,7 +2628,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=codex",
+                    "url": f"{base}?agent=codex",
                 }
             }
         }
@@ -2562,8 +2647,12 @@ def create_app(
     @fastapi_app.post("/api/mcp/call")
     def mcp_call(req: McpCallRequest) -> dict[str, Any]:
         from leafgit.agent_sessions import current_agent_source
-        from leafgit.mcp_server import invoke_mcp_tool
+        from leafgit.mcp_server import MCP_TOOL_FUNCTIONS, invoke_mcp_tool
 
+        # Without a paper in the arguments, the tool works on the one that the page shows.
+        paper, tool = _page_paper.get(), MCP_TOOL_FUNCTIONS.get(req.tool)
+        if paper and tool and "project" in inspect.signature(tool).parameters:
+            req.arguments["project"] = req.arguments.get("project") or paper
         prev_cfg = os.environ.get("LEAFGIT_CONFIG_DIR")
         if config_dir is not None:
             os.environ["LEAFGIT_CONFIG_DIR"] = str(config_dir)
@@ -2631,6 +2720,7 @@ def create_app(
     chat_queue = ChatQueue(effective_cfg_dir)
     context_meter = ContextMeter(effective_cfg_dir)
     direct_checkpoints: dict[int, str] = {}  # chat -> commit to go back to (Direct Mode)
+    direct_runs: dict[str, str] = {}  # paper -> what its last Direct Mode turn changed
     dirty_buffers: dict[str, list[str]] = {}
 
     @fastapi_app.get("/api/ide/dirty-files")
@@ -2682,6 +2772,7 @@ def create_app(
                 max_wall_seconds=req.max_wall_seconds,
                 ollama_url=req.ollama_url,
                 ollama_num_ctx=req.ollama_num_ctx,
+                skill_auto=req.skill_auto,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2733,23 +2824,27 @@ def create_app(
     def set_protect_main(name: str, req: ProtectMainRequest) -> dict[str, Any]:
         reg = _registry()
         try:
-            proj = reg.get_project(name)
+            proj = reg.update_project(name, protect_main_branch=req.protect_main_branch)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        proj.protect_main_branch = req.protect_main_branch
-        reg.save()
         return {"project": proj.name, "protect_main_branch": proj.protect_main_branch}
 
     @fastapi_app.post("/api/worktrees/undo-checkpoint")
     def undo_direct_checkpoint(req: UndoCheckpointRequest) -> dict[str, Any]:
-        from leafgit import permissions
+        """Undo what the last Direct Mode turn changed, and nothing the author did since."""
+        from leafgit import chat_changes
 
         proj = _active_project()
+        if not re.fullmatch(r"(?:[0-9a-f]{7,40})?", req.checkpoint_sha.strip()):
+            raise HTTPException(status_code=400, detail="Invalid checkpoint SHA.")
+        change_id = direct_runs.get(proj.name)
+        if change_id is None:
+            return {"project": proj.name, "restored": False, "files": []}
         try:
-            res = permissions.undo_checkpoint(proj.path, req.checkpoint_sha)
-        except permissions.PermissionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, **res}
+            change = chat_changes.undo(proj.path, change_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc.args[0])) from exc
+        return {"project": proj.name, "restored": True, "files": change["files"]}
 
     @fastapi_app.get("/api/agent/usage")
     async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -2769,7 +2864,7 @@ def create_app(
         has_commit: bool | None = Query(None),
         limit: int = Query(50, ge=1, le=200),
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         sessions = session_store.list_sessions(
             project=active.name if active else None,
             agent_name=agent_name,
@@ -2813,9 +2908,8 @@ def create_app(
     def list_agent_remotes() -> dict[str, Any]:
         from leafgit.agent_sessions import get_device_id, load_active_remotes
 
-        reg = _registry()
-        node_cfg = reg.get_node_config()
-        active = reg.get_active()
+        node_cfg = _registry().get_node_config()
+        active = _shown_project()
         remotes = load_active_remotes(active.path) if active else {}
         return {
             "device_id": node_cfg.get("device_name") or get_device_id(),
@@ -2848,6 +2942,8 @@ def create_app(
         detail = session_store.get_session_detail(session_id)
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+        with contextlib.suppress(RegistryError, WorktreeRegistryError):  # a paper removed
+            _tell_undone(_registry().get_project(detail["session"]["project"]), detail["messages"])
         return detail
 
     @fastapi_app.get("/api/agent/sessions/{session_id}/handoff")
@@ -2866,7 +2962,7 @@ def create_app(
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/compact")
     def compact_agent_session_api(session_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         ctx = session_store.compact_session(
             session_id=session_id,
             summary=payload.get("summary"),
@@ -2881,7 +2977,7 @@ def create_app(
 
     @fastapi_app.put("/api/agent/sessions/{session_id}/pins")
     def update_agent_session_pins_api(session_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         updated = session_store.update_pins(
             session_id=session_id,
             pinned_files=list(payload.get("pinned_files") or []),
@@ -2895,7 +2991,7 @@ def create_app(
     def post_agent_message(session_id: int, req: AgentMessageCreateRequest) -> dict[str, Any]:
         if session_store.get_session_detail(session_id) is None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
-        active = _registry().get_active()
+        active = _shown_project()
         msg = session_store.add_message(
             session_id=session_id,
             role=req.role,
@@ -2923,7 +3019,7 @@ def create_app(
 
     @fastapi_app.patch("/api/agent/sessions/{session_id}/remote")
     def update_agent_remote_url(session_id: int, req: RemoteSessionUpdateRequest) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         updated = session_store.update_remote_url(
             session_id, req.remote_url.strip(), repo_path=active.path if active else None
         )
@@ -2945,7 +3041,7 @@ def create_app(
                 detail=f"Unknown provider {req.agent_name!r}. Use one of: "
                 + ", ".join(model_scanner_providers),
             )
-        active = _registry().get_active()
+        active = _shown_project()
         session_store.update_session_model(
             session_id,
             provider,
@@ -2960,7 +3056,7 @@ def create_app(
     def update_agent_session_title(
         session_id: int, req: SessionTitleUpdateRequest
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         try:
             updated = session_store.update_session_title(
                 session_id,
@@ -2978,10 +3074,13 @@ def create_app(
         import uuid
 
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         att_dir.mkdir(parents=True, exist_ok=True)
         raw_name = Path(file.filename or "paste.png").name
         safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_name)
+        while len(safe_name.encode()) > 200:  # a file name holds 255 bytes, with the prefix
+            stem, dot, ext = safe_name.rpartition(".")
+            safe_name = f"{stem[:-1]}{dot}{ext}" if stem else safe_name[:-1]
         unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
         target = att_dir / unique_name
         data = await file.read()
@@ -2997,7 +3096,7 @@ def create_app(
         return {
             "filename": unique_name,
             "original_name": raw_name,
-            "rel_path": f".paper_materials/chat_attachments/{unique_name}",
+            "rel_path": f"{ATTACHMENTS_DIR}/{unique_name}",
             "url": f"/api/agent/attachments/{unique_name}",
             "content_type": ctype,
             "size": len(data),
@@ -3007,18 +3106,22 @@ def create_app(
     @fastapi_app.get("/api/agent/attachments/{filename}")
     def get_agent_attachment(filename: str) -> FileResponse:
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         target = _safe_path(att_dir, filename)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"Attachment not found: {filename}")
-        return FileResponse(path=target)
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if target.suffix.lower() != ".pdf":  # (its viewer does not open in a sandbox)
+            # An attached HTML or SVG file must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
+        return FileResponse(path=target, headers=headers)
 
     @fastapi_app.get("/api/agent/actions")
     def list_agent_actions(
         agent_source: str | None = Query(None),
         limit: int = Query(50, ge=1, le=200),
     ) -> dict[str, Any]:
-        active = _registry().get_active()
+        active = _shown_project()
         actions = session_store.list_actions(
             project=active.name if active else None,
             agent_source=agent_source,
@@ -3057,6 +3160,7 @@ def create_app(
         session_id: str = Query("default"),
         persist: bool = Query(True),
         worktree_id: str | None = Query(None),
+        paper: str = Query(""),
         token: str | None = Query(None),
     ) -> None:
         import contextlib
@@ -3068,7 +3172,12 @@ def create_app(
             await websocket.close(code=1008)
             return
 
-        active = _registry().get_active()
+        _page_paper.set(paper)
+        try:
+            active = _shown_project()
+        except HTTPException:  # the paper was removed from LeafGit meanwhile
+            await websocket.close(code=1008)
+            return
         if active is not None:
             try:
                 cwd, _, _ = resolve_workspace_path(active.path, worktree_id)
@@ -3127,7 +3236,7 @@ def create_app(
     async def remote_sync_event(req: RemoteSyncEventRequest) -> dict[str, Any]:
         from leafgit.remote_bridge import process_remote_sync_event
 
-        proj = _active_project()
+        proj = _project_of(req.repo)
         # A chat turn runs `claude -p`, whose hooks report it too; the chat has it already.
         chat_uid = (req.native_session_id or "").replace("-", "")
         if req.hook_event and _chat_busy(chat_uid):
@@ -3177,7 +3286,9 @@ def create_app(
 
         changes: list[dict[str, Any]] = []
         leaked_main: list[str] = []
+        put_back = f".leafgit/put-back/{sid}-{int(time.time())}"
         main_watch: agent_context.MainWatch | None = None
+        turn_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
@@ -3197,7 +3308,14 @@ def create_app(
         workspace_path = resolution.workspace_path
         is_main = resolution.is_main
         wid = resolution.worktree_id
+        # The popup shows the history of the workspace it was asked in, wherever the turn works.
+        log_wid = (req.worktree_id or "main") if req.popup else wid
         run_id = f"run-{sid}-{int(time.time() * 1000)}"
+        turn_dirs = [workspace_path]
+        if not is_main:  # the files attached to a chat stay in the main folder
+            attached = proj.path.resolve() / ATTACHMENTS_DIR
+            attached.mkdir(parents=True, exist_ok=True)
+            turn_dirs.append(attached)
         workspace_pins.pin(run_id, wid)
         if resolution.auto_created:
             await bus.publish(
@@ -3227,6 +3345,8 @@ def create_app(
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt, provider)
+                    if not is_main:
+                        prompt = _absolute_attachments(proj, prompt)
                     if compacting:
                         if switched or not conversation_exists(session_id_of(req.session_uid)):
                             raise AgentError(
@@ -3235,7 +3355,7 @@ def create_app(
                             )
                     elif req.pending_handoff or switched:
                         hb = handoff_compiler.compile_handoff(
-                            proj.path, workspace_path, wid, popup=req.popup
+                            proj.path, workspace_path, log_wid, popup=req.popup
                         )
                         prompt = f"{hb}\n\n{prompt}"
                     # Read at the start: unlocking during the turn does not help the agent.
@@ -3283,7 +3403,9 @@ def create_app(
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
                                 before = chat_changes.snapshot(workspace_path)
+                                turn_watch = agent_context.watch_turn(workspace_path, before)
                             if is_main and not proj.protect_main_branch:
+                                direct_runs.pop(proj.name, None)
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
                             with contextlib.suppress(ValueError):
@@ -3294,7 +3416,7 @@ def create_app(
                         history = [
                             {"role": str(t["role"]), "content": str(t["content"])}
                             for t in handoff_compiler.read_transcript(
-                                proj.path, wid, popup=req.popup, limit=12
+                                proj.path, log_wid, popup=req.popup, limit=12
                             )
                         ]
 
@@ -3380,7 +3502,7 @@ def create_app(
                                 timeout=int(ai_cfg["idle_timeout_seconds"]),
                                 max_wall=float(ai_cfg["max_wall_seconds"]),
                                 system_prompt=ctx_rules,
-                                add_dirs=[workspace_path],
+                                add_dirs=turn_dirs,
                                 mcp_url=turn_mcp_url,
                                 worktree_id=wid,
                                 ollama_url=str(ai_cfg["ollama_url"]),
@@ -3403,13 +3525,18 @@ def create_app(
                                 done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
+                                if is_main and not proj.protect_main_branch:
+                                    direct_runs[proj.name] = str(done["change_id"])
                             if main_watch is not None:
                                 agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(
-                                    proj.path, main_watch.before, main_watch.head
+                                    proj.path,
+                                    main_watch.before,
+                                    main_watch.head,
+                                    proj.path / put_back,
                                 )
                     if leaked_main:
-                        reply = f"{reply}{agent_context.format_main_leak_warning(leaked_main)}"
+                        reply += agent_context.format_main_leak_warning(leaked_main, put_back)
                 except (AgentError, ValueError, OSError) as exc:
                     turn_failed = True
                     reply = f"⚠️ {exc}"
@@ -3419,6 +3546,7 @@ def create_app(
                     reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
             agent_context.unwatch_main(main_watch)
+            agent_context.unwatch_main(turn_watch)
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         if not turn_failed and not str(reply or "").strip():
@@ -3428,7 +3556,7 @@ def create_app(
             with contextlib.suppress(OSError):
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="user",
                     content=req.prompt,
                     provider=req.provider,
@@ -3437,7 +3565,7 @@ def create_app(
                 for steered in active_run.steered:
                     handoff_compiler.append_turn(
                         proj.path,
-                        wid,
+                        log_wid,
                         role="user",
                         content=steered,
                         provider=req.provider,
@@ -3445,7 +3573,7 @@ def create_app(
                     )
                 handoff_compiler.append_turn(
                     proj.path,
-                    wid,
+                    log_wid,
                     role="assistant",
                     content=reply,
                     provider=req.provider,
@@ -3506,10 +3634,24 @@ def create_app(
 
     def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
         """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
+        from leafgit.skill_auto import auto_skills
         from leafgit.skills_manager import SkillsManager
 
+        manager = SkillsManager.at(proj.path, req.worktree_id)
+        wanted: list[tuple[str, str]] = [(s.id, s.mode) for s in req.skills]
         try:
-            ctx = SkillsManager(proj.path).turn_context([(s.id, s.mode) for s in req.skills])
+            if req.skill_auto and load_ai_settings(effective_cfg_dir)["skill_auto"]:
+                picked = auto_skills(
+                    manager,
+                    req.prompt,
+                    proj.main_tex,
+                    worktree=req.worktree_id or "",
+                    attached=[manager.find_skill(name).id for name, _ in wanted],
+                    review_attached=any(r.kind == "review" for r in req.refs),
+                    provider=req.provider,
+                )
+                wanted += [(p["id"], "auto") for p in picked]
+            ctx = manager.turn_context(wanted)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Unknown skill: {exc}") from exc
         except ValueError as exc:
@@ -3625,26 +3767,39 @@ def create_app(
         label = "  ".join(f"{icons[r['kind']]} {r['id']}" for r in item["refs"])
         return f"{label}\n" if label else ""
 
+    def _absolute_attachments(proj: ProjectConfig, text: str) -> str:
+        """The attached files named by their full path: a turn in a worktree has no copy."""
+
+        def full(match: re.Match[str]) -> str:
+            path = str(proj.path.resolve() / match[1])
+            return f'@"{path}"' if " " in path else f"@{path}"
+
+        return re.sub(rf"@({re.escape(ATTACHMENTS_DIR)}/[\w.-]+)", full, text)
+
     def _queued_text(item: dict[str, Any]) -> str:
         """What the agent is told for a queued message: its text and the attached files."""
         refs = [f"@{a['rel_path']}" for a in item["attachments"] if a.get("rel_path")]
         return " ".join([item["prompt"] or "See the attached files.", *refs])
 
     async def _publish_queue(proj: ProjectConfig, sid: int, **extra: Any) -> None:
+        queue = await asyncio.to_thread(chat_queue.list, sid)
         await bus.publish(
             SyncEvent(
                 event_type="chat_queue",
                 project=proj.name,
                 message="Chat queue changed",
-                payload={"session_id": sid, "queue": chat_queue.list(sid), **extra},
+                payload={"session_id": sid, "queue": queue, **extra},
             )
         )
 
     async def _start_queued(proj: ProjectConfig, sid: int, item: dict[str, Any]) -> bool:
-        """Start a queued message as the chat's next turn; back to the front if it cannot."""
+        """Start a queued message as the chat's next turn. It leaves the queue only then: what
+        fails on the way, or a server that is killed, takes no message with it.
+        The caller holds `_queue_turn(sid)`."""
         detail = session_store.get_session_detail(sid)
         if detail is None:
-            return False  # the chat was deleted
+            await asyncio.to_thread(chat_queue.remove, sid, item["id"])  # the chat was deleted
+            return False
         provider = str(item["provider"] or "claude")
         req = RemoteDispatchRequest(
             provider=provider,
@@ -3659,6 +3814,7 @@ def create_app(
             pending_handoff=bool(item["pending_handoff"]),
             skills=[SkillRef(**sk) for sk in item["skills"]],
             refs=[ChatRef(**r) for r in item["refs"]],
+            skill_auto=bool(item.get("skill_auto")),  # chosen now: the paper may have moved on
         )
         native = "agy" if provider == "antigravity" else provider
         held = await asyncio.to_thread(_session_held, native, req.session_uid)
@@ -3666,12 +3822,18 @@ def create_app(
             skill_ctx = _skill_context(proj, req)
         except HTTPException as exc:
             held = held or f"A skill of this message is not available: {exc.detail}"
+        waiting = await asyncio.to_thread(chat_queue.get, sid, item["id"])
+        if _turn_active(sid) or waiting is None:
+            await _publish_queue(proj, sid)
+            return False  # another tab was faster
         if held:
-            chat_queue.add(sid, item, front=True)
             await _publish_queue(proj, sid, error=held)
             return False
-        session_store.update_session_model(sid, native, req.model_name, repo_path=proj.path)
-        msg = session_store.add_message(
+        await asyncio.to_thread(
+            session_store.update_session_model, sid, native, req.model_name, repo_path=proj.path
+        )
+        msg = await asyncio.to_thread(
+            session_store.add_message,
             sid,
             "user",
             _queued_label(item) + (item["prompt"] or "(Attached files)"),
@@ -3681,23 +3843,37 @@ def create_app(
         _launch_turn(
             proj, req, sid, mcp_state["url"] or "http://127.0.0.1:8765/mcp", skill_ctx["block"]
         )
+        # Not in a thread: nothing may see, or stop, a turn whose message still waits to run.
+        chat_queue.remove(sid, item["id"])
         await _publish_queue(proj, sid, started=item["id"], message_id=msg.id, provider=native)
         await _announce_skills(proj, skill_ctx)
         await _announce_refs(proj, _queued_refs(proj, item))
         return True
 
+    @contextlib.contextmanager
+    def _starting(sid: int) -> Iterator[None]:
+        starting[sid] += 1
+        try:
+            yield
+        finally:
+            starting[sid] -= 1
+
+    def _queue_turn(sid: int) -> asyncio.Lock:
+        """One change of a chat's queue at a time, in the order asked: the file is written in a
+        thread, for another process may hold it, and the server must go on meanwhile."""
+        return queue_locks.setdefault(sid, asyncio.Lock())
+
     async def _run_next_queued(proj: ProjectConfig, sid: int, ended_well: bool) -> None:
         """After a turn: a Steer that stopped it goes first, else the next queued message."""
-        restart = restart_items.pop(sid, None)
-        item = (
-            restart if restart is not None else (chat_queue.pop_first(sid) if ended_well else None)
-        )
-        if item is None:
-            return
-        if _turn_active(sid):  # another turn began meanwhile: keep the order
-            chat_queue.add(sid, item, front=True)
-            return
-        await _start_queued(proj, sid, item)
+        with _starting(sid):
+            async with _queue_turn(sid):
+                if _turn_active(sid):  # another turn began meanwhile: this is its end's to do
+                    return
+                if not (restarting.pop(sid, 0) or ended_well):
+                    return
+                item = await asyncio.to_thread(chat_queue.first, sid)
+                if item is not None:
+                    await _start_queued(proj, sid, item)
 
     def _queue_session(session_id: int) -> ProjectConfig:
         if session_store.get_session_detail(session_id) is None:
@@ -3706,9 +3882,12 @@ def create_app(
         return proj
 
     @fastapi_app.get("/api/agent/sessions/{session_id}/queue")
-    async def list_chat_queue(session_id: int) -> dict[str, Any]:
+    def list_chat_queue(session_id: int) -> dict[str, Any]:
         _queue_session(session_id)
-        return {"queue": chat_queue.list(session_id), "running": _turn_active(session_id)}
+        return {
+            "queue": chat_queue.list(session_id),
+            "running": _turn_active(session_id) or starting[session_id] > 0,
+        }
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/queue", status_code=201)
     async def add_chat_queue(
@@ -3716,40 +3895,56 @@ def create_app(
     ) -> dict[str, Any]:
         proj = _queue_session(session_id)
         _skill_context(
-            proj, RemoteDispatchRequest(provider=req.provider, prompt=req.prompt, skills=req.skills)
+            proj,
+            RemoteDispatchRequest(
+                provider=req.provider,
+                prompt=req.prompt,
+                skills=req.skills,
+                worktree_id=req.worktree_id,
+            ),
         )  # an unknown skill is refused now, not when its turn starts
         _remember_mcp_url(request)
-        try:
-            item = chat_queue.add(session_id, req.model_dump())
-        except QueueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        started = False
-        if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
-            first = chat_queue.pop_first(session_id) or item
-            started = await _start_queued(proj, session_id, first)
-        else:
-            await _publish_queue(proj, session_id)
-        return {"item": item, "queue": chat_queue.list(session_id), "started": started}
+        async with _queue_turn(session_id):
+            try:
+                item = await asyncio.to_thread(chat_queue.add, session_id, req.model_dump())
+            except QueueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            started = False
+            if not _turn_active(session_id):  # the turn ended meanwhile: nothing else would run it
+                first = await asyncio.to_thread(chat_queue.first, session_id) or item
+                with _starting(session_id):
+                    started = await _start_queued(proj, session_id, first)
+            else:
+                await _publish_queue(proj, session_id)
+            return {
+                "item": item,
+                "queue": await asyncio.to_thread(chat_queue.list, session_id),
+                "started": started,
+            }
 
     @fastapi_app.patch("/api/agent/sessions/{session_id}/queue/{item_id}")
     async def edit_chat_queue(session_id: int, item_id: str, req: ChatQueuePatch) -> dict[str, Any]:
         proj = _queue_session(session_id)
-        try:
-            item = chat_queue.update(session_id, item_id, prompt=req.prompt, position=req.position)
-        except QueueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if item is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        await _publish_queue(proj, session_id)
-        return {"item": item, "queue": chat_queue.list(session_id)}
+        async with _queue_turn(session_id):
+            try:
+                item = await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, prompt=req.prompt, position=req.position
+                )
+            except QueueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if item is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            await _publish_queue(proj, session_id)
+            return {"item": item, "queue": await asyncio.to_thread(chat_queue.list, session_id)}
 
     @fastapi_app.delete("/api/agent/sessions/{session_id}/queue/{item_id}")
     async def remove_chat_queue(session_id: int, item_id: str) -> dict[str, Any]:
         proj = _queue_session(session_id)
-        if chat_queue.remove(session_id, item_id) is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        await _publish_queue(proj, session_id)
-        return {"queue": chat_queue.list(session_id)}
+        async with _queue_turn(session_id):
+            if await asyncio.to_thread(chat_queue.remove, session_id, item_id) is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            await _publish_queue(proj, session_id)
+            return {"queue": await asyncio.to_thread(chat_queue.list, session_id)}
 
     @fastapi_app.post("/api/agent/sessions/{session_id}/queue/{item_id}/steer")
     async def steer_chat_queue(session_id: int, item_id: str, request: Request) -> dict[str, Any]:
@@ -3761,41 +3956,60 @@ def create_app(
         from leafgit.agent_runner import is_compact
 
         proj = _queue_session(session_id)
-        item = chat_queue.get(session_id, item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="That message is not in the queue.")
-        _remember_mcp_url(request)
-        mode = (
-            "live" if str(item["provider"] or "claude").strip().lower() == "claude" else "restart"
-        )
-        if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
-            chat_queue.remove(session_id, item_id)
-            started = await _start_queued(proj, session_id, item)
-            return {"status": "started" if started else "queued", "mode": mode}
-        if is_compact(str(item["provider"] or "claude"), item["prompt"]):
-            return {"status": "queued", "mode": mode}  # a command of its own, after this turn
-        outcome = run_registry.steer(
-            session_id,
-            "\n\n".join(b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b),
-        )
-        if outcome == "restart":
-            chat_queue.remove(session_id, item_id)
-            restart_items[session_id] = item
-            run_registry.stop(session_id)
-            await _publish_queue(proj, session_id, steered=item_id)
-            return {"status": "steered", "mode": "restart"}
-        if outcome == "live":
-            chat_queue.remove(session_id, item_id)
-            msg = session_store.add_message(
-                session_id,
-                "user",
-                _queued_label(item) + (item["prompt"] or "(Attached files)"),
-                attachments=item["attachments"],
-                repo_path=proj.path,
+        async with _queue_turn(session_id):
+            item = await asyncio.to_thread(chat_queue.get, session_id, item_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail="That message is not in the queue.")
+            _remember_mcp_url(request)
+            mode = (
+                "live"
+                if str(item["provider"] or "claude").strip().lower() == "claude"
+                else "restart"
             )
-            await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
-            return {"status": "steered", "mode": "live"}
-        return {"status": "queued", "mode": mode}  # stdin is closed or the turn is just starting
+            if not _turn_active(session_id) and restarting.get(session_id):
+                # The turn an earlier Steer stopped has just ended: that Steer goes first.
+                await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, position=restarting[session_id]
+                )
+                restarting[session_id] += 1
+                await _publish_queue(proj, session_id, steered=item_id)
+                return {"status": "steered", "mode": "restart"}
+            if not _turn_active(session_id):  # nothing to steer: it is simply the next turn
+                with _starting(session_id):
+                    started = await _start_queued(proj, session_id, item)
+                return {"status": "started" if started else "queued", "mode": mode}
+            if is_compact(str(item["provider"] or "claude"), item["prompt"]):
+                return {"status": "queued", "mode": mode}  # a command of its own, after this turn
+            text = _absolute_attachments(proj, _queued_text(item))
+            outcome = run_registry.steer(
+                session_id,
+                "\n\n".join(b for b in (_queued_refs(proj, item)["block"], text) if b),
+            )
+            if outcome == "restart":
+                # Behind the Steers before it: each becomes a turn, in their order.
+                await asyncio.to_thread(
+                    chat_queue.update, session_id, item_id, position=restarting.get(session_id, 0)
+                )
+                restarting[session_id] = restarting.get(session_id, 0) + 1
+                run_registry.stop(session_id)
+                await _publish_queue(proj, session_id, steered=item_id)
+                return {"status": "steered", "mode": "restart"}
+            if outcome == "live":
+                chat_queue.remove(session_id, item_id)  # at once, as in `_start_queued`
+                msg = await asyncio.to_thread(
+                    session_store.add_message,
+                    session_id,
+                    "user",
+                    _queued_label(item) + (item["prompt"] or "(Attached files)"),
+                    attachments=item["attachments"],
+                    repo_path=proj.path,
+                )
+                await _publish_queue(proj, session_id, steered=item_id, message_id=msg.id)
+                return {"status": "steered", "mode": "live"}
+            return {
+                "status": "queued",
+                "mode": mode,
+            }  # stdin is closed or the turn is just starting
 
     @fastapi_app.post("/api/remote-sync/dispatch")
     async def remote_sync_dispatch(req: RemoteDispatchRequest, request: Request) -> dict[str, Any]:
@@ -3857,10 +4071,10 @@ def create_app(
         }
 
     @fastapi_app.get("/api/remote-sync/pending")
-    def remote_sync_pending(provider: str | None = Query(None)) -> dict[str, Any]:
+    def remote_sync_pending(provider: str | None = Query(None), repo: str = "") -> dict[str, Any]:
         from leafgit.remote_bridge import pop_pending_prompts
 
-        proj = _active_project()
+        proj = _project_of(repo)
         prompts = pop_pending_prompts(proj.path, provider=provider)
         return {"project": proj.name, "count": len(prompts), "prompts": prompts}
 
@@ -3933,12 +4147,8 @@ def create_app(
     @fastapi_app.post("/api/chat/changes/{change_id}/undo")
     def undo_chat_change(change_id: str) -> dict[str, Any]:
         from leafgit import chat_changes
-        from leafgit.worktree_registry import WorktreeRegistry
 
-        proj = _active_project()
-        roots = [proj.path] + [
-            proj.path / rec.rel_path for rec in WorktreeRegistry(proj.path).list_records()
-        ]
+        roots = _change_roots(_active_project())
         last_missing: KeyError | None = None
         for root in roots:
             try:
@@ -4098,7 +4308,7 @@ def create_app(
         return {"project": proj.name, "task": task.model_dump()}
 
     @fastapi_app.post("/api/ide/scoped-edit/{edit_id}/accept")
-    async def ide_scoped_edit_accept(edit_id: str, req: ScopedEditAcceptRequest) -> dict[str, Any]:
+    def ide_scoped_edit_accept(edit_id: str, req: ScopedEditAcceptRequest) -> dict[str, Any]:
         from leafgit.scoped_edit import ScopedEditStore
 
         proj = _active_project()
@@ -4121,7 +4331,7 @@ def create_app(
                 highlight=proj.highlight_links,
             )
             compile_res = comp.model_dump()
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="scoped_edit_accepted",
                 project=proj.name,
@@ -4433,7 +4643,7 @@ def create_app(
         return {"project": proj.name, **res.model_dump()}
 
     @fastapi_app.post("/api/notebooklm/notes")
-    async def notebooklm_save_note_api(req: NotebookLMNoteRequest) -> dict[str, Any]:
+    def notebooklm_save_note_api(req: NotebookLMNoteRequest) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge
 
         proj = _active_project()
@@ -4443,7 +4653,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4454,14 +4664,14 @@ def create_app(
         return {"project": proj.name, "note": note}
 
     @fastapi_app.delete("/api/notebooklm/notes/{note_id}")
-    async def notebooklm_delete_note_api(note_id: str) -> dict[str, Any]:
+    def notebooklm_delete_note_api(note_id: str) -> dict[str, Any]:
         from leafgit.notebooklm_bridge import NotebookLMBridge
 
         proj = _active_project()
         deleted = NotebookLMBridge(proj.path).delete_note(note_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Note '{note_id}' not found.")
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="notebooklm_synced",
                 project=proj.name,
@@ -4529,7 +4739,8 @@ def create_app(
         }
 
     @fastapi_app.post("/api/git/merge-branch")
-    async def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+    def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+        from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import commit_worktree
         from leafgit.worktree_registry import WorktreeRegistry
 
@@ -4537,11 +4748,11 @@ def create_app(
         # Auto-snapshot uncommitted edits inside a registered LeafGit worktree before merging.
         for rec in WorktreeRegistry(proj.path).list_records():
             if rec.branch == req.branch:
-                commit_worktree(
-                    proj.path,
-                    rec.worktree_id,
-                    f"Worktree {rec.name}: commit changes before merge",
-                )
+                note = f"Worktree {rec.name}: commit changes before merge"
+                try:
+                    commit_worktree(proj.path, rec.worktree_id, note)
+                except WorktreeError as exc:  # e.g. a conflict nobody settled yet
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
                 break
         try:
             res = GitManager(proj.path).merge_branch(req.branch, req.local_resolutions)
@@ -4549,7 +4760,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not res["merged"]:
             return {"project": proj.name, **res}
-        await bus.publish(
+        bus.publish_sync(
             SyncEvent(
                 event_type="worktree_merged",
                 project=proj.name,
@@ -4559,12 +4770,27 @@ def create_app(
         )
         return {"project": proj.name, **res}
 
-    @fastapi_app.get("/api/remote/share")
-    def get_remote_share_api(request: Request) -> dict[str, Any]:
+    def _share_status(request: Request) -> dict[str, Any]:
         from leafgit.mesh_share import build_share_status
 
-        port = request.url.port or 8765
-        return build_share_status(port)
+        return build_share_status(
+            request.url.port or 8765, config_dir=config_dir, server_token=resolved_token or ""
+        )
+
+    @fastapi_app.get("/api/remote/share")
+    def get_remote_share_api(request: Request) -> dict[str, Any]:
+        return _share_status(request)
+
+    @fastapi_app.post("/api/remote/share")
+    def set_remote_share_api(req: ShareRequest, request: Request) -> dict[str, Any]:
+        """Share with other networks than Tailscale and ZeroTier (a new token), or stop."""
+        from leafgit.mesh_share import set_sharing
+
+        if request.scope.get("leafgit_from") == "other":
+            detail = "Change this on the computer that runs LeafGit."
+            raise HTTPException(status_code=403, detail=detail)
+        set_sharing(req.on, config_dir)
+        return _share_status(request)
 
     @fastapi_app.get("/api/events")
     def get_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:

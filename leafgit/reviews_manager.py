@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer, save_json
+from leafgit.git_ops import PLAIN_NAMES, GitManager
+from leafgit.issues import _LATEX, _SYMBOLS
 from leafgit.materials import MATERIALS_DIR_NAME
 from leafgit.review_check import (
     _log_numbers,
@@ -54,13 +57,33 @@ def _escape_latex_meta(value: str) -> str:
     )
 
 
-def _text_to_latex(value: str) -> str:
-    """Typeset prose written in Markdown: escape specials and curl quotes, leaving math alone."""
-    parts = re.split(r"(\$[^$]*\$)", value)
+# "$x^2$", but not the money in "It costs $5, then $10".
+_MATH_RE = re.compile(
+    r"(\$\$[^$]+\$\$|(?<!\\)\$(?=[^\s$])[^$]*(?<=[^\s\\])\$(?!\d)|\\\(.+?\\\)|\\\[.+?\\\]"
+    r"|\\begin\{(?:equation|align|gather)\*?\}.+?\\end\{(?:equation|align|gather)\*?\})",
+    re.DOTALL,
+)
+_SIGNS = str.maketrans(
+    {char: rf"\ensuremath{{\{name}}}" for char, name in _SYMBOLS.items()}
+    | {"−": r"\ensuremath{-}", "²": r"\ensuremath{^2}", "³": r"\ensuremath{^3}"}
+    | {"°": r"\ensuremath{^\circ}", "∼": r"\ensuremath{\sim}", "·": r"\ensuremath{\cdot}"}
+    | {"Δ": r"\ensuremath{\Delta}", "Σ": r"\ensuremath{\Sigma}", "Ω": r"\ensuremath{\Omega}"}
+)
+
+
+def _text_to_latex(value: str, *, plain: bool = False) -> str:
+    """Typeset prose written in Markdown: escape specials and curl quotes, leaving math alone.
+    `plain`: the words of a reviewer, in which a backslash or a brace is no LaTeX."""
+    parts = _MATH_RE.split(value)
     for idx in range(0, len(parts), 2):
-        prose = re.sub(r"(?<!\\)([%#&_])", r"\\\1", parts[idx])
+        prose = parts[idx]
+        if plain:
+            prose = prose.translate(_LATEX)
+        else:
+            prose = re.sub(r"(?<!\\)([%#&_$])", r"\\\1", prose)
+            prose = re.sub(r"(?<!\\)\^", r"\\textasciicircum{}", prose)
         parts[idx] = re.sub(r'"([^"]*)"', r"``\1''", prose)
-    return "".join(parts)
+    return "".join(parts).translate(_SIGNS)
 
 
 # What LeafGit wrote as a plan before 1.36: it is no answer to a reviewer.
@@ -70,9 +93,24 @@ _OLD_PLANS = (
     "Locate exact LaTeX span and apply hard-locked scoped edit.",
 )
 _NO_RESPONSE = "[Response not written yet]"
+# A reviewer may write emoji or Chinese, which stop pdfLaTeX: the PDF shows [?] and the log says for
+# what.
+_NO_CHARACTER = "LeafGit has no character for "
+_ANY_CHARACTER = (
+    "\\makeatletter\\def\\UTFviii@undefined@err#1{[?]\\typeout{"
+    f"{_NO_CHARACTER}\\detokenize{{#1}}}}}}\\makeatother\n"
+)
+
+
+def _not_shown(log: Path) -> str:
+    """The characters that the PDF of the letter shows as [?]."""
+    text = log.read_text("utf-8", errors="replace") if log.is_file() else ""
+    found = re.findall(re.escape(_NO_CHARACTER) + r"\\*(?:u8:)?(\S+)", text)
+    return "".join(dict.fromkeys(found))
 
 
 _WHO = {"R": "Reviewer"}
+_PART_RE = re.compile(r"(?<=\d)[a-z]+$")  # the end of "R1-C2a"
 
 
 def _quote_tex(text: str) -> str:
@@ -129,6 +167,34 @@ def _place(review: str, row: dict[str, Any]) -> int:
     return review.find("".join(str(row["reviewer_comment"]).split()))
 
 
+def _is_table_of(table: Path, review_file: str) -> bool:
+    try:
+        return bool(json.loads(table.read_text(encoding="utf-8"))["review_file"] == review_file)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _known_rows(
+    pieces: list[Comment], ids: list[str], rows: list[dict[str, Any]]
+) -> dict[int, int]:
+    """Which row (its place in `rows`) each comment of a review is, by its place in `pieces`. Two
+    reviewers may write the same words: the ID decides first, then the reviewer."""
+    found: dict[int, int] = {}
+    texts = [_flat(row.get("reviewer_comment", "")) for row in rows]
+    same: tuple[Callable[[int, dict[str, Any]], bool], ...] = (
+        lambda at, row: row.get("item_id") == ids[at],
+        lambda at, row: row.get("reviewer_id") == pieces[at].reviewer,
+        lambda at, row: True,
+    )
+    for fits in same:
+        for at, piece in enumerate(pieces):
+            free = (n for n in range(len(rows)) if n not in found.values())
+            hit = (n for n in free if texts[n] == _flat(piece.text) and fits(at, rows[n]))
+            if at not in found and (n := next(hit, None)) is not None:
+                found[at] = n
+    return found
+
+
 def _find(rows: list[dict[str, Any]], item_id: str, review_file: str) -> dict[str, Any]:
     row = next((r for r in rows if r.get("item_id") == item_id), None)
     if row is None:
@@ -165,7 +231,15 @@ class ReviewsManager:
 
     def _matrix_path(self, review_file: str) -> Path:
         p = self._safe_review_path(review_file)
-        return self.reviews_dir / f"{p.stem}_matrix.json"
+        table, own = (self.reviews_dir / f"{name}_matrix.json" for name in (p.stem, p.name))
+        if own.is_file():
+            return own
+        # `decision.md` and `decision.txt` are two reviews: the second one gets a table of its own.
+        for suffix in (".md", ".txt"):
+            other = p.with_suffix(suffix)
+            if other.name != p.name and other.is_file() and _is_table_of(table, other.name):
+                return own
+        return table
 
     def save_review(self, review_file: str, content: str) -> dict[str, Any]:
         """Store a reviewer feedback file (e.g. round_1_stanford.md, round_2_ieee_tgrs.md)."""
@@ -173,12 +247,29 @@ class ReviewsManager:
         if clean and not Path(clean).suffix:
             review_file = f"{clean}.md"  # without an extension it would never be listed
         target = self._safe_review_path(review_file)
+        path, number = target, 1
+        while self._would_lose_answers(target.name, content):
+            # Another letter under a name that is in use ("reviews.txt" of every round).
+            number += 1
+            target = path.with_name(f"{path.stem}-{number}{path.suffix}")
         atomic_write_text(target, content)
         return {
             "name": target.name,
             "rel_path": target.relative_to(self.repo_path).as_posix(),
             "size": target.stat().st_size,
         }
+
+    def _would_lose_answers(self, review_file: str, content: str) -> bool:
+        """Whether a comment that somebody worked on is not in this text any more."""
+        if not self.review_exists(review_file):
+            return False
+        try:
+            rows = self.load(review_file)["rows"]
+        except (FileNotFoundError, ValueError):
+            return False
+        words = "".join(content.split())
+        said = ("".join(str(r.get("reviewer_comment", "")).split()) for r in rows if _worked_on(r))
+        return any(text not in words for text in said)
 
     def list_reviews(self) -> list[dict[str, Any]]:
         """List all stored review rounds and whether each has a saved Revision Matrix."""
@@ -205,6 +296,7 @@ class ReviewsManager:
             )
         return items
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def get_matrix(self, review_file: str) -> list[dict[str, str]]:
         """Return saved Point-by-Point Revision Matrix rows for review_file."""
         mpath = self._matrix_path(review_file)
@@ -257,6 +349,7 @@ class ReviewsManager:
             )
         return "\n".join(lines)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def apply_revision(
         self,
         review_file: str,
@@ -304,11 +397,18 @@ class ReviewsManager:
         except (FileNotFoundError, ValueError):
             payload = {"review_file": target.name, "rows": []}
         read = [r for r in payload["rows"] if "concern" in r]
+        unknown, done = list[str](), list[int]()
         for given in validated:
             words = _flat(given["reviewer_comment"])
-            same = [r for r in read if words and words in _flat(r["reviewer_comment"])]
+            same = [
+                n for n, r in enumerate(read) if words and words in _flat(r["reviewer_comment"])
+            ]
+            same = [n for n in same if n not in done] or same  # two reviewers, the same words
             if same:
-                same[0].update({k: v for k, v in given.items() if k != "reviewer_comment"})
+                read[same[0]].update({k: v for k, v in given.items() if k != "reviewer_comment"})
+                done.append(same[0])
+            elif read:
+                unknown.append(given["reviewer_comment"])
         payload["rows"] = read or validated
         self._save(target.name, payload)
         rows = payload["rows"]
@@ -318,6 +418,7 @@ class ReviewsManager:
             "row_count": len(rows),
             "rows": rows,
             "markdown_table": payload["markdown_table"],
+            **({"not_saved": unknown} if unknown else {}),  # no comment of the review says this
         }
 
     def load(self, review_file: str) -> dict[str, Any]:
@@ -338,7 +439,7 @@ class ReviewsManager:
         payload["updated_at"] = datetime.now(UTC).isoformat()
         payload["markdown_table"] = self._format_markdown_table(payload["rows"])
         text = json.dumps(payload, indent=2, ensure_ascii=False)
-        atomic_write_text(self._matrix_path(review_file), text)
+        save_json(self._matrix_path(review_file), text)
 
     def _head(self) -> str:
         """The commit that the paper is at: what the reviews are about, unless it was submitted."""
@@ -357,6 +458,7 @@ class ReviewsManager:
         ids = {str(row.get("item_id", "")) for name in others for row in self.get_matrix(name)}
         return any(re.fullmatch(rf"{re.escape(who)}-[CN]\d+[a-z]*", i) for who in mine for i in ids)
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def parse_review_markdown(self, review_file: str) -> dict[str, Any]:
         """Cut a review into its comments, word for word. What they ask for is not guessed: an
         agent reads them and says so with `update_item`. What is known about a comment stays."""
@@ -368,15 +470,39 @@ class ReviewsManager:
             before = self.load(target.name)
         except (FileNotFoundError, ValueError):
             before = {"rows": []}
-        known = {_flat(r.get("reviewer_comment", "")): r for r in before["rows"] if _worked_on(r)}
         deleted = before.get("deleted", [])
-        gone = {_flat(r.get("reviewer_comment", "")) for r in deleted}
+        # A part that an agent cut off a comment is no comment of the review by itself. It stays
+        # with the other parts, or its words would be lost.
+        parts = [r for r in before["rows"] if _PART_RE.search(str(r.get("item_id", "")))]
+        worked = [r for r in before["rows"] if _worked_on(r) or r in parts]
+        kept = [*deleted, *(r for r in worked if r not in parts)]
+        used = {str(r.get("item_id", "")) for r in [*deleted, *worked]}
         rows: list[dict[str, Any]] = []
         remarks: list[dict[str, Any]] = []
         count: dict[str, int] = {}
         pieces = split_review(raw, target.stem.upper())
         # Two decision letters both have a Reviewer 1, and an ID names one comment of the paper.
         name = f"{target.stem.upper()}-" if self._ids_taken(target.name, pieces) else ""
+        comments = [piece for piece in pieces if not piece.remark]
+        ids = []
+        for piece in comments:
+            count[piece.reviewer] = number = count.get(piece.reviewer, 0) + 1
+            ids.append(f"{name}{piece.reviewer}-C{number}")
+        known = _known_rows(comments, ids, kept)
+        fresh: list[dict[str, Any]] = []
+        for at, piece in enumerate(comments):
+            if at in known:
+                if known[at] >= len(deleted):  # else the author deleted it
+                    rows.append(kept[known[at]])
+                continue
+            while ids[at] in used:  # by another comment: the review was changed
+                count[piece.reviewer] += 1
+                ids[at] = f"{name}{piece.reviewer}-C{count[piece.reviewer]}"
+            row = new_item(ids[at], piece.reviewer, piece.text)
+            row["severity"] = piece.severity
+            if piece.severity:
+                row["review_severity"] = piece.severity
+            fresh.append(row)
         for piece in pieces:
             if piece.remark:
                 number = sum(r["reviewer_id"] == piece.reviewer for r in remarks) + 1
@@ -387,22 +513,23 @@ class ReviewsManager:
                         "text": piece.text,
                     }
                 )
-                continue
-            count[piece.reviewer] = number = count.get(piece.reviewer, 0) + 1
-            if _flat(piece.text) in gone:
-                continue  # the author deleted it; the others keep their numbers
-            row = new_item(f"{name}{piece.reviewer}-C{number}", piece.reviewer, piece.text)
-            row["severity"] = piece.severity
-            if piece.severity:
-                row["review_severity"] = piece.severity
-            rows.append(known.pop(_flat(piece.text), row))
         # Comments that an agent cut in parts, or that a table saved by hand has under other words.
         review = "".join(raw.split())
-        for row in [r for r in before["rows"] if _flat(r.get("reviewer_comment", "")) in known]:
+        whole = set[str]()  # comments whose parts were found
+        for row in [r for r in worked if not any(r is one for one in rows)]:
             words = "".join(str(row.get("reviewer_comment", "")).split())
             if words and words in review:
-                rows = [r for r in rows if words not in "".join(r["reviewer_comment"].split())]
+                hits = [r for r in fresh if words in "".join(r["reviewer_comment"].split())]
+                hits = [r for r in hits if row.get("reviewer_id") in (None, r["reviewer_id"])]
+                parent = _PART_RE.sub("", str(row.get("item_id", "")))
+                if parent in whole:
+                    hits = []
+                elif own := [r for r in hits if r["item_id"] == parent]:
+                    hits = own
+                    whole.add(parent)
+                fresh = [r for r in fresh if not any(r is hit for hit in hits)]
                 rows.append(row)
+        rows += fresh
         taken = {_flat(r["reviewer_comment"]) for r in rows}
         payload = {
             "review_file": target.name,
@@ -420,6 +547,7 @@ class ReviewsManager:
             "remarks": payload["remarks"],
         }
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def update_item(
         self,
         review_file: str,
@@ -486,6 +614,7 @@ class ReviewsManager:
             payload["remarks"].remove(remark)
             payload["rows"].append(new_item(item_id, remark["reviewer_id"], remark["text"]))
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def split_item(self, review_file: str, item_id: str, parts: list[str]) -> list[dict[str, Any]]:
         """Cut a comment that asks for several things. The parts are the reviewer's own words, and
         together they are the whole comment."""
@@ -508,6 +637,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return found
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def approve(
         self,
         review_file: str,
@@ -515,9 +645,11 @@ class ReviewsManager:
         note: str = "",
         action_type: str | None = None,
         undo: bool = False,
+        seen: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """The author agrees with the direction of these comments (default: of all that were read),
-        or changes it. Only a person calls this: the Web UI or a terminal, never MCP."""
+        or changes it. Only a person calls this: the Web UI or a terminal, never MCP.
+        `seen`: the directions that were on the screen; what changed since is not agreed to."""
         if action_type is not None and action_type not in ACTION_TYPES:
             raise ValueError(f"Invalid action_type '{action_type}': {', '.join(ACTION_TYPES)}.")
         payload = self.load(review_file)
@@ -525,6 +657,12 @@ class ReviewsManager:
         chosen = [_find(rows, ident, review_file) for ident in item_ids or []]
         if not item_ids:
             chosen = [r for r in rows if needs_approval(r)]
+        for row in chosen:
+            now = direction_of(row)
+            if not undo and (seen or {}).get(str(row.get("item_id")), now) != now:
+                raise ValueError(
+                    f"How {row['item_id']} is to be answered changed while you read. Read it again."
+                )
         for row in chosen:
             if undo:
                 row.pop("approved", None)
@@ -545,6 +683,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return chosen
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def close(
         self,
         review_file: str,
@@ -575,6 +714,7 @@ class ReviewsManager:
         self._save(review_file, payload)
         return chosen
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def verify(self, review_file: str, item_id: str, asks: list[dict[str, str]]) -> dict[str, Any]:
         """An agent has read the revised paper against this comment and closes it. LeafGit does
         not take its word: it lists why not, or keeps the check for exactly this answer."""
@@ -595,6 +735,7 @@ class ReviewsManager:
             "not_covered": row["verified"]["not_covered"]
         }
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def delete_items(
         self, review_file: str, item_ids: list[str], undo: bool = False
     ) -> list[dict[str, Any]]:
@@ -622,6 +763,7 @@ class ReviewsManager:
             return []
         return [str(row["item_id"]) for row in deleted]
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def delete_review(self, review_file: str) -> str:
         """Move a review and its table into the trash folder; return where they are now."""
         path, table = self._safe_review_path(review_file), self._matrix_path(review_file)
@@ -661,12 +803,22 @@ class ReviewsManager:
         state = submissions.load_state(self.repo_path)
         active = state.revise.baseline_id or state.active_submission_id
         record = next((r for r in state.history if r.id == active), None)
+        # Once the revised paper is submitted it is not what the reviewers of the last round read.
+        head = str(payload.get("baseline") or "")
+        if record and head and not self._is_before(record.commit_sha, head):
+            read = [r for r in state.history if self._is_before(r.commit_sha, head)]
+            record = read[-1] if read else record
         sha = record.commit_sha if record else str(payload.get("baseline") or "")
         return committed_text(self.repo_path, sha) if sha else None
+
+    def _is_before(self, sha: str, head: str) -> bool:
+        ask = ["merge-base", "--is-ancestor", sha, head]
+        return GitManager(self.repo_path).run_raw(ask).returncode == 0
 
     def paper_text(self) -> str:
         return "\n\n".join(tex_files(self.paper_root).values())
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def auto_link_revise_diff(
         self,
         review_file: str,
@@ -697,7 +849,8 @@ class ReviewsManager:
             if rec is not None:
                 sha = rec.commit_sha
 
-        diff_cmd = ["git", "--no-optional-locks", "-C", str(self.repo_path), "diff", "-U0"]
+        diff_cmd = ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(self.paper_root)]
+        diff_cmd += ["diff", "-U0"]
         if sha:
             diff_cmd.append(sha)
         if file_path:
@@ -748,9 +901,10 @@ class ReviewsManager:
             answer = plan  # a table saved by hand, whose last column is the response
         answer = answer or _NO_RESPONSE
         quoted = "\n".join(f"> {line}".rstrip() for line in comment.splitlines())
+        said = _text_to_latex(comment, plain=True)
         md = [f"### {cid}\n{quoted}\n", f"**Response:** {answer}\n"]
         tex = [
-            f"\\paragraph{{{_escape_latex_meta(cid)}}}\n\\textit{{{_text_to_latex(comment)}}}\n",
+            f"\\paragraph{{{_escape_latex_meta(cid)}}}\n\\textit{{{said}}}\n",
             f"\\textbf{{Response:}} {_text_to_latex(answer)}\n",
         ]
         for text in row.get("changes", []):
@@ -854,8 +1008,10 @@ class ReviewsManager:
             "\\documentclass[11pt]{article}\n"
             "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}\n"
             "\\usepackage[utf8]{inputenc}\n"
+            f"{_ANY_CHARACTER}"
             "\\usepackage[margin=2.2cm]{geometry}\n"
             "\\usepackage{xcolor}\n"
+            "\\usepackage{amsmath,amssymb}\n"
             f"\\definecolor{{revisecolor}}{{HTML}}{{{hex_code}}}\n"
             "\\begin{document}\n"
             f"{tex_fragment}"
@@ -870,6 +1026,7 @@ class ReviewsManager:
 
         pdf_rel = ""
         compile_ok = False
+        not_shown = ""
         compile_errors: list[str] = []
         if compile_pdf:
             res = LatexCompiler().compile(
@@ -877,6 +1034,7 @@ class ReviewsManager:
             )
             compile_ok = res.success
             compile_errors = [e.message for e in res.errors]
+            not_shown = _not_shown(self.rebuttal_pdf_path().with_suffix(".log"))
             if res.success and res.pdf_path:
                 pdf_rel = Path(res.pdf_path).resolve().relative_to(self.repo_path).as_posix()
 
@@ -887,6 +1045,7 @@ class ReviewsManager:
             "pdf_path": pdf_rel,
             "compile_success": compile_ok,
             "compile_errors": compile_errors,
+            "not_shown": not_shown,
             "markdown": md_text,
             "latex": tex_fragment,
             "open": sum(map(len, open_ones.values())),

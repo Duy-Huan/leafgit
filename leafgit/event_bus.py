@@ -101,11 +101,14 @@ class EventBus:
         if not self.event_log_path.exists():
             return []
         events: list[SyncEvent] = []
-        for line in self.event_log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        lines = self.event_log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line in reversed(lines):  # the log only grows: read no more of it than was asked for
+            if len(events) == limit > 0:
+                break
             if not line.strip():
                 continue
             try:
                 events.append(SyncEvent.model_validate(json.loads(line)))
             except (json.JSONDecodeError, ValueError):
                 continue
-        return events[-limit:]
+        return events[::-1][-limit:]

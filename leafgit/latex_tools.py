@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from leafgit.bib_manager import parse_bibtex
+from leafgit.fsutil import lines_of
 from leafgit.overleaf_wrapper import IGNORED_DIRS, is_ignored_path
 
 SECTION_LEVELS = {
@@ -22,7 +23,10 @@ SECTION_LEVELS = {
     "subparagraph": 6,
 }
 _COMMENT_RE = re.compile(r"(?<!\\)%.*$")
-_INPUT_RE = re.compile(r"\\(?:input|include|subfile|subimport)\s*\{([^{}]+)\}")
+_INPUT_RE = re.compile(
+    r"\\(?:input|include|subfile)\s*\{([^{}]+)\}|\\input\s+([^\s{}\\%]+)"
+    r"|\\(?:sub)?(?:import|inputfrom|includefrom)\*?\s*\{([^{}]*)\}\s*\{([^{}]+)\}"
+)
 _SECTION_RE = re.compile(
     r"\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{"
 )
@@ -81,8 +85,9 @@ def source_files(root: Path, main_tex: str) -> list[str]:
             return
         found.append(rel)
         for line in _read(path).splitlines():
-            for target in _INPUT_RE.findall(_COMMENT_RE.sub("", line)):
-                name = target.strip()
+            for braced, bare, folder, file in _INPUT_RE.findall(_COMMENT_RE.sub("", line)):
+                name = (Path(folder.strip()) / file.strip()).as_posix() if file else braced or bare
+                name = name.strip()
                 if not name.endswith(".tex"):
                     name += ".tex"
                 visit((Path(rel).parent / name).as_posix())
@@ -98,7 +103,7 @@ def outline(root: Path, main_tex: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     files = source_files(root, main_tex)
     for rel in files:
-        lines = [_COMMENT_RE.sub("", ln) for ln in _read(root / rel).splitlines()]
+        lines = [_COMMENT_RE.sub("", ln) for ln in lines_of(_read(root / rel))]
         text = "\n".join(lines)
         offsets = [0]
         for ln in lines:

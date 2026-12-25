@@ -145,7 +145,7 @@ When you give work to an agent, name the project (`-p my-paper`) and ask it to r
 
 Open `http://127.0.0.1:8765` while the server runs (`lgit ui` runs it in the foreground instead).
 
-- **Left bar:** **IDE**, **Git & Sync**, **VS Code**, **Research** (References, NotebookLM) and **Agents** (Sessions, Orchestra, Issues, Memory, MCP tools). `Ctrl+\` or the ☰ button hides it.
+- **Left bar:** **IDE**, **Git & Sync**, **VS Code**, **Research** (References, NotebookLM) and **Agents** (Sessions, Orchestra, Skills, Reviews, Issues, Memory, MCP tools). `Ctrl+\` or the ☰ button hides it.
 - **Header:** the project name (switch paper or server), **+ New Project**, **▶ Compile**, **⇄ Sync**, **⚙** Settings. **Accounts**, **?** Help, the command palette (`Ctrl+K`) and the theme switch are there too, behind **⋯** when the window is narrow.
 - **IDE:** file tree (**Files** or `Ctrl+B`), editor, PDF. The **LaTeX | Both | PDF** buttons choose what is shown. Widths and modes are remembered by the browser.
 - **Upload:** the Upload button, or drag files and whole folders from your computer onto the tree or onto one of its folders (the target is outlined). A folder keeps its structure. A name that already exists is replaced only after you confirm. On a public repository an uploaded file becomes public at the next push.
@@ -248,7 +248,7 @@ For the **Overleaf Gallery**: **Browse Overleaf Gallery** opens it in a new tab;
 
 ## Writing
 
-Edit `.tex` and `.bib` files in the IDE. `Ctrl+S` saves and compiles.
+Edit `.tex` and `.bib` files in the IDE. `Ctrl+S` saves and compiles. Opening another file, or switching paper, worktree or branch, saves what you typed first; closing the browser tab with unsaved text asks you. When the file also changed on disk (an agent, Git or another editor), LeafGit asks before it writes over it.
 
 ### Completion
 
@@ -454,9 +454,23 @@ A paper with memory has `AGENTS.md` and `.agents/` (decisions, handoff, pitfalls
 
 Skills are written rules that agents follow.
 
-**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools, revision after reviews. They are locked: nobody can change or delete them. **Paper skills** are Markdown files in the paper's `skills/` folder (at any depth; a folder with a `SKILL.md` is one skill). `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others); `lgit skills list`, `show`, `add` and `remove` manage them. In the Web IDE, **Skills** shows both as a tree: type in *Filter skills...* to find one by name, folder or description, read it on the right, and use **Copy @skill** or **Insert @skill**.
+**Core skills** come with LeafGit, in folders by task: grounding with NotebookLM, PaperOrchestra stages, drafting, TikZ and charts, tables and figures, QA and review, self-review, venues, system tools, revision after reviews, doctoral thesis. They are locked: nobody can change or delete them. **Paper skills** are your own: Markdown files in the paper's `skills/` folder, in folders as deep as you like. A folder with a `SKILL.md` (or `skill.md`) is one skill, and other files in it, such as `references/symbols.md`, belong to it; a single `.md` file is a skill too. `lgit skills init` copies the starter set (`ieee_conference`, `acm_sigconf`, `thesis_monograph`, `tikz_diagram` and others) for agents that work without LeafGit. LeafGit itself uses its Core skills of those names, so the tree marks the copies *not used*.
+
+**Agents → Skills** shows both as a tree:
+
+- **+ Skill** makes a skill in the folder you name, empty or as a copy of a Core skill. Write a description: agents see it in their list and choose by it. **+ File** adds a file to a skill, **+ Folder** makes a folder.
+- **Rename / Move** and **Delete** are at the top right for a skill, and appear on a folder when you point at it. Delete lists every file that goes and says which ones Git cannot bring back. Only an empty folder can be deleted.
+- `Ctrl+S` or **Save** saves. ⚠ marks a skill with a problem, for example a header that cannot be read.
+- **The page follows the files.** A skill that you, an agent or `git pull` writes into `skills/` shows within a few seconds, here and in the `@` menu, and a message always carries the file as it is when its turn starts. If a file changes while you edit it, your text stays and the page asks which version to keep.
+- **Worktrees:** a chat in a worktree also gets the skills that were added or changed there. They carry the worktree's name until you merge them. While you are in a worktree, every skill that you or an agent create or edit is saved in that worktree, and **the merge brings it to main** with the rest. Skills that the worktree did not change come from the main folder as they are now.
+
+In a terminal: `lgit skills list`, `show`, `auto`, `pick`, `add NAME --file FILE [--folder writing]` and `remove NAME` (`--whole` when the skill has more files). **Use in chat** attaches the open skill to your message.
 
 **Self-review:** type `@self-review-orchestrator` in the chat. The agent reads the paper like a strict reviewer and writes its report into `.paper_materials/reviews/` without changing the paper (no `.tex` or `.bib` file is edited); its comments then appear under Reviews as review items you can act on.
+
+**Skill auto:** with the *Skill auto* switch under the chat box, LeafGit picks the skills itself. For every message it looks at your words (Vietnamese, with or without accents, or English) and at the paper: paper, ACM paper or thesis, the PaperOrchestra stage, whether there are reviews. It adds up to three skills (two for a local model); those you attach with `@` count first. Green chips show the choice while you type, and pointing at one says why. Small talk, commands and simple questions get none. No model is asked, so it costs no extra call, only the length of the skills. A message that waits in the queue gets its skills when its turn starts. The switch is off at first and holds for this computer: `lgit skills auto on|off` is the same switch. `lgit skills pick "what you want"` shows the choice without sending anything, and `--text` prints the instructions for an agent that you start yourself.
+
+**Doctoral thesis:** attach `@thesis-chapter-orchestrator`. It tells the agent how a thesis differs from a paper, which of the other Core skills help with which chapter, and which IEEE rules do not apply. Ten more skills go deeper: the research questions, turning papers into chapters, literature chapter, technical chapters, introduction and conclusion, notation, references inside the thesis, reading it as a whole, layout, and the defence. Put your university's rules into the *guideline* material: they win over every skill. In a paper with a `chapters/` folder LeafGit suggests the skill under the chat box.
 
 **Using a skill in the chat:** type `@` anywhere in the message, even right after a word (`fix this,@ieee`), and pick one of LeafGit's skills (`@ieee`, `@tikz`, `@orchestra`). `/` is the agent's own menu, anywhere in the message: the skills of the agent picked for the chat (Claude's `~/.claude/skills` and the paper's `.claude/skills`, the Codex and Antigravity skill folders, the global skills), marked **AGENT**, and, at the very start of the message only, its CLI commands. Picking an agent skill writes `/name` where you typed the `/`, for the agent to use; Ollama has no skills or commands of its own. Right after a word, `/` lists every agent skill, and once you type on, only names that start with at least three of those letters, so `sections/intro.tex`, `and/or` or an e-mail address opens nothing. A LeafGit skill picked with `@` becomes a chip above the box. A chip is *once* (this message only) until you click its pin, which keeps it for every message of that chat and worktree. LeafGit gives the skill's text to any agent (Claude, Codex, Antigravity, Gemini, Ollama) as instructions for that message, not as part of what you wrote, and logs `skill_injected` in the Execution Stream. `/` still runs commands. A local model with more than 2 skills gets a warning. Under the box, LeafGit suggests the skills for the stage of the paper or the worktree you are in.
 
@@ -630,10 +644,10 @@ Agents can list the references with a line on what each is about (`ref_list`), a
 
 ### Review rounds
 
-`lgit review import review.md` stores a review or a whole decision letter in `.paper_materials/reviews/` (Web UI: **Orchestra → Upload .md**). LeafGit cuts it into the comments of each reviewer, word for word; it does not guess what they ask for.
+`lgit review import review.md` stores a review or a whole decision letter in `.paper_materials/reviews/` (Web UI: **Agents → Reviews → Upload .md**). LeafGit cuts it into the comments of each reviewer, word for word; it does not guess what they ask for.
 
 1. **The agent reads.** Type `/leafgit-revise` in the chat, or attach `@leafgit_revise` and name the file. For each comment the agent writes down the worry behind it and what it would do: change the text, change a figure or table, run an experiment, or answer in the letter only. It names comments with the same root and reviewers who want opposite things. Small things (typos, wording) it does at once.
-2. **You decide the direction.** Major comments, experiments and rebuttals wait for you, in the table under **Orchestra** or with `lgit review plan FILE`. Agree with one or with all, choose another way, or add a note for the agent. Agents have no tool for this, and when the plan changes you are asked again.
+2. **You decide the direction.** Major comments, experiments and rebuttals wait for you, in the table under **Reviews** or with `lgit review plan FILE`. Agree with one or with all, choose another way, or add a note for the agent. Agents have no tool for this, and when the plan changes you are asked again.
 3. **The agent revises the paper**, everywhere the change has to be felt, and records the passages that answer each comment. LeafGit checks that they really are new. A comment that needs an experiment waits until you add its log to `.paper_materials/02_experimental_logs/`.
 4. **Check answers** (or `lgit review check`; agents: `review_check`) finds what a reviewer could hold against you: a comment without an answer, a change that the paper does not have, a promise, a number that is neither in the paper nor in the logs, a new sentence that its cited paper does not support or whose words are copied.
 5. **A comment is closed** when it is answered. The table shows where each one stands: *Fixed in the paper*, *Fixed, not merged* (still in a worktree), or *✓ Done, checked* after an agent has read the revised paper against the comment again. An agent can close a comment only with proof: every request of the reviewer in the reviewer's words, each with the sentence of the paper that answers it. LeafGit looks for all of them, and refuses while you have not agreed to a big change, a number has no source, or an experiment has no new log. **What was checked** shows you the pairs. If the passage goes from the paper later, the comment opens again by itself.
@@ -905,11 +919,29 @@ Open **Settings → Appearance → Workspace Mode** to switch between **Simple M
 
 ## Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH)
 
-Open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without SSH or token setup**:
+Open the full Web IDE on an iPhone, iPad or another laptop. Nothing has to be installed there.
 
-1. Open **Settings → Remote → Direct Browser Links (Tailscale / ZeroTier / LAN)** — or run `lgit serve share` in a terminal.
-2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses and displays ready-to-copy links (`http://<ip>:8765`).
-3. Paste the link into any browser on another device in the same mesh network for full Web IDE access.
+1. Open **Settings → Remote → Direct Browser Links** on the computer that runs LeafGit.
+2. Scan the QR code with the camera of the phone or iPad, or copy the link next to it.
+
+| Where the device is | What it needs |
+|---|---|
+| This computer | Nothing |
+| Your Tailscale or ZeroTier network | Nothing: the link opens at once |
+| The same Wi-Fi or LAN | Press **Share on this Wi-Fi / LAN** first. The link and its QR code then hold a token |
+
+The browser remembers the token, so later the address alone is enough. **Stop sharing** closes the Wi-Fi or LAN again; **New link** ends all earlier links of that network. Whoever has a link with a token can use the Web IDE and its terminal, so keep it private. Links on a Wi-Fi are not encrypted (`http`); Tailscale and ZeroTier encrypt.
+
+From a terminal, also when you are signed in over SSH:
+
+```bash
+lgit serve share           # links and QR codes; says which network is closed
+lgit serve share on        # start LeafGit if needed, share with the Wi-Fi or LAN, print link and QR code
+lgit serve share off       # close it again; its links end
+lgit serve share --no-qr   # links only
+```
+
+In one line from another computer: `ssh -t <user>@<pc> toolbox run -c <toolbox> lgit serve share on` (`-t` gives the command a terminal, which it needs). With `lgit serve on` every device needs the token, and the links hold it.
 
 ## Advisor Collaboration (PDF Comments & Review Pack)
 
@@ -936,7 +968,7 @@ All Web IDE libraries (CodeMirror 6 + LaTeX syntax highlighting, PDF.js viewer, 
 
 - **Live Reasoning & Tool Stream**: Chat sessions stream thinking, tool calls, and text deltas in real time from Claude, Codex, Antigravity, Gemini, and local Ollama (`stream: true`, `think: true`).
 - **Idle Timeout & Stop (`■`)**: While an AI turn runs a separate `■` button appears next to `↑` (which then queues messages) — click `■` (or press `Esc`) to stop the CLI process group immediately and keep partial output. Configure **Idle timeout** (default `600s` of silence) and **Max runtime** (default `4h`) in **Settings → Agents**.
-- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. When the turn ends, anything the agent changed in the main folder anyway is put back; what you saved in the IDE meanwhile, a merge or sync into main, and ticket and review files are kept. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
+- **Auto-Worktree & Worktree-Scoped MCP**: On a protected `main` branch, editing turns automatically route into `leafgit/wt/chat-<session>` (both CLI `cwd` and LeafGit MCP tools over HTTP/stdio), keeping `main` clean. When the turn ends, anything the agent changed in the main folder anyway is put back (the warning names the folder in `.leafgit/put-back/` that keeps a copy, in case it was yours); what you saved in the IDE meanwhile, a merge or sync into main, and ticket and review files are kept. On an active worktree, the chat and pre-configured **CLI Terminal** open directly inside that worktree folder.
 - **Merging while main has uncommitted work**: main does not have to be committed before a merge. Edited files, staged changes and files an agent wrote into `others/data/` stay exactly as they are; LeafGit never commits, stashes or discards them. The merge only touches the files the worktree also changes. If you edited one of those, your edit and the incoming change are merged and your result stays uncommitted. If both changed the same place (or you deleted a file the worktree changed, or the worktree deleted a file you edited, or it is binary), a window titled **Your uncommitted changes in main vs the worktree** opens. For each file it shows your main edit (*main (uncommitted)*) and the *worktree* version side by side: choose **Keep my main edit**, **Take worktree**, both, or write the text yourself, per region; a deleted or binary file takes a whole side. **Apply & merge** stays off until every file is settled; **Cancel** writes nothing. The Merge Center says how many uncommitted files in main are kept as they are, and marks a file you edited with *main edited*. A file you edited and the merge rewrote becomes an unstaged change if you had staged it. Whatever the merge replaces on disk is first copied to `.git/leafgit/merge-backup/<time>/` (inside `.git`, never tracked or synced); the message after the merge names that folder. Main is refused (nothing written) while it is in the middle of a merge, rebase or cherry-pick, or when a folder or link of yours sits where an incoming file goes. The Merge button in the worktrees list and the Merge into main button in the Worktrees tab work the same way.
 - **A merge does not commit**: every merge (Merge Center, selected hunks, the Worktrees tab, the Git tab) only writes the worktree's changes into main's files. Main's history changes only when you commit: the Git tab ticks the merged files and offers the message "Merge worktree <name> into main". When that commit leaves none of the merged files uncommitted, LeafGit adds the worktree branch as a second parent, so Git knows the worktree is merged; a selection of hunks is an ordinary commit. You can merge again or merge several worktrees before one commit; newer work of a worktree lands on top of what main's files already took. Until the commit the worktrees list marks the worktree *merged · not committed*. A commit made in a terminal is an ordinary one; the next commit you make in LeafGit records the merge. If you put the merged files back instead, the merge is dropped. **Sync** still commits everything uncommitted ("auto-backup") before it syncs, merged files included, and records the merge there. The worktree's own **Auto-commit** before a merge is unchanged.
 - **What is left to merge**: the Worktrees tab and the Merge Center follow the files while they are open (about every three seconds), whoever changes them. The diff shows only what main does not have yet. Once main's files hold everything, by a merge or because you copied it, the merge buttons go away and the page says **✓ Merged**, with the number of files that wait for your commit. A new edit in the worktree, or a merge you drop in main, brings them back.

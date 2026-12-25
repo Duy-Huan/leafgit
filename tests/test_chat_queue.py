@@ -36,7 +36,7 @@ def _wait(cond: Callable[[], Any], what: str = "condition", seconds: float = 8.0
 
 def test_queue_store_crud_and_order(tmp_path: Path) -> None:
     q = ChatQueue(tmp_path / "cfg")
-    assert q.list(1) == [] and q.pop_first(1) is None and q.get(1, "x") is None
+    assert q.list(1) == [] and q.first(1) is None and q.get(1, "x") is None
     a = q.add(1, {"prompt": "first", "provider": "claude", "skills": [{"id": "s", "mode": "once"}]})
     b = q.add(1, {"prompt": "second", "attachments": [{"rel_path": "x.png"}]})
     c = q.add(1, {"prompt": "third"})
@@ -57,8 +57,10 @@ def test_queue_store_crud_and_order(tmp_path: Path) -> None:
         q.update(1, a["id"], prompt="x" * 200_001)
     assert q.remove(1, "nope") is None
     assert q.remove(1, a["id"])["prompt"] == "edited"  # type: ignore[index]
-    assert q.pop_first(1)["id"] == b["id"]  # type: ignore[index]
-    back = q.add(1, {"prompt": "urgent"}, front=True)
+    assert q.first(1)["id"] == b["id"]  # type: ignore[index]
+    assert q.remove(1, b["id"]) == b | {"prompt": ""}
+    back = q.add(1, {"prompt": "urgent"})
+    assert q.update(1, back["id"], position=0) is not None
     assert [i["id"] for i in q.list(1)] == [back["id"], c["id"]]
     # a second object on the same file sees the same queue (two servers or tabs)
     assert [i["id"] for i in ChatQueue(tmp_path / "cfg").list(1)] == [back["id"], c["id"]]
@@ -580,7 +582,7 @@ def test_a_failure_while_starting_the_next_message_is_logged(
     def broken(self: Any, key: Any) -> Any:
         raise OSError("disk")
 
-    monkeypatch.setattr(Store, "pop_first", broken)
+    monkeypatch.setattr(Store, "first", broken)
     turns.gate("work").set()
     _wait(lambda: len(_messages(client, sid)) == 2, "the reply of the first turn")
     time.sleep(0.2)
@@ -603,3 +605,71 @@ def test_the_next_message_waits_when_another_turn_began(client: TestClient, turn
     turns.gate("work two").set()
     _wait(lambda: "queued" in turns.prompts, "its turn came")
     turns.gate("queued").set()
+
+
+class SlowToStop(Turns):
+    """An agent that needs a moment to end after Stop, as a real process does."""
+
+    def __call__(self, provider: str, prompt: str, cwd: Path, **kwargs: Any) -> str:
+        reply = super().__call__(provider, prompt, cwd, **kwargs)
+        if "stopped" in reply:
+            time.sleep(0.6)
+        return reply
+
+
+def test_two_steers_in_a_row_both_arrive(
+    client: TestClient, turns: Turns, monkeypatch: pytest.MonkeyPatch, config_dir: Path
+) -> None:
+    slow = SlowToStop()
+    monkeypatch.setattr(agent_runner, "run_agent", slow)
+    sid = _chat(client, "codex")
+    _send(client, sid, "work", "codex")
+    _wait(lambda: slow.prompts == ["work"], "turn")
+    items = [_queue(client, sid, p, "codex")["item"] for p in ("waits", "steer one", "steer two")]
+    base = f"/api/agent/sessions/{sid}/queue"
+    for item in items[1:]:
+        assert client.post(f"{base}/{item['id']}/steer").json()["status"] == "steered"
+        # A server that is killed now must not take the message with it.
+        assert item["id"] in [i["id"] for i in ChatQueue(config_dir).list(sid)]
+    slow.released = True
+    _wait(lambda: len(slow.prompts) == 4, "every message ran")
+    assert slow.prompts == ["work", "steer one", "steer two", "waits"]
+    _wait(lambda: not client.get(base).json()["running"], "over")
+    assert client.get(base).json()["queue"] == []
+
+
+def test_a_message_that_cannot_start_stays_in_a_full_queue(
+    client: TestClient, turns: Turns, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from leafgit.agent_sessions import AgentSessionStore
+
+    sid = _chat(client)
+    base = f"/api/agent/sessions/{sid}/queue"
+    _send(client, sid, "work")
+    _wait(lambda: turns.prompts == ["work"], "turn")
+    _queue(client, sid, "next")
+    stored = AgentSessionStore.add_message
+
+    def broken(self: Any, key: Any, role: str, *args: Any, **more: Any) -> Any:
+        if role == "user":
+            raise OSError("disk")
+        return stored(self, key, role, *args, **more)
+
+    monkeypatch.setattr(AgentSessionStore, "add_message", broken)
+    turns.gate("work").set()
+    _wait(lambda: not client.get(base).json()["running"], "turn over")
+    time.sleep(0.2)
+    assert [i["prompt"] for i in client.get(base).json()["queue"]] == ["next"]
+
+
+def test_stop_reaches_the_turn_that_runs_when_another_waits(
+    client: TestClient, turns: Turns
+) -> None:
+    sid = _chat(client)
+    _send(client, sid, "work")
+    _wait(lambda: turns.prompts == ["work"], "turn")
+    _send(client, sid, "from another tab")
+    time.sleep(0.2)
+    assert client.post(f"/api/agent/sessions/{sid}/stop").json()["stopped"]
+    base = f"/api/agent/sessions/{sid}/queue"
+    _wait(lambda: not client.get(base).json()["running"], "both over")

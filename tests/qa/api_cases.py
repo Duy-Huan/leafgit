@@ -729,6 +729,23 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/skills/ghost", NO)
     g("DELETE", "/api/skills/mine")
     g("DELETE", "/api/skills/mine", NO)
+    files = "/api/skill-files"
+    made = g("POST", f"{files}/skill", json={"name": "abc", "folder": "w", "description": "D"})
+    g("POST", f"{files}/skill", NO, json={"name": "abc", "folder": "w"})
+    g("POST", f"{files}/skill", NO, json={"name": "ieee_conference"})
+    g("POST", f"{files}/folder", json={"path": "later"})
+    g("POST", f"{files}/folder", NO, json={"path": "../later"})
+    g("GET", f"{files}?path=skills/w/abc/SKILL.md")
+    g("GET", f"{files}?path=../refs.bib", NO)
+    edit = {"path": "skills/w/abc/SKILL.md", "content": "# A", "expected": made.get("hash", "")}
+    g("PUT", files, json=edit)
+    g("PUT", files, NO, json=edit)  # the file is no longer the one that was opened
+    g("POST", f"{files}/move", json={"path": "skills/w/abc", "new_path": "skills/w/xyz"})
+    g("POST", f"{files}/move", NO, json={"path": "skills/w/abc", "new_path": "skills/w/x"})
+    g("GET", f"{files}/deletion?path=skills/w", NO)
+    g("GET", f"{files}/deletion?path=skills/w/xyz")
+    g("POST", f"{files}/delete", NO, json={"path": "skills/w/xyz", "files": []})
+    g("POST", f"{files}/delete", json={"path": "skills/w/xyz", "files": ["skills/w/xyz/SKILL.md"]})
     review = "# Reviewer 1\n1. Fix the wording of the introduction.\n"
     g("POST", "/api/reviews", json={"name": "r1.md", "content": review})
     g("POST", "/api/reviews", NO, json={"name": "../r.md", "content": "x"})
@@ -746,6 +763,13 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/reviews/ghost.md/matrix", NO)
     item_id = str((parsed.get("rows") or [{}])[0].get("item_id", "R1-C1"))
     g("GET", "/api/skills/suggest")
+    wish = {"prompt": "draw a diagram of the system"}
+    off = g("POST", "/api/skills/auto", json=wish)
+    assert off == {"on": False, "skills": []}, off
+    g("PUT", "/api/settings/ai", json={"skill_auto": True})
+    on = g("POST", "/api/skills/auto", json=wish)
+    assert on["on"] and on["skills"][0]["id"] == "ieee-tikz-design-system", on
+    g("PUT", "/api/settings/ai", json={"skill_auto": False})
     g("GET", "/api/skills/suggest?worktree=wt-outline")
     g("GET", "/api/skills/ieee_conference")
     g("POST", "/api/reviews/r1.md/auto-fix", NO, json={"item_id": item_id, "provider": "claude"})
@@ -794,6 +818,9 @@ def cases(api: Api, paper: Path) -> None:
     g("POST", "/api/reviews/advisor-pack")
     g("GET", "/api/reviews/advisor-pack-zip")
     g("GET", "/api/remote/share")
+    g("POST", "/api/remote/share", json={"on": True})
+    g("POST", "/api/remote/share", json={"on": False})
+    g("POST", "/api/remote/share", NO, json={}, status=422)
     g("POST", "/api/reviews/link-diff", NO, json={"review_file": "ghost.md", "item_id": "C1"})
     g("GET", "/api/reviews/rebuttal-pdf", NO)
     g(
@@ -1448,9 +1475,10 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
     g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)
     g("POST", "/api/agent/sessions/999/stop")
-    g("POST", "/api/chat-terminal/launch", json={"provider": "sh", "worktree_id": "main"})
+    shell = {"provider": "sh", "worktree_id": "main"}
+    opened = g("POST", "/api/chat-terminal/launch", json=shell)["terminal"]
     g("POST", "/api/chat-terminal/launch", NO, json={"provider": "rm"})
-    api.call("DELETE", "/api/pty/sessions/web_sh_main", name="clean launched terminal")
+    api.call("DELETE", f"/api/pty/sessions/{opened}", name="clean launched terminal")
 
 
 def mcp_cases(api: Api, paper: Path) -> None:
@@ -1538,6 +1566,8 @@ def mcp_cases(api: Api, paper: Path) -> None:
     tool("list_paper_skills", NO, project="ghost")
     tool("save_paper_skill", skill_name="mcp-skill", content="# S")
     tool("save_paper_skill", NO, skill_name="../x", content="x")
+    tool("save_paper_skill", skill_name="mcp-two", content="# T", folder="writing")
+    tool("save_paper_skill", NO, skill_name="mcp-two", content="x", folder="../x")
     tool("get_paper_skill", skill_name="mcp-skill")
     tool("get_paper_skill", NO, skill_name="ghost")
     tool(

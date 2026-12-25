@@ -56,7 +56,7 @@ def new_router(config_dir: Path | None) -> APIRouter:
 
     @router.post("/api/templates", status_code=201)
     def add_template_api(
-        name: str = Form(...),
+        name: str = Form(""),
         file: UploadFile | None = File(None),  # noqa: B008
         overleaf_id: str = Form(""),
     ) -> dict[str, Any]:

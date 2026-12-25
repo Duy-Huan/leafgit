@@ -384,7 +384,7 @@ def run_e2e(screenshots_dir: Path) -> None:
                 )
                 page.click("#settingsNav-agents")
                 page.wait_for_function(
-                    "document.getElementById('mcpConfigHttp').textContent.includes('8765/mcp')",
+                    f"document.getElementById('mcpConfigHttp').textContent.includes(':{port}/mcp')",
                     timeout=10000,
                 )
                 page.screenshot(path=str(screenshots_dir / "leafgit_settings.png"))
@@ -682,19 +682,24 @@ def run_e2e(screenshots_dir: Path) -> None:
                     ".textContent.includes('Round 1')",
                     timeout=10000,
                 )
+                shot_orch = screenshots_dir / "leafgit_paper_orchestra.png"
+                page.screenshot(path=str(shot_orch), full_page=False)
+                open_tab(page, "Skills")
                 page.wait_for_function(
                     "document.querySelectorAll('#coreSkillsPillList [data-skill]').length >= 20",
                     timeout=10000,
                 )
                 page.click("#btnToggleAddSkill")
                 page.fill("#newRepoSkillName", "icml_custom_style")
-                page.fill("#newRepoSkillContent", "# ICML Custom Style\nUse bold vectors.")
+                page.fill("#newRepoSkillFolder", "writing")
                 page.click("#btnCreateRepoSkill")
                 page.wait_for_function(
                     "document.getElementById('skillsPillList')"
                     ".textContent.includes('icml_custom_style')",
                     timeout=10000,
                 )
+                page.screenshot(path=str(screenshots_dir / "leafgit_skills.png"))
+                open_tab(page, "Reviews")
                 page.wait_for_function(
                     "document.getElementById('revisionMatrixBody')"
                     ".textContent.includes('Clarify ablation table')",
@@ -705,9 +710,8 @@ def run_e2e(screenshots_dir: Path) -> None:
                     "!document.getElementById('rebuttalExportPreview').classList.contains('hidden')",
                     timeout=10000,
                 )
-                shot_orch = screenshots_dir / "leafgit_paper_orchestra.png"
-                page.screenshot(path=str(shot_orch), full_page=False)
-                print(f"[PASS] Tab 6 Orchestra + Core/Repo Skills + Revise -> {shot_orch}")
+                page.screenshot(path=str(screenshots_dir / "leafgit_reviews.png"))
+                print(f"[PASS] Tabs Orchestra, Skills and Reviews -> {shot_orch}")
 
                 # 11. Switch to Tab 7 (Google NotebookLM Web-Style 3-Pane Studio)
                 open_tab(page, "NotebookLM")

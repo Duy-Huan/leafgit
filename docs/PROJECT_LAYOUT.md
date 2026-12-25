@@ -47,7 +47,7 @@ my-paper/
 │   ├── scripts/                    #   [RECOMMENDED CONVENTION] Code for plotting and data processing, notebooks (.py, .ipynb, .sh, .m)
 │   └── <purpose>/                  #   [RECOMMENDED CONVENTION] Organize freely by purpose (slides/, notes/, drafts/, ...)
 ├── .ref/                           # [CREATED BY LEAFGIT] PDFs of the references (this computer only, neither GitHub nor Overleaf)
-├── skills/                         # [CREATED BY LEAFGIT] 9 default core skills (`lgit repo init` / `lgit skills init`) + custom skills
+├── skills/                         # [CREATED BY LEAFGIT] Starter skills (`lgit repo init` / `lgit skills init`) + your own, in folders: `skills/<folder>/<name>/SKILL.md`
 ├── main.tex                        # [REQUIRED] Main LaTeX file (\documentclass{article}); holds only the preamble & loads sections/
 ├── refs.bib                        # [CREATED BY LEAFGIT] BibTeX database in the root folder (default of `lgit bib` & `lgit nlm`)
 ├── sections/                       # [CREATED BY LEAFGIT] One .tex file per section, loaded with \input{sections/<name>}

@@ -15,6 +15,15 @@ class GitError(Exception):
     """Raised when a git command fails."""
 
 
+# Git writes "k\\341\\272\\277t.tex" for a name with accents otherwise, and no file has that name.
+PLAIN_NAMES = ("-c", "core.quotePath=false")
+
+
+def english() -> dict[str, str]:
+    """The environment for Git: its answers are read here, so they must not be translated."""
+    return {**os.environ, "LANGUAGE": "en"}
+
+
 _URL_CREDS = re.compile(r"(https?://)[^/\s@]+@")
 
 
@@ -60,7 +69,7 @@ def _split_nul(raw: str) -> list[str]:
     return [part for part in raw.split("\0") if part]
 
 
-def _parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
+def parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
     """Parse `git status --porcelain -z` into (XY, path) pairs; paths are never quoted."""
     fields = iter(raw.split("\0"))
     entries: list[tuple[str, str]] = []
@@ -72,6 +81,17 @@ def _parse_porcelain_z(raw: str) -> list[tuple[str, str]]:
         if "R" in xy or "C" in xy:
             next(fields, None)  # the rename/copy source follows as its own field
     return entries
+
+
+_MARK_RE = re.compile(r"^(<{7}|={7}|>{7})", re.MULTILINE)
+
+
+def has_conflict_marks(path: Path) -> bool:
+    """Whether a file still holds a whole conflict as Git writes it."""
+    if not path.is_file():
+        return False
+    found = {mark[:1] for mark in _MARK_RE.findall(path.read_text("utf-8", errors="replace"))}
+    return found == {"<", "=", ">"}
 
 
 def _reject_option(value: str) -> str:
@@ -92,11 +112,12 @@ class GitManager:
         return subprocess.run(
             # --no-optional-locks: the status the Web UI polls must not take index.lock
             # from a commit that is running at the same moment.
-            ["git", "--no-optional-locks", "-C", str(cwd or self.repo_path), *args],
+            ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(cwd or self.repo_path), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=english(),
             check=False,
         )
 
@@ -129,7 +150,7 @@ class GitManager:
         untracked: list[str] = []
         staged: list[str] = []
 
-        for xy, filename in _parse_porcelain_z(self._checked(["status", "--porcelain", "-z"])):
+        for xy, filename in parse_porcelain_z(self._checked(["status", "--porcelain", "-z"])):
             if xy == "??":
                 untracked.append(filename)
                 continue
@@ -146,11 +167,54 @@ class GitManager:
             staged=staged,
         )
 
+    def refuse_half_merge(self) -> None:
+        """Stop where files still wait for the author's answer to a conflict: `git add` would
+        take the conflict marks for it."""
+        if unmerged := self._run(["diff", "--name-only", "--diff-filter=U"]):
+            what = self._half_done()
+            undo = f" or undo it (`git {what} --abort`)" if what else ""
+            raise GitError(
+                f"A Git {what or 'merge'} is half done here ({', '.join(unmerged.splitlines())}): "
+                f"finish it{undo} first. Nothing was changed."
+            )
+
+    def _half_done(self) -> str:
+        """The Git command that stopped at a conflict; "" for one without a way to undo it
+        (`git stash pop`)."""
+        marks = {
+            "rebase-merge": "rebase",
+            "rebase-apply": "rebase",
+            "CHERRY_PICK_HEAD": "cherry-pick",
+            "REVERT_HEAD": "revert",
+            "MERGE_HEAD": "merge",
+        }
+        for name, command in marks.items():
+            if (self.repo_path / self._run(["rev-parse", "--git-path", name])).exists():
+                return command
+        return ""
+
+    def refuse_conflict_marks(self) -> None:
+        """A commit must not take a conflict nobody settled for text."""
+        unmerged = _split_nul(self._checked(["diff", "--name-only", "-z", "--diff-filter=U"]))
+        if left := [rel for rel in unmerged if has_conflict_marks(self.repo_path / rel)]:
+            raise GitError(f"Still with conflict markers: {', '.join(left)}. Settle them first.")
+
+    def abort_merge(self) -> None:
+        """Undo a merge that stopped at a conflict."""
+        if self.run_raw(["merge", "--abort"]).returncode != 0:
+            # Git gives up where one side made a file of the other side's folder: what the merge
+            # itself put there is in the way. Both versions are in commits.
+            unmerged = _split_nul(self._checked(["diff", "--name-only", "-z", "--diff-filter=U"]))
+            if unmerged:
+                self._run(["--literal-pathspecs", "rm", "-q", "-f", "--", *unmerged])
+                self._run(["merge", "--abort"])
+
     def auto_backup(self, label: str = "pre-pull") -> str | None:
         """Create a safety commit if the working tree has uncommitted changes."""
         st = self.status()
         if st.clean:
             return None
+        self.refuse_half_merge()
         return self.commit(f"chore(leafgit): auto-backup ({label})", add_all=True)
 
     def commit(
@@ -160,6 +224,7 @@ class GitManager:
 
         With `paths`, only those files go into the commit; the rest stays as it is.
         """
+        self.refuse_conflict_marks()
         only = ["--", *paths] if paths else []
         # The names come from a file list: git must not read them as patterns.
         literal = ["--literal-pathspecs"] if paths else []
@@ -214,7 +279,7 @@ class GitManager:
             capture_output=True,
             text=True,
             errors="replace",
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env={**english(), "GIT_TERMINAL_PROMPT": "0"},
             stdin=subprocess.DEVNULL,
             check=False,
         )
@@ -248,9 +313,9 @@ class GitManager:
     def log(self, limit: int = 10) -> list[dict[str, str]]:
         """Return recent commit history entries."""
         fmt = "%h%x1f%an%x1f%ad%x1f%s"
-        raw = self._run(["log", f"-n{limit}", "--date=short", f"--pretty=format:{fmt}"])
+        raw = self._run(["log", "-z", f"-n{limit}", "--date=short", f"--pretty=format:{fmt}"])
         entries: list[dict[str, str]] = []
-        for line in raw.splitlines():
+        for line in _split_nul(raw):  # a message may hold what Python takes for a line end
             sha, author, date, message = line.split("\x1f", 3)
             entries.append({"sha": sha, "author": author, "date": date, "message": message})
         return entries
@@ -289,7 +354,7 @@ class GitManager:
             ]
         )
         entries: list[dict[str, object]] = []
-        for line in raw.splitlines():
+        for line in raw.split("\n"):
             if marker not in line:
                 continue
             graph_part, rest = line.split(marker, 1)
@@ -337,7 +402,9 @@ class GitManager:
                 file_status = "staged"
             elif rel_posix in modified_set:
                 file_status = "modified"
-            elif rel_posix in untracked_set:
+            elif rel_posix in untracked_set or any(
+                f"{parent.as_posix()}/" in untracked_set for parent in rel.parents
+            ):  # Git names only the folder when everything in it is new
                 file_status = "untracked"
             else:
                 file_status = "clean"
@@ -346,7 +413,7 @@ class GitManager:
 
     def _dirty_files(self, worktree: Path) -> list[str]:
         proc = self.run_raw(["status", "--porcelain", "-z"], cwd=worktree)
-        return [path for _, path in _parse_porcelain_z(proc.stdout)]
+        return [path for _, path in parse_porcelain_z(proc.stdout)]
 
     def _compare_with_head(self, branch: str) -> tuple[int, int, list[str]]:
         """Return (ahead, behind, changed_files) of branch relative to the current HEAD."""
@@ -488,10 +555,10 @@ class GitManager:
         also changes. A conflict with it is returned (`merged` False, `local_conflicts`) until
         `local_resolutions` settles it, and nothing is written meanwhile.
         """
+        from leafgit.fsutil import writing
         from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import (
             CommittedConflict,
-            _merge_lock,
             merge_branch_into_main,
         )
         from leafgit.worktree_registry import WorktreeRegistry
@@ -514,7 +581,7 @@ class GitManager:
         )
         what = f"worktree {rec.name}" if rec else f"branch {clean_branch}"
         try:
-            with _merge_lock(self.repo_path):  # one merge into this checkout at a time
+            with writing(self.repo_path):  # one merge into this checkout at a time
                 res = merge_branch_into_main(
                     self.repo_path, clean_branch, local_resolutions, what=what
                 )

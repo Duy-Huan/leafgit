@@ -21,7 +21,7 @@ from typing import Any, Literal, get_args
 from leafgit import manifest
 from leafgit.auth_manager import AuthManager
 from leafgit.event_bus import FileLock
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 from leafgit.git_ops import GitError, GitManager
 from leafgit.github_repo import GitHubError, repo_slug, run_gh, run_gh_json
 from leafgit.links import UNLINKED, LinkError, Service, choices, current, link
@@ -127,6 +127,7 @@ def load_state(repo: Path) -> dict[str, dict[str, Any]]:
         return {}
 
 
+@one_writer(lambda repo, *_a, **_k: repo)
 def _save(repo: Path, service: str, entry: dict[str, Any]) -> None:
     state = {**load_state(repo), service: entry}
     atomic_write_text(_state_path(repo), json.dumps(state, indent=2) + "\n")
@@ -356,7 +357,7 @@ def _github(
         merge = git.run_raw(["merge", "--no-edit", "--allow-unrelated-histories", theirs])
         if merge.returncode != 0:
             files = git._run(["diff", "--name-only", "--diff-filter=U"]).split("\n")
-            git.run_raw(["merge", "--abort"])
+            git.abort_merge()
             if not any(files):
                 raise GitError(merge.stderr.strip() or "git merge failed")
             return "conflict", (

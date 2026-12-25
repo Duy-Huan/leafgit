@@ -47,7 +47,10 @@ def add_template(
         if not _documents(source):
             raise ScaffoldError("No .tex file at the top level has \\documentclass.")
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, target)
+        try:
+            shutil.copytree(source, target)
+        except FileExistsError:  # added a moment ago, by a second click
+            raise ScaffoldError(f"You already have a template '{name}'.") from None
     return {"name": name, "skipped": skipped}
 
 

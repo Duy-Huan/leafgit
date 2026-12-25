@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, one_writer
 
 DICTIONARIES = {"en": "en_US", "vi": "vi_VN"}
 LANGUAGE_NAMES = {"en": "English", "vi": "Vietnamese"}
@@ -163,6 +163,7 @@ def personal_words(repo: Path) -> set[str]:
     return {w.strip().casefold() for w in path.read_text("utf-8", "replace").split("\n")} - {""}
 
 
+@one_writer(lambda repo, *_a, **_k: repo)
 def add_word(repo: Path, word: str) -> None:
     """Keep `word` in the paper's own dictionary; it travels with the repository."""
     word = unicodedata.normalize("NFC", word.strip())

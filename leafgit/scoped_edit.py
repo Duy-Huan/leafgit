@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import lines_of, one_writer, save_json, save_source
 
 
 class ScopedEditTask(BaseModel):
@@ -65,7 +65,7 @@ class ScopedEditStore:
         return tasks
 
     def _save_all(self, tasks: list[ScopedEditTask]) -> None:
-        atomic_write_text(
+        save_json(
             self.store_path, json.dumps([t.model_dump() for t in tasks[-50:]], indent=2) + "\n"
         )
 
@@ -91,6 +91,7 @@ class ScopedEditStore:
             raise FileNotFoundError(f"Target file not found: {file_path}")
         return target
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def create_task(
         self,
         project: str,
@@ -107,7 +108,7 @@ class ScopedEditStore:
     ) -> ScopedEditTask:
         """Create and lock a scoped edit task for exact 1-indexed lines [start_line..end_line]."""
         target = self._resolve_target(file_path, workspace)
-        lines = target.read_text(encoding="utf-8").splitlines()
+        lines = lines_of(target.read_text(encoding="utf-8"))
         if start_line < 1 or end_line < start_line or end_line > len(lines):
             raise ValueError(
                 f"Invalid line range {start_line}..{end_line} for {file_path} ({len(lines)} lines)."
@@ -155,7 +156,7 @@ class ScopedEditStore:
         if task is None:
             raise KeyError(f"Scoped edit task '{edit_id}' not found.")
         target = self._resolve_target(task.file_path, task.workspace)
-        lines = target.read_text(encoding="utf-8").splitlines()
+        lines = lines_of(target.read_text(encoding="utf-8"))
         before = lines[max(0, task.start_line - 1 - context_lines) : task.start_line - 1]
         after = lines[task.end_line : min(len(lines), task.end_line + context_lines)]
         return {
@@ -169,6 +170,7 @@ class ScopedEditStore:
         if task.status == "accepted":
             raise ValueError(f"Scoped edit task '{task.edit_id}' is already accepted.")
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def submit_proposal(
         self, edit_id: str, replacement_latex: str, explanation: str = ""
     ) -> ScopedEditTask:
@@ -194,6 +196,7 @@ class ScopedEditStore:
             return self.accept_task(edit_id)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def record_reply(self, edit_id: str, explanation: str = "", error: str = "") -> ScopedEditTask:
         """Record an answer that proposes no change, or why there is no answer."""
         tasks, task = self._find(edit_id)
@@ -202,6 +205,7 @@ class ScopedEditStore:
         self._save_all(tasks)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def accept_task(self, edit_id: str) -> ScopedEditTask:
         """Surgically apply ONLY lines [start_line..end_line], leaving all other lines untouched."""
         tasks, task = self._find(edit_id)
@@ -213,21 +217,27 @@ class ScopedEditStore:
         target = self._resolve_target(task.file_path, task.workspace)
         raw_text = target.read_text(encoding="utf-8")
         had_trailing_nl = raw_text.endswith("\n")
-        lines = raw_text.splitlines()
-        current_slice = "\n".join(lines[task.start_line - 1 : task.end_line])
-        if current_slice != task.original_latex:
-            raise ValueError(
-                f"File '{task.file_path}' changed outside locked span "
-                f"L{task.start_line}-L{task.end_line}."
-            )
-        replacement_lines = task.proposed_latex.splitlines()
+        lines = lines_of(raw_text)
+        original = task.original_latex.split("\n")
+        if lines[task.start_line - 1 : task.end_line] != original:
+            # Lines added or removed above moved it; it is applied only where there is no doubt.
+            size = len(original)
+            found = [i for i in range(len(lines)) if lines[i : i + size] == original]
+            if len(found) != 1:
+                raise ValueError(
+                    f"File '{task.file_path}' changed outside locked span "
+                    f"L{task.start_line}-L{task.end_line}."
+                )
+            task.start_line, task.end_line = found[0] + 1, found[0] + size
+        replacement_lines = lines_of(task.proposed_latex)
         new_lines = lines[: task.start_line - 1] + replacement_lines + lines[task.end_line :]
         new_text = "\n".join(new_lines) + ("\n" if had_trailing_nl else "")
-        target.write_text(new_text, encoding="utf-8")
+        save_source(target, new_text)
         task.status = "accepted"
         self._save_all(tasks)
         return task
 
+    @one_writer(lambda self, *_a, **_k: self.repo_path)
     def reject_task(self, edit_id: str) -> ScopedEditTask:
         """Reject a proposed scoped edit without modifying the LaTeX file."""
         tasks, task = self._find(edit_id)

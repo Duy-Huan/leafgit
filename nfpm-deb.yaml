@@ -19,6 +19,7 @@ depends:
   - git-lfs
   - gh
   - ripgrep
+  - iproute2
   - openssh-client
   - tmux
   - latexmk

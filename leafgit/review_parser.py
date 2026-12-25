@@ -20,8 +20,14 @@ _WHO_RE = re.compile(
     r"(?P<rest>[^\n]{0,60})$",
     re.IGNORECASE,
 )
+# "Reviewer #1: This paper proposes ...": the name and the review on one line.
+_SAYS_RE = re.compile(
+    r"^\W{0,4}(?:reviewer|referee|phản biện)\s*#?\s*(?P<number>\d+|[A-D])\s*:\W{0,4}\s"
+    r"(?P<text>\s*\S.*)$",
+    re.IGNORECASE,
+)
 _ITEM_RE = re.compile(
-    r"^(?P<indent>\s*)(?P<mark>(?:\(?\d{1,2}[.)]|[a-zA-Z]\d{1,2}[.:)]|[-*+•])\s+"
+    r"^(?P<indent>\s*)(?P<mark>(?:\(?\d{1,3}[.)]|[a-zA-Z]\d{1,2}[.:)]|[-*+•])\s+"
     r"|(?:comment|weakness|question|point|concern|issue|nhận xét|câu hỏi)\s*#?\d*\s*[:.]\s*)"
     r"(?P<text>\S.*)$",
     re.IGNORECASE,
@@ -120,6 +126,8 @@ def split_review(raw: str, name: str) -> list[Comment]:
     for line in raw.replace("\r\n", "\n").split("\n"):
         if who := _who(line):
             parts.append((who, []))
+        elif said := _SAYS_RE.match(line):
+            parts.append((f"R{said['number'].upper()}", [said["text"].strip()]))
         else:
             parts[-1][1].append(line)
     several = len({who for who, _ in parts if who}) > 1
@@ -143,7 +151,7 @@ def split_review(raw: str, name: str) -> list[Comment]:
                 comment = False
             if sum(char.isalnum() for char in text) < _LEAST:
                 comment = False
-            if kind == "text" and label and text.rstrip().endswith(":"):  # a heading of its own
+            if kind == "text" and label and label.group() == text:  # a heading of its own
                 severity, remarks = _severity(text), False
                 continue
             found.append(

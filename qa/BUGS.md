@@ -282,6 +282,8 @@ Found while building the feature (the author asked that a merge leave main's his
 | MN16 | B | Reported by the author: the context ring did not move, and showed 100% with most of the window free. `cache_creation_input_tokens` was left out, a turn's `usage` (the sum of all its calls) was taken for the context, the window was fixed at 200,000, and the number was read at the end of a turn only | Fixed in 1.37.0 (`context_meter.py`): the last call against the window that the agent reports, sent at every call; a window that nobody reported is not guessed |
 | MN17 | B | Reported by the author: after a command in the terminal, every message of the chat asked "Close that terminal and send this message in the chat?" | Fixed in 1.37.0: a terminal that waits at an empty prompt, without Remote Control, is closed by the message. Class M2 has no eye for this; the chat flow of the matrix checks it now |
 | MN18 | B | Reported by the author: after a merge from a worktree (which writes main's files and commits nothing) the Worktrees tab still showed the whole diff and "Merge into main", as if nothing had been merged. It compared commits. Looking further: files with accents in their names had an empty diff there, for Git quotes such names | Fixed in 1.37.0: files are compared as they are on disk, with only the rest shown, kept up to date while the page is seen; the merge buttons go when nothing is left |
+| MN19 | B | Reported by the author: a `skill.md` written into `skills/` did not show in the Web UI. The Skills panel loaded only when its tab was opened, the `@` menu kept its first list for good, `skill.md` in lower case became a skill called "skill", and nothing looked at the chat's worktree | Fixed in 1.38.0: one source (`SkillsManager.at`) for the page, chat, CLI and MCP, asked again every 3 seconds while it is seen. Class M2; the flow `skills` of the matrix writes the files from outside |
+| MN20 | B | Found while MN19 was fixed: `save_paper_skill` in a worktree chat wrote to the main folder, where the protect-main guard removed the file at the end of the turn, although the agent had been told that it was saved | Fixed in 1.38.0: it writes to the workspace, as `write_latex_file` does |
 
 ## PDFs of the references (RP series, 1.33.0)
 
@@ -294,3 +296,243 @@ Found while building the feature (the author asked that a merge leave main's his
 | RP05 | B | Same live test: a paper in two `.bib` files under two keys had its PDF and source renamed back and forth, once by each file's sync | Fixed: a sync leaves alone what another `.bib` of the paper names |
 | RP06 | C | Found while 1.34 was built: **Verify Citations** and `lgit bib verify` took `\citestyle{acmauthoryear}` and `\nocite{*}` for missing references, so a correct ACM paper failed the check. Commented-out citations counted too. Older code | Fixed: `citations()` reads the text as LaTeX does |
 | RP07 | B | Found by a real agent while 1.35 was built, before any release: `ref_check` of a section with 17 ordinary citations answered "Chat request was rejected by the server", also when asked again. NotebookLM refuses a question of more than about 5,300 bytes (English) or 4,300 (Vietnamese), and up to 20 citations went into one. The benchmark has shorter sentences and the fake took any length, so nothing showed it. A conversation with three long turns (`after`) would have failed in the same way | Fixed: questions stay under `ASK_BYTES` (4,200 bytes), earlier turns are cut to what is left, and what is refused all the same is asked in halves. A question of the author or an agent that is too long says so. Both fakes now refuse like the real one |
+
+## Bug hunt (BH series, 1.38.0)
+
+Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, layer "Random input").
+
+| ID | Level | What | Status |
+|---|---|---|---|
+| BH01 | B | Found by: stateful test. A skill disappeared from the tree, the `@` menu and the agents when another one had the same name in a folder that sorts first (`tone.md` and `01-writing/tone.md`) | Fixed in 1.38.0: each skill has its own ID; the plain name goes to the one at the top (test_random_skills.py) |
+| BH02 | C | Found by: random headers. The byte order mark that Notepad writes hid the description of a skill, and setting one wrote a second header; a header with Windows line ends came back with mixed ones | Fixed in 1.38.0: both are read and kept (test_random_skills.py) |
+| BH03 | B | Found by: odd names. One file name in `skills/` that is not UTF-8 emptied the whole Skills tab | Fixed in 1.38.0: that file is left out, the others show (test_random_skills.py) |
+| BH04 | C | Found by: odd names. Skills called `wait...md`, `.x.md` or ` a.md`, and a folder whose name ends in `.md`, were listed but could not be opened or deleted | Fixed in 1.38.0: a path that the tree shows is accepted (test_random_skills.py) |
+| BH05 | A | Found by: odd bytes. Renaming a skill that is not UTF-8 replaced its accented letters for good | Fixed in 1.38.0: the name in its header is left alone (test_random_skills.py) |
+| BH06 | B | Found by: accents instead of ASCII names. **Update from main** with a conflict in a file with accents (`kết quả.tex`) showed both sides empty and could not be resolved. Garbled names and 0 changed lines also stood in lists of changes, the handoff text, the advisor pack and linked reviews. Names with `[` `]` were taken for patterns | Fixed in 1.38.0: Git is asked for names as they are (test_worktree_merge.py, test_random_merges.py) |
+| BH07 | B | Found by: stateful merge test (seed 2). After a merge that waits for a commit, when main had its own commits in the same file, the Worktrees tab still listed the file as left to merge, with a diff that deletes main's lines | Fixed in 1.38.0: the worktree's side is merged with main before it is compared (test_random_merges.py) |
+| BH08 | A | Found by: reading the page, then a browser case. Compile, Search and the AI edit wrote the editor's text back even when nothing was typed: a change that an agent in a terminal, `git pull` or another editor had made was undone without a word | Fixed in 1.38.0: only typed text is saved, and `PUT /api/files/content` takes `base`: when the file changed on disk too, it answers 409 and the page asks (UI flow `unsaved_text`, test_random_parsers.py) |
+| BH09 | A | Found by: reading the page, then a browser case. Opening another file, or switching paper, worktree or branch, dropped unsaved text without a word | Fixed in 1.38.0: it is saved first; when that fails the page stays where it is (UI flow `unsaved_text`) |
+| BH10 | A | Found by: odd bytes. Saving or compiling a file that is not UTF-8 (an old Latin-1 `.tex`) replaced its accented letters for good; so did a new citation key and every write of such a `.bib` | Fixed in 1.38.0: saving is refused with the reason; a new key changes only the key's bytes (test_random_parsers.py, UI flow `unsaved_text`) |
+| BH11 | B | Found by: Windows line ends. A save, a scoped edit, taking back a change or a new key turned a file with Windows line ends into one that differs in every line | Fixed in 1.38.0: the line ends stay (test_random_parsers.py) |
+| BH12 | A | Found by: fault injection (full disk). A save on a full disk left the file empty, and the page showed HTTP 500 | Fixed in 1.38.0: files are written beside the old one and put in its place; the reason is shown (test_random_parsers.py) |
+| BH13 | C | Found by: late answers. A slow answer opened a file or a skill that the author had left, or replaced what was typed meanwhile | Fixed in 1.38.0: late answers are dropped (UI flow `unsaved_text`) |
+| BH14 | B | Found by: random lines. After a form feed or U+2028 (they come with text copied from a PDF) line numbers were off: an AI edit of a selection replaced the wrong line, and search, pre-submit checks and PDF clicks pointed beside the place | Fixed in 1.38.0: lines are counted as TeX, Git and the editor do (`fsutil.lines_of`) (test_random_parsers.py) |
+| BH15 | C | Found by: API fuzzing. HTTP 500 for a folder given as `.bib` file or as the file to save, and for a number too large for the database | Fixed in 1.38.0: HTTP 400 with the reason (test_fuzz_api.py) |
+| BH16 | A | Found by: random `.bib` files. Adding, deleting or normalising a reference dropped `@string`, `@preamble` and comments, put macros in braces (`month={jan}`), cut `"a" # b`, and lost every entry after one with a missing brace | Fixed in 1.38.0: `write_bib` changes only the entries; one that LeafGit cannot read whole is written back as it was (test_random_parsers.py) |
+| BH17 | C | Found by: accents instead of ASCII names. The `@` menu closed when the name of a skill was typed with Vietnamese letters | Fixed in 1.38.0: letters of every language count (UI flow `unsaved_text`) |
+| BH18 | B | Found by: random reviews. A paragraph of a review that starts with "Major concerns:" and also ends with a colon was taken for a heading and dropped, though no word of a review may get lost | Fixed in 1.38.0: only a line that is nothing but the label is a heading (test_random_parsers.py) |
+| BH19 | C | Found by reading the page. Closing the browser tab with unsaved text asks nothing, and the text is gone | Fixed in 1.38.0 as the author decided: the browser asks while text in the editor or a skill is unsaved (UI flow `unsaved_text`) |
+| BH20 | A | Found by: two processes writing at once. The page, an agent (MCP) and the terminal each read a file, changed it and wrote it back: projects disappeared from `projects.yaml`, references from `.bib`, and locked files, renamed keys, accepted AI edits, words and notes were lost | Fixed in 1.38.0: one writer at a time per paper or state folder (`fsutil.writing`), across processes and worktrees; it ends with the process (test_many_writers.py) |
+| BH21 | A | Found by: a slow lookup. `bib normalize` and `bib enrich` wrote back the list they had read minutes before: references added, edited or deleted meanwhile were undone | Fixed in 1.38.0: the file is read again after the lookup and only the looked-up fields change (test_many_writers.py) |
+| BH22 | B | Found by: a slow lookup. A NotebookLM sync in the background undid a lock or a change of notebook made meanwhile | Fixed in 1.38.0: only the source list is saved (test_many_writers.py) |
+| BH23 | B | Found by: two saves at once. Of two saves of a source file or a skill from the same text both succeeded, and the first was lost without a word | Fixed in 1.38.0: checking and writing are one step: the second gets "changed on disk" (test_many_writers.py) |
+| BH24 | A | Found by: random sync sequences. Text saved while a sync downloaded landed on the tracking branch and came back as a false conflict with Overleaf | Fixed in 1.38.0: the download goes to a temporary folder and never touches the author's files or branch (test_random_sync.py) |
+| BH25 | A | Found by: killing the server during a sync. Git-ignored files, held only in memory, were gone, the paper stayed on `leafgit/overleaf-remote` and every later sync was refused | Fixed in 1.38.0: same change as BH24 (test_random_sync.py) |
+| BH26 | A | Found by: random chat sequences. A queued message was lost by two quick Steers, by a server that was killed or by an error while its turn started | Fixed in 1.38.0: a message leaves the queue only when its turn has started (test_chat_queue.py) |
+| BH27 | B | Found by: random chat sequences. Stop did not reach the running turn while a second one (another tab) waited | Fixed in 1.38.0: Stop reaches every turn of the chat (test_chat_queue.py) |
+| BH28 | A | Found by: reading the guard of Protect main. What the author changed in the main folder with another program during a turn was put back, and the text was gone | Fixed in 1.38.0: the rule stays; a copy goes to `.leafgit/put-back/`, and the warning names it (test_main_guard.py) |
+| BH29 | C | Found by: broken state files. A broken `worktrees.json` gave HTTP 500 on the file, word count and reference routes | Fixed in 1.38.0: HTTP 409 with the reason (test_fuzz_api.py) |
+| BH30 | A | Found by: broken state files. A review table, chat queue, list of AI edits, notes or notebook link that could not be read (cut off, or with merge marks) counted as empty, and the next change replaced it | Fixed in 1.38.0: the unreadable file is kept beside the new one as `<name>.broken` (test_broken_state.py) |
+| BH31 | A | Found by: a full disk. An upload that replaces a file emptied the old one first, so both were lost; undoing a chat turn and resolving a merge wrote the same way | Fixed in 1.38.0: written beside the file, then put in its place (test_many_writers.py) |
+| BH32 | B | Found by: the same request through terminal, MCP and HTTP. In a worktree the agent's tools for outline, problems, word count, layout, references and citations read the main folder, and `normalize_references` and the TikZ tool wrote there: `verify_citations` said all was well while the worktree cited a missing key | Fixed in 1.38.0: they use the worktree the page shows; tickets, reviews, `.ref/` and what is known about the papers stay in main (test_same_answer.py) |
+| BH33 | B | Found by: the same comparison. `write_latex_file` could replace a PDF in `.ref/` with text, though no tool may delete one | Fixed in 1.38.0: refused (test_same_answer.py) |
+| BH34 | C | Found by: the same comparison. `lgit sync` and `lgit pull` of a paper without Overleaf, and a folder given as `.bib`, ended in a traceback; the page accepted `.GIT/` | Fixed in 1.38.0: the reason in one line; refused like `.git/` (test_same_answer.py) |
+| BH40 | A | Found by: two tabs on two papers. A save, compile or chat message of one tab landed in the paper the other tab had opened | Fixed in 1.38.0: each tab names the paper it shows (test_page_paper.py, flow two_papers) |
+| BH41 | A | Found by: switching papers with a chat open. The chat of the old paper stayed, and the next message went on with it | Fixed in 1.38.0: the chat goes with its paper (flow two_papers) |
+| BH42 | A | Found by: typing, then clicking the open file again or the end of an agent's turn. Unsaved text was dropped | Fixed in 1.38.0: the text stays (flow typed_text_stays) |
+| BH43 | A | Found by: the editor and a change on disk. A save wrote over what another program had changed | Fixed in 1.38.0: asked first (flow typed_text_stays) |
+| BH44 | A | Found by: "Replace in this file" while a picture was open. It replaced in the whole paper | Fixed in 1.38.0: only the file named, or nothing (flow typed_text_stays) |
+| BH45 | B | Found by: saving quickly twice. The page said "changed on disk" though only it had written | Fixed in 1.38.0: its own saves are known (flow typed_text_stays) |
+| BH46 | A | Found by: slow answers and a double Enter. A message was answered in another chat, or sent twice | Fixed in 1.38.0: a message belongs to the chat it was written in and goes once (flow chat_races) |
+| BH47 | B | Found by: clicking through chats. A late answer showed the wrong chat | Fixed in 1.38.0: only the newest request is shown (flow chat_races) |
+| BH48 | B | Found by: restarting the server during a turn. The chat waited for ever | Fixed in 1.38.0: it says that the turn ended (flow chat_races) |
+| BH49 | B | Found by: a server that refuses or is gone. Buttons did nothing or said it had worked | Fixed in 1.38.0: the reason is shown (flow server_says_no) |
+| BH50 | B | Found by: many PDF refreshes, a half-written PDF. Old workers stayed in memory | Fixed in 1.38.0: the one before is closed (flow server_says_no) |
+| BH51 | B | Found by: switching papers with a picture open. It covered the new paper | Fixed in 1.38.0: it closes with its paper (flow two_papers) |
+| BH52 | B | Found by: the terminal after a switch. It showed the shell of the other paper | Fixed in 1.38.0: a terminal belongs to one paper and one worktree (test_page_paper.py, flow two_papers) |
+| BH53 | A | Found by: typing in the Orchestra materials during a refresh. The text was dropped | Fixed in 1.38.0: it stays (flow typed_text_stays) |
+| BH54 | A | Found by: making or deleting a worktree with unsaved text. The text was lost or saved to the wrong folder | Fixed in 1.38.0: saved or asked first (flow typed_text_stays) |
+| BH55 | A | Found by: words typed while a save was running. They counted as saved and were lost | Fixed in 1.38.0: saved too (flow typed_text_stays) |
+| BH56 | B | Found by: Retry and Auto-Fix. They wiped the message being typed | Fixed in 1.38.0: it stays (flow chat_races) |
+| BH57 | A | Found by: going to another tab and back with unsaved BibTeX or outline. They were lost without a word | Fixed in 1.38.0: they stay, and another reference or leaving the page asks first (flow typed_text_stays) |
+| BH60 | B | Found by: advisor pack from a worktree. No letter, "draft", no list of changes: it looked for submissions and reviews in the worktree | Fixed in 1.38.0: read from the paper's main folder (test_knowledge_and_submission.py) |
+| BH61 | A | Found by: orchestra in a worktree. A "degradation" verdict reverted the author's committed text in the main folder and left the bad draft | Fixed in 1.38.0: Git works in the folder being judged; a checkpoint of another worktree is not restored and the round says so (test_knowledge_and_submission.py) |
+| BH62 | A | Found by: rollback after tickets and submissions. An orchestra rollback, or going back to a version, also took back tickets, submissions and reviews | Fixed in 1.38.0: these are never part of what is brought back (test_knowledge_and_submission.py) |
+| BH63 | A | Found by: random sequences on reviews. Two reviewers with the same words, an added or a split comment: answers or the reviewer's words were lost, or one ID stood twice | Fixed in 1.38.0: matched by ID, then reviewer, then words; unanswered parts stay (test_knowledge_and_submission.py) |
+| BH64 | A | Found by: a second letter under a used file name, or `decision.md` beside `decision.txt`, wiped the first answers | Fixed in 1.38.0: the new letter becomes `name-2.md`; each file has its own table (test_knowledge_and_submission.py) |
+| BH65 | B | Found by: round 2. Locking it reopened every finished comment of round 1 | Fixed in 1.38.0: compared with the submission that those reviewers read (test_knowledge_and_submission.py) |
+| BH66 | B | Found by: closing with text in a LaTeX comment counted as proven; the author's notes in `others/` counted as read by the reviewers | Fixed in 1.38.0: only printed text of the paper counts (test_knowledge_and_submission.py) |
+| BH67 | B | Found by: letters with `R^2`, `{`, `\alpha`, `≤`, "$5 … $10" did not compile | Fixed in 1.38.0: escaped (test_knowledge_and_submission.py) |
+| BH68 | B | Found by: worktrees. Linking a diff, the scoped edit of a comment and `ref_draft_pdf` used the main folder | Fixed in 1.38.0: they use the worktree (test_knowledge_and_submission.py) |
+| BH69 | B | Found by: a PDF with a password gave HTTP 500 | Fixed in 1.38.0: the reason in one line (test_knowledge_and_submission.py) |
+| BH70 | B | Found by: "Reviewer #1: This paper…" on one line: all comments went to one reviewer | Fixed in 1.38.0: read as a new reviewer (test_knowledge_and_submission.py) |
+| BH71 | B | Found by: `apply_reviewer_revision` said "saved" and dropped rows that match no comment | Fixed in 1.38.0: listed in `not_saved` (test_knowledge_and_submission.py) |
+| BH72 | A | Found by: random sequences on `.bib`. Two entries under one key: a delete removed both papers, a rename replaced both or moved `\cite` to the wrong one | Fixed in 1.38.0: only the entry meant is changed (test_knowledge_and_submission.py) |
+| BH73 | B | Found by: adding a text with two BibTeX entries saved the first only | Fixed in 1.38.0: refused with the reason (test_knowledge_and_submission.py) |
+| BH74 | B | Found by: a key rename missed `\cite {a}`, keys over several lines and options with `]` in braces | Fixed in 1.38.0: found (test_knowledge_and_submission.py) |
+| BH75 | A | Found by: a key given to another paper: its PDF was overwritten, or the wrong PDF was shown | Fixed in 1.38.0: the first paper's PDF stays under a key of its own (test_knowledge_and_submission.py) |
+| BH76 | B | Found by: a key given to another paper: the old NotebookLM source answered for the new paper | Fixed in 1.38.0: the source is no longer linked to that key (test_knowledge_and_submission.py) |
+| BH77 | B | Found by: the pre-submit check missed undefined citations (lines cut at 79 characters) and author names, called figures of `\graphicspath` missing, and passed without a compile | Fixed in 1.38.0: read as TeX writes them; "not checked" without a compile (test_knowledge_and_submission.py) |
+| BH78 | B | Found by: all templates. Slides and posters of papers with formulas did not compile | Fixed in 1.38.0: formulas are kept whole, tables and displays left out (test_knowledge_and_submission.py) |
+| BH79 | C | Found by: a ZIP with `fig.tex` and `paper.tex` opened the figure as the paper | Fixed in 1.38.0: a standalone figure comes last (test_knowledge_and_submission.py) |
+| BH80 | A | Found by: links in a paper. The second sync removed links to folders and broken links: read as deleted on Overleaf | Fixed in 1.38.0: they stay (test_git_and_sync_hunt.py) |
+| BH81 | A | Found by: the same. A co-author's edit of a linked file was ignored, then overwritten | Fixed in 1.38.0: reported and never replaced (test_git_and_sync_hunt.py) |
+| BH82 | A | Found by: the same. `mirror_pull` wrote through links, also outside the paper | Fixed in 1.38.0: it writes through no link (test_git_and_sync_hunt.py) |
+| BH83 | A | Found by: submodules. A pull overwrote work in them; one not checked out here was deleted on Overleaf | Fixed in 1.38.0: left alone (test_git_and_sync_hunt.py) |
+| BH84 | A | Found by: a half-done merge. The auto-backup committed the conflict marks and sent them to Overleaf | Fixed in 1.38.0: refused with the reason (test_git_and_sync_hunt.py) |
+| BH85 | B | Found by: a file that became a folder, or back: every later sync failed | Fixed in 1.38.0: both ways work (test_git_and_sync_hunt.py) |
+| BH86 | A | Found by: linking another Overleaf project while a sync ran: the next sync read files as deleted | Fixed in 1.38.0: the old state is not written any more (test_git_and_sync_hunt.py) |
+| BH87 | B | Found by: a merge held the paper's lock while compiling: nobody could save | Fixed in 1.38.0: compiled without the lock (test_git_and_sync_hunt.py) |
+| BH88 | B | Found by: worktree routes waited for the lock on the event loop: the page froze | Fixed in 1.38.0: they wait in a thread (test_git_and_sync_hunt.py) |
+| BH89 | B | Found by: no save possible where a folder cannot be locked (simulated) | Fixed in 1.38.0: saved without the lock (test_git_and_sync_hunt.py) |
+| BH90 | B | Found by: a refused branch switch left the work in the stash | Fixed in 1.38.0: given back (test_git_and_sync_hunt.py) |
+| BH91 | B | Found by: the delete dialog said 0 unpushed commits for a branch without upstream | Fixed in 1.38.0: counted (test_git_and_sync_hunt.py) |
+| BH92 | B | Found by: a paper whose folder could not be removed lost its locks and settings | Fixed in 1.38.0: kept (test_git_and_sync_hunt.py) |
+| BH93 | B | Found by: two `lgit up` at once: `lgit down` could not stop the one that ran | Fixed in 1.38.0: one start at a time (test_git_and_sync_hunt.py) |
+| BH94 | C | Found by: `lgit down` ended in a traceback when the server ended by itself | Fixed in 1.38.0: quiet (test_git_and_sync_hunt.py) |
+| BH95 | B | Found by: a broken-off update left the server down, a truncated download gave a traceback | Fixed in 1.38.0: the server is back, the reason in one line (test_git_and_sync_hunt.py) |
+| BH96 | C | Found by: `lgit bib --proxy` with a bad address: traceback; the whole event log was read each time | Fixed in 1.38.0: the reason in one line; only its end is read (test_git_and_sync_hunt.py) |
+| BH97 | B | Found by: one path behind a link made ignored files count as not ignored | Fixed in 1.38.0: asked path by path (test_git_and_sync_hunt.py) |
+| BH98 | B | Found by: a folder here became a file, Overleaf edited in it: the paper stayed half merged although the report said otherwise | Fixed in 1.38.0: the merge is undone (test_git_and_sync_hunt.py) |
+| BH99 | B | Found by: the resolver could not settle that conflict, and renamed the file to `part~<sha>` | Fixed in 1.38.0: settled, with its own name (test_git_and_sync_hunt.py) |
+| BH120 | B | Found by: a worktree commit made during the compile check was merged uncompiled | Fixed in 1.38.0: refused: check and merge again (test_git_and_sync_hunt.py) |
+| BH121 | A | Found by: committing after a conflicting Update from main took the conflict marks into main | Fixed in 1.38.0: refused while marks are left (test_git_and_sync_hunt.py) |
+| BH122 | A | Found by: worker C of the bug hunt. Deleting a worktree dropped its unmerged commits and unsaved changes for good | Fixed in 1.38.0: its last state is kept in Git under `refs/leafgit/deleted/`, and the terminal says how to bring it back (test_hunt_leftovers.py) |
+| BH123 | B | Found by: worker B. A PDF figure with a dot in its name (`{{plot.v1}.pdf}`, `plot.v1`) was not sent to Overleaf | Fixed in 1.38.0 (test_hunt_leftovers.py) |
+| BH124 | B | Found by: worker B. Files pulled in with `\input s/a`, `\import` and `\subimport` were left out of outline, word count and checks | Fixed in 1.38.0 (test_hunt_leftovers.py) |
+| BH58 | A | Found by: round 5, Web IDE. A compile of the paper just left, or a file opened in it, landed in the next paper or worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH59 | A | Found by: round 5, Web IDE. Fix after lines were added, and a file read again while a save was on its way, replaced newer text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH125 | A | Found by: round 5, Web IDE. Replace could change something else than what Find listed, or another paper | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH126 | A | Found by: round 5, Web IDE. Revert of a hunk dropped what was being typed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH127 | A | Found by: round 5, Web IDE. Revert of a hunk could write into another file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH128 | B | Found by: round 5, Web IDE. An upload followed a file that was moved while the server was slow | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH129 | A | Found by: round 5, Web IDE. A save during a rename or move went to the old path | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH130 | B | Found by: round 5, Web IDE. The file tree lost track of what the author did while the server was slow | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH131 | A | Found by: round 5, Web IDE. An AI edit of selected lines was applied to other lines once text was added above | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH132 | B | Found by: round 5, Web IDE. The mini chat of selected lines lost its selection while the author went on | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH133 | B | Found by: round 5, Web IDE. The answer of the mini chat came under another file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH134 | B | Found by: round 5, Web IDE. A click in the PDF landed on another word after typing or opening a file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH135 | B | Found by: round 5, Web IDE. Outline jumps went by the file on disk, not the text on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH136 | C | Found by: round 5, Web IDE. Problem marks and TikZ went by the file on disk, not the text on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH137 | B | Found by: round 5, Web IDE. Links, pictures, downloads and the MCP page used the paper opened last, not the one on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH138 | C | Found by: round 5, Web IDE. The problems panel kept a height that covered a smaller screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH139 | C | Found by: round 5, Web IDE. The VS Code tab showed the wrong state while the server was slow or away | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH140 | B | Found by: round 5, chat, terminals and settings. A file attached to a turn in a worktree did not reach the agent there | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH141 | A | Found by: round 5, chat, terminals and settings. An attached HTML or SVG file ran its scripts as LeafGit's own page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH142 | A | Found by: round 5, chat, terminals and settings. Undo of a turn also took back what the author saved while it ran | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH143 | A | Found by: round 5, chat, terminals and settings. Undo Run took back more than the run | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH144 | A | Found by: round 5, chat, terminals and settings. Direct Mode did not show that main was protected | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH145 | B | Found by: round 5, chat, terminals and settings. A quick prompt replaced the typed text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH146 | B | Found by: round 5, chat, terminals and settings. Send did not wait for an upload, and the file was left behind | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH147 | B | Found by: round 5, chat, terminals and settings. A popup question showed another state than the chat's | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH148 | C | Found by: round 5, chat, terminals and settings. Retry dropped the skills and files of the message | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH149 | B | Found by: round 5, chat, terminals and settings. Editing a queued message lost text | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH150 | B | Found by: round 5, chat, terminals and settings. Pinned skills were not kept | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH151 | B | Found by: round 5, chat, terminals and settings. Steers pressed one after the other changed order | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH152 | B | Found by: round 5, chat, terminals and settings. Older chats could not be reached; 200 are now listed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH153 | C | Found by: round 5, chat, terminals and settings. Scrolling, chat titles and Stop did not follow the chat on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH154 | C | Found by: round 5, chat, terminals and settings. Settings, the MCP page and Memory did not say what failed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH155 | A | Found by: round 5, chat, terminals and settings. A second chat of one visit worked in the first chat's worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH156 | C | Found by: round 5, chat, terminals and settings. A refused change of language or model was not told | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH157 | A | Found by: round 5, chat, terminals and settings. An HTML or SVG file of the paper ran its scripts as LeafGit's own page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH158 | B | Found by: round 5, chat, terminals and settings. The popup showed the history of another workspace | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH159 | B | Found by: round 5, chat, terminals and settings. An undone change showed as applied again after a reload | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH160 | A | Found by: round 5, Git, merge, sync and projects. A choice made for one conflict settled a later one | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH161 | A | Found by: round 5, Git, merge, sync and projects. An AI proposal for one worktree was written into another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH162 | B | Found by: round 5, Git, merge, sync and projects. A refused switch opened the Merge Center of another worktree | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH163 | A | Found by: round 5, Git, merge, sync and projects. Settling a conflict dropped the text typed beside it | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH164 | B | Found by: round 5, Git, merge, sync and projects. A reload lost Settle and Abort of a half done update | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH165 | A | Found by: round 5, Git, merge, sync and projects. The editor kept the old text after Update from main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH166 | B | Found by: round 5, Git, merge, sync and projects. The diff hid deleted lines that begin with two dashes | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH167 | B | Found by: round 5, Git, merge, sync and projects. A worktree that cannot be read showed the changes of another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH168 | A | Found by: round 5, Git, merge, sync and projects. A file that changed while the others were settled was not asked about | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH169 | C | Found by: round 5, Git, merge, sync and projects. Text typed for a conflict mixed line ends in a file with Windows ones | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH170 | A | Found by: round 5, Git, merge, sync and projects. A refresh of the Git tab ticked again what was unticked, and it was committed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH171 | A | Found by: round 5, Git, merge, sync and projects. The Git tab committed conflict marks during a half done merge | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH172 | A | Found by: round 5, Git, merge, sync and projects. Text not saved yet was missing from a commit, version, submission, push and merge | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH173 | B | Found by: round 5, Git, merge, sync and projects. A commit message with U+2028 or a form feed emptied the Git page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH174 | A | Found by: round 5, Git, merge, sync and projects. Going back to a version left the newer text in the editor | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH175 | B | Found by: round 5, Git, merge, sync and projects. A submission whose push failed did not say so | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH176 | C | Found by: round 5, Git, merge, sync and projects. A second press reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH177 | C | Found by: round 5, Git, merge, sync and projects. Every refused branch switch offered a stash | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH178 | B | Found by: round 5, Git, merge, sync and projects. New files in a new folder showed as clean | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH179 | B | Found by: round 5, Git, merge, sync and projects. A Git that speaks Vietnamese broke Update from main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH180 | B | Found by: round 5, references, reviews and small screens. A reference key with a slash could not be deleted or read | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH181 | A | Found by: round 5, references, reviews and small screens. A second click deleted the next reference, or added one twice | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH182 | A | Found by: round 5, references, reviews and small screens. Saving an entry overwrote an agent's change | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH183 | A | Found by: round 5, references, reviews and small screens. A lookup, paste or normalize replaced BibTeX being typed | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH184 | B | Found by: round 5, references, reviews and small screens. DOI and arXiv links with a tracking part, angle brackets or `/html/` failed | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH185 | B | Found by: round 5, references, reviews and small screens. `@book(...)` with round brackets was not seen | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH186 | C | Found by: round 5, references, reviews and small screens. The biblatex fields `date` and `journaltitle` were ignored | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH187 | B | Found by: round 5, references, reviews and small screens. A key rename missed `\bibentry` | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH188 | A | Found by: round 5, references, reviews and small screens. A second click deleted the next source or note | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH189 | A | Found by: round 5, references, reviews and small screens. The 51st note dropped the oldest | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH190 | B | Found by: round 5, references, reviews and small screens. A question went to another paper's notebook | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH191 | B | Found by: round 5, references, reviews and small screens. A failed sync said "0 pulled" and emptied the typed source | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH192 | B | Found by: round 5, references, reviews and small screens. Stored answers named old keys | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH193 | A | Found by: round 5, references, reviews and small screens. A NotebookLM pull wrote into a locked `.bib` | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH194 | B | Found by: round 5, references, reviews and small screens. Advisor comments were imported but not shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH195 | B | Found by: round 5, references, reviews and small screens. A letter with emoji or Chinese had no PDF and said nothing | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH196 | B | Found by: round 5, references, reviews and small screens. The Reviews tab lost typing, and buttons acted on the wrong review | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH197 | A | Found by: round 5, references, reviews and small screens. Long materials were saved cut, PDFs and an agent's work overwritten, deletes did not ask | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH198 | A | Found by: round 5, references, reviews and small screens. Typed ticket guidance was lost, and a ticket could be approved before it was shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH199 | A | Found by: round 5, references, reviews and small screens. Edited slides were overwritten | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH200 | B | Found by: round 5, references, reviews and small screens. Review comments numbered 100 and up were hidden | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH201 | C | Found by: round 5, references, reviews and small screens. Adding a template twice gave a server error | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH202 | C | Found by: round 5, references, reviews and small screens. The language box showed an unsaved choice; references of another tab were not shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH203 | B | Found by: round 5, references, reviews and small screens. On a tablet the chat, NotebookLM and Tickets had no room | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH204 | B | Found by: round 5, references, reviews and small screens. On a phone the list of chats was out of reach | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH205 | C | Found by: round 5, references, reviews and small screens. A note the server refused to save or delete said nothing | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH206 | B | Found by: round 5, references, reviews and small screens. Settings showed the links and language of the paper picked before | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH207 | C | Found by: round 5, references, reviews and small screens. Protect main turned off showed as an empty value | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH208 | A | Found by: round 5, references, reviews and small screens. Skill text typed during a slow move or create was lost | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH209 | A | Found by: round 5, references, reviews and small screens. Agree on a review could record a plan that was not on the screen, or drop the chosen way | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH210 | C | Found by: round 5, references, reviews and small screens. A slow letter, pack or slides appeared under the next paper | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH211 | B | Found by: round 5, references, reviews and small screens. After a slow answer the last paper's references, reviews or materials stood under the next paper | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH212 | C | Found by: round 5, references, reviews and small screens. A log lost its Windows line ends; a template without a name said "HTTP 422" | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH213 | B | Found by: round 5, references, reviews and small screens. On a phone the list of papers was cut, the Compile menu lay behind the rail and Fit width did not fit | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH214 | C | Found by: round 5, references, reviews and small screens. A reference deleted in one tab stayed in the other | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH220 | C | Found by: round 5, chat, terminals and settings. The colour of Revise was wrong in Settings | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH221 | B | Found by: round 5, chat, terminals and settings. A reload lost a sign-in that was running | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH222 | C | Found by: round 5, chat, terminals and settings. A refused cookie gave no reason | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH223 | C | Found by: round 5, chat, terminals and settings. GitHub sign-out did not say what it did | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH224 | C | Found by: round 5, chat, terminals and settings. A template name was not kept or checked right | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH225 | C | Found by: round 5, chat, terminals and settings. The connection test reported wrongly | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH226 | B | Found by: round 5, chat, terminals and settings. After `lgit up --port` the MCP config to copy named the default port | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH227 | C | Found by: round 5, chat, terminals and settings. Text could not be read in the light theme | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH228 | C | Found by: round 5, chat, terminals and settings. Content overflowed its box | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH229 | C | Found by: round 5, chat, terminals and settings. The terminal's status line could not be read in the light theme | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH240 | A | Found by: round 5, Git, merge, sync and projects. An import that failed because the folder had been filled meanwhile deleted that folder | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH241 | B | Found by: round 5, Git, merge, sync and projects. An import whose name was taken meanwhile ran for ever | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH242 | A | Found by: round 5, Git, merge, sync and projects. A trash record that could not be written brought the project back on a folder that was gone | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH243 | B | Found by: round 5, Git, merge, sync and projects. Of two servers added at once one was lost | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH244 | A | Found by: round 5, Git, merge, sync and projects. Removing a paper dropped the text typed in it | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH245 | C | Found by: round 5, Git, merge, sync and projects. A second press on Import registered the folder twice | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH246 | B | Found by: round 5, Git, merge, sync and projects. The last paper stayed in the editor after it was removed | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH247 | A | Found by: round 5, Git, merge, sync and projects. A delete check that failed let the author delete without its warnings | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH248 | C | Found by: round 5, Git, merge, sync and projects. An import in one tab closed the import window of another | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH249 | B | Found by: round 5, Git, merge, sync and projects. A reload forgot the online steps of New Project not run yet | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH250 | B | Found by: round 5, Git, merge, sync and projects. Resolve conflicts of the setup panel opened the conflicts of the paper on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH251 | B | Found by: round 5, Git, merge, sync and projects. A sync that got no answer or an unreadable one stayed on Running | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH252 | A | Found by: round 5, Git, merge, sync and projects. Text typed while a branch opened was dropped | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH253 | B | Found by: round 5, Git, merge, sync and projects. A branch made from a worktree was not the one on screen | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH254 | A | Found by: round 5, Git, merge, sync and projects. A late answer showed the links of another paper, and Unlock took the paper picked | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH255 | A | Found by: round 5, Git, merge, sync and projects. The note that a file will be deleted became the text of the file | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH256 | B | Found by: round 5, Git, merge, sync and projects. A reload lost the choices in the conflict resolver | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH257 | A | Found by: round 5, Git, merge, sync and projects. A tag name could run code in the page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH258 | A | Found by: round 5, Git, merge, sync and projects. A tag name could run code in a second place of the page | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH259 | B | Found by: round 5, Git, merge, sync and projects. Two requests for one empty folder undid each other, and neither made the paper | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH260 | A | Found by: round 5, Git, merge, sync and projects. A worktree whose folder is gone showed as open while text went into main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH261 | C | Found by: round 5, Git, merge, sync and projects. A failed clone showed the end of Git's advice | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH262 | C | Found by: round 5, Git, merge, sync and projects. A second press on Create reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH263 | B | Found by: round 5, Git, merge, sync and projects. A sign-in of one paper turned to the paper opened since | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH264 | B | Found by: round 5, Git, merge, sync and projects. A terminal for a sign-in turned to the paper opened since | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH265 | B | Found by: round 5, Git, merge, sync and projects. For six minutes every new try said a sign-in was already in progress | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH266 | A | Found by: round 5, Git, merge, sync and projects. Setup replaced a settings file and the permissions in it were gone | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH267 | A | Found by: round 5, Git, merge, sync and projects. Text went into the paper open in the page, and from there to its GitHub | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH268 | C | Found by: round 5, Git, merge, sync and projects. A second press on Push, Pull or a server's Add and Remove reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH269 | B | Found by: round 5, Git, merge, sync and projects. The npm package did not upgrade its Python packages | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH270 | B | Found by: the matrix on the merged tree. While the page still reloaded after one branch or worktree was made, or a version restored, asking for another did nothing and said nothing (from BH176) | Fixed in 1.38.0: the guard is per name (flow sync_hunt) |
+| BH271 | B | Found by: the matrix on a busy machine. Outline text typed before the first read had answered was replaced after a tab switch | Fixed in 1.38.0 (flow typed_text_stays) |
+| BH272 | C | Found by: the matrix on a busy machine. While the page reloaded after "Merge selected", a press for the parts left did nothing | Fixed in 1.38.0 (flow merge_again_hunt) |
+| BH273 | B | Found by: the matrix in CI (a slow machine). A chat list asked for in one paper and answered after a switch chose a chat of the paper left | Fixed in 1.38.0: a late list or chat is dropped (flow two_papers) |

@@ -49,6 +49,7 @@ from leafgit.registry import (
     register_repo,
 )
 from leafgit.server import setup_env
+from leafgit.worktree_registry import WorktreeRegistryError
 
 app = typer.Typer(
     name="lgit",
@@ -476,12 +477,14 @@ def bib_search(
     proxy: str | None = typer.Option(None, "--proxy", help="Optional HTTP/SOCKS proxy URL."),
 ) -> None:
     """Fetch official BibTeX from Google Scholar (Cite -> BibTeX)."""
+    import httpx
+
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
 
     client = ScholarBibClient(proxy=proxy)
     try:
         res = client.search_and_fetch_bibtex(query)
-    except ScholarError as exc:
+    except (ScholarError, ValueError, httpx.InvalidURL) as exc:  # the last two: --proxy
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     if res is None:
@@ -514,6 +517,8 @@ def bib_normalize(
     ),
 ) -> None:
     """Normalize and synchronize .bib references against Google Scholar."""
+    import httpx
+
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
 
     proj = _get_project(project)
@@ -528,7 +533,7 @@ def bib_normalize(
             sync_cite_keys=not keep_keys,
             repo_path=proj.path,
         )
-    except ScholarError as exc:
+    except (ScholarError, ValueError, httpx.InvalidURL) as exc:
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     src_list = sorted(set((report.get("sources") or {}).values()))
@@ -831,7 +836,7 @@ def skills_list_cmd(
     table.add_column("Name")
     table.add_column("Title")
     table.add_column("Path")
-    for s in SkillsManager(proj.path).list_skills():
+    for s in SkillsManager.at(proj.path).list_skills():
         table.add_row(str(s["name"]), str(s["title"]), str(s["rel_path"]))
     console.print(table)
 
@@ -846,7 +851,49 @@ def skills_show_cmd(
 
     proj = _get_project(project)
     with _cli_errors(FileNotFoundError, ValueError):
-        _say(SkillsManager(proj.path).get_skill(skill_name))
+        _say(SkillsManager.at(proj.path).get_skill(skill_name))
+
+
+@skills_app.command("auto")
+def skills_auto_cmd(
+    state: str = typer.Argument("", help="on or off; nothing shows how it stands."),
+) -> None:
+    """Skill auto: LeafGit picks the skills of each chat message from the request and the paper."""
+    from leafgit.agent_stream import load_ai_settings, save_ai_settings
+
+    config_dir = ProjectRegistry().config_dir
+    if state.lower() not in ("", "on", "off"):
+        console.print("[red]Error: say on or off.[/red]")
+        raise typer.Exit(1)
+    if state:
+        save_ai_settings(config_dir, skill_auto=state.lower() == "on")
+    on = load_ai_settings(config_dir)["skill_auto"]
+    console.print(f"Skill auto is {'[green]on[/green]' if on else '[yellow]off[/yellow]'}.")
+    console.print('See what it picks: lgit skills pick "what you want done"')
+
+
+@skills_app.command("pick")
+def skills_pick_cmd(
+    request: str = typer.Argument(..., help="What you would ask the agent."),
+    text: bool = typer.Option(
+        False, "--text", help="Print the skills' instructions, to give to an agent."
+    ),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Show which skills fit a request in this paper, and why (works with Skill auto off too)."""
+    from leafgit.skill_auto import auto_skills
+    from leafgit.skills_manager import SkillsManager
+
+    proj = _get_project(project)
+    manager = SkillsManager.at(proj.path)
+    picked = auto_skills(manager, request, proj.main_tex)
+    if text:
+        _say(manager.turn_context([(p["id"], "auto") for p in picked])["block"])
+        return
+    if not picked:
+        console.print("[yellow]No skill needed for this.[/yellow]")
+    for p in picked:
+        console.print(f"[cyan]{p['id']}[/cyan]  {p['reason']}")
 
 
 @skills_app.command("add")
@@ -856,6 +903,9 @@ def skills_add_cmd(
     ),
     file: Path | None = typer.Option(None, "--file", "-f", help="Path to Markdown skill file."),
     content: str | None = typer.Option(None, "--content", "-c", help="Inline Markdown content."),
+    folder: str = typer.Option(
+        "", "--folder", help="Folder in skills/: saves skills/<folder>/<name>/SKILL.md."
+    ),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Create or update a per-repo custom skill (locked Core MCP skills cannot be overwritten)."""
@@ -868,13 +918,14 @@ def skills_add_cmd(
             if file
             else (content or f"# {skill_name}\n")
         )
-        res = SkillsManager(proj.path).save_skill(skill_name, body)
+        res = SkillsManager.at(proj.path).save_skill(skill_name, body, folder=folder)
     console.print(f"[green]Saved repo skill '{res['name']}'[/green] -> {res['rel_path']}")
 
 
 @skills_app.command("remove")
 def skills_remove_cmd(
     skill_name: str = typer.Argument(..., help="Custom repo skill name to delete."),
+    whole: bool = typer.Option(False, "--whole", help="Also delete the skill's further files."),
     project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
 ) -> None:
     """Delete a per-repo custom skill (locked Core MCP skills cannot be deleted)."""
@@ -882,7 +933,7 @@ def skills_remove_cmd(
 
     proj = _get_project(project)
     with _cli_errors(PermissionError, ValueError):
-        deleted = SkillsManager(proj.path).delete_skill(skill_name)
+        deleted = SkillsManager.at(proj.path).delete_skill(skill_name, whole=whole)
     if not deleted:
         console.print(f"[yellow]Repo skill '{skill_name}' not found.[/yellow]")
         raise typer.Exit(code=1)
@@ -2088,6 +2139,8 @@ def nlm_sync_cmd(
     from leafgit.notebooklm_bridge import NotebookLMBridge, NotebookLMError
 
     proj = _get_project(project)
+    if pull_to_bib:
+        _bib_write_allowed(proj, "refs.bib")
     with _cli_errors(ValueError, NotebookLMError):
         res = NotebookLMBridge(proj.path).sync_sources(
             sync_bib_urls=not no_bib,
@@ -2192,7 +2245,7 @@ def serve_on_cmd() -> None:
 
     with _remote_errors():
         port = server.serve_on()
-    _say(f"Server mode is on, port {port}, localhost only.")
+    _say(f"Server mode is on, port {port}.")
     _say(f"Web UI, API and MCP over HTTP now need the token in {server.token_file()}")
     _say("On this PC, open the Web UI with `lgit serve open`.")
     _say("Check this PC with `lgit serve status`.")
@@ -2209,19 +2262,41 @@ def serve_off_cmd() -> None:
 
 
 @serve_app.command("share")
-def serve_share_cmd() -> None:
-    """Show direct Tailscale / ZeroTier / LAN browser links (no SSH required)."""
+def serve_share_cmd(
+    lan: str = typer.Argument("", metavar="[on|off]", help="Share with the Wi-Fi or LAN, or stop."),
+    qr: bool = typer.Option(True, "--qr/--no-qr", help="Print the QR codes too."),
+) -> None:
+    """Links and QR codes for a phone or laptop (no SSH). Tailscale and ZeroTier are always open;
+    the Wi-Fi or LAN needs `on`, which also ends the earlier links of that network."""
     from leafgit import server
-    from leafgit.mesh_share import build_share_status
+    from leafgit.mesh_share import build_share_status, qr_text, set_sharing
 
+    if lan not in ("", "on", "off"):
+        _say("Use `lgit serve share`, `lgit serve share on` or `lgit serve share off`.")
+        raise typer.Exit(code=2)
+    if lan:
+        if not sys.stdin.isatty():
+            _say("Opening LeafGit to a network is yours to decide: run this in a terminal.")
+            raise typer.Exit(code=1)
+        set_sharing(lan == "on")
+    if lan == "on":
+        with _remote_errors():
+            server.up()  # over SSH, one command is enough
     state = server.running()
     port = int(state["port"]) if state else server.DEFAULT_PORT
-    status = build_share_status(port)
+    status = build_share_status(port, server_token=server.auth_token())
     if not status["links"]:
         _say("No Tailscale, ZeroTier, or LAN IPv4 addresses detected on this machine.")
         return
     for item in status["links"]:
-        _say(f"  [{item['label']}] ({item['interface']}) {item['url']}")
+        closed = "closed; `lgit serve share on` opens it"
+        _say(f"  [{item['label']}] ({item['interface']}) {item['url'] or closed}")
+        if qr and item["url"]:
+            _say(qr_text(item["url"]))
+    if not state:
+        _say("LeafGit is not running: start it with `lgit up`.")
+    if status["lan_shared"]:
+        _say("Who has a link with a token can use the Web IDE and its terminal: keep it private.")
 
 
 @serve_app.command("open")
@@ -2620,10 +2695,10 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request otherwise
     try:
         app()
-    except (OverleafError, GitError, RegistryError) as exc:
+    except (OverleafError, GitError, RegistryError, WorktreeRegistryError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1) from exc
-    except FileNotFoundError as exc:  # a folder moved away under a command: say which
+    except OSError as exc:  # a folder moved away under a command, a full disk: say which
         from leafgit.fsutil import os_error_text
 
         console.print(f"[red]Error:[/red] {os_error_text(exc)}")

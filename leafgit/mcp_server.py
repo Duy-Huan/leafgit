@@ -23,7 +23,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from leafgit import __version__, file_locks
 from leafgit.compiler import LATEXMK_RC_NAMES, LatexCompiler
 from leafgit.event_bus import EventBus, SyncEvent
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import lines_of, save_source, writing
 from leafgit.git_ops import GitManager
 from leafgit.language import writing_rule
 from leafgit.overleaf_wrapper import OverleafClient, source_files
@@ -33,6 +33,7 @@ from leafgit.server import app_dir
 if TYPE_CHECKING:
     from leafgit.ref_query import RefQuery
     from leafgit.reviews_manager import ReviewsManager
+    from leafgit.skills_manager import SkillsManager
 
 # A Git hook or agent setting written by a tool call would run code later.
 _OFF_LIMITS = {".git", ".claude", ".leafgit", ".config"}
@@ -161,6 +162,14 @@ def _workspace_root(proj: ProjectConfig) -> Path:
         return resolve_workspace_path(proj.path, wid or None)[0]
     except WorktreeError:
         return proj.path
+
+
+def _skills(proj: ProjectConfig) -> SkillsManager:
+    """The skills as the worktree of the calling chat (or the active one) sees them."""
+    from leafgit.skills_manager import SkillsManager
+
+    wid = current_mcp_worktree.get() or os.environ.get("LEAFGIT_WORKTREE_ID", "")
+    return SkillsManager.at(proj.path, wid or None)
 
 
 def _safe_project_path(root: Path, rel_path: str) -> Path:
@@ -292,6 +301,8 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
     if target.name.lower() == "notebooklm_config.json":
         raise ValueError("The NotebookLM link is the author's choice: it cannot be written here.")
     parts = [part.lower() for part in target.relative_to(ws_root.resolve()).parts]
+    if parts[0] == ".ref":
+        raise ValueError("The PDFs in .ref/ are the author's; ref_commit_pdf adds one.")
     if parts[:2] == [".agents", "issues"]:
         raise ValueError("Revision tickets change only through the leafgit_issue_* tools.")
     if parts[:2] == [".paper_materials", "claim_checks"]:
@@ -301,7 +312,8 @@ def write_latex_file(rel_path: str, content: str, project: str | None = None) ->
             "Review tables change through update_review_item. Only the author agrees to them."
         )
     _refuse_locked_target(proj, ws_root, target)
-    atomic_write_text(target, content)
+    with writing(target.parent):
+        save_source(target, content)
     EventBus().publish_sync(
         SyncEvent(
             event_type="file_saved",
@@ -361,6 +373,8 @@ def git_commit_and_push(
     """Commit all local changes and optionally push to GitHub."""
     proj = _resolve_project(project)
     gm = GitManager(_workspace_root(proj))
+    if not message.strip() and not gm.status().clean:
+        raise ValueError("Write a commit message.")
     commit_sha = gm.commit(message, add_all=True)
     pushed = False
     if push_remote:
@@ -479,7 +493,7 @@ def grep_project(
         if any(part in IGNORED_DIRS for part in rel.parts):
             continue
         for lineno, line in enumerate(
-            path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+            lines_of(path.read_text(encoding="utf-8", errors="replace")), start=1
         ):
             m = pattern.search(line)
             if m:
@@ -500,7 +514,7 @@ def list_references(bib_file: str = "refs.bib", project: str | None = None) -> d
     from leafgit.bib_manager import BibManager
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
+    bib_path = _safe_project_path(_workspace_root(proj), bib_file)
     entries = BibManager().list_entries(bib_path)
     return {
         "project": proj.name,
@@ -527,14 +541,15 @@ def normalize_references(
     from leafgit.bib_manager import BibManager
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    _refuse_locked_target(proj, proj.path, bib_path)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    _refuse_locked_target(proj, root, bib_path)
     report = BibManager().normalize_file(
         bib_path,
         sync_scholar=sync_scholar,
         cite_key=cite_key,
         sync_cite_keys=sync_cite_keys,
-        repo_path=proj.path,
+        repo_path=root,
     )
     return {"project": proj.name, "bib_file": bib_file, **report}
 
@@ -690,8 +705,9 @@ def enrich_bib_metadata(
     from leafgit.bib_manager import PaperReader
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    _refuse_locked_target(proj, proj.path, bib_path)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    _refuse_locked_target(proj, root, bib_path)
     report = PaperReader(proj.path).enrich_bib(bib_path, cite_key=cite_key)
     return {"project": proj.name, "bib_file": bib_file, **report}
 
@@ -713,7 +729,8 @@ def read_cited_paper(
     from leafgit.ref_query import RefQuery
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
     paper = PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars)
     if full_text:
         return paper
@@ -735,8 +752,9 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
     from leafgit.bib_manager import verify_citations as _verify_citations
 
     proj = _resolve_project(project)
-    bib_path = _safe_project_path(proj.path, bib_file)
-    return {"project": proj.name, **_verify_citations(proj.path, bib_path)}
+    root = _workspace_root(proj)
+    bib_path = _safe_project_path(root, bib_file)
+    return {"project": proj.name, **_verify_citations(root, bib_path, proj.path)}
 
 
 @mcp.tool()
@@ -884,7 +902,10 @@ def ref_draft_pdf(
     proj = _resolve_project(project)
     bib_path = _safe_project_path(_workspace_root(proj), bib_file)
     if source.strip().lower().endswith(".pdf") and "://" not in source:
-        draft = RefStore(proj.path).draft(_safe_project_path(proj.path, source), bib_path)
+        pdf = _safe_project_path(_workspace_root(proj), source)
+        if not pdf.is_file():  # a worktree has no files that Git does not track
+            pdf = _safe_project_path(proj.path, source)
+        draft = RefStore(proj.path).draft(pdf, bib_path)
     else:
         draft = ref_sync.draft_online(proj.path, bib_path, source)
     return {"project": proj.name, **draft.model_dump()}
@@ -924,35 +945,50 @@ def ref_commit_pdf(
 
 
 @mcp.tool()
-def list_paper_skills(project: str | None = None) -> dict[str, Any]:
-    """List the locked Core MCP skills (with category) and the paper's own skills/ files."""
-    from leafgit.skills_manager import SkillsManager
+def list_paper_skills(project: str | None = None, task: str = "") -> dict[str, Any]:
+    """List the locked Core MCP skills (with category) and the paper's own skills/ files.
+
+    With `task` (what the author asked for, in their words) you get instead the few that fit it
+    and this paper, each with the reason. Read them with `get_paper_skill`.
+    """
+    from leafgit.skill_auto import auto_skills
 
     proj = _resolve_project(project)
-    return {"project": proj.name, "skills": SkillsManager(proj.path).list_skills()}
+    skills = _skills(proj)
+    if not task.strip():
+        return {"project": proj.name, "skills": skills.list_skills()}
+    return {
+        "project": proj.name,
+        "task": task,
+        "skills": auto_skills(skills, task, proj.main_tex),
+    }
 
 
 @mcp.tool()
 def get_paper_skill(skill_name: str, project: str | None = None) -> dict[str, str]:
     """Read full mandatory instructions for a paper writing or TikZ skill."""
-    from leafgit.skills_manager import SkillsManager
-
     proj = _resolve_project(project)
     return {
         "project": proj.name,
         "skill_name": skill_name,
-        "content": SkillsManager(proj.path).get_skill(skill_name),
+        "content": _skills(proj).get_skill(skill_name),
     }
 
 
 @mcp.tool()
-def save_paper_skill(skill_name: str, content: str, project: str | None = None) -> dict[str, Any]:
-    """Create or update a paper writing skill inside <repo>/skills/."""
-    from leafgit.skills_manager import SkillsManager
+def save_paper_skill(
+    skill_name: str, content: str, project: str | None = None, folder: str = ""
+) -> dict[str, Any]:
+    """Create or update one of the paper's own skills in `skills/` of your workspace.
 
+    With `folder` (such as `writing`) a new skill becomes `skills/<folder>/<name>/SKILL.md`.
+    Start the text with frontmatter that has a one-line `description`: it is what others see.
+    """
     proj = _resolve_project(project)
-    _refuse_locked(proj, f"skills/{skill_name.removesuffix('.md').strip()}.md")
-    return {"project": proj.name, **SkillsManager(proj.path).save_skill(skill_name, content)}
+    skills = _skills(proj)
+    _refuse_locked(proj, skills.skill_rel_path(skill_name, folder))
+    saved = skills.save_skill(skill_name, content, folder=folder)
+    return {"project": proj.name, **saved}
 
 
 @mcp.tool()
@@ -973,7 +1009,7 @@ def create_and_compile_tikz_figure(
     return {
         "project": proj.name,
         **_create_tikz(
-            repo_path=proj.path,
+            repo_path=_workspace_root(proj),
             figure_name=figure_name,
             tikz_code=tikz_code,
             layout=layout,
@@ -1243,7 +1279,7 @@ def pre_submit_check(
 
     proj = _resolve_project(project)
     report = run_pre_submit_check(
-        proj.path,
+        _workspace_root(proj),
         proj.main_tex,
         double_blind=double_blind,
         max_pages=max_pages,
@@ -1260,10 +1296,8 @@ def link_review_to_revise_diff(
     project: str | None = None,
 ) -> dict[str, Any]:
     """Optionally attach the current Revise Mode git diff excerpt to a review matrix item."""
-    from leafgit.reviews_manager import ReviewsManager
-
     proj = _resolve_project(project)
-    row = ReviewsManager(proj.path).auto_link_revise_diff(review_file, item_id, file_path=file_path)
+    row = _reviews(proj).auto_link_revise_diff(review_file, item_id, file_path=file_path)
     return {"project": proj.name, "item": row}
 
 
@@ -1290,7 +1324,7 @@ def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
     from leafgit.advisor import build_advisor_review_pack as _build_pack
 
     proj = _resolve_project(project)
-    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
+    res = _build_pack(_workspace_root(proj), proj.main_tex, project_name=proj.name)
     return {"project": proj.name, **res}
 
 
@@ -1505,8 +1539,11 @@ def create_review_scoped_edit(
     row = next((r for r in reviews.get_matrix(review_file) if r.get("item_id") == item_id), None)
     if row is None:
         raise KeyError(f"Review item '{item_id}' not found in '{review_file}'.")
-    check_autofix(proj.path, row, span=f"{file_path}:L{start_line}-L{end_line}")
+    root = _workspace_root(proj)
+    span = f"{file_path}:L{start_line}-L{end_line}"
+    check_autofix(proj.path, row, span=span, paper_root=root)
     task = ScopedEditStore(proj.path).create_task(
+        workspace="" if root == proj.path else str(root.relative_to(proj.path)),
         project=proj.name,
         file_path=file_path,
         start_line=start_line,
@@ -1575,6 +1612,8 @@ def notebooklm_sync_sources(
     from leafgit.notebooklm_bridge import NotebookLMBridge
 
     proj = _resolve_project(project)
+    if pull_to_bib:
+        _refuse_locked(proj, "refs.bib")
     res = NotebookLMBridge(proj.path).sync_sources(
         sources=sources,
         sync_bib_urls=sync_bib_urls,
@@ -1654,7 +1693,7 @@ def check_repo_layout(project: str | None = None) -> dict[str, Any]:
     from leafgit.repo_layout import check_report
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **check_report(proj.path, proj.main_tex)}
+    return {"project": proj.name, **check_report(_workspace_root(proj), proj.main_tex)}
 
 
 @mcp.tool()
@@ -1665,7 +1704,7 @@ def init_repo_layout(
     from leafgit.repo_layout import init_layout
 
     proj = _resolve_project(project)
-    created = init_layout(proj.path, title, proj.main_tex, kind)
+    created = init_layout(_workspace_root(proj), title, proj.main_tex, kind)
     return {"project": proj.name, "created": created}
 
 
@@ -1675,7 +1714,10 @@ def latex_outline(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, "outline": latex_tools.outline(proj.path, proj.main_tex)}
+    return {
+        "project": proj.name,
+        "outline": latex_tools.outline(_workspace_root(proj), proj.main_tex),
+    }
 
 
 @mcp.tool()
@@ -1684,7 +1726,7 @@ def latex_problems(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **latex_tools.problems(proj.path, proj.main_tex)}
+    return {"project": proj.name, **latex_tools.problems(_workspace_root(proj), proj.main_tex)}
 
 
 @mcp.tool()
@@ -1693,7 +1735,7 @@ def latex_word_count(project: str | None = None) -> dict[str, Any]:
     from leafgit import latex_tools
 
     proj = _resolve_project(project)
-    return {"project": proj.name, **latex_tools.word_count(proj.path, proj.main_tex)}
+    return {"project": proj.name, **latex_tools.word_count(_workspace_root(proj), proj.main_tex)}
 
 
 def _issue_call(project: str | None, action: Callable[[Any], Any]) -> tuple[str, Any]:
@@ -1701,7 +1743,7 @@ def _issue_call(project: str | None, action: Callable[[Any], Any]) -> tuple[str,
     issues = importlib.import_module("leafgit.issues")
     proj = _resolve_project(project)
     try:
-        return proj.name, action(issues.IssueStore(proj.path))
+        return proj.name, action(issues.IssueStore(proj.path))  # the author's page reads them there
     except issues.IssueError as exc:
         raise ValueError(str(exc)) from exc
 

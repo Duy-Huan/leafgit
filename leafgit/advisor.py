@@ -10,9 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError
 
 from leafgit import submissions
 from leafgit.compiler import pdf_path_for, revise_pdf_path_for
+from leafgit.git_ops import PLAIN_NAMES
+from leafgit.refs import main_checkout
 from leafgit.reviews_manager import ReviewsManager
 
 MAX_ADVISOR_PDF_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -25,12 +28,14 @@ def extract_pdf_comments(pdf_bytes: bytes) -> list[dict[str, Any]]:
     if len(pdf_bytes) > MAX_ADVISOR_PDF_BYTES:
         raise ValueError("PDF exceeds the 50 MB limit.")
     try:
-        reader = PdfReader(io.BytesIO(pdf_bytes))
+        pages = list(PdfReader(io.BytesIO(pdf_bytes)).pages)
+    except FileNotDecryptedError as exc:
+        raise ValueError("The PDF is protected by a password.") from exc
     except Exception as exc:
         raise ValueError(f"Invalid PDF file: {exc}") from exc
 
     comments: list[dict[str, Any]] = []
-    for page_idx, page in enumerate(reader.pages, start=1):
+    for page_idx, page in enumerate(pages, start=1):
         annots = page.get("/Annots")
         if not annots:
             continue
@@ -103,11 +108,12 @@ def build_advisor_review_pack(
     """Bundle Clean PDF, Revise Colored PDF (if any), Response PDF (if any), and Summary ZIP."""
     root = project_dir.resolve()
     name = project_name or root.name
-    state = submissions.load_state(root)
+    main = main_checkout(root)  # a worktree has neither the submissions nor the reviews
+    state = submissions.load_state(main)
 
     clean_pdf = pdf_path_for(root, main_tex)
     revise_pdf = revise_pdf_path_for(root, main_tex)
-    rebuttal_pdf = ReviewsManager(root).rebuttal_pdf_path()
+    rebuttal_pdf = ReviewsManager(main).rebuttal_pdf_path()
 
     # Collect changed files since active submission baseline (or recent commit)
     baseline_sha = ""
@@ -115,7 +121,7 @@ def build_advisor_review_pack(
     rec = next((r for r in state.history if r.id == active_id), None)
     if rec is not None:
         baseline_sha = rec.commit_sha
-    diff_args = ["git", "--no-optional-locks", "-C", str(root), "diff", "--name-only"]
+    diff_args = ["git", "--no-optional-locks", *PLAIN_NAMES, "-C", str(root), "diff", "--name-only"]
     if baseline_sha:
         diff_args.append(baseline_sha)
     diff_proc = subprocess.run(

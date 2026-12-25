@@ -108,7 +108,16 @@ def scm_router(active_project: Callable[[], Any]) -> APIRouter:
 
     @router.post("/api/scm/branches", status_code=201)
     def scm_new_branch(req: BranchRequest) -> Any:
-        return _guard(lambda: {"current": _scm().new_branch(_gm(), req.name)})
+        def _do_create() -> dict[str, str]:
+            from leafgit.worktree_registry import WorktreeRegistry
+
+            current = _scm().new_branch(_gm(), req.name)
+            reg = WorktreeRegistry(active_project().path)
+            if reg.registry_file.exists() and reg.active() is not None:
+                reg.set_active("main")  # as a switch does: the branch is in the main folder
+            return {"current": current}
+
+        return _guard(_do_create)
 
     @router.get("/api/scm/history")
     def scm_history(

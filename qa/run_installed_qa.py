@@ -1192,7 +1192,9 @@ def main() -> int:
             share_card_vis = page.locator("#btnRemoteShareRefresh").is_visible()
             code_sh, sh_data = qa.http_json("/api/remote/share")
             no_token_links = isinstance(sh_data, dict) and all(
-                "?token=" not in str(item.get("url", "")) for item in (sh_data.get("links") or [])
+                "?token=" not in str(item.get("url", ""))
+                and (item.get("network") != "lan" or sh_data.get("lan_shared") or not item["url"])
+                for item in (sh_data.get("links") or [])
             )
             # V26-05: Direct Tailscale IP Host access returns HTTP 200 on /api/projects (zero 401)
             ts_req = urllib.request.Request(
@@ -1211,7 +1213,7 @@ def main() -> int:
             )
             qa.record(
                 "V26-04",
-                "Settings > Remote: Direct Tailscale/ZeroTier/LAN Links ready (zero token)",
+                "Settings > Remote: Tailscale/ZeroTier links need no token, the LAN is closed",
                 share_card_vis and code_sh == 200 and no_token_links,
                 f"card_vis={share_card_vis}, http={code_sh}, no_token={no_token_links}",
             )

@@ -151,7 +151,11 @@ class Minor:
         self.ran: dict[str, int] = dict.fromkeys(CLASSES, 0)
         self.errors: list[str] = []
         page.on("pageerror", lambda exc: self.errors.append(str(exc)))
-        page.on("dialog", lambda dialog: dialog.dismiss())
+        page.on("dialog", self._answer)
+
+    def _answer(self, dialog: Any) -> None:
+        """Leave a page whose fields this script changed; say no to every other question."""
+        dialog.accept() if dialog.type == "beforeunload" else dialog.dismiss()
 
     def add(self, cls: str, item: str, case: str, good: bool, detail: str = "") -> None:
         self.ran[cls] += 1
@@ -418,6 +422,8 @@ PANEL_IDS = {
     "bib": "tabBib",
     "agents": "tabAgents",
     "orchestra": "tabOrchestra",
+    "skills": "tabSkills",
+    "reviews": "tabReviews",
     "notebooklm": "tabNotebookLM",
     "issues": "tabIssues",
     "memory": "tabMemory",

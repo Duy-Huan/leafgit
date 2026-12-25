@@ -97,8 +97,11 @@ def span_resolves(repo_path: Path, span: str) -> bool:
     return bool(lines or commands)
 
 
-def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None) -> None:
-    """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one)."""
+def check_autofix(
+    repo_path: Path, row: dict[str, Any], span: str | None = None, paper_root: Path | None = None
+) -> None:
+    """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one).
+    `paper_root`: the worktree whose text is edited; the logs are in the main folder."""
     from leafgit.review_check import closed_as, needs_approval
 
     item_id = str(row.get("item_id") or "")
@@ -131,14 +134,16 @@ def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None)
             "not_approved", "The author has not agreed with this direction yet.", item_id
         )
     target = str(row.get("target_location") or "") if span is None else span
-    if not span_resolves(repo_path, target):
+    if not span_resolves(paper_root or repo_path, target):
         raise AutoFixBlocked("target_unresolved", SPAN_HINT, item_id)
 
 
-def autofix_state(repo_path: Path, row: dict[str, Any]) -> dict[str, Any]:
+def autofix_state(
+    repo_path: Path, row: dict[str, Any], paper_root: Path | None = None
+) -> dict[str, Any]:
     """The same verdict as data, for the button of one matrix row."""
     try:
-        check_autofix(repo_path, row)
+        check_autofix(repo_path, row, paper_root=paper_root)
     except AutoFixBlocked as exc:
         label = "Awaiting Logs" if exc.code == "needs_experiment" else "Auto-Fix"
         return {"allowed": False, "code": exc.code, "label": label, "reason": exc.reason}

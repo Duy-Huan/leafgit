@@ -9,11 +9,14 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from leafgit.fsutil import atomic_write_text
+from leafgit.git_ops import PLAIN_NAMES, english, parse_porcelain_z
 from leafgit.worktree_registry import (
     BRANCH_PREFIX,
     WORKTREES_REL,
@@ -30,16 +33,19 @@ class WorktreeError(Exception):
     """Raised when a native Git worktree operation fails or is refused."""
 
 
-def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(
+    cwd: Path, *args: str, check: bool = True, index: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         # --no-optional-locks: the status and diff the page polls must not hold index.lock
         # while Update from main or a merge runs in the same worktree.
-        ["git", "--no-optional-locks", *args],
+        ["git", "--no-optional-locks", *PLAIN_NAMES, *args],
         cwd=str(cwd),
         text=True,
         errors="replace",
         capture_output=True,
         check=False,
+        env=english() if index is None else {**english(), "GIT_INDEX_FILE": str(index)},
     )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"git {' '.join(args)} failed"
@@ -72,7 +78,7 @@ def ensure_git_exclude(repo_path: Path, entry: str = _EXCLUDE_ENTRY) -> Path:
     lines = [line.strip() for line in existing.splitlines()]
     if entry not in lines:
         sep = "" if (not existing or existing.endswith("\n")) else "\n"
-        exclude.write_text(f"{existing}{sep}{entry}\n", encoding="utf-8")
+        atomic_write_text(exclude, f"{existing}{sep}{entry}\n")
     return exclude
 
 
@@ -167,6 +173,38 @@ def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -
     return registry.remove(worktree_id)
 
 
+def keep_work(repo_path: Path, worktree_id: str) -> str:
+    """Keep what only this worktree has, before it is deleted; return the commit, "" for nothing.
+
+    Its commits and unsaved changes stay under `refs/leafgit/deleted/`, which nothing pushes:
+    `git branch <name> <commit>` brings them back.
+    """
+    root = repo_path.resolve()
+    record = WorktreeRegistry(root).get(worktree_id)
+    if record is None:
+        return ""  # refused by the deletion itself
+    folder = root / record.rel_path
+    tip = _git(root, "rev-parse", "-q", "--verify", record.branch, check=False).stdout.strip()
+    if tip and (folder / ".git").exists():
+        with tempfile.TemporaryDirectory(prefix="leafgit-") as tmp:
+            index = Path(tmp) / "index"
+            _git(folder, "read-tree", "HEAD", index=index)
+            _git(folder, "add", "-A", index=index)
+            tree = _git(folder, "write-tree", index=index).stdout.strip()
+        if tree != _git(folder, "rev-parse", "HEAD^{tree}").stdout.strip():
+            who = ("-c", "user.name=LeafGit", "-c", "user.email=leafgit@localhost")
+            text = f"Unsaved changes of the deleted worktree {record.name}"
+            made = _git(folder, *who, "commit-tree", tree, "-p", "HEAD", "-m", text)
+            tip = made.stdout.strip()
+    if (
+        not tip
+        or _git(root, "merge-base", "--is-ancestor", tip, "HEAD", check=False).returncode == 0
+    ):
+        return ""
+    _git(root, "update-ref", f"refs/leafgit/deleted/{worktree_id}/{tip[:12]}", tip)
+    return tip
+
+
 def resolve_workspace_path(
     repo_path: Path, worktree_id: str | None = None
 ) -> tuple[Path, bool, WorktreeRecord | None]:
@@ -186,18 +224,6 @@ def resolve_workspace_path(
     return wt_path, False, record
 
 
-def _parse_porcelain_paths(output: str) -> list[str]:
-    files: list[str] = []
-    for raw in output.splitlines():
-        if len(raw) < 4:
-            continue
-        path_part = raw[3:].strip()
-        if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1].strip()
-        files.append(path_part.strip('"'))
-    return files
-
-
 def _untracked_line_count(path: Path) -> int:
     try:
         if not path.is_file() or path.stat().st_size > 512_000:
@@ -215,23 +241,24 @@ def worktree_diff_stats(workspace_path: Path, *, base_ref: str = "main") -> dict
     added = deleted = files = 0
     mb = _git(workspace_path, "merge-base", base_ref, "HEAD", check=False)
     diff_base = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_ref
-    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", diff_base, check=False)
+    diff = _git(workspace_path, "diff", "--numstat", "--no-renames", "-z", diff_base, check=False)
     seen: set[str] = set()
     if diff.returncode == 0:
-        for line in diff.stdout.splitlines():
-            parts = line.split("\t")
+        for line in filter(None, diff.stdout.split("\0")):
+            parts = line.split("\t", 2)
             seen.add(parts[2])
             files += 1
             if parts[0].isdigit():
                 added += int(parts[0])
             if parts[1].isdigit():
                 deleted += int(parts[1])
-    untracked = _git(workspace_path, "ls-files", "--others", "--exclude-standard", check=False)
-    for rel in sorted({r.strip() for r in untracked.stdout.splitlines() if r.strip()} - seen):
+    others = ("ls-files", "--others", "--exclude-standard", "-z")
+    untracked = _git(workspace_path, *others, check=False).stdout
+    for rel in sorted(set(filter(None, untracked.split("\0"))) - seen):
         files += 1
         added += _untracked_line_count(workspace_path / rel)
-    status = _git(workspace_path, "status", "--porcelain", check=False)
-    dirty_files = _parse_porcelain_paths(status.stdout)
+    status = _git(workspace_path, "status", "--porcelain", "-z", check=False)
+    dirty_files = [path for _, path in parse_porcelain_z(status.stdout)]
     return {
         "added": added,
         "deleted": deleted,
@@ -264,6 +291,9 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
     main_branch = branch_proc.stdout.strip() or "main"
     main_stats = worktree_diff_stats(root, base_ref=main_branch)
 
+    # A worktree whose folder is gone is not the workspace: the page works in main then.
+    current = data.worktrees.get(data.active_worktree_id or "")
+    active = current.worktree_id if current and (root / current.rel_path).is_dir() else None
     entries: list[dict[str, Any]] = []
     for rec in data.worktrees.values():
         wt_path = root / rec.rel_path
@@ -282,7 +312,7 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
         entries.append(
             {
                 **rec.model_dump(mode="json"),
-                "active": data.active_worktree_id == rec.worktree_id,
+                "active": active == rec.worktree_id,
                 "exists": exists,
                 **stats,
             }
@@ -290,6 +320,6 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
     return {
         "main_branch": main_branch,
         "main_dirty": main_stats["dirty"],
-        "active_worktree_id": data.active_worktree_id,
+        "active_worktree_id": active,
         "worktrees": entries,
     }
