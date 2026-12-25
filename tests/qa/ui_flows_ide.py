@@ -664,3 +664,24 @@ def saved_while_reading(ui: UI, paths: Paths) -> None:
         assert ui.js("window.getEditorValue() === window.ideBaseline")
     main.write_text(before, "utf-8")
     ui.js("openFile('main.tex')")
+
+
+@flow
+def click_beats_refresh(ui: UI, paths: Paths) -> None:
+    """The author's click on a file is not undone by an event about the file on screen."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    with ui.case("Files", "a file that was clicked opens although the old one changes meanwhile"):
+        type_at(ui, 0, "% typed\n")
+        slow(ui, "files/content.path=refs", 900)
+        ui.js("() => { openFile('refs.bib'); }")
+        ui.page.wait_for_timeout(400)
+        ui.js("() => { reloadChangedFile(['main.tex']); }")  # an agent's turn ended
+        ui.page.wait_for_timeout(1300)
+        fast(ui)
+        assert ui.js("currentFile") == "refs.bib", ui.js("currentFile")
+    main.write_text(before, "utf-8")
+    ui.js("openFile('main.tex')")

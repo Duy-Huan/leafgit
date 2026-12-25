@@ -3973,6 +3973,7 @@
     // Nothing of the paper that is left may stay: it would be saved, deleted or sent in the next one.
     function leavePaper(next) {
       openAsked++;  // a file still being read belongs to it too
+      openingFile = null;
       closeInlineAiPopup();
       shownPaper = next;
       closeAssetPreview();
@@ -5188,8 +5189,20 @@
       if ((currentFile && window.getEditorValue() !== window.ideBaseline) || skillIsDirty() || materialIsDirty() || bibIsDirty() || outlineIsDirty()) event.preventDefault();
     });
 
+    // The file on screen changed on disk. Another file that the author is opening goes first.
+    let openingFile = null;
+    function rereadOpenFile() {
+      if (currentFile && (!openingFile || openingFile === currentFile)) return openFile(currentFile);
+    }
+
     let openAsked = 0;
     async function openFile(path) {
+      openingFile = path;
+      const asked = openAsked + 1;
+      try { await openFileNow(path); } finally { if (asked === openAsked) openingFile = null; }
+    }
+
+    async function openFileNow(path) {
       const asked = ++openAsked;
       if (currentFile && currentFile !== path && !await saveOpenFile()) return;
       if (asked !== openAsked) return;
@@ -9262,7 +9275,7 @@
     // The editor must not keep, and later save, the text from before a change on disk.
     async function reloadChangedFile(paths) {
       await loadFiles();
-      if (currentFile && paths.includes(currentFile)) await openFile(currentFile);
+      if (currentFile && paths.includes(currentFile)) await rereadOpenFile();
     }
 
     function renderAttachmentChips(attachments) {
@@ -11274,7 +11287,7 @@
             step.diffs = meta.diffs;
             // an edit landed: the editor must show it, unless the author has typed something there
             if (currentFile && meta.diffs.some(d => d.path === currentFile) && window.getEditorValue() === window.ideBaseline) {
-              openFile(currentFile);
+              rereadOpenFile();
             }
           }
           st.tools.push(`✓ ${payload.text}`);
@@ -15280,6 +15293,7 @@
         await loadFiles();
       } else {
         openAsked++;
+        openingFile = null;
         closeAssetPreview();
         currentFile = null;
         await loadFiles();
@@ -16567,19 +16581,19 @@
         if (ev.event_type === 'bib_updated' && ev.payload) {
           const touched = new Set([ev.payload.bib_file, ...Object.keys(ev.payload.tex_updates || {})]);
           if (currentFile && touched.has(currentFile) && window.getEditorValue() === window.ideBaseline) {
-            openFile(currentFile);
+            rereadOpenFile();
           }
           if (typeof lwRefresh === 'function') lwRefresh();
         }
         if (ev.event_type === 'worktree_merged') {
           loadNativeWorktrees();
-          if (currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+          if (currentFile && window.getEditorValue() === window.ideBaseline) rereadOpenFile();
           if (typeof loadGitStatus === 'function') loadGitStatus();
         }
         if (ev.event_type === 'refs_updated' && document.getElementById('tabBib').offsetParent) refsChanged();
         if (['sync_conflict', 'sync_completed', 'conflicts_resolved'].includes(ev.event_type)) {
           cfCheck();
-          if (here && currentFile && window.getEditorValue() === window.ideBaseline) openFile(currentFile);
+          if (here && currentFile && window.getEditorValue() === window.ideBaseline) rereadOpenFile();
         }
         if (ev.event_type === 'agent_context') {
           if (ev.payload.session_id === selectedAgentSessionId) refreshUsageRing(ev.payload);
