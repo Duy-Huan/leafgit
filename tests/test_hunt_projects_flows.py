@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 import time
@@ -193,3 +194,30 @@ def test_one_folder_takes_one_new_paper_at_a_time(
     assert "already being created" in refused[0]
     assert (folder / "main.tex").is_file()
     assert not scaffold._creating
+
+
+def test_a_worktree_whose_folder_is_gone_is_not_the_workspace(
+    config_dir: Path, sample_git_repo: Path
+) -> None:
+    """BH260: the page said the worktree was open, and what was typed went into main."""
+    ProjectRegistry(config_dir).add_project("paper", sample_git_repo, "local_only")
+    client = TestClient(create_app(config_dir=config_dir))
+    made = client.post("/api/worktrees", json={"name": "side", "activate": True}).json()
+    wid = made["worktree"]["worktree_id"]
+    assert client.get("/api/worktrees").json()["active_worktree_id"] == wid
+    shutil.rmtree(sample_git_repo / made["worktree"]["rel_path"])
+    found = client.get("/api/worktrees").json()
+    assert found["active_worktree_id"] is None
+    assert [(w["active"], w["exists"]) for w in found["worktrees"]] == [(False, False)]
+    refused = client.post(f"/api/worktrees/{wid}/activate")
+    assert refused.status_code == 404 and "is gone from the disk" in refused.json()["detail"]
+    assert client.post("/api/worktrees/main/activate").status_code == 200
+
+
+def test_a_clone_that_fails_says_why(tmp_path: Path, config_dir: Path, origin: str) -> None:
+    """BH261: the page showed the end of Git's advice, "and the repository exists."."""
+    url = origin.replace("paper.git", "none.git")
+    job = pl.GitHubCloneJob(ProjectRegistry(config_dir), url, tmp_path / "in" / "none")
+    job.start()
+    job.join(30)
+    assert job.status == "failed" and job.error.startswith("fatal:")

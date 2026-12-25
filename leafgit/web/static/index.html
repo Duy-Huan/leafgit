@@ -14732,7 +14732,8 @@
       }
     }
 
-    async function createBranchFromHeader() {
+    const createBranchFromHeader = () => once('branch', createBranchFromHeaderNow);
+    async function createBranchFromHeaderNow() {
       const inp = document.getElementById('headerNewBranchInput');
       const name = (inp?.value || '').trim();
       if (!name) {
@@ -15166,7 +15167,8 @@
       list.innerHTML = mainRow + (wtRows || '<div class="text-center text-[11px] text-zinc-500 py-3">No isolated worktrees yet. Create one below.</div>');
     }
 
-    async function createWorktreeFromHeader() {
+    const createWorktreeFromHeader = () => once('worktree', createWorktreeFromHeaderNow);
+    async function createWorktreeFromHeaderNow() {
       const inp = document.getElementById('headerNewWorktreeInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);
@@ -15218,7 +15220,7 @@
     async function switchActiveWorktree(wid) {
       if (!await saveOpenFile()) return;
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/activate`, { method: 'POST' });
-      if (!res.ok) return showToast('Could not switch worktree', true);
+      if (!res.ok) return showToast(`Could not switch worktree: ${await apiError(res)}`, true);
       window.v17ChatAutoWorktree = null;
       window.v17ActiveWorktree = wid;
       ideWorkspace = wid;
@@ -15570,7 +15572,8 @@
         : `<div class="text-center text-zinc-500 py-16">${all.length ? 'Nothing is left to merge. Pick a file on the left to see what was merged.' : `Nothing differs from <span class="font-mono text-zinc-300">${escHtml(d.base || 'main')}</span>.`}</div>`;
     }
 
-    async function createWorktreeFromTab() {
+    const createWorktreeFromTab = () => once('worktree', createWorktreeFromTabNow);
+    async function createWorktreeFromTabNow() {
       const inp = document.getElementById('wtTabNewInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);

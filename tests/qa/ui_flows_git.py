@@ -535,3 +535,26 @@ def versions_hunt(ui: UI, paths: Paths) -> None:
         ui.toast("Locked submit-r4")
     call(ui, "POST", "/api/projects/matrix/activate")
     ui.home()
+
+
+@flow
+def worktrees_hunt(ui: UI, paths: Paths) -> None:
+    """BH260 and BH262."""
+    paper = own_paper(ui, paths, "hunt-worktrees")
+    with ui.case("Worktrees tab", "a second press on Create reports no error (BH262)"):
+        ui.click("#tabBtnWorktrees")
+        ui.fill("#wtTabNewInput", "Bản nháp")
+        ui.js("createWorktreeFromTab(); createWorktreeFromTab()")
+        ui.toast("Created worktree Bản nháp")
+        assert not [t for t in ui.toasts() if "already exists" in t], ui.toasts()
+    with ui.case("Worktrees tab", "one whose folder is gone is left for main (BH260)"):
+        found = call(ui, "GET", "/api/worktrees")["worktrees"][0]
+        ui.true(f"ideWorkspace === {json.dumps(found['worktree_id'])}")
+        shutil.rmtree(paper / found["rel_path"])
+        ui.home()
+        ui.true("ideWorkspace === 'main' && window.v17ActiveWorktree === 'main'")
+        ui.js(f"switchActiveWorktree({json.dumps(found['worktree_id'])})")
+        ui.toast("is gone from the disk")
+        ui.true("window.v17ActiveWorktree === 'main'")
+    call(ui, "POST", "/api/projects/matrix/activate")
+    ui.home()

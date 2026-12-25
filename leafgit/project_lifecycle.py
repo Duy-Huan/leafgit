@@ -486,7 +486,9 @@ class GitHubCloneJob:
             lines = tail.strip().splitlines()
             # Git refused a folder with files: they are not from this clone.
             ours = "already exists and is not an empty directory" not in tail
-            return self._finish("failed", lines[-1] if lines else "clone failed", ours=ours)
+            # After its reason Git may give advice, over several lines.
+            said = [line for line in lines if line.startswith(("fatal:", "error:"))] or lines
+            return self._finish("failed", said[-1] if said else "clone failed", ours=ours)
         try:
             self.project = bootstrap_project(self.registry, str(self.target), name=self.name)
         except (LifecycleError, RegistryError, OSError) as exc:

@@ -121,6 +121,9 @@ def worktree_router(
     async def activate_worktree_api(worktree_id: str) -> dict[str, Any]:
         proj = active_project()
         try:
+            asked = WorktreeRegistry(proj.path).get(worktree_id)
+            if asked and not (proj.path / asked.rel_path).is_dir():
+                raise WorktreeRegistryError(f"The folder {asked.rel_path} is gone from the disk.")
             record = await asyncio.to_thread(WorktreeRegistry(proj.path).set_active, worktree_id)
         except WorktreeRegistryError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
