@@ -16443,14 +16443,17 @@
       const text = (inp?.value || '').trim();
       if (!text) return;
       inp.value = '';
+      const giveBack = () => { inp.value = [text, inp.value].filter(Boolean).join('\n'); };
+      // As in the chat: what is in the editor must be on disk before the agent reads it.
+      if (currentFile && !await saveBeforeScopedEdit(currentFile)) return giveBack();
       const agent = document.getElementById('activeChatAgentSelect')?.value || 'claude';
       const createRes = await fetch('/api/agent/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent_name: agent, session_title: `Popup: ${text.slice(0, 40)}`, user_intent: text, agent_response_summary: '' }),
-      });
-      if (!createRes.ok) {
-        inp.value = text;
+      }).catch(() => null);
+      if (!createRes || !createRes.ok) {
+        giveBack();
         return showToast(`Could not start popup turn: ${await apiError(createRes)}`, true);
       }
       const sess = await createRes.json();
@@ -16472,7 +16475,7 @@
         }),
       }).catch(() => null);
       if (!sent || !sent.ok) {
-        inp.value = text;
+        giveBack();
         return showToast(`Could not start ${agent}: ${await apiError(sent)}`, true);
       }
       setTimeout(loadPopupTranscript, 600);
@@ -16547,7 +16550,7 @@
             chatWaiting.delete(ev.payload.session_id);
             chatStreamState.delete(ev.payload.session_id);
             syncSendButtonState();
-            if (!document.getElementById('popupChatPanel')?.classList.contains('hidden')) {
+            if (!document.getElementById('idePopupChatPanel')?.classList.contains('hidden')) {
               loadPopupTranscript().then(() => showPopupError(ev.payload));
             } else if (ev.payload.popup && ev.payload.error) {
               showToast(ev.payload.error, true);
