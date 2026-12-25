@@ -6581,6 +6581,17 @@ def typed_text_stays(ui: UI, paths: Paths) -> None:
         fast(ui)
         ui.until(lambda: "% second" in main.read_text("utf-8"), "saved")
         assert len(ui.dialogs) == asked, ui.dialogs[asked:]
+    with ui.case("Typed text", "words typed while the file before is being saved are saved too"):
+        add_text(ui, "% third\n")
+        slow(ui, "api/files/content", 400, "PUT")
+        ui.js("() => { openFile('sections/intro.tex'); }")
+        ui.page.wait_for_timeout(500)
+        add_text(ui, "% fourth\n")
+        ui.page.wait_for_timeout(200)
+        add_text(ui, "% fifth\n")
+        ui.has("#currentFileLabel", "sections/intro.tex")
+        fast(ui)
+        assert "% fourth\n% fifth" in main.read_text("utf-8")
     with ui.case(
         "Typed text", "Replace in this file leaves the paper alone while a picture is open"
     ):
@@ -6795,6 +6806,13 @@ def server_says_no(ui: UI, paths: Paths) -> None:
         ui.until(lambda: len(ui.page.workers) == 1, "one worker", 60)
         for _ in range(3):
             ui.js("refreshPdf()")
+        ui.page.route(
+            "**/api/pdf?*",
+            lambda route: route.fulfill(body="%PDF-1.5 half", content_type="application/pdf"),
+        )
+        ui.js("refreshPdf()")
+        ui.page.unroute_all()
+        ui.js("refreshPdf()")
         ui.page.wait_for_timeout(300)
         assert len(ui.page.workers) == 1, len(ui.page.workers)
     paper = paths["paper"]

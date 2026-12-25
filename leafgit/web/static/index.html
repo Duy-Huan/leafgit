@@ -5054,7 +5054,7 @@
           if (currentAssetPath !== path) return;  // the author went on
           const kb = Math.max(1, Math.round(buf.byteLength / 1024));
           if (window.pdfjsLib) {
-            const doc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            const doc = await readPdf(buf);
             if (currentAssetPath !== path) return closePdf(doc);
             assetPdfDoc = doc;
             canvas?.classList.remove('hidden');
@@ -5122,8 +5122,9 @@
         showToast(`Could not save ${path}${typeof why === 'string' && why ? `: ${why}` : ''}`, true);
         return false;
       }
-      if (currentFile === path) window.ideBaseline = text;
-      return true;
+      if (currentFile !== path) return true;
+      window.ideBaseline = text;
+      return saveOpenFileNow();  // what was typed while it was being saved
     }
 
     // Closing or reloading the tab would drop it; the browser asks in its own words.
@@ -5344,6 +5345,16 @@
       if (doc) doc.loadingTask.destroy().catch(() => {});
     }
 
+    async function readPdf(data) {
+      const loading = window.pdfjsLib.getDocument({ data });
+      try {
+        return await loading.promise;
+      } catch (err) {  // half written by a compile that is still running
+        loading.destroy().catch(() => {});
+        throw err;
+      }
+    }
+
     let pdfAsked = 0;
     async function refreshPdf() {
       const asked = ++pdfAsked;
@@ -5367,7 +5378,7 @@
       if (window.pdfjsLib) {
         try {
           frame.classList.add('hidden');
-          const doc = await window.pdfjsLib.getDocument({ data: await head.arrayBuffer() }).promise;
+          const doc = await readPdf(await head.arrayBuffer());
           if (asked !== pdfAsked) return closePdf(doc);
           const before = pdfDoc;
           pdfDoc = doc;
@@ -8049,7 +8060,7 @@
       try {
         const res = await fetch(refPdfUrl(key));
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
-        const doc = await window.pdfjsLib.getDocument({ data: await res.arrayBuffer() }).promise;
+        const doc = await readPdf(await res.arrayBuffer());
         if (seq !== refPreview.seq) return doc.destroy();  // another paper was chosen meanwhile
         refPreview.doc = doc;
         await layRefPreview();
