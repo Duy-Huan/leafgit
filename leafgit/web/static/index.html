@@ -8986,18 +8986,19 @@
         return;
       }
       if (next === (titleEl.textContent || '').trim()) return;
-      const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/title`, {
+      const id = selectedAgentSessionId;
+      const res = await fetch(`/api/agent/sessions/${id}/title`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_title: next }),
       }).catch(() => null);
       if (res && res.ok) {
         const updated = await res.json();
-        titleEl.textContent = updated.session_title || next;
+        if (selectedAgentSessionId === id) titleEl.textContent = updated.session_title || next;
         loadAgentSessions(false);
         showToast('Session renamed');
       } else {
-        showToast('Could not rename session', true);
+        showToast(`Could not rename session: ${await apiError(res)}`, true);
       }
     }
 
@@ -9392,6 +9393,17 @@
 
     let chatAsked = 0;
     let newChatOpen = false;  // the author pressed New Chat: nothing else may take its place
+    // Whether the author follows the end of the chat, or has scrolled up to read.
+    function chatAtEnd() {
+      const area = document.getElementById('agentChatScrollArea');
+      return area.scrollHeight - area.scrollTop - area.clientHeight < 120;
+    }
+
+    function chatToEnd() {
+      const area = document.getElementById('agentChatScrollArea');
+      area.scrollTop = area.scrollHeight;
+    }
+
     async function selectAgentSession(id) {
       const asked = ++chatAsked;
       newChatOpen = false;
@@ -9413,6 +9425,7 @@
       if (!res.ok) return;
       const data = await res.json();
       if (asked !== chatAsked) return;  // another chat, or a newer reading of this one
+      const readingAt = sameSession && !chatAtEnd() ? document.getElementById('agentChatScrollArea').scrollTop : null;
       const s = data.session;
       const actions = data.actions || [];
       const messages = data.messages || [];
@@ -9572,7 +9585,7 @@
 
       document.getElementById('agentChatTimeline').innerHTML = turnsHtml;
       const scrollArea = document.getElementById('agentChatScrollArea');
-      scrollArea.scrollTop = scrollArea.scrollHeight;
+      scrollArea.scrollTop = readingAt ?? scrollArea.scrollHeight;
       loadAgentProcesses();
       loadAgentSessions(false);
     }
@@ -10765,6 +10778,7 @@
           chatWaiting.delete(sessionId);
           chatStreamState.delete(sessionId);
           syncSendButtonState();
+          giveBack();
           if (selectedAgentSessionId === sessionId) await selectAgentSession(sessionId);
           return showTerminalStatus(why, true);
         }
@@ -10782,6 +10796,7 @@
       if ((started.warnings || []).length) showToast(started.warnings[0], true);
       if (!alone) dropOnceSkills();
       pollChatReply(sessionId, userMsgId);
+      if (selectedAgentSessionId === sessionId) chatToEnd();
       if (selectedAgentSessionId === sessionId) await selectAgentSession(sessionId);
       } finally {
         chatSending.delete(sessionId);
@@ -11248,9 +11263,9 @@
         updateChatWorktreeBadge(payload.branch || 'main', payload.worktree_id || 'main');
       }
       if (selectedAgentSessionId === sid) {
+        const follow = chatAtEnd();
         renderLiveChatStream(sid);
-        const scrollArea = document.getElementById('agentChatScrollArea');
-        if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
+        if (follow) chatToEnd();
       }
     }
 
@@ -11259,7 +11274,11 @@
       const st = chatStreamState.get(id);
       if (st) st.status = 'Stopping…';
       renderLiveChatStream(id);
-      await fetch(`/api/agent/sessions/${id}/stop`, { method: 'POST' }).catch(() => null);
+      const res = await fetch(`/api/agent/sessions/${id}/stop`, { method: 'POST' }).catch(() => null);
+      if (res && res.ok) return;
+      if (st && st.status === 'Stopping…') st.status = `${chatWaiting.get(id) || 'agent'} is working…`;
+      if (selectedAgentSessionId === id) renderLiveChatStream(id);
+      showToast(`Could not stop it: ${await apiError(res)}`, true);
     }
 
     document.addEventListener('keydown', (e) => {
@@ -11342,17 +11361,17 @@
             agent_response_summary: `Linked live remote session: ${url}`,
             remote_url: url,
           }),
-        });
-        if (res.ok) {
-          const created = await res.json();
-          selectedAgentSessionId = created.id;
-        }
+        }).catch(() => null);
+        if (!res || !res.ok) return showToast(`Could not connect it: ${await apiError(res)}`, true);
+        const created = await res.json();
+        selectedAgentSessionId = created.id;
       } else {
-        await fetch(`/api/agent/sessions/${selectedAgentSessionId}/remote`, {
+        const res = await fetch(`/api/agent/sessions/${selectedAgentSessionId}/remote`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ remote_url: url }),
-        });
+        }).catch(() => null);
+        if (!res || !res.ok) return showToast(`Could not connect it: ${await apiError(res)}`, true);
       }
       closeRemoteConnectModal();
       showToast('Remote Web Session connected!');

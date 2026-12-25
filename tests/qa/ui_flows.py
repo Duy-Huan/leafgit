@@ -6981,6 +6981,129 @@ def chat_draft(ui: UI, _paths: Paths) -> None:
 
 
 @flow
+def chat_reading(ui: UI, paths: Paths) -> None:
+    """BH147, BH150, BH152, BH153: the page shows the chat as it is and tells what failed."""
+    tab(ui, "Agents")
+    sid = new_chat(ui, "first turn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a skill pinned before the first turn is still pinned after it"):
+        ui.home()
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        skill = ui.js("ensureSkillCatalog(true).then(c => c[0].id)")
+        ui.js(
+            "id => { composerSkills = [{ id, mode: 'pinned' }]; savePinnedSkills(); renderSkillChips(); }",
+            skill,
+        )
+        ui.fill(COMPOSER, "with a skill")
+        ui.click("#btnSendChatMessage")
+        ui.true(IDLE, 40)
+        ui.page.wait_for_timeout(1500)
+        assert ui.js(PINNED) == [f"{skill}:pinned"]
+    with ui.case("Chat page", "another chat never has the skills of the one before"):
+        assert ui.js("i => { selectAgentSession(i); return composerSkills.length; }", sid) == 0
+        assert ui.js("() => { startNewAgentChat(); return composerSkills.length; }") == 0
+    with ui.case("Chat page", "a new chat does not show the context of the one before"):
+        ui.js("i => selectAgentSession(i)", sid)
+        ui.true("/\\d/.test(document.getElementById('usageRingPct').textContent)")
+        ui.click("#btnNewAgentChat")
+        ui.has("#usageRingPct", "—", 2)
+    with ui.case("Chat page", "reading older messages is not interrupted by the running turn"):
+        ui.js(
+            """i => fetch(`/api/agent/sessions/${i}/messages`, {method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({role: 'assistant', content: 'line\\n\\n'.repeat(400)})})""",
+            sid,
+        )
+        ui.js("i => selectAgentSession(i)", sid)
+        area = "document.getElementById('agentChatScrollArea')"
+        ui.true(f"{area}.scrollTop > 1000")
+        ui.fill(COMPOSER, "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.true("chatAtEnd()")
+        ui.js(f"{area}.scrollTop = 100")
+        ui.js(
+            "i => handleAgentStreamEvent({session_id: i, kind: 'text', text: 'more', provider: 'claude'})",
+            sid,
+        )
+        assert ui.js(f"{area}.scrollTop") == 100
+        ui.js("i => selectAgentSession(i)", sid)
+        assert ui.js(f"{area}.scrollTop") == 100
+    with ui.case("Chat page", "a Stop that fails says so", NO):
+        stub(ui, "**/stop", {"detail": "Not now."}, 500)
+        ui.errors.clear()
+        ui.click("#btnStopChatTurn")
+        ui.toast("Could not stop it: Not now.")
+        assert "Stopping" not in ui.js("chatStreamState.get(selectedAgentSessionId).status")
+        ui.page.unroute_all()
+        ui.errors.clear()  # the answer 500 above was made here
+    ui.click("#btnStopChatTurn")
+    ui.true(IDLE, 40)
+    with ui.case("Chat page", "a late rename does not change the title of another chat"):
+        slow(ui, "/title$", 600, "PATCH")
+        ui.js(
+            """i => { startRenameActiveSession();
+              document.getElementById('agentDetailTitleInput').value = 'Renamed late';
+              commitRenameActiveSession(); selectAgentSession(i); }""",
+            sid + 1,
+        )
+        ui.toast("Session renamed")
+        fast(ui)
+        ui.has("#agentDetailTitle", "with a skill")
+        ui.has(f'[data-session-id="{sid}"]', "Renamed late")
+    with ui.case("Chat page", "a refused web address is not called connected", NO):
+        ui.js("openRemoteConnectModal('claude')")
+        ui.fill("#remoteUrlInput", "javascript:alert(1)")
+        ui.js("saveRemoteSessionUrl()")
+        ui.toast("Could not connect it")
+        assert not any("connected!" in t for t in ui.toasts())
+        ui.js("closeRemoteConnectModal()")
+    with ui.case("Chat page", "a message is given back when the terminal keeps the chat", NO):
+        stub(ui, "**/api/remote-sync/dispatch", {"detail": "open in the CLI Terminal"}, 409)
+        ui.accept_dialogs = False
+        ui.fill(COMPOSER, "not lost")
+        ui.click("#btnSendChatMessage")
+        ui.toast("open in the CLI Terminal")
+        ui.accept_dialogs = True
+        ui.page.unroute_all()
+        assert typed(ui) == "not lost"
+        ui.fill(COMPOSER, "")
+    with ui.case("Chat page", "more than fifty chats are listed"):
+        ui.js(
+            """async () => { for (let n = 0; n < 55; n++) await fetch('/api/agent/sessions', {method: 'POST',
+              headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent_name: 'claude',
+              session_title: `many ${n}`, user_intent: '', agent_response_summary: ''})});
+              await loadAgentSessions(false); }"""
+        )
+        assert ui.js("document.querySelectorAll('#agentSessionList [data-session-id]').length") > 55
+    main = paths["paper"] / "main.tex"
+    ui.js("switchTab('ide')")
+    open_file(ui, "main.tex")
+    with ui.case("Popup chat", "the editor's text is saved before the agent reads it"):
+        ui.js("togglePopupChat()")
+        add_text(ui, "% typed before asking\n")
+        ui.fill("#popupChatInput", "what is new?")
+        ui.js("sendPopupChatMessage()")
+        assert "typed before asking" in main.read_text("utf-8")
+        ui.has("#popupChatTimeline", "what is new?", 40)
+        git(paths["paper"], "checkout", "-q", "--", "main.tex")
+        ui.js("openFile('main.tex')")
+    with ui.case("Popup chat", "a question that is not sent stays in the box", NO):
+        ui.page.route("**/api/agent/sessions", lambda route: route.abort())
+        ui.fill("#popupChatInput", "do not lose me")
+        ui.js("sendPopupChatMessage()")
+        ui.toast("did not answer")
+        assert ui.js("document.getElementById('popupChatInput').value") == "do not lose me"
+        ui.page.unroute_all()
+    with ui.case("Popup chat", "a failed answer is told when the popup is closed", NO):
+        ui.fill("#popupChatInput", "boom")
+        ui.js("sendPopupChatMessage()")
+        ui.js("togglePopupChat()")
+        ui.toast("fake agent failure", 40)
+
+
+@flow
 def direct_mode(ui: UI, paths: Paths) -> None:
     """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
     main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"
