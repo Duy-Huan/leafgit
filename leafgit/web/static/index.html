@@ -8933,7 +8933,7 @@
       window.v17PendingHandoff = false;
       window.v17HandoffFrom = null;
       window.v17ArmedSelection = null;
-      pendingAttachments = [];
+      if (!focus) pendingAttachments = [];  // files of the paper that was left; a draft keeps its own
       renderPendingAttachments();
       renderWelcomeCanvas();
       showChatWaiting(null);
@@ -9809,37 +9809,48 @@
       renderPendingAttachments();
     }
 
+    // Files on their way to the server: Send waits for them.
+    let attaching = null;  // resolves to true when every file arrived
+    function attachFiles(files) {
+      const before = attaching;
+      const work = (async () => {
+        let ok = before ? await before : true;
+        for (const f of files) ok = await uploadAttachmentFile(f) && ok;
+        return ok;
+      })();
+      attaching = work;
+      return work.finally(() => { if (attaching === work) attaching = null; });
+    }
+
     async function uploadAttachmentFile(file) {
       const fd = new FormData();
       fd.append('file', file, file.name || 'pasted_image.png');
-      const res = await fetch('/api/agent/attachments', { method: 'POST', body: fd });
-      if (!res.ok) {
-        showToast('Failed to upload attachment', true);
-        return;
+      const paper = shownPaper;
+      const res = await fetch('/api/agent/attachments', { method: 'POST', body: fd }).catch(() => null);
+      if (!res || !res.ok) {
+        showToast(`Failed to upload attachment: ${await apiError(res)}`, true);
+        return false;
       }
       const meta = await res.json();
+      if (paper !== shownPaper) return false;  // it went to the paper that was left
       pendingAttachments.push(meta);
       renderPendingAttachments();
       showToast(`Attached ${meta.original_name}`);
+      return true;
     }
 
     async function handleChatFileInput(event) {
       const files = Array.from(event.target.files || []);
-      for (const f of files) await uploadAttachmentFile(f);
+      await attachFiles(files);
       event.target.value = '';
     }
 
     async function handleComposerPaste(event) {
       const items = Array.from(event.clipboardData?.items || []);
-      for (const item of items) {
-        if (item.kind === 'file') {
-          const file = item.getAsFile();
-          if (file) {
-            event.preventDefault();
-            await uploadAttachmentFile(file);
-          }
-        }
-      }
+      const files = items.filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+      if (!files.length) return;
+      event.preventDefault();
+      await attachFiles(files);
     }
 
     // Only what each CLI really has (leafgit/chat_terminal.py has the same names).
@@ -10574,14 +10585,24 @@
         e.preventDefault();
         overlay.classList.add('hidden');
         const files = Array.from(e.dataTransfer?.files || []);
-        for (const f of files) await uploadAttachmentFile(f);
+        await attachFiles(files);
       });
     })();
 
     // `command` is sent by a button: what the author has typed, attached or picked stays.
+    let sendWaits = false;
     async function sendChatMessage(command = '') {
       hideSlashMenu();
       const input = document.getElementById('chatComposerInput');
+      if (!command && attaching) {  // a file is still on its way: the message goes with it
+        if (sendWaits) return;
+        sendWaits = true;
+        const [draft, from] = [input.value, selectedAgentSessionId];
+        const label = document.getElementById('btnSendChatMessage');
+        label.disabled = true;
+        const arrived = await attaching.finally(() => { sendWaits = false; label.disabled = false; });
+        if (!arrived || input.value !== draft || selectedAgentSessionId !== from) return;
+      }
       const rawText = command || input.value.trim();
       const firstWord = rawText.split(/\s/)[0].toLowerCase();
       const compacting = firstWord === '/compact' && !runsInTerminal(firstWord);
