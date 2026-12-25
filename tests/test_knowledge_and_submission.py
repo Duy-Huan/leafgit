@@ -514,8 +514,8 @@ def test_without_a_doi_the_title_tells_that_a_key_is_another_papers(sample_git_r
     assert store.pdf(parse_bibtex(TRAFFIC % ("a", ""))[0]) is None
     other = "@article{a, title={Glacier songs of the violin in deserts}}"  # letters in common
     assert store.pdf(parse_bibtex(other)[0]) is None
-    corrected = "@article{a, title={Learning whale songs}}"
-    assert store.pdf(parse_bibtex(corrected)[0]) is not None
+    for corrected in ("Learning whale songs", "Why AI?"):  # too little to tell in the second
+        assert store.pdf(parse_bibtex(f"@article{{a, title={{{corrected}}}}}")[0]) is not None
 
 
 def test_a_source_does_not_follow_its_key_to_another_paper() -> None:
