@@ -583,6 +583,19 @@ def _compile_search_pattern(query: str, regex: bool, case_sensitive: bool) -> An
         raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}") from exc
 
 
+def _replace_in_lines(pattern: Any, replacement: Any, text: str) -> tuple[str, int]:
+    """Replace what Find lists: Find looks at one line at a time, so `^` and `$` mean a line and
+    `\\s+$` leaves the line ends. Only a search that names a line break itself goes across lines."""
+    if "\n" in pattern.pattern or "\\n" in pattern.pattern:
+        return pattern.subn(replacement, text)  # type: ignore[no-any-return]
+    parts = re.split(r"(\r\n|\r|\n)", text)
+    total = 0
+    for i in range(0, len(parts), 2):
+        parts[i], count = pattern.subn(replacement, parts[i])
+        total += count
+    return "".join(parts), total
+
+
 def _iter_text_files(root: Path, file_path: str | None = None) -> list[Path]:
     from leafgit.overleaf_wrapper import TEXT_SUFFIXES
 
@@ -1236,7 +1249,7 @@ def create_app(
             except UnicodeDecodeError:
                 continue  # rewriting a non-UTF-8 file would destroy its characters
             try:
-                updated, count = pattern.subn(replacement, original)
+                updated, count = _replace_in_lines(pattern, replacement, original)
             except (re.error, IndexError) as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid replacement: {exc}") from exc
             if count > 0:

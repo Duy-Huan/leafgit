@@ -12542,11 +12542,15 @@
       if (show) loadIdeLiveDiff();
     }
 
+    let ideLiveHunks = [];
     async function loadIdeLiveDiff() {
-      if (!currentFile) return;
-      const res = await fetch(`/api/ide/diff?path=${encodeURIComponent(currentFile)}`);
+      const file = currentFile;
+      if (!file) return;
+      const res = await fetch(`/api/ide/diff?path=${encodeURIComponent(file)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (file !== currentFile) return;
+      ideLiveHunks = data.hunks || [];
       const countEl = document.getElementById('liveDiffCount');
       if (countEl) countEl.textContent = String(data.hunk_count || 0);
       const badge = document.getElementById('ideLiveDiffHeadBadge');
@@ -12580,15 +12584,23 @@
     }
 
     async function revertSingleDiffHunk(hunkId) {
-      if (!currentFile) return;
+      const file = currentFile;
+      if (!file) return;
+      if (window.getEditorValue() !== window.ideBaseline) {
+        // What was typed is saved first; it may have moved the change, which then has another ID.
+        const shown = ideLiveHunks.find(h => h.hunk_id === hunkId);
+        if (!await saveOpenFile()) return;
+        await loadIdeLiveDiff();
+        const same = h => h.op === shown?.op && h.old_start === shown.old_start && h.new_lines.join('\n') === shown.new_lines.join('\n');
+        hunkId = ideLiveHunks.find(same)?.hunk_id || hunkId;
+      }
       const res = await fetch('/api/ide/diff/revert-hunk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: currentFile, hunk_id: hunkId }),
+        body: JSON.stringify({ path: file, hunk_id: hunkId }),
       });
       if (!res.ok) return showToast('Failed to revert hunk', true);
-      const data = await res.json();
-      setEditorValue(data.content || '');
+      if (file === currentFile) await openFile(file);
       await loadIdeLiveDiff();
       showToast('Reverted selected minor hunk back to Git HEAD!');
     }

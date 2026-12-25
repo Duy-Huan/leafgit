@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ui_flows import flow
+from ui_flows import fast, flow, slow
 from ui_kit import UI
 
 Paths = dict[str, Path]
@@ -59,3 +59,54 @@ def compile_and_problems(ui: UI, paths: Paths) -> None:
         fixed = "% one\n% two\n" + text.replace("enumerate", "itemize")
         ui.until(lambda: ui.js("window.getEditorValue()") == fixed, "the right line is fixed")
         ui.js("t => window.setEditorValue(t)", before)
+
+
+@flow
+def live_diff(ui: UI, paths: Paths) -> None:
+    """BH126, BH127: Revert keeps what is being typed, and never writes into another file."""
+    paper = paths["paper"]
+    main, bib = paper / "main.tex", paper / "refs.bib"
+    before, refs = main.read_text("utf-8"), bib.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    changed = before.replace("We study it here.", "We study it now.")
+    revert = ui.page.locator("[data-revert-hunk]").last
+
+    def change() -> None:
+        main.write_text(changed, "utf-8")
+        ui.js("openFile('main.tex')")
+        ui.js("toggleLiveDiff(true)")
+        ui.has("#ideLiveDiffList", "now.")
+
+    with ui.case("Live diff", "Revert keeps text that is not saved yet"):
+        change()
+        type_at(ui, 0, "% typed\n")
+        revert.click()
+        ui.toast("Reverted selected minor hunk")
+        assert main.read_text("utf-8") == "% typed\n" + before
+        assert ui.js("window.getEditorValue()") == "% typed\n" + before
+        assert ui.js("window.getEditorValue() === window.ideBaseline")
+    with ui.case("Live diff", "a file opened while a hunk is reverted keeps its own text"):
+        main.write_text(before, "utf-8")
+        ui.js("openFile('main.tex')")
+        change()
+        slow(ui, "revert-hunk", 900, "POST")
+        revert.click()
+        ui.js("openFile('refs.bib')")
+        ui.page.wait_for_timeout(1500)
+        fast(ui)
+        assert ui.js("window.getEditorValue()") == refs
+        assert ui.js("saveOpenFile()") and bib.read_text("utf-8") == refs
+        assert main.read_text("utf-8") == before
+    with ui.case("Live diff", "a late answer about another file is not shown"):
+        main.write_text(changed, "utf-8")
+        ui.js("openFile('main.tex')")
+        ui.has("#ideLiveDiffList", "now.")
+        slow(ui, "ide/diff.path=main", 900)
+        ui.js("() => { loadIdeLiveDiff(); openFile('refs.bib'); }")
+        ui.page.wait_for_timeout(1500)
+        fast(ui)
+        assert "now." not in ui.page.inner_text("#ideLiveDiffList")
+    ui.js("toggleLiveDiff(false)")
+    bib.write_text(refs, "utf-8")
+    main.write_text(before, "utf-8")
