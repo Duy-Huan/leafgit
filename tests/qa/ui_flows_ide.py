@@ -178,7 +178,7 @@ def file_tree_races(ui: UI, paths: Paths) -> None:
         assert len([p for p in (paper / folder).rglob("*") if p.is_file()]) == 5
         ui.js("switchProject('matrix')")
         shutil.rmtree(paper / folder)
-    with ui.case("File tree", "a file that could not be uploaded is named at the end", NO):
+    with ui.case("File tree", "a failed upload is named at the end", NO, allow="HTTP 500"):
         count = [0]
 
         def second(route) -> None:  # type: ignore[no-untyped-def]
@@ -504,7 +504,7 @@ def vscode_races(ui: UI, paths: Paths) -> None:
     ui.home()
     ui.js("switchTab('ide')")
     ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
-    with ui.case("VS Code tab", "text typed after a lost answer still has its file", NO):
+    with ui.case("VS Code tab", "typing after a lost answer is kept", NO, allow="Failed to fetch"):
         ui.js("switchTab('vscode')")
         ui.shown("#vscodeFrame", 20)
         ui.page.route("**/api/files**", lambda route: route.abort())
@@ -576,7 +576,7 @@ def search_and_replace(ui: UI, paths: Paths) -> None:
         assert "Matrix2 paper" in main.read_text("utf-8")
         main.write_text(before, "utf-8")
         ui.js("openFile('main.tex')")
-    with ui.case("Search", "an error without a message is still told", NO):
+    with ui.case("Search", "an error without a message is still told", NO, allow="HTTP 500"):
         ui.page.route("**/api/search/*", lambda route: route.fulfill(status=500, body="oops"))
         ui.js("runReplace(true)")
         ui.toast("Replace failed")
@@ -625,3 +625,19 @@ def file_opened_while_leaving(ui: UI, paths: Paths) -> None:
     ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
     main.write_text(before, "utf-8")
     ui.js("openFile('main.tex')")
+
+
+@flow
+def long_session(ui: UI, _paths: Paths) -> None:
+    """A page that stays open all day does not collect every event of the day."""
+    ui.home()
+    with ui.case("Events", "the list keeps the newest 200"):
+        ui.js(
+            """() => {
+              for (let i = 0; i < 500; i++) appendEvent({event_type: 'x', message: `event ${i}`});
+            }"""
+        )
+        shown = "[...document.getElementById('eventLog').children].map(li => li.textContent)"
+        listed = ui.js(shown)
+        assert len(listed) == 200
+        assert "event 499" in listed[0] and "event 300" in listed[-1]

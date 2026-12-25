@@ -7104,6 +7104,7 @@
       li.className = 'p-1.5 rounded bg-slate-950 border border-slate-800';
       li.innerHTML = `<span class="text-emerald-400">[${escHtml(ev.event_type)}]</span> <span class="text-slate-400">${escHtml(ev.project) || '-'}</span> ${escHtml(ev.message)}`;
       ul.prepend(li);
+      while (ul.children.length > 200) ul.lastElementChild.remove();  // a page stays open for days
     }
 
     let mcpToolsCache = [];
