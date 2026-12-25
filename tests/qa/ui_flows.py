@@ -7201,6 +7201,7 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         store.path(ticket.id).unlink()
     # --- small ones ---
     with ui.case("References", "a reference that another tab adds shows at once"):
+        ui.home()  # nothing typed is left from the cases above
         tab(ui, "Bib")
         ui.page.locator("#bibFileSelect").select_option("round5.bib")
         ui.has("#bibCountBadge", "entries")
