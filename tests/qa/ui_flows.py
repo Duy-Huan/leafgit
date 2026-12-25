@@ -7149,3 +7149,53 @@ def direct_mode(ui: UI, paths: Paths) -> None:
     intro.write_text(intro_before, "utf-8")
     ui.js(PROTECT, True)
     ui.home()
+
+
+@flow
+def settings_failures(ui: UI, paths: Paths) -> None:
+    """BH154: Settings, the MCP page and Memory say what went wrong."""
+    with ui.case("Settings failures", "a refused AI setting gives its reason", NO):
+        settings(ui, "agents")
+        ui.true("document.getElementById('aiIdleTimeoutInput').value")
+        ui.fill("#aiOllamaUrlInput", "ftp://x")
+        ui.js("saveAiSettings()")
+        ui.toast("must look like")
+        ui.fill("#aiOllamaUrlInput", "")
+    with ui.case("Settings failures", "an update check without an answer ends", NO):
+        settings(ui, "updates")
+        ui.page.route("**/api/system/**", lambda route: route.abort())
+        ui.js("checkForUpdate()")
+        ui.has("#updMessage", "Could not check")
+        settings(ui, "info")
+        ui.has("#systemInfo", "Could not read")
+        ui.page.unroute_all()
+    with ui.case("Settings failures", "a refused interval says which values are fine", NO):
+        settings(ui, "sync")
+        ui.fill("#daemonInterval", "0")
+        ui.click("#btnToggleDaemon")
+        ui.toast("greater than")
+        ui.fill("#daemonInterval", "300")
+        ui.click(ui.on("closeAuthModal()"))
+    with ui.case("MCP page", "wrong arguments and a silent server are told", NO):
+        tab(ui, "Mcp")
+        ui.click("#mcpToolList button")
+        ui.fill("#mcpArgsInput", "[]")
+        ui.click("#btnRunMcpTool")
+        ui.toast("MCP tool call failed")
+        assert not any("[object" in t for t in ui.toasts())
+        ui.fill("#mcpArgsInput", "{}")
+        ui.page.route("**/api/mcp/call", lambda route: route.abort())
+        ui.click("#btnRunMcpTool")
+        ui.has("#mcpToolOutput", "did not answer")
+        ui.page.unroute_all()
+    note = paths["paper"] / ".agents" / "memory" / "windows.md"
+    with ui.case("Memory", "a file from a Windows editor shows its entries"):
+        note.write_bytes(b"\xef\xbb\xbf## 2026-01-02 Kept\r\ntext\r\n")
+        tab(ui, "Memory")
+        ui.has("#memoryFiles", "2026-01-02 Kept")
+        note.unlink()
+    with ui.case("Memory", "a server that does not answer is not an empty memory", NO):
+        ui.page.route("**/api/memory", lambda route: route.abort())
+        ui.js("loadMemory()")
+        ui.has("#memoryFiles", "Could not read the memory")
+        ui.page.unroute_all()

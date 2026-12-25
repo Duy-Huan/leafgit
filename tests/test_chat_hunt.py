@@ -243,3 +243,17 @@ def test_undo_run_puts_back_only_what_the_run_changed(
     assert (repo / "references.bib").read_text("utf-8") == "typed since\n"
     twice = _undo_run(client)
     assert twice.status_code == 400 and "already undone" in twice.json()["detail"]
+
+
+# --- BH154: Windows editors begin a file with a byte order mark ----------------------------------
+
+
+def test_memory_reads_a_file_with_a_byte_order_mark(sample_git_repo: Path) -> None:
+    from leafgit.memory_view import MEMORY_DIR, overview
+
+    folder = sample_git_repo / MEMORY_DIR
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_bytes(b"\xef\xbb\xbf## 2026-01-02 Kept\r\ntext\r\n")
+    assert [e["title"] for e in overview(sample_git_repo)["files"][0]["entries"]] == [
+        "2026-01-02 Kept"
+    ]

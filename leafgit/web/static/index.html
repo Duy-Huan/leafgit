@@ -3777,7 +3777,12 @@
 
     async function loadMemory() {
       const res = await fetch('/api/memory').catch(() => null);
-      const data = res && res.ok ? await res.json() : { files: [], timeline: [], skills: [], tickets: {} };
+      if (!res || !res.ok) {
+        for (const id of ['memoryStats', 'memoryTimeline', 'memorySkills']) document.getElementById(id).replaceChildren();
+        document.getElementById('memoryFiles').textContent = `Could not read the memory: ${await apiError(res)}`;
+        return;
+      }
+      const data = await res.json();
       const card = 'bg-slate-900 border border-slate-800 rounded-xl p-3';
       const total = data.files.reduce((n, f) => n + f.entries.length, 0);
       const tickets = Object.values(data.tickets).reduce((a, b) => a + b, 0);
@@ -7099,10 +7104,13 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tool: selectedMcpTool.name, arguments: args }),
-      });
-      const body = await res.json();
-      outEl.textContent = JSON.stringify(body, null, 2);
-      if (!res.ok) return showToast(body.detail || 'MCP tool call failed', true);
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        const why = await apiError(res);
+        outEl.textContent = `// Failed: ${why}`;
+        return showToast(`MCP tool call failed: ${why}`, true);
+      }
+      outEl.textContent = JSON.stringify(await res.json(), null, 2);
       showToast(`Executed MCP tool: ${selectedMcpTool.name}`);
     }
 
@@ -10983,6 +10991,7 @@
     async function apiError(res) {
       if (!res) return 'the LeafGit server did not answer';
       const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.detail) && data.detail[0]?.msg) return data.detail[0].msg;  // a value was refused
       return typeof data.detail === 'string' ? data.detail : `HTTP ${res.status}`;
     }
 
@@ -12893,7 +12902,7 @@
           ollama_num_ctx: Math.max(0, parseInt(document.getElementById('aiOllamaCtxInput')?.value || '0', 10) || 0),
         }),
       }).catch(() => null);
-      if (!res || !res.ok) return showToast('Could not save AI settings', true);
+      if (!res || !res.ok) return showToast(`Could not save AI settings: ${await apiError(res)}`, true);
       const saved = await res.json();
       const idleEl = document.getElementById('aiIdleTimeoutInput');
       const wallEl = document.getElementById('aiMaxWallInput');
@@ -13135,8 +13144,8 @@
 
     async function loadSystemInfo() {
       const box = document.getElementById('systemInfo');
-      const res = await fetch('/api/system/info');
-      if (!res.ok) { box.textContent = 'Could not read the information.'; return; }
+      const res = await fetch('/api/system/info').catch(() => null);
+      if (!res || !res.ok) { box.textContent = 'Could not read the information.'; return; }
       const info = await res.json();
       const groups = [
         ['LeafGit', [['Version', info.leafgit + (info.installed ? '' : ' (development checkout)')], ['Author', info.author], ['Package', info.package], ['System', info.system], ['Toolbox', info.toolbox], ['TeX Live', info.texlive], ['Python', info.python]]],
@@ -13337,9 +13346,10 @@
 
     async function checkForUpdate() {
       document.getElementById('updMessage').textContent = 'Asking GitHub…';
-      const res = await fetch('/api/system/update/check', { method: 'POST' });
-      if (!res.ok) showToast('Could not check for updates', true);
-      await loadUpdateStatus();
+      const res = await fetch('/api/system/update/check', { method: 'POST' }).catch(() => null);
+      const failed = !res || !res.ok;
+      if (failed) showToast('Could not check for updates', true);
+      if (!await loadUpdateStatus() && failed) document.getElementById('updMessage').textContent = 'Could not check for updates';
     }
 
     loadUpdateStatus();
