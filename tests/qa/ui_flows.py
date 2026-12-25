@@ -7225,6 +7225,7 @@ def settings_failures(ui: UI, paths: Paths) -> None:
                 )
             ),
         )
+        ui.page.wait_for_timeout(800)  # the section has read the language by then
         ui.page.locator("#paperLanguage").select_option("vi")
         ui.toast("No.")
         ui.true("document.getElementById('paperLanguage').value === 'en'")
