@@ -8943,6 +8943,7 @@
       window.v17ArmedSelection = null;
       if (!focus) pendingAttachments = [];  // files of the paper that was left; a draft keeps its own
       renderPendingAttachments();
+      showChatWorktree(null);
       syncSkillScope();
       renderWelcomeCanvas();
       showChatWaiting(null);
@@ -9427,6 +9428,7 @@
         window.v17PendingHandoff = false;
         window.v17HandoffFrom = null;
         window.v17ArmedSelection = null;
+        showChatWorktree(id);
         syncSkillScope();
       }
       const res = await fetch(`/api/agent/sessions/${id}`);
@@ -10647,6 +10649,7 @@
       const chat = selectedAgentSessionId;
       if (!chat && chatSending.has(0)) return;  // the new chat is still being made
       let sessionUid = currentSessionUid;
+      const worktree = window.v17ActiveWorktree || 'main';
       const attachmentsToSend = alone ? [] : pendingAttachments;
       const chips = alone ? [] : composerRefs;
       const chipsLabel = alone ? '' : refChipsLabel();
@@ -10714,7 +10717,7 @@
       }
 
       if (chatWaiting.has(sessionId)) {
-        if (!await queueChatMessage(sessionId, content, agent, modelId, skillsToSend, refsToSend, attachmentsToSend)) giveBack();
+        if (!await queueChatMessage(sessionId, content, agent, modelId, skillsToSend, refsToSend, attachmentsToSend, worktree)) giveBack();
         else if (!alone) dropOnceSkills();
         return;
       }
@@ -10750,7 +10753,7 @@
             session_id: sessionId,
             effort: window.v17Effort || 'medium',
             permission: window.v17Permission || 'ask',
-            worktree_id: window.v17ActiveWorktree || 'main',
+            worktree_id: worktree,
             pending_handoff: Boolean(window.v17PendingHandoff) && !compacting,
             skills: skillsToSend,
             refs: refsToSend,
@@ -10816,7 +10819,7 @@
     let chatQueueEditing = '';  // id of the card being edited
     let chatQueueDraft = null;  // { chat, was, text } of that card
 
-    async function queueChatMessage(sessionId, content, agent, modelId, skills, refs, attachments) {
+    async function queueChatMessage(sessionId, content, agent, modelId, skills, refs, attachments, worktree) {
       const res = await fetch(`/api/agent/sessions/${sessionId}/queue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -10826,7 +10829,7 @@
           model_name: modelId,
           effort: window.v17Effort || 'medium',
           permission: window.v17Permission || 'ask',
-          worktree_id: window.v17ActiveWorktree || 'main',
+          worktree_id: worktree,
           skills,
           refs,
           attachments,
@@ -14643,6 +14646,21 @@
       await reloadChangedFile(d.files.map(f => f.path));
     }
 
+    const chatAutoWorktrees = new Map();  // chat id -> the worktree its turns made for it
+    // Each chat works in its own worktree: the one of the chat that is left does not follow.
+    function showChatWorktree(id) {
+      if (window.v17ChatAutoWorktree && window.v17ActiveWorktree === window.v17ChatAutoWorktree) {
+        window.v17ActiveWorktree = ideWorkspace || 'main';
+      }
+      if (!window.v17ActiveWorktree || window.v17ActiveWorktree === 'main') {
+        window.v17ChatAutoWorktree = chatAutoWorktrees.get(id) || null;
+        window.v17ActiveWorktree = window.v17ChatAutoWorktree || 'main';
+      }
+      const sel = document.getElementById('worktreeSelect');
+      if (sel) sel.value = window.v17ActiveWorktree;
+      syncPermissionUi();
+    }
+
     let ideWorkspace = null;  // the worktree whose files the editor shows ('main' or its id)
     let nativeWorktreesAsked = 0;
     async function loadNativeWorktrees() {
@@ -16620,6 +16638,7 @@
             ev.payload?.session_id &&
             ev.payload.session_id === selectedAgentSessionId
           ) {
+            chatAutoWorktrees.set(ev.payload.session_id, ev.payload.worktree_id);
             window.v17ChatAutoWorktree = ev.payload.worktree_id;
             window.v17ActiveWorktree = ev.payload.worktree_id;
             updateChatWorktreeBadge(ev.payload.branch || 'main', ev.payload.worktree_name || ev.payload.worktree_id);

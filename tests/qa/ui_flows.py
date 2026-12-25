@@ -7104,6 +7104,35 @@ def chat_reading(ui: UI, paths: Paths) -> None:
 
 
 @flow
+def chat_worktrees(ui: UI, paths: Paths) -> None:
+    """BH155: every chat works in its own worktree, also when several are used in one visit."""
+    tab(ui, "Agents")
+    folder = paths["paper"] / ".leafgit" / "worktrees"
+    with ui.case("Chat worktrees", "a second chat does not write into the worktree of the first"):
+        one = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        two = new_chat(ui, "please add a comment")
+        ui.true(IDLE, 40)
+        for chat in (one, two):
+            text = (folder / f"chat-{chat}" / "main.tex").read_text("utf-8")
+            assert text.count("fixed by") == 1, chat
+    with ui.case("Chat worktrees", "going back to a chat shows its worktree again"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{one}'")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.true(f"document.getElementById('worktreeSelect').value === 'wt-chat-{two}'")
+    with ui.case("Chat worktrees", "a message on its way keeps the worktree of its chat"):
+        slow(ui, "/messages$", 500, "POST")
+        ui.fill(COMPOSER, "please add a comment")
+        ui.js("() => { sendChatMessage(); }")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.until(lambda: len(ui.js(SAID, two)) == 4, "the answer", 40)
+        fast(ui)
+        text = (folder / f"chat-{one}" / "main.tex").read_text("utf-8")
+        assert text.count("fixed by") == 1
+
+
+@flow
 def direct_mode(ui: UI, paths: Paths) -> None:
     """BH143, BH144: Direct Mode shows what the server has, and Undo Run undoes only the run."""
     main, intro = paths["paper"] / "main.tex", paths["paper"] / "sections" / "intro.tex"
