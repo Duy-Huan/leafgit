@@ -921,6 +921,8 @@ Open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the sam
 2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses and displays ready-to-copy links (`http://<ip>:8765`).
 3. Paste the link into any browser on another device in the same mesh network for full Web IDE access.
 
+No token also means that everyone on the same network who reaches port 8765 can use the Web IDE and its terminal. On a public Wi-Fi run `lgit serve on`, which requires a token, or `lgit down`.
+
 ## Advisor Collaboration (PDF Comments & Review Pack)
 
 When collaborating with an advisor or co-author who prefers reading PDFs instead of using Git or LeafGit:

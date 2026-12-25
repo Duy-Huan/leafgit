@@ -133,7 +133,7 @@ The stdio form does not need `lgit up`; the HTTP form does.
 ## 2. Use
 
 ```bash
-lgit up              # Web UI http://127.0.0.1:8765 and MCP /mcp, in the background, localhost only
+lgit up              # Web UI http://127.0.0.1:8765 and MCP /mcp, in the background; see the note below
 lgit info            # versions (TeX Live, plugins, tools, agents) and server state; also in Settings → Info
 lgit logs -f
 lgit down
@@ -146,6 +146,8 @@ lgit unregister      # forget it; files are untouched
 ```
 
 There is no autostart: run `lgit up` again after a reboot. The toolbox sees the same paths as the host (`/home`, `/mnt`, `/run/media`), so nothing needs mounting.
+
+> `lgit up` answers on all addresses of the computer and asks for no token, so that a phone or laptop on your Tailscale, ZeroTier or home network opens the page by a link. Whoever reaches port 8765 can use the Web IDE and its terminal: on a network you do not trust, run `lgit serve on` (requires a token) or `lgit down`.
 
 > A toolbox is **not** a sandbox. The Web IDE, its terminal and LaTeX compiles can access everything your user can.
 
