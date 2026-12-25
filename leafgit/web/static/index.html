@@ -3968,6 +3968,9 @@
       document.getElementById('grepResultsBox').classList.add('hidden');
       lwProblemsReport = null;
       lwSummary = '';
+      lwRenderProblems();
+      document.getElementById('compileStatusLabel').textContent = 'Ready';
+      document.getElementById('compileStatusLabel').className = 'ml-auto text-slate-400 whitespace-nowrap';
       ideWorkspace = null;
       window.v17ActiveWorktree = 'main';
       window.v17ChatAutoWorktree = null;
@@ -5196,11 +5199,13 @@
     }
 
     async function saveAndCompileNow(fromScratch, explicitMode) {
+      const paper = shownPaper;
       if (currentFile) {
         if (await changedOnDisk(currentFile).catch(() => false)) await openFile(currentFile);
         if (!await saveOpenFile()) return;
         loadIdeLiveDiff();
       }
+      if (paper !== shownPaper) return;
       const mode = explicitMode || (submissionState?.revise?.enabled ? (pdfPreviewMode === 'clean' ? 'clean' : 'revise') : 'auto');
       document.getElementById('compileStatusLabel').textContent = fromScratch
         ? 'Compiling from scratch...'
@@ -5210,6 +5215,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clean: fromScratch === true, mode }),
       }).catch(() => null);
+      if (paper !== shownPaper) return;  // another paper was opened: it must not show this result
       if (!res || !res.ok) {
         const why = await apiError(res);
         document.getElementById('compileStatusLabel').textContent = 'Compile failed';
@@ -16985,23 +16991,32 @@
 
     async function lwFetchLint() {
       const file = currentFile;
+      const text = getEditorValue();
       if (!file || !/\.(tex|sty|cls)$/.test(file)) {
         lwLive = { file: file || '', problems: [] };
       } else {
         const res = await fetch('/api/latex/lint', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ file, text: getEditorValue() }),
+          body: JSON.stringify({ file, text }),
         }).catch(() => null);
         if (!res || !res.ok || file !== currentFile) return lwLive.file === file ? lwLive.problems : [];
-        lwLive = { file, problems: (await res.json()).problems };
+        lwLive = { file, problems: (await res.json()).problems.map(p => ({ ...p, text })) };
       }
       lwRenderProblems();
       return lwLive.problems;
     }
 
-    function lwApplyFix(problem) {
-      const fix = problem.fix;
+    // The same problem where it is now: lines typed since the check moved it. Null when it is gone.
+    async function lwWhereNow(problem) {
+      if (!problem.text || problem.text === getEditorValue()) return problem;
+      const same = (await lwFetchLint()).filter(p => p.message === problem.message && p.text === getEditorValue());
+      return same.sort((a, b) => Math.abs(a.line - problem.line) - Math.abs(b.line - problem.line))[0] || null;
+    }
+
+    async function lwApplyFix(shown) {
+      const problem = await lwWhereNow(shown);
+      const fix = problem?.fix;
       if (!fix) return;
       if (window.cmView) {
         const doc = window.cmView.state.doc;
@@ -17018,7 +17033,9 @@
     }
 
     // The AI proposes a change to the lines of the problem; the author reads and accepts it.
-    function lwAskAi(problem) {
+    async function lwAskAi(shown) {
+      const problem = await lwWhereNow(shown);
+      if (!problem) return;
       const lines = getEditorValue().split('\n');
       const start = Math.min(Math.max(1, problem.line || 1), lines.length);
       const end = Math.min(Math.max(start, problem.end_line || start), lines.length);

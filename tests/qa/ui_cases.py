@@ -20,6 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import ui_flows
+import ui_flows_ide  # noqa: F401  (adds its flows)
 from playwright.sync_api import sync_playwright
 from sandbox import OL_ID, REPO, git, make, make_paper
 from ui_kit import UI, handlers
