@@ -1272,12 +1272,12 @@
           </div>
           </section>
           <section id="settings-remote" class="space-y-4 hidden">
-          <!-- Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH, no token) -->
+          <!-- Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH) -->
           <div class="p-3.5 rounded-xl bg-[#101014] border border-zinc-800 space-y-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <div class="font-semibold text-zinc-200">Direct Browser Links (Tailscale / ZeroTier / LAN)</div>
-                <div class="text-[11px] text-zinc-400">Copy any link below and open it in a browser on another device in the same Tailscale, ZeroTier, or LAN network — no SSH needed.</div>
+                <div class="text-[11px] text-zinc-400">Scan a QR code with your phone or iPad, or copy its link: LeafGit opens in the browser. Tailscale and ZeroTier are always open to your devices. The Wi-Fi or LAN is closed until you share it.</div>
               </div>
               <button id="btnRemoteShareRefresh" type="button" onclick="loadRemoteShareLinks()" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Refresh IPs</button>
             </div>
@@ -12898,11 +12898,34 @@
         return;
       }
       list.innerHTML = links.map((item) => `
-        <div class="flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800">
-          <span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">${escHtml(item.label)}</span>
-          <input type="text" readonly value="${escHtml(item.url)}" class="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-zinc-200 outline-none" />
-          <button type="button" onclick="copyTextToClipboard(${jsArg(item.url)}, 'Copied share link')" class="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-100">Copy Link</button>
-        </div>`).join('');
+        <div class="p-2 rounded-lg bg-slate-950 border border-slate-800 space-y-2" data-share-network="${escHtml(item.network)}">
+          <div class="flex items-center gap-2">
+            <span class="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-950 border border-sky-800 text-sky-300">${escHtml(item.label)}</span>
+            ${item.url ? `<input type="text" readonly value="${escHtml(item.url)}" aria-label="${escHtml(item.label)} link" class="flex-1 min-w-0 bg-transparent text-[11px] font-mono text-zinc-200 outline-none" />
+            <button type="button" onclick="copyTextToClipboard(${jsArg(item.url)}, 'Copied share link')" class="shrink-0 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-100">Copy Link</button>`
+            : `<span class="flex-1 min-w-0 text-[11px] text-zinc-400"><span class="font-mono">${escHtml(item.ip)}</span> · closed</span>`}
+          </div>
+          ${item.qr ? `<img src="data:image/svg+xml,${encodeURIComponent(item.qr)}" alt="QR code of the ${escHtml(item.label)} link" class="w-44 h-44 rounded-lg" />` : ''}
+        </div>`).join('') + (!links.some(item => item.network === 'lan') ? '' : `
+        <div class="flex items-center gap-2 flex-wrap">
+          ${data.lan_shared
+            ? `<button type="button" onclick="setLanSharing(false)" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">Stop sharing on this Wi-Fi / LAN</button>
+          <button type="button" onclick="setLanSharing(true)" class="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-200">New link (ends the old ones)</button>`
+            : `<button type="button" onclick="setLanSharing(true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs text-white">Share on this Wi-Fi / LAN</button>`}
+          <span class="text-[11px] text-zinc-400">Whoever has a link with a token can use the Web IDE and its terminal.</span>
+        </div>`);
+    }
+
+    async function setLanSharing(on) {
+      const res = await fetch('/api/remote/share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on }),
+      }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) return showToast(data.detail || 'Could not change the sharing', true);
+      renderRemoteShareState(data);
+      showToast(on ? 'Shared: scan the QR code of the Wi-Fi / LAN link' : 'Sharing on the Wi-Fi / LAN has stopped');
     }
 
     async function loadRemoteShareLinks() {

@@ -73,6 +73,10 @@ class SaveFileRequest(BaseModel):
     base: str | None = None
 
 
+class ShareRequest(BaseModel):
+    on: bool
+
+
 class CreateEntryRequest(BaseModel):
     path: str
     kind: Literal["file", "folder"] = "file"
@@ -801,6 +805,12 @@ def create_app(
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
         _page_paper.set(unquote(request.headers.get("x-leafgit-paper", "")))
         return await call_next(request)
+
+    from leafgit.mesh_share import Gate
+
+    fastapi_app.add_middleware(  # added last, so it is the first to see a request
+        Gate, config_dir=config_dir, server_token=resolved_token or "", cookie_name=_cookie_name
+    )
 
     @fastapi_app.exception_handler(GitError)
     async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
@@ -4561,12 +4571,27 @@ def create_app(
         )
         return {"project": proj.name, **res}
 
-    @fastapi_app.get("/api/remote/share")
-    def get_remote_share_api(request: Request) -> dict[str, Any]:
+    def _share_status(request: Request) -> dict[str, Any]:
         from leafgit.mesh_share import build_share_status
 
-        port = request.url.port or 8765
-        return build_share_status(port)
+        return build_share_status(
+            request.url.port or 8765, config_dir=config_dir, server_token=resolved_token or ""
+        )
+
+    @fastapi_app.get("/api/remote/share")
+    def get_remote_share_api(request: Request) -> dict[str, Any]:
+        return _share_status(request)
+
+    @fastapi_app.post("/api/remote/share")
+    def set_remote_share_api(req: ShareRequest, request: Request) -> dict[str, Any]:
+        """Share with other networks than Tailscale and ZeroTier (a new token), or stop."""
+        from leafgit.mesh_share import set_sharing
+
+        if request.scope.get("leafgit_from") == "other":
+            detail = "Change this on the computer that runs LeafGit."
+            raise HTTPException(status_code=403, detail=detail)
+        set_sharing(req.on, config_dir)
+        return _share_status(request)
 
     @fastapi_app.get("/api/events")
     def get_events(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:

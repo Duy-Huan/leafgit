@@ -5779,6 +5779,23 @@ def v126_features(ui: UI, _paths: Paths) -> None:
             " url: 'http://100.64.0.1:8765' }] })"
         )
         ui.page.locator("#remoteShareLinks button").first.click()
+        lan = (
+            "{ network: 'lan', label: 'Local LAN', interface: 'wlan0', ip: '192.168.1.5',"
+            " url: '%s', qr: '%s' }"
+        )
+        show = "() => renderRemoteShareState({ lan_shared: %s, port: 8765, links: [" + lan + "] })"
+        ui.js(show % ("false", "", ""))
+        assert ui.page.locator("#remoteShareLinks img").count() == 0
+        ui.mark = len(ui.responses)
+        ui.click("#remoteShareLinks button")  # Share on this Wi-Fi / LAN
+        ui.api("POST", "/api/remote/share")
+        picture = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'
+        for button in ("New link", "Stop sharing"):
+            ui.js(show % ("true", "http://192.168.1.5:8765/?token=t", picture))
+            ui.shown("#remoteShareLinks img")
+            ui.mark = len(ui.responses)
+            ui.click(f"#remoteShareLinks button:has-text('{button}')")
+            ui.api("POST", "/api/remote/share")
         ui.click('#authModal button[onclick="closeAuthModal()"]')
 
         tab(ui, "Reviews")
