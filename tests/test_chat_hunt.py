@@ -323,3 +323,13 @@ def test_a_chat_of_a_removed_paper_is_left_as_it_was_stored(
     _over(client, sid)
     ProjectRegistry(config_dir).remove_project("paper")
     assert _changes(client, sid) == [(False, True)]
+
+
+# --- BH226: `lgit up --port` serves elsewhere, and the config to copy has to say so -------------
+
+
+def test_the_mcp_config_to_copy_has_the_port_of_the_page(client: TestClient) -> None:
+    there = TestClient(client.app, base_url="http://127.0.0.1:9123")
+    configs = there.get("/api/mcp/tools").json()["configs"]
+    for key in ("sse_claude", "sse_agy", "sse_codex"):
+        assert "http://127.0.0.1:9123/mcp?agent=" in configs[key]

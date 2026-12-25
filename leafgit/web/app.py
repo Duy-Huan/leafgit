@@ -2543,11 +2543,12 @@ def create_app(
         return {"deleted": cite_key}
 
     @fastapi_app.get("/api/mcp/tools")
-    def mcp_tools() -> dict[str, Any]:
+    def mcp_tools(request: Request) -> dict[str, Any]:
         import json
 
         from leafgit.mcp_server import get_mcp_tools_manifest
 
+        base = f"http://127.0.0.1:{request.url.port or 8765}/mcp"
         local_cfg = {
             "mcpServers": {
                 "leafgit": {
@@ -2560,7 +2561,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=claude",
+                    "url": f"{base}?agent=claude",
                 }
             }
         }
@@ -2568,7 +2569,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=agy",
+                    "url": f"{base}?agent=agy",
                 }
             }
         }
@@ -2576,7 +2577,7 @@ def create_app(
             "mcpServers": {
                 "leafgit": {
                     "type": "http",
-                    "url": "http://127.0.0.1:8765/mcp?agent=codex",
+                    "url": f"{base}?agent=codex",
                 }
             }
         }
