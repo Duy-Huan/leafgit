@@ -31,6 +31,7 @@ _FIELDS = (
     "refs",
     "attachments",
     "pending_handoff",
+    "skill_auto",
 )
 
 

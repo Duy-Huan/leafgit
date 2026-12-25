@@ -11,11 +11,12 @@ from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from leafgit import skill_files
 from leafgit.event_bus import EventBus, SyncEvent
 from leafgit.fsutil import os_error_text
+from leafgit.skill_auto import auto_skills
 from leafgit.skills_manager import SkillChanged, SkillsManager, suggest_skills
 
 
@@ -30,6 +31,16 @@ class SaveFileRequest(BaseModel):
     expected: str = ""
     description: str | None = None
     worktree: str = ""
+
+
+class AutoSkillRequest(BaseModel):
+    """A message as it stands in the chat box."""
+
+    prompt: str = Field("", max_length=200_000)
+    worktree: str = ""
+    provider: str = ""
+    skills: list[str] = Field(default_factory=list, max_length=24)
+    review: bool = False
 
 
 class NewSkillRequest(BaseModel):
@@ -71,7 +82,9 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status_code=400, detail=os_error_text(exc)) from exc
 
 
-def skills_router(active_project: Callable[[], Any], bus: EventBus) -> APIRouter:
+def skills_router(
+    active_project: Callable[[], Any], bus: EventBus, skill_auto_on: Callable[[], bool]
+) -> APIRouter:
     router = APIRouter()
 
     def _manager(worktree: str = "") -> SkillsManager:
@@ -100,6 +113,22 @@ def skills_router(active_project: Callable[[], Any], bus: EventBus) -> APIRouter
         stage = PaperOrchestra(paper).status().current_stage
         skills = suggest_skills(stage, worktree, thesis=(paper / "chapters").is_dir())
         return {"stage": stage, "worktree": worktree, "skills": skills}
+
+    @router.post("/api/skills/auto")
+    def auto(req: AutoSkillRequest) -> dict[str, Any]:
+        """What Skill auto would add to this message, and why (sends nothing)."""
+        if not skill_auto_on():
+            return {"on": False, "skills": []}
+        picked = auto_skills(
+            _manager(req.worktree),
+            req.prompt,
+            active_project().main_tex,
+            worktree=req.worktree,
+            attached=req.skills,
+            review_attached=req.review,
+            provider=req.provider,
+        )
+        return {"on": True, "skills": picked}
 
     # A skill's name is its path when two skills are called the same, so it may hold a `/`.
     @router.get("/api/skills/{skill_name:path}")

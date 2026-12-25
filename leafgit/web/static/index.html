@@ -2694,7 +2694,7 @@
             <!-- Skills for the next message: Once (this turn) or Pinned (every turn of this chat) -->
             <div id="skillChipStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-1.5"></div>
             <div id="refChipStrip" class="hidden px-3.5 pt-3 flex flex-wrap gap-1.5"></div>
-            <div id="skillSuggestStrip" class="hidden px-3.5 pt-2 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+            <div id="skillSuggestStrip" class="hidden px-3.5 py-2 flex flex-wrap items-center gap-1.5 text-[11px]"></div>
             <div id="skillWarning" class="hidden mx-3.5 mt-2 px-2 py-1 rounded-lg bg-amber-950/60 border border-amber-800/70 text-[11px] text-amber-200"></div>
 
             <!-- Auto-Growing Textarea (supports native / commands & Ctrl+V image paste!) -->
@@ -2702,7 +2702,7 @@
               id="chatComposerInput"
               rows="2"
               placeholder="Ask or tell the agent what to do (it can edit files and run commands). /leafgit-ask only answers. Type / for commands, @ for skills, ? for a review item, ! for a ticket."
-              oninput="updateSlashMenu(); updateSkillMenu(); updateRefMenu()"
+              oninput="updateSlashMenu(); updateSkillMenu(); updateRefMenu(); previewSkillAuto()"
               onkeydown="handleComposerKeydown(event)"
               onpaste="handleComposerPaste(event)"
               class="w-full bg-transparent px-4 pt-3.5 pb-2 text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none max-h-48 leading-relaxed"
@@ -2718,6 +2718,10 @@
                 </button>
                 <button type="button" id="btnSlashPalette" onclick="openSlashPalette()" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-zinc-800 text-xs font-mono text-amber-300 transition" title="Native CLI slash commands (/compact, /model, /cost, /status, /leafgit-remote...)">
                   <span>/</span>
+                </button>
+                <button type="button" id="btnSkillAuto" role="switch" aria-checked="false" onclick="toggleSkillAuto()" class="group flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-300 whitespace-nowrap transition" title="Skill auto: LeafGit looks at the paper and your message, and gives the agent the skills that fit. Skills you attach with @ stay first.">
+                  <span class="relative w-7 h-4 rounded-full bg-zinc-700 group-aria-checked:bg-emerald-600 transition"><span class="absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white group-aria-checked:translate-x-3 transition"></span></span>
+                  <span>Skill auto</span>
                 </button>
                 <span class="text-[11px] text-zinc-500 hidden sm:inline">Ctrl+V paste screenshot · Drop files</span>
               </div>
@@ -10306,6 +10310,7 @@
       }).join('');
       renderSkillSuggestions();
       renderSkillWarning();
+      if (skillAuto) previewSkillAuto(0);
     }
 
     function renderSkillWarning() {
@@ -10322,6 +10327,7 @@
     function renderSkillSuggestions() {
       const strip = document.getElementById('skillSuggestStrip');
       if (!strip) return;
+      if (skillAuto) return renderSkillAuto(strip);
       const picks = composerSkills.length ? [] : skillSuggestIds.slice(0, 2);
       strip.classList.toggle('hidden', !picks.length);
       strip.innerHTML = picks.length
@@ -10330,7 +10336,68 @@
         : '';
     }
 
+    // --- Skill auto (skill_auto.py): the server picks when the turn starts; this is the preview ---
+    let skillAuto = false;
+    let skillAutoPicks = [];  // [{ id, reason }]
+    let skillAutoAsked = 0;
+    let skillAutoTimer = null;
+
+    function showSkillAuto(on) {
+      skillAuto = on;
+      document.getElementById('btnSkillAuto').setAttribute('aria-checked', String(on));
+    }
+
+    function renderSkillAuto(strip) {
+      const own = new Set(composerSkills.map(c => c.id));
+      const picks = skillAutoPicks.filter(p => !own.has(p.id));
+      strip.classList.toggle('hidden', !picks.length);
+      strip.innerHTML = picks.length
+        ? '<span class="text-zinc-500">Auto:</span>' + picks.map(p =>
+          `<span data-skill-auto="${escHtml(p.id)}" title="${escHtml(p.reason)}" class="px-2 py-0.5 rounded-full border border-emerald-800 bg-emerald-950 text-emerald-200 font-mono">⚡ ${escHtml(p.id)}</span>`).join('')
+        : '';
+    }
+
+    function previewSkillAuto(wait = 400) {
+      clearTimeout(skillAutoTimer);
+      skillAutoTimer = setTimeout(async () => {
+        const asked = ++skillAutoAsked;
+        const res = await fetch('/api/skills/auto', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: document.getElementById('chatComposerInput').value.slice(0, 200000),
+            worktree: skillWorktree(),
+            provider: document.getElementById('activeChatAgentSelect').value || 'claude',
+            skills: composerSkills.map(c => c.id),
+            review: composerRefs.some(r => r.kind === 'review'),
+          }),
+        }).catch(() => null);
+        if (!res || !res.ok || asked !== skillAutoAsked) return;
+        const seen = await res.json();
+        if (asked !== skillAutoAsked) return;
+        skillAutoPicks = seen.skills;
+        showSkillAuto(seen.on);  // it may have been turned in a terminal or another tab
+        renderSkillSuggestions();
+      }, wait);
+    }
+
+    async function toggleSkillAuto() {
+      const on = !skillAuto;
+      const res = await fetch('/api/settings/ai', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skill_auto: on }),
+      }).catch(() => null);
+      if (!res || !res.ok) return showToast(`Could not change Skill auto: ${await apiError(res)}`, true);
+      showSkillAuto(on);
+      skillAutoPicks = [];
+      renderSkillSuggestions();
+      previewSkillAuto(0);
+      showToast(on ? 'Skill auto is on: LeafGit picks the skills that fit each message' : 'Skill auto is off');
+    }
+
     async function refreshSkillSuggestions() {
+      previewSkillAuto(0);
       const res = await fetch(`/api/skills/suggest?worktree=${encodeURIComponent(window.v17ActiveWorktree || '')}`).catch(() => null);
       skillSuggestIds = res && res.ok ? ((await res.json()).skills || []) : [];
       renderSkillSuggestions();
@@ -10523,6 +10590,7 @@
     }
 
     function renderRefChips() {
+      if (skillAuto) previewSkillAuto(0);
       const strip = document.getElementById('refChipStrip');
       if (!strip) return;
       strip.classList.toggle('hidden', !composerRefs.length);
@@ -10697,6 +10765,7 @@
             pending_handoff: Boolean(window.v17PendingHandoff) && !compacting,
             skills: skillsToSend,
             refs: refsToSend,
+            skill_auto: true,  // the server looks whether Skill auto is on
           }),
         }).catch(() => null);
       const handoffFrom = window.v17HandoffFrom;
@@ -10770,6 +10839,7 @@
           skills,
           refs,
           attachments,
+          skill_auto: true,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {

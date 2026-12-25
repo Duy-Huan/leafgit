@@ -763,6 +763,13 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/reviews/ghost.md/matrix", NO)
     item_id = str((parsed.get("rows") or [{}])[0].get("item_id", "R1-C1"))
     g("GET", "/api/skills/suggest")
+    wish = {"prompt": "draw a diagram of the system"}
+    off = g("POST", "/api/skills/auto", json=wish)
+    assert off == {"on": False, "skills": []}, off
+    g("PUT", "/api/settings/ai", json={"skill_auto": True})
+    on = g("POST", "/api/skills/auto", json=wish)
+    assert on["on"] and on["skills"][0]["id"] == "ieee-tikz-design-system", on
+    g("PUT", "/api/settings/ai", json={"skill_auto": False})
     g("GET", "/api/skills/suggest?worktree=wt-outline")
     g("GET", "/api/skills/ieee_conference")
     g("POST", "/api/reviews/r1.md/auto-fix", NO, json={"item_id": item_id, "provider": "claude"})

@@ -65,6 +65,7 @@ def load_ai_settings(config_dir: Path) -> dict[str, Any]:
         "max_wall_seconds": DEFAULT_MAX_WALL,
         "ollama_url": "",
         "ollama_num_ctx": 0,
+        "skill_auto": False,
     }
     path = ai_settings_path(config_dir)
     if not path.is_file():
@@ -90,6 +91,7 @@ def load_ai_settings(config_dir: Path) -> dict[str, Any]:
         ),
         "ollama_url": str(raw.get("ollama_url") or "").strip(),
         "ollama_num_ctx": _clamp_num_ctx(raw.get("ollama_num_ctx")),
+        "skill_auto": raw.get("skill_auto") is True,
     }
 
 
@@ -112,6 +114,7 @@ def save_ai_settings(
     max_wall_seconds: int | None = None,
     ollama_url: str | None = None,
     ollama_num_ctx: int | None = None,
+    skill_auto: bool | None = None,
 ) -> dict[str, Any]:
     """Update and persist AI chat runtime and Ollama settings."""
     current = load_ai_settings(config_dir)
@@ -130,6 +133,8 @@ def save_ai_settings(
         current["ollama_url"] = wanted
     if ollama_num_ctx is not None:
         current["ollama_num_ctx"] = _clamp_num_ctx(ollama_num_ctx)
+    if skill_auto is not None:
+        current["skill_auto"] = skill_auto
     config_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
         ai_settings_path(config_dir), json.dumps(current, indent=2, sort_keys=True) + "\n"

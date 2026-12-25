@@ -854,6 +854,48 @@ def skills_show_cmd(
         _say(SkillsManager.at(proj.path).get_skill(skill_name))
 
 
+@skills_app.command("auto")
+def skills_auto_cmd(
+    state: str = typer.Argument("", help="on or off; nothing shows how it stands."),
+) -> None:
+    """Skill auto: LeafGit picks the skills of each chat message from the request and the paper."""
+    from leafgit.agent_stream import load_ai_settings, save_ai_settings
+
+    config_dir = ProjectRegistry().config_dir
+    if state.lower() not in ("", "on", "off"):
+        console.print("[red]Error: say on or off.[/red]")
+        raise typer.Exit(1)
+    if state:
+        save_ai_settings(config_dir, skill_auto=state.lower() == "on")
+    on = load_ai_settings(config_dir)["skill_auto"]
+    console.print(f"Skill auto is {'[green]on[/green]' if on else '[yellow]off[/yellow]'}.")
+    console.print('See what it picks: lgit skills pick "what you want done"')
+
+
+@skills_app.command("pick")
+def skills_pick_cmd(
+    request: str = typer.Argument(..., help="What you would ask the agent."),
+    text: bool = typer.Option(
+        False, "--text", help="Print the skills' instructions, to give to an agent."
+    ),
+    project: str | None = typer.Option(None, "--project", "-p", help="Target project name."),
+) -> None:
+    """Show which skills fit a request in this paper, and why (works with Skill auto off too)."""
+    from leafgit.skill_auto import auto_skills
+    from leafgit.skills_manager import SkillsManager
+
+    proj = _get_project(project)
+    manager = SkillsManager.at(proj.path)
+    picked = auto_skills(manager, request, proj.main_tex)
+    if text:
+        _say(manager.turn_context([(p["id"], "auto") for p in picked])["block"])
+        return
+    if not picked:
+        console.print("[yellow]No skill needed for this.[/yellow]")
+    for p in picked:
+        console.print(f"[cyan]{p['id']}[/cyan]  {p['reason']}")
+
+
 @skills_app.command("add")
 def skills_add_cmd(
     skill_name: str = typer.Argument(

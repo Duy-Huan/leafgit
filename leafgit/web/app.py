@@ -263,6 +263,7 @@ class RemoteDispatchRequest(BaseModel):
     pending_handoff: bool = False
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
     refs: list[ChatRef] = Field(default_factory=list, max_length=24)
+    skill_auto: bool = False  # a chat message: LeafGit may add skills when Skill auto is on
 
 
 class ChatQueueRequest(BaseModel):
@@ -278,6 +279,7 @@ class ChatQueueRequest(BaseModel):
     skills: list[SkillRef] = Field(default_factory=list, max_length=24)
     refs: list[ChatRef] = Field(default_factory=list, max_length=24)  # ? review / ! ticket
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    skill_auto: bool = False
 
 
 class ChatQueuePatch(BaseModel):
@@ -302,6 +304,7 @@ class AiSettingsUpdateRequest(BaseModel):
     max_wall_seconds: int | None = None
     ollama_url: str | None = None
     ollama_num_ctx: int | None = None
+    skill_auto: bool | None = None
 
 
 class ResolveSelectionRequest(BaseModel):
@@ -946,7 +949,11 @@ def create_app(
     fastapi_app.include_router(presentation_router(_active_project, bus))
     fastapi_app.include_router(version_router(_active_project, bus))
     fastapi_app.include_router(scm_router(_active_project))
-    fastapi_app.include_router(skills_router(_active_project, bus))
+    fastapi_app.include_router(
+        skills_router(
+            _active_project, bus, lambda: load_ai_settings(effective_cfg_dir)["skill_auto"]
+        )
+    )
     # VS Code (code-server) under /vscode/: a full shell, so the same checks as /ws.
     vscode_proxy, stop_vscode = vscode_router(_active_project, _websocket_allowed)
     fastapi_app.include_router(vscode_proxy)
@@ -2688,6 +2695,7 @@ def create_app(
                 max_wall_seconds=req.max_wall_seconds,
                 ollama_url=req.ollama_url,
                 ollama_num_ctx=req.ollama_num_ctx,
+                skill_auto=req.skill_auto,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3519,12 +3527,24 @@ def create_app(
 
     def _skill_context(proj: ProjectConfig, req: RemoteDispatchRequest) -> dict[str, Any]:
         """Resolve the skills attached to a message before anything starts; refuse unknown ones."""
+        from leafgit.skill_auto import auto_skills
         from leafgit.skills_manager import SkillsManager
 
+        manager = SkillsManager.at(proj.path, req.worktree_id)
+        wanted: list[tuple[str, str]] = [(s.id, s.mode) for s in req.skills]
         try:
-            ctx = SkillsManager.at(proj.path, req.worktree_id).turn_context(
-                [(s.id, s.mode) for s in req.skills]
-            )
+            if req.skill_auto and load_ai_settings(effective_cfg_dir)["skill_auto"]:
+                picked = auto_skills(
+                    manager,
+                    req.prompt,
+                    proj.main_tex,
+                    worktree=req.worktree_id or "",
+                    attached=[manager.find_skill(name).id for name, _ in wanted],
+                    review_attached=any(r.kind == "review" for r in req.refs),
+                    provider=req.provider,
+                )
+                wanted += [(p["id"], "auto") for p in picked]
+            ctx = manager.turn_context(wanted)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Unknown skill: {exc}") from exc
         except ValueError as exc:
@@ -3678,6 +3698,7 @@ def create_app(
             pending_handoff=bool(item["pending_handoff"]),
             skills=[SkillRef(**sk) for sk in item["skills"]],
             refs=[ChatRef(**r) for r in item["refs"]],
+            skill_auto=bool(item.get("skill_auto")),  # chosen now: the paper may have moved on
         )
         native = "agy" if provider == "antigravity" else provider
         held = await asyncio.to_thread(_session_held, native, req.session_uid)

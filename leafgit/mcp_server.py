@@ -945,10 +945,23 @@ def ref_commit_pdf(
 
 
 @mcp.tool()
-def list_paper_skills(project: str | None = None) -> dict[str, Any]:
-    """List the locked Core MCP skills (with category) and the paper's own skills/ files."""
+def list_paper_skills(project: str | None = None, task: str = "") -> dict[str, Any]:
+    """List the locked Core MCP skills (with category) and the paper's own skills/ files.
+
+    With `task` (what the author asked for, in their words) you get instead the few that fit it
+    and this paper, each with the reason. Read them with `get_paper_skill`.
+    """
+    from leafgit.skill_auto import auto_skills
+
     proj = _resolve_project(project)
-    return {"project": proj.name, "skills": _skills(proj).list_skills()}
+    skills = _skills(proj)
+    if not task.strip():
+        return {"project": proj.name, "skills": skills.list_skills()}
+    return {
+        "project": proj.name,
+        "task": task,
+        "skills": auto_skills(skills, task, proj.main_tex),
+    }
 
 
 @mcp.tool()

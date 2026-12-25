@@ -50,6 +50,7 @@ def test_ai_settings_load_save_and_edge_cases(tmp_path: Path) -> None:
         "max_wall_seconds": DEFAULT_MAX_WALL,
         "ollama_url": "",
         "ollama_num_ctx": 0,
+        "skill_auto": False,
     }
 
     saved = save_ai_settings(
@@ -60,6 +61,7 @@ def test_ai_settings_load_save_and_edge_cases(tmp_path: Path) -> None:
         "max_wall_seconds": 7200,
         "ollama_url": "http://10.0.0.5:11434",
         "ollama_num_ctx": 0,
+        "skill_auto": False,
     }
     assert load_ai_settings(cfg) == saved
 

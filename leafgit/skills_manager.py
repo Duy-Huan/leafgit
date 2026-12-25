@@ -530,6 +530,12 @@ class SkillsManager:
         parts = [f"### Skill: {s.id}\n\n{s.content.strip()}" for s in chosen.values()]
         block = (
             "[Attached skills: follow these instructions for this message]\n\n"
+            + (
+                f"LeafGit chose {', '.join(auto)} from the wording of the message, not the author. "
+                "Use what helps with it, and leave the rest.\n\n"
+                if (auto := [name for name in chosen if modes[name] == "auto"])
+                else ""
+            )
             + "\n\n".join(parts)
             + "\n\n[End of attached skills]"
         )

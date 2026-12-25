@@ -3080,6 +3080,22 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click('#skillChipStrip [data-skill-remove="ieee-academic-style"]')
         ui.gone('#skillChipStrip [data-skill-chip="ieee-academic-style"]')
         ui.fill(composer, "")
+    with ui.case("Chat", "Skill auto shows what it picks, follows the text and stays on"):
+        auto = "document.getElementById('btnSkillAuto').getAttribute('aria-checked')"
+        assert ui.js(auto) == "false"
+        ui.click("#btnSkillAuto")
+        ui.true(f"{auto} === 'true'")
+        ui.fill(composer, "vẽ sơ đồ kiến trúc hệ thống")
+        ui.shown('#skillSuggestStrip [data-skill-auto="ieee-tikz-design-system"]')
+        ui.fill(composer, "cảm ơn")
+        ui.gone("#skillSuggestStrip [data-skill-auto]")
+        ui.js(
+            "fetch('/api/settings/ai').then(r => r.json()).then(d => { window.savedAuto = d.skill_auto; })"
+        )
+        ui.true("window.savedAuto === true")
+        ui.click("#btnSkillAuto")
+        ui.true(f"{auto} === 'false'")
+        ui.fill(composer, "")
     with ui.case("Chat", "a skill is attached once; Escape closes the menu and typing stays"):
         ui.fill(composer, "@tikz")
         ui.shown("#skillMenu")
