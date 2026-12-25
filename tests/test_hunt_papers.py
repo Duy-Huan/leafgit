@@ -302,7 +302,7 @@ def test_bh199_main_without_protection_is_no_lasting_difference(
     file = paper / manifest.MANIFEST
     text = file.read_text("utf-8")
     file.write_text(text.replace("branch: true", "branch: false"), "utf-8")
-    assert [d["here"] for d in manifest.differences(proj)] == [True]
+    assert [(d["repo"], d["here"]) for d in manifest.differences(proj)] == [("off", "on")]
     manifest.apply(registry, "paper")
     assert manifest.differences(registry.get_project("paper")) == []
 

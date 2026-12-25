@@ -7405,7 +7405,8 @@
       if (inp) inp.value = prompt;
       const d = await askNotebookLM();
       if (d && d.answer) {
-        await nlmPost(d.project, '/api/notebooklm/notes', { title, content: d.answer, kind });
+        const res = await nlmPost(d.project, '/api/notebooklm/notes', { title, content: d.answer, kind });
+        if (!res.ok) showToast('Could not save Studio Note', true);
         await loadNotebookLMStatus();
       }
     }
@@ -7418,6 +7419,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: item.question.slice(0, 60), content: item.answer, kind: 'qa' }),
       });
+      if (!res.ok) return showToast('Could not save Studio Note', true);
       if (res.ok) {
         showToast('Saved to Studio Notes');
         await loadNotebookLMStatus();
@@ -7444,6 +7446,7 @@
     async function deleteStudioNote(noteId) {
       if (!confirm('Delete this note?')) return;
       const res = await fetch(`/api/notebooklm/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' });
+      if (!res.ok) showToast('Could not delete the note', true);
       if (res.ok) {
         showToast('Deleted Studio Note');
         await loadNotebookLMStatus();
@@ -12813,11 +12816,13 @@
 
     async function changeLink(service, url, options) {
       renderLinkRow(service, null);
+      const project = settingsProject;
       const res = await fetch(forSettings(url), options).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : {};
-      if (res && res.ok) return renderLinkRow(service, body);
+      const shown = project === settingsProject;  // another one may be picked by now
+      if (res && res.ok) return shown && renderLinkRow(service, body);
       const detail = typeof body.detail === 'string' ? body.detail : 'Request failed';
-      renderLinkRow(service, null, detail);
+      if (shown) renderLinkRow(service, null, detail);
       if (options) showToast(detail, true);
     }
 
@@ -12828,8 +12833,10 @@
     }
 
     async function loadLanguage() {
+      const project = settingsProject;
       const res = await fetch(forSettings('/api/project/language')).catch(() => null);
-      if (res && res.ok) showLanguage(await res.json());
+      const data = res && res.ok ? await res.json() : null;
+      if (data && project === settingsProject) showLanguage(data);
     }
 
     async function saveLanguage(addPackages = false) {

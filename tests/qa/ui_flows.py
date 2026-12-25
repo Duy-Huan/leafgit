@@ -7223,6 +7223,36 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.true("document.getElementById('paperLanguage').value === 'en'")
         ui.page.unroute(away)
         ui.js("closeAuthModal()")
+    with ui.case("Links", "a late answer of the paper picked before does not show", NO):
+        settings(ui, "paper")
+        ui.has("#linkRow-notebooklm", "Link & lock", 20)
+        first, second = ui.js(
+            """() => { const s = document.getElementById('settingsProject');
+            return [s.value, [...s.options].map(o => o.value).find(v => v !== s.value)]; }"""
+        )
+        slow(ui, f"links/notebooklm\\?project={first}", 1500)
+        slow(ui, f"project/language\\?project={first}", 1500)
+        ui.js("name => { loadProjectLinks(name); }", first)
+        ui.page.wait_for_timeout(300)
+        ui.js("name => { loadProjectLinks(name); }", second)
+        ui.page.wait_for_timeout(2500)
+        fast(ui)
+        assert ui.page.locator("#settingsProject").input_value() == second
+        assert ui.page.locator("#linksProject").inner_text() == second
+        ui.js("closeAuthModal()")
+    with ui.case("NotebookLM", "a note that the server refuses is told", NO):
+        tab(ui, "NotebookLM")
+        full = {"detail": "Disk is full."}
+        stub(ui, "**/api/notebooklm/notes**", full, 400)
+        ui.js("() => { deleteStudioNote('x'); }")
+        ui.toast("Could not delete the note")
+        ui.js("() => { window._nlmRecentQa = [{question: 'q', answer: 'a'}]; }")
+        ui.js("() => { saveAnswerToStudioNote(0); }")
+        ui.toast("Could not save Studio Note")
+        ui.js("() => showToast('')")
+        ui.js("() => { runStudioPreset('faq', 'FAQ', 'attention?'); }")
+        ui.toast("Could not save Studio Note", 30)
+        ui.page.unroute("**/api/notebooklm/notes**")
     # --- small screens ---
     with ui.case(
         "Layout", "on a phone and a tablet the chat has room, and its list opens and closes"

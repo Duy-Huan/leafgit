@@ -178,6 +178,7 @@ def differences(proj: ProjectConfig) -> list[dict[str, str]]:
                 theirs or not mine
             ):  # protection is the default: only a file without it says something
                 continue
+            theirs, mine = "off", "on"
         elif theirs == mine:
             continue
         result.append({"field": field, "label": LABELS[field], "repo": theirs, "here": mine})
