@@ -6585,9 +6585,9 @@ def typed_text_stays(ui: UI, paths: Paths) -> None:
         add_text(ui, "% third\n")
         slow(ui, "api/files/content", 400, "PUT")
         ui.js("() => { openFile('sections/intro.tex'); }")
-        ui.page.wait_for_timeout(500)
-        add_text(ui, "% fourth\n")
         ui.page.wait_for_timeout(200)
+        add_text(ui, "% fourth\n")
+        ui.page.wait_for_timeout(450)
         add_text(ui, "% fifth\n")
         ui.has("#currentFileLabel", "sections/intro.tex")
         fast(ui)
@@ -6813,8 +6813,7 @@ def server_says_no(ui: UI, paths: Paths) -> None:
         ui.js("refreshPdf()")
         ui.page.unroute_all()
         ui.js("refreshPdf()")
-        ui.page.wait_for_timeout(300)
-        assert len(ui.page.workers) == 1, len(ui.page.workers)
+        ui.until(lambda: len(ui.page.workers) == 1, "one worker", 3)
     paper = paths["paper"]
     with ui.case("PDF", "a slow file does not take the place of the one opened after it"):
         write_pdf(paper / "one.pdf", [(12, "a")])

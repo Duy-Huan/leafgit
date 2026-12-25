@@ -5395,6 +5395,7 @@
         }
       }
       // Offline fallback: native PDF iframe
+      closePdf(pdfDoc);
       pdfDoc = null;
       container.innerHTML = '';
       frame.classList.remove('hidden');
