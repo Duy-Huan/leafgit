@@ -1152,12 +1152,16 @@ def create_app(
             or mimetypes.guess_type(target.name)[0]
             or "application/octet-stream"
         )
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if mime != "application/pdf":  # (its viewer does not open in a sandbox)
+            # An HTML or SVG file of the paper must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
         return FileResponse(
             path=target,
             filename=target.name,
             media_type=mime,
             content_disposition_type="inline",
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            headers=headers,
         )
 
     @fastapi_app.get("/api/files/content")

@@ -257,3 +257,16 @@ def test_memory_reads_a_file_with_a_byte_order_mark(sample_git_repo: Path) -> No
     assert [e["title"] for e in overview(sample_git_repo)["files"][0]["entries"]] == [
         "2026-01-02 Kept"
     ]
+
+
+# --- BH157: nor may a web page that lies in the paper -------------------------------------------
+
+
+def test_an_html_file_of_the_paper_opens_without_scripts(
+    client: TestClient, sample_git_repo: Path
+) -> None:
+    for name in ("a.html", "b.xhtml", "c.xml", "d.svg", "e.HTM", "f.html.gz", "g.pdf", "h.png"):
+        (sample_git_repo / name).write_text("<script>1</script>", "utf-8")
+        shown = client.get("/api/files/raw", params={"path": name}).headers
+        assert shown["x-content-type-options"] == "nosniff"
+        assert shown.get("content-security-policy", "") == ("" if name == "g.pdf" else "sandbox")
