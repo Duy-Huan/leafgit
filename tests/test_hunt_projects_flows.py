@@ -1,4 +1,4 @@
-"""Round 5 of the bug hunt: import, removal, remotes and servers (BHG1 and on)."""
+"""Round 5 of the bug hunt: import, removal, remotes and servers (BH240 and on)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 def test_a_second_import_into_the_same_folder_leaves_the_first_alone(
     tmp_path: Path, config_dir: Path, origin: str
 ) -> None:
-    """BHG1: it failed because the folder was not empty, and then deleted that folder."""
+    """BH240: it failed because the folder was not empty, and then deleted that folder."""
     target = tmp_path / "papers" / "paper"
     first = pl.GitHubCloneJob(ProjectRegistry(config_dir), origin, target)
     second = pl.GitHubCloneJob(ProjectRegistry(config_dir), origin, target)
@@ -49,7 +49,7 @@ def test_a_second_import_into_the_same_folder_leaves_the_first_alone(
 def test_one_folder_takes_one_import_at_a_time(
     tmp_path: Path, config_dir: Path, origin: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BHG1: both started while the folder was still empty."""
+    """BH240: both started while the folder was still empty."""
     go = threading.Event()
     monkeypatch.setattr(pl.GitHubCloneJob, "_run", lambda self: (go.wait(20), None)[1])
     jobs = pl.JobRegistry()
@@ -67,13 +67,24 @@ def test_one_folder_takes_one_import_at_a_time(
 def test_an_import_ends_when_its_name_was_taken_meanwhile(
     tmp_path: Path, config_dir: Path, origin: str
 ) -> None:
-    """BHG2: a project of that name registered during the clone: the import ran for ever."""
+    """BH241: a project of that name registered during the clone: the import ran for ever."""
     job = pl.GitHubCloneJob(ProjectRegistry(config_dir), origin, tmp_path / "in" / "paper")
     ProjectRegistry(config_dir).add_project("paper", tmp_path / "seed", "local_only")
     job.start()
     job.join(30)
     assert (job.status, job.project.get("name")) == ("done", "paper-2")
     assert ProjectRegistry(config_dir).get_project("paper").path == tmp_path / "seed"
+
+
+def test_a_folder_imported_twice_at_once_is_one_project(tmp_path: Path, config_dir: Path) -> None:
+    """BH245: both requests had read the list before either was in it."""
+    folder = tmp_path / "mới 2"
+    folder.mkdir()
+    first, second = ProjectRegistry(config_dir), ProjectRegistry(config_dir)
+    pl.bootstrap_project(first, str(folder), init_git=True)
+    with pytest.raises(pl.LifecycleError, match="Already a project: 'm-i-2'"):
+        pl.bootstrap_project(second, str(folder))
+    assert len(ProjectRegistry(config_dir).list_projects()) == 1
 
 
 def test_an_import_that_cannot_be_registered_says_so(
@@ -90,7 +101,7 @@ def test_an_import_that_cannot_be_registered_says_so(
 def test_a_failed_move_to_the_trash_keeps_paper_and_project(
     tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch, fails: str
 ) -> None:
-    """BHG3: the folder was moved, its record could not be written: the project came back
+    """BH242: the folder was moved, its record could not be written: the project came back
     pointing at a folder that was gone, and nothing told where the paper was."""
     paper = tmp_path / "paper"
     paper.mkdir()
@@ -121,7 +132,7 @@ def test_a_failed_move_to_the_trash_keeps_paper_and_project(
 def test_servers_added_and_removed_at_once_all_count(
     config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BHG4: each wrote back the list it had read, without what the other had just saved."""
+    """BH243: each wrote back the list it had read, without what the other had just saved."""
     remote.add_remote(config_dir, "old", "10.0.0.9", "u")
     save = remote._save
 

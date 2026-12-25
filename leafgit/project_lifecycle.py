@@ -22,7 +22,6 @@ from leafgit.fsutil import atomic_write_text
 from leafgit.git_ops import GitManager, english
 from leafgit.registry import (
     PROJECT_NAME,
-    ProjectAlreadyExistsError,
     ProjectConfig,
     ProjectNotFoundError,
     ProjectRegistry,
@@ -200,12 +199,13 @@ def bootstrap_project(
     chosen, number = base, 2
     main_tex = find_main_tex(real)
     branch = GitManager(real).run_raw(["branch", "--show-current"]).stdout.strip() or "main"
-    while True:
-        try:
-            registry.add_project(chosen, real, "local_only", main_tex=main_tex, branch=branch)
-            break
-        except ProjectAlreadyExistsError:  # perhaps only since a long clone began
+    with registry.changing():  # the list as it is now: a clone may have taken minutes
+        if existing := _registered_name(registry, real):
+            raise LifecycleError(f"Already a project: '{existing}'. Open it instead.")
+        taken = {p.name for p in registry.list_projects()}
+        while chosen in taken:
             chosen, number = f"{base}-{number}", number + 1
+        registry.add_project(chosen, real, "local_only", main_tex=main_tex, branch=branch)
     registry.set_active(chosen)
     return {
         "name": chosen,

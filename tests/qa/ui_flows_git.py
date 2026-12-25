@@ -289,3 +289,107 @@ def git_page_hunt(ui: UI, paths: Paths) -> None:
         ui.js("switchHeaderBranch('nowhere')")
         ui.toast("Unknown branch: nowhere")
         assert not ui.dialogs, ui.dialogs
+
+
+@flow
+def projects_hunt(ui: UI, paths: Paths) -> None:
+    """BH244 to BH250."""
+    paper = own_paper(ui, paths, "hunt-project")
+    hold = """([path, answer]) => {
+      const real = window.fetch;
+      window.fetch = async (...args) => {
+        const url = String(args[0]);
+        if (!url.includes(path)) return real(...args);
+        if (answer) return new Response(JSON.stringify(answer), {status: 500});
+        return new Promise(() => {});
+      };
+      window.__realFetch = real;
+    }"""
+    release = "window.fetch = window.__realFetch"
+
+    def danger(name: str, button: str) -> None:
+        ui.js("openSettings('paper')")
+        ui.true(
+            "[...document.getElementById('settingsProject').options]"
+            f".some(o => o.value === {json.dumps(name)})"
+        )
+        ui.page.locator("#settingsProject").select_option(name)
+        ui.click(button)
+
+    with ui.case("Danger zone", "a check that fails deletes nothing unseen (BH247)", NO):
+        ui.js(hold, ["/delete-check", {"detail": "git is missing"}])
+        danger("hunt-project", "#btnDangerDeleteProject")
+        ui.toast("git is missing")
+        ui.gone("#deleteProjectModal")
+        ui.js(release)
+        ui.js("closeAuthModal()")
+    with ui.case("Danger zone", "what is typed stays in the files that are kept (BH244)"):
+        typed(ui, TEXT, "typed before removing\n")
+        danger("hunt-project", "#btnDangerRemoveProject")
+        ui.js("confirmDeleteProject(); confirmDeleteProject()")
+        ui.toast("Removed hunt-project")
+        ui.true("shownPaper !== 'hunt-project'")
+        assert (paper / TEXT).read_text("utf-8").endswith("typed before removing\n")
+        assert not [t for t in ui.toasts() if "not found" in t], ui.toasts()
+        ui.js("closeAuthModal()")
+    with ui.case("Import Project", "a second press registers the folder once (BH245)"):
+        ui.js("openImportProject()")
+        ui.fill("#importLocalPath", str(paper))
+        ui.click("#btnImportLocalBrowse")
+        ui.has("#importLocalStatus", "Git repository")
+        ui.js("submitImportLocal(); submitImportLocal()")
+        ui.gone("#importProjectModal")
+        ui.true("shownPaper === 'hunt-project'")
+        found = call(ui, "GET", "/api/projects")["projects"]
+        assert [p["name"] for p in found if p["local_path"] == str(paper)] == ["hunt-project"]
+    with ui.case("Import Project", "an import of another tab leaves this window open (BH248)"):
+        ui.js("openImportProject()")
+        done = {"id": "other-tab", "status": "done", "percent": 100, "project": {"name": "x"}}
+        ui.js("payload => handleImportProgressEvent(payload)", done)
+        ui.toast("Imported x")
+        ui.shown("#importProjectModal")
+        ui.click("#btnCloseImportModal")
+    with ui.case("New project", "steps that a reload cut off can be gone on with (BH249)"):
+        ui.js("openNewProject()")
+        ui.true("!document.getElementById('npMode-github').disabled", 30)
+        ui.fill("#npName", "hunt-halfway")
+        ui.fill("#npParent", str(paths["papers"]))
+        for service in ("github", "overleaf"):
+            ui.page.locator(f"#npMode-{service}").select_option("create")
+        ui.click("#npConfirm")
+        ui.js(hold, ["/remotes/github", None])
+        ui.click("#npCreate")
+        ui.has('#npRemoteList [data-step="github"]', "working", 60)
+        ui.has("#projectPickerName", "hunt-halfway")
+        ui.home()
+        for service in ("github", "overleaf"):
+            step = f'#npRemoteList [data-step="{service}"]'
+            ui.has(step, "Not finished")
+            ui.click(f'{step} button:has-text("Retry")')
+            ui.has(step, "done", 60)
+        ui.click('#npRemotePanel button:has-text("Close")')
+        ui.home()
+        ui.gone("#npRemotePanel")
+    with ui.case("New project", "Resolve conflicts opens those of the panel's paper (BH250)"):
+        step = {"service": "overleaf", "mode": "create", "value": "", "status": "conflict"}
+        ui.js("steps => { npRun = {project: 'hunt-project', steps}; npRenderRemotes(); }", [step])
+        ui.click('#npRemoteList button:has-text("Resolve conflicts")')
+        ui.has("#projectPickerName", "hunt-project")
+        ui.toast("No conflict with Overleaf")
+        ui.click('#npRemotePanel button:has-text("Close")')
+    with ui.case("Danger zone", "after the last project nothing of it stays (BH246)", NO):
+        ui.js("openFile('main.tex')")
+        ui.has("#currentFileLabel", "main.tex")
+        ui.js(
+            """async () => {
+              const real = window.fetch;
+              window.fetch = (...args) => args[0] === '/api/projects'
+                ? Promise.resolve(new Response('{"projects": [], "active_project": null}'))
+                : real(...args);
+              try { await loadProjects(); } finally { window.fetch = real; }
+            }"""
+        )
+        ui.has("#currentFileLabel", "No file selected")
+        ui.true("currentFile === null && window.getEditorValue() === ''")
+    call(ui, "POST", "/api/projects/matrix/activate")
+    ui.home()

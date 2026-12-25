@@ -3943,6 +3943,13 @@
       const label = document.getElementById('projectPickerName');
       if (!data.projects || !data.projects.length) {
         label.textContent = 'No projects registered';
+        if (shownPaper) {  // the last one was removed
+          leavePaper('');
+          document.getElementById('currentFileLabel').textContent = 'No file selected';
+          window.ideBaseline = '';
+          window.setEditorValue('');
+          await loadFiles();
+        }
         return;
       }
       if (shownPaper && data.active_project !== shownPaper) {  // it was removed, or a new one was opened
@@ -4233,7 +4240,7 @@
           <div class="flex items-center gap-2"><span class="flex-1 font-semibold">${NP_REMOTES[step.service][0]}</span><span class="${colour[step.status] || 'text-zinc-400'}">${escHtml(step.status)}</span></div>
           <div class="break-words text-zinc-300">${escHtml(step.message || '')}</div>
           ${['done', 'working', 'queued'].includes(step.status) ? '' : `<div class="flex gap-2">
-            ${step.status === 'conflict' ? `<button type="button" onclick="openConflicts()" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Resolve conflicts…</button>` : ''}
+            ${step.status === 'conflict' ? `<button type="button" onclick="npResolve()" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Resolve conflicts…</button>` : ''}
             <button type="button" onclick="npRetry(${index})" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Retry</button></div>`}
         </div>`).join('');
     }
@@ -4252,6 +4259,12 @@
       if (npRun === run) npRenderRemotes();
     }
 
+    // The panel stays while the author looks at another paper; the conflicts are its paper's.
+    async function npResolve() {
+      if (npRun.project !== shownPaper) await switchProject(npRun.project);
+      if (npRun?.project === shownPaper) openConflicts();
+    }
+
     async function npAfterSteps(project) {
       if (document.getElementById('projectPickerName').textContent !== project) return;
       await loadFiles();
@@ -4261,7 +4274,10 @@
 
     async function npSetUp(project, wishes) {
       const run = npRun = { project, steps: wishes.map(w => ({ ...w, status: 'queued', message: '' })) };
+      const kept = `leafgit-remotes:${project}`;
+      try { sessionStorage.setItem(kept, JSON.stringify(wishes)); } catch (_) {}
       for (const step of run.steps) await npRunStep(run, step);
+      try { sessionStorage.removeItem(kept); } catch (_) {}
       await npAfterSteps(project);
     }
 
@@ -4278,6 +4294,12 @@
         const res = await fetch(`/api/projects/${encodeURIComponent(project)}/remotes`);
         if (!res.ok) return;
         const { steps } = await res.json();
+        // The page was closed before their turn: the server never heard of them.
+        const kept = sessionStorage.getItem(`leafgit-remotes:${project}`);
+        for (const wish of kept ? JSON.parse(kept) : []) {
+          if (!steps.some(step => step.service === wish.service)) steps.push({ ...wish, status: 'failed', message: 'Not finished: the page was reloaded. Retry goes on with it.' });
+        }
+        if (npRun?.project === project && npRun.steps.some(step => ['working', 'queued'].includes(step.status))) return;
         if (!steps.some(step => step.status !== 'done')) return;
         npRun = { project, steps };
         npRenderRemotes();
@@ -6781,7 +6803,8 @@
       submit.textContent = data.already_registered ? 'Open Existing Project' : 'Import Folder';
     }
 
-    async function submitImportLocal() {
+    const submitImportLocal = () => once('import', submitImportLocalNow);
+    async function submitImportLocalNow() {
       const path = document.getElementById('importLocalPath').value.trim();
       if (!path) return showToast('Enter a folder path first', true);
       if (importLocalInspect && importLocalInspect.path === path && importLocalInspect.already_registered) {
@@ -6867,6 +6890,7 @@
       if (!payload) return;
       if (activeImportJobId && payload.id && payload.id !== activeImportJobId) return;
       if (payload.id && completedImportJobIds.has(payload.id)) return;
+      const mine = payload.id === activeImportJobId || document.getElementById('btnImportGithubSubmit').disabled;
       const wrap = document.getElementById('importGithubProgressWrap');
       const txt = document.getElementById('importGithubProgressText');
       const bar = document.getElementById('importGithubProgressBar');
@@ -6879,7 +6903,7 @@
         txt.textContent = `Imported ${payload.project?.name || ''} (100%)`;
         document.getElementById('btnImportGithubSubmit').disabled = false;
         showToast(`Imported ${payload.project?.name || 'repository'}`);
-        closeImportProject();
+        if (mine) closeImportProject();  // not the window of an import begun in another tab
         loadProjects();
       } else if (payload.status === 'cancelled') {
         if (payload.id) completedImportJobIds.add(payload.id);
@@ -6902,6 +6926,7 @@
       const repo_url = document.getElementById('importGithubUrl').value.trim();
       if (!repo_url) return showToast('Enter a GitHub repository URL', true);
       const submit = document.getElementById('btnImportGithubSubmit');
+      if (submit.disabled) return;  // one is running
       submit.disabled = true;
       const wrap = document.getElementById('importGithubProgressWrap');
       wrap.classList.remove('hidden');
@@ -6948,7 +6973,7 @@
     async function openDeleteProjectModal(mode) {
       const projName = document.getElementById('settingsProject')?.value || settingsProject || '';
       if (!projName) return showToast('Select a project first', true);
-      deleteModalState = { project: projName, mode, activeRuns: 0 };
+      const state = deleteModalState = { project: projName, mode, activeRuns: 0 };
       const title = document.getElementById('deleteProjectTitle');
       const summary = document.getElementById('deleteProjectSummary');
       const warnings = document.getElementById('deleteProjectWarnings');
@@ -6970,22 +6995,22 @@
         document.getElementById('deleteConfirmTarget').textContent = projName;
         const res = await fetch(`/api/projects/${encodeURIComponent(projName)}/delete-check`);
         const info = await res.json().catch(() => ({}));
-        if (res.ok) {
-          deleteModalState.activeRuns = Number(info.active_runs || 0);
-          summary.textContent = `Folder: ${info.path || ''}`;
-          const items = [];
-          if (info.active_runs > 0) items.push(`Blocked: ${info.active_runs} active agent run(s) or terminal(s). Stop them before deleting.`);
-          if (info.dirty_files_count > 0) items.push(`Warning: ${info.dirty_files_count} uncommitted file(s) across workspace/worktrees.`);
-          if (info.unpushed_commits > 0) items.push(`Warning: ${info.unpushed_commits} unpushed commit(s) will be lost locally.`);
-          if (info.worktrees_count > 0) items.push(`Includes ${info.worktrees_count} local worktree(s).`);
-          if (items.length) {
-            warnings.classList.remove('hidden');
-            warnings.replaceChildren(...items.map((t) => {
-              const d = document.createElement('div');
-              d.textContent = t;
-              return d;
-            }));
-          }
+        if (deleteModalState !== state) return;  // asked for another one meanwhile
+        if (!res.ok) return showToast(info.detail || `Could not check ${projName}: nothing was deleted.`, true);
+        deleteModalState.activeRuns = Number(info.active_runs || 0);
+        summary.textContent = `Folder: ${info.path || ''}`;
+        const items = [];
+        if (info.active_runs > 0) items.push(`Blocked: ${info.active_runs} active agent run(s) or terminal(s). Stop them before deleting.`);
+        if (info.dirty_files_count > 0) items.push(`Warning: ${info.dirty_files_count} uncommitted file(s) across workspace/worktrees.`);
+        if (info.unpushed_commits > 0) items.push(`Warning: ${info.unpushed_commits} unpushed commit(s) will be lost locally.`);
+        if (info.worktrees_count > 0) items.push(`Includes ${info.worktrees_count} local worktree(s).`);
+        if (items.length) {
+          warnings.classList.remove('hidden');
+          warnings.replaceChildren(...items.map((t) => {
+            const d = document.createElement('div');
+            d.textContent = t;
+            return d;
+          }));
         }
       }
       document.getElementById('deleteProjectModal').classList.remove('hidden');
@@ -7008,12 +7033,15 @@
       btn.textContent = 'Delete Local Project';
     }
 
-    async function confirmDeleteProject() {
+    const confirmDeleteProject = () => once('delete project', confirmDeleteProjectNow);
+    async function confirmDeleteProjectNow() {
       const projName = deleteModalState.project;
       if (!projName) return;
       const mode = deleteModalState.mode === 'unregister'
         ? 'unregister'
         : (document.getElementById('deletePermanentCheck').checked ? 'permanent' : 'trash');
+      // Its files are kept, so what is typed belongs in them.
+      if (mode !== 'permanent' && projName === shownPaper && !await saveOpenFile()) return;
       const res = await fetch(`/api/projects/${encodeURIComponent(projName)}?mode=${encodeURIComponent(mode)}`, {
         method: 'DELETE',
       });
