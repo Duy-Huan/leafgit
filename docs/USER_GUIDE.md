@@ -915,13 +915,29 @@ Open **Settings → Appearance → Workspace Mode** to switch between **Simple M
 
 ## Direct Browser Links (Tailscale / ZeroTier / LAN — No SSH)
 
-Open the full LeafGit Web IDE from an iPhone, iPad, or another laptop on the same **Tailscale**, **ZeroTier**, or **LAN** network **without SSH or token setup**:
+Open the full Web IDE on an iPhone, iPad or another laptop. Nothing has to be installed there.
 
-1. Open **Settings → Remote → Direct Browser Links (Tailscale / ZeroTier / LAN)** — or run `lgit serve share` in a terminal.
-2. LeafGit automatically detects your Tailscale (`100.x.y.z`), ZeroTier (`zt*`), and LAN IPv4 addresses and displays ready-to-copy links (`http://<ip>:8765`).
-3. Paste the link into any browser on another device in the same mesh network for full Web IDE access.
+1. Open **Settings → Remote → Direct Browser Links** on the computer that runs LeafGit.
+2. Scan the QR code with the camera of the phone or iPad, or copy the link next to it.
 
-No token also means that everyone on the same network who reaches port 8765 can use the Web IDE and its terminal. On a public Wi-Fi run `lgit serve on`, which requires a token, or `lgit down`.
+| Where the device is | What it needs |
+|---|---|
+| This computer | Nothing |
+| Your Tailscale or ZeroTier network | Nothing: the link opens at once |
+| The same Wi-Fi or LAN | Press **Share on this Wi-Fi / LAN** first. The link and its QR code then hold a token |
+
+The browser remembers the token, so later the address alone is enough. **Stop sharing** closes the Wi-Fi or LAN again; **New link** ends all earlier links of that network. Whoever has a link with a token can use the Web IDE and its terminal, so keep it private. Links on a Wi-Fi are not encrypted (`http`); Tailscale and ZeroTier encrypt.
+
+From a terminal, also when you are signed in over SSH:
+
+```bash
+lgit serve share           # links and QR codes; says which network is closed
+lgit serve share on        # start LeafGit if needed, share with the Wi-Fi or LAN, print link and QR code
+lgit serve share off       # close it again; its links end
+lgit serve share --no-qr   # links only
+```
+
+In one line from another computer: `ssh -t <user>@<pc> toolbox run -c <toolbox> lgit serve share on` (`-t` gives the command a terminal, which it needs). With `lgit serve on` every device needs the token, and the links hold it.
 
 ## Advisor Collaboration (PDF Comments & Review Pack)
 
