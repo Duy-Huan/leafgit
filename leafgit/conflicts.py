@@ -130,6 +130,10 @@ def _check_repo(engine: SyncEngine) -> str:
     branch = engine.git.current_branch()
     if branch in ("HEAD", OVERLEAF_BRANCH):
         raise ConflictError(f"Check out your working branch first (now on {branch}).")
+    try:
+        engine.git.refuse_half_merge()
+    except GitError as exc:
+        raise ConflictError(str(exc)) from exc
     if _ref(engine, "MERGE_HEAD") or engine.git.run_raw(["ls-files", "-u"]).stdout:
         raise ConflictError("A Git merge is half done here: finish it or `git merge --abort`.")
     if _ref(engine, "HEAD") is None:

@@ -3761,10 +3761,10 @@
       else if (wasVscode) leaveVscodeTab();
       if (tab === 'sync') {
         updateVscodeLinks();
-        loadGitStatus();
+        saveOpenFile().then(loadGitStatus);  // what is typed is a change to commit
         refreshHostBridgeStatus();
       }
-      if (tab === 'worktrees') loadWorktreesTab();
+      if (tab === 'worktrees') saveOpenFile().then(() => loadWorktreesTab());
       if (tab === 'mcp') loadMcpTools();
       if (tab === 'bib') loadBibEntries();
       if (tab === 'agents') loadAgentSessions();
@@ -3952,6 +3952,13 @@
       const label = document.getElementById('projectPickerName');
       if (!data.projects || !data.projects.length) {
         label.textContent = 'No projects registered';
+        if (shownPaper) {  // the last one was removed
+          leavePaper('');
+          document.getElementById('currentFileLabel').textContent = 'No file selected';
+          window.ideBaseline = '';
+          window.setEditorValue('');
+          await loadFiles();
+        }
         return;
       }
       if (shownPaper && data.active_project !== shownPaper) {  // it was removed, or a new one was opened
@@ -3986,6 +3993,7 @@
       bibShown = null;
       selectedBibEntry = null;
       activeReviewFile = null;
+      document.getElementById('subRoundInput').value = '';
       clearRefChips();
       startNewAgentChat(false);
     }
@@ -4243,7 +4251,7 @@
           <div class="flex items-center gap-2"><span class="flex-1 font-semibold">${NP_REMOTES[step.service][0]}</span><span class="${colour[step.status] || 'text-zinc-400'}">${escHtml(step.status)}</span></div>
           <div class="break-words text-zinc-300">${escHtml(step.message || '')}</div>
           ${['done', 'working', 'queued'].includes(step.status) ? '' : `<div class="flex gap-2">
-            ${step.status === 'conflict' ? `<button type="button" onclick="openConflicts()" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Resolve conflicts…</button>` : ''}
+            ${step.status === 'conflict' ? `<button type="button" onclick="npResolve()" class="px-2 py-0.5 rounded bg-amber-900 hover:bg-amber-800 border border-amber-700">Resolve conflicts…</button>` : ''}
             <button type="button" onclick="npRetry(${index})" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">Retry</button></div>`}
         </div>`).join('');
     }
@@ -4262,6 +4270,12 @@
       if (npRun === run) npRenderRemotes();
     }
 
+    // The panel stays while the author looks at another paper; the conflicts are its paper's.
+    async function npResolve() {
+      if (npRun.project !== shownPaper) await switchProject(npRun.project);
+      if (npRun?.project === shownPaper) openConflicts();
+    }
+
     async function npAfterSteps(project) {
       if (document.getElementById('projectPickerName').textContent !== project) return;
       await loadFiles();
@@ -4271,7 +4285,10 @@
 
     async function npSetUp(project, wishes) {
       const run = npRun = { project, steps: wishes.map(w => ({ ...w, status: 'queued', message: '' })) };
+      const kept = `leafgit-remotes:${project}`;
+      try { sessionStorage.setItem(kept, JSON.stringify(wishes)); } catch (_) {}
       for (const step of run.steps) await npRunStep(run, step);
+      if (run.steps.every(step => step.status === 'done')) try { sessionStorage.removeItem(kept); } catch (_) {}
       await npAfterSteps(project);
     }
 
@@ -4288,6 +4305,12 @@
         const res = await fetch(`/api/projects/${encodeURIComponent(project)}/remotes`);
         if (!res.ok) return;
         const { steps } = await res.json();
+        // The page was closed before their turn: the server never heard of them.
+        const kept = sessionStorage.getItem(`leafgit-remotes:${project}`);
+        for (const wish of kept ? JSON.parse(kept) : []) {
+          if (!steps.some(step => step.service === wish.service)) steps.push({ ...wish, status: 'failed', message: 'Not finished: the page was reloaded. Retry goes on with it.' });
+        }
+        if (npRun?.project === project && npRun.steps.some(step => ['working', 'queued'].includes(step.status))) return;
         if (!steps.some(step => step.status !== 'done')) return;
         npRun = { project, steps };
         npRenderRemotes();
@@ -4507,7 +4530,7 @@
     }
 
     function removeHost(name) {
-      if (confirm(`Remove server ${name}? Nothing on it is deleted.`)) dropHost(name, '', 'DELETE');
+      if (confirm(`Remove server ${name}? Nothing on it is deleted.`)) once('remove server', () => dropHost(name, '', 'DELETE'));
     }
 
     function openRemoteSettings() {
@@ -4562,13 +4585,17 @@
       if (found.ssh === 'needs key') showToast(`Copy your key first, in a terminal: ssh-copy-id <user>@${found.address}`, true);
     }
 
-    async function addHost(event) {
+    function addHost(event) {
       event.preventDefault();
+      return once('add server', () => addHostNow(event.target));
+    }
+
+    async function addHostNow(form) {
       const value = id => document.getElementById(id).value.trim();
       const body = { name: value('hostName'), address: value('hostAddress'), user: value('hostUser'), network: value('hostNetwork'), toolbox: value('hostToolbox') };
       const data = await hostRequest('/api/hosts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!data) return;
-      event.target.reset();
+      form.reset();
       showToast(`Added ${body.name}`);
       await loadHosts();
     }
@@ -6075,16 +6102,14 @@
     })();
 
     async function overleafPull() {
+      if (!await saveOpenFile()) return;
       showToast('Pulling from Overleaf (with Git auto-backup)...');
       const res = await fetch('/api/overleaf/pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ auto_backup: true }),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Overleaf pull failed', true);
-      }
+      if (!res.ok) return showToast(`Overleaf pull failed: ${await apiError(res)}`, true);
       const data = await res.json();
       showToast(`Pulled ${data.files.length} file(s) from Overleaf`);
       await loadFiles();
@@ -6093,12 +6118,10 @@
     }
 
     async function overleafPush() {
+      if (!await saveOpenFile()) return;
       showToast('Pushing to Overleaf...');
       const res = await fetch('/api/overleaf/push', { method: 'POST' });
-      if (!res.ok) {
-        const err = await res.json();
-        return showToast(err.detail || 'Overleaf push failed', true);
-      }
+      if (!res.ok) return showToast(`Overleaf push failed: ${await apiError(res)}`, true);
       const data = await res.json();
       const notes = [
         [data.changed_on_overleaf, 'changed on Overleaf, not overwritten (use Sync)'],
@@ -6212,16 +6235,20 @@
     }
 
     async function run3WaySync(dryRun) {
+      if (!await saveOpenFile()) return;
       const out = document.getElementById('sync3WayOutput');
       out.textContent = dryRun ? 'Computing incremental dry-run plan...' : 'Running 3-way Git merge sync with Overleaf...';
       const res = await fetch('/api/sync/3way', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dry_run: dryRun, push_github: false }),
-      });
+      }).catch(() => null);
+      if (!res?.ok) {
+        out.textContent = await apiError(res);
+        return showToast(`3-way sync failed: ${out.textContent}`, true);
+      }
       const data = await res.json();
       out.textContent = JSON.stringify(data, null, 2);
-      if (!res.ok) return showToast(data.detail || '3-way sync failed', true);
       if (data.status === 'conflict') {
         showToast(`Merge conflict in: ${(data.conflicts || []).join(', ')}`, true);
         cfCheck();
@@ -6400,6 +6427,8 @@
       ).join('');
     }
 
+    const gitTicks = new Map();
+    let gitTicksOf = '';
     function renderGitCard(data) {
       const st = data.status, remote = data.remote || {};
       const isMainWs = data.is_main !== false;
@@ -6413,8 +6442,14 @@
       // A merge from a worktree waits uncommitted: tick only its files and offer its message.
       const pm = data.pending_merge || null;
       const merged = f => !pm || pm.files.includes(f) || (f.endsWith('/') && pm.files.some(p => p.startsWith(f)));
+      // What the author ticked or unticked stays so until the commit: a refresh is not a choice.
+      const ticksOf = JSON.stringify([shownPaper, data.worktree_id, pm?.message]);
+      if (ticksOf !== gitTicksOf) gitTicks.clear();
+      else for (const b of document.querySelectorAll('#gitFiles .git-file')) if (b.checked !== b.defaultChecked) gitTicks.set(b.value, b.checked);
+      gitTicksOf = ticksOf;
+      for (const f of [...gitTicks.keys()]) if (!files.includes(f)) gitTicks.delete(f);
       document.getElementById('gitFiles').innerHTML = files.length
-        ? files.map(f => `<label class="flex items-center gap-2"><input type="checkbox" class="git-file accent-emerald-500" value="${escHtml(f)}" ${merged(f) ? 'checked' : ''} /> <span class="truncate">${escHtml(f)}</span></label>`).join('')
+        ? files.map(f => `<label class="flex items-center gap-2"><input type="checkbox" class="git-file accent-emerald-500" value="${escHtml(f)}" ${(gitTicks.get(f) ?? merged(f)) ? 'checked' : ''} /> <span class="truncate">${escHtml(f)}</span></label>`).join('')
         : '<div class="text-slate-500">Nothing to commit</div>';
       const pmBox = document.getElementById('gitPendingMerge');
       pmBox.classList.toggle('hidden', !pm);
@@ -6447,12 +6482,22 @@
       return typeof detail === 'string' ? detail : 'Git failed';
     }
 
-    async function gitCommit(push) {
+    // A second press while the first is running would only report on what that one has done.
+    const pressed = new Set();
+    async function once(what, run) {
+      if (pressed.has(what)) return;
+      pressed.add(what);
+      try { await run(); } finally { pressed.delete(what); }
+    }
+
+    const gitCommit = push => once('commit', () => gitCommitNow(push));
+    async function gitCommitNow(push) {
       const message = document.getElementById('commitMessage').value.trim();
       if (!message) return showToast('Enter a commit message', true);
       const boxes = [...document.querySelectorAll('#gitFiles .git-file')];
       const picked = boxes.filter(b => b.checked).map(b => b.value);
       if (boxes.length && !picked.length) return showToast('Choose at least one file', true);
+      if (!await saveOpenFile()) return;  // what is typed belongs to the commit
       const body = { message, push };
       if (boxes.length && picked.length < boxes.length) body.paths = picked;
       const res = await fetch('/api/git/commit', {
@@ -6463,6 +6508,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(gitError(data.detail), true);
       document.getElementById('commitMessage').value = '';
+      gitTicksOf = '';  // the next list starts with everything ticked
       if (!data.commit) showToast('Nothing to commit');
       else if (data.push_error) showToast(`Committed ${data.commit}, but the push failed: ${data.push_error}`, true);
       else showToast(data.pushed ? `Committed ${data.commit} and pushed` : `Committed ${data.commit}`);
@@ -6488,6 +6534,7 @@
 
     function renderVersions(found) {
       window._lastVersionsList = found;
+      const inJs = name => escHtml(name.replace(/[\\']/g, '\\$&'));  // a tag from GitHub may hold a quote
       document.getElementById('versionList').innerHTML = found.length ? found.map(v => `
         <li class="flex items-center gap-2">
           <span class="font-semibold">${escHtml(v.name)}</span>
@@ -6495,8 +6542,8 @@
           <span class="text-slate-500">${escHtml(v.date.slice(0, 10))}</span>
           <span class="px-1.5 rounded border border-slate-700">${escHtml(v.state)}</span>
           <span class="truncate mr-auto text-slate-400">${escHtml(v.message)}</span>
-          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
-          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion('${escHtml(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
+          ${v.state === 'github' ? '' : `<button type="button" onclick="restoreVersion('${inJs(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">Go back…</button>`}
+          ${v.state === 'shared' ? `<button type="button" onclick="releaseVersion('${inJs(v.name)}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">GitHub Release…</button>` : ''}
         </li>`).join('') : '<li class="text-slate-500">No versions yet</li>';
     }
 
@@ -6521,9 +6568,11 @@
       if (data) renderVersions(data.versions);
     }
 
-    async function createVersion() {
+    const createVersion = () => once('version', createVersionNow);
+    async function createVersionNow() {
       const name = document.getElementById('versionName').value.trim();
       if (!name) return showToast('Name the version, e.g. v1.0', true);
+      if (!await saveOpenFile()) return;
       const data = await versionCall('', { name, message: document.getElementById('versionMessage').value });
       if (!data) return;
       const pdf = data.tracked_pdfs.length ? ` The compiled PDF is tracked by Git: ${data.tracked_pdfs.join(', ')}.` : '';
@@ -6533,7 +6582,9 @@
       loadGitStatus();
     }
 
-    async function restoreVersion(name) {
+    const restoreVersion = name => once('restore', () => restoreVersionNow(name));
+    async function restoreVersionNow(name) {
+      if (!await saveOpenFile()) return;
       const res = await fetch(`/api/versions/${encodeURIComponent(name)}/changes`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(gitError(data.detail), true);
@@ -6543,6 +6594,8 @@
       if (!confirm(`Make the files as in ${name}, in a new commit?\n\n${list}${more}`)) return;
       if (!await versionCall(`/${encodeURIComponent(name)}/restore`)) return;
       showToast(`The files are as in ${name}`);
+      await loadFiles();
+      if (currentFile) await openFile(currentFile);
       loadGitStatus();
     }
 
@@ -6592,7 +6645,9 @@
       if (project === document.getElementById('projectPickerName').textContent) loadGitStatus();
     }
 
-    async function gitPull() {
+    const gitPull = () => once('pull', gitPullNow);
+    async function gitPullNow() {
+      if (!await saveOpenFile()) return;
       const res = await fetch('/api/git/pull', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(gitError(data.detail), true);
@@ -6603,7 +6658,8 @@
       loadGitStatus();
     }
 
-    async function gitPush() {
+    const gitPush = () => once('push', gitPushNow);
+    async function gitPushNow() {
       const res = await fetch('/api/git/push', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(gitError(data.detail), true);
@@ -6762,7 +6818,8 @@
       submit.textContent = data.already_registered ? 'Open Existing Project' : 'Import Folder';
     }
 
-    async function submitImportLocal() {
+    const submitImportLocal = () => once('import', submitImportLocalNow);
+    async function submitImportLocalNow() {
       const path = document.getElementById('importLocalPath').value.trim();
       if (!path) return showToast('Enter a folder path first', true);
       if (importLocalInspect && importLocalInspect.path === path && importLocalInspect.already_registered) {
@@ -6848,6 +6905,7 @@
       if (!payload) return;
       if (activeImportJobId && payload.id && payload.id !== activeImportJobId) return;
       if (payload.id && completedImportJobIds.has(payload.id)) return;
+      const mine = payload.id === activeImportJobId || document.getElementById('btnImportGithubSubmit').disabled;
       const wrap = document.getElementById('importGithubProgressWrap');
       const txt = document.getElementById('importGithubProgressText');
       const bar = document.getElementById('importGithubProgressBar');
@@ -6860,7 +6918,7 @@
         txt.textContent = `Imported ${payload.project?.name || ''} (100%)`;
         document.getElementById('btnImportGithubSubmit').disabled = false;
         showToast(`Imported ${payload.project?.name || 'repository'}`);
-        closeImportProject();
+        if (mine) closeImportProject();  // not the window of an import begun in another tab
         loadProjects();
       } else if (payload.status === 'cancelled') {
         if (payload.id) completedImportJobIds.add(payload.id);
@@ -6883,6 +6941,7 @@
       const repo_url = document.getElementById('importGithubUrl').value.trim();
       if (!repo_url) return showToast('Enter a GitHub repository URL', true);
       const submit = document.getElementById('btnImportGithubSubmit');
+      if (submit.disabled) return;  // one is running
       submit.disabled = true;
       const wrap = document.getElementById('importGithubProgressWrap');
       wrap.classList.remove('hidden');
@@ -6929,7 +6988,7 @@
     async function openDeleteProjectModal(mode) {
       const projName = document.getElementById('settingsProject')?.value || settingsProject || '';
       if (!projName) return showToast('Select a project first', true);
-      deleteModalState = { project: projName, mode, activeRuns: 0 };
+      const state = deleteModalState = { project: projName, mode, activeRuns: 0 };
       const title = document.getElementById('deleteProjectTitle');
       const summary = document.getElementById('deleteProjectSummary');
       const warnings = document.getElementById('deleteProjectWarnings');
@@ -6951,22 +7010,22 @@
         document.getElementById('deleteConfirmTarget').textContent = projName;
         const res = await fetch(`/api/projects/${encodeURIComponent(projName)}/delete-check`);
         const info = await res.json().catch(() => ({}));
-        if (res.ok) {
-          deleteModalState.activeRuns = Number(info.active_runs || 0);
-          summary.textContent = `Folder: ${info.path || ''}`;
-          const items = [];
-          if (info.active_runs > 0) items.push(`Blocked: ${info.active_runs} active agent run(s) or terminal(s). Stop them before deleting.`);
-          if (info.dirty_files_count > 0) items.push(`Warning: ${info.dirty_files_count} uncommitted file(s) across workspace/worktrees.`);
-          if (info.unpushed_commits > 0) items.push(`Warning: ${info.unpushed_commits} unpushed commit(s) will be lost locally.`);
-          if (info.worktrees_count > 0) items.push(`Includes ${info.worktrees_count} local worktree(s).`);
-          if (items.length) {
-            warnings.classList.remove('hidden');
-            warnings.replaceChildren(...items.map((t) => {
-              const d = document.createElement('div');
-              d.textContent = t;
-              return d;
-            }));
-          }
+        if (deleteModalState !== state) return;  // asked for another one meanwhile
+        if (!res.ok) return showToast(info.detail || `Could not check ${projName}: nothing was deleted.`, true);
+        deleteModalState.activeRuns = Number(info.active_runs || 0);
+        summary.textContent = `Folder: ${info.path || ''}`;
+        const items = [];
+        if (info.active_runs > 0) items.push(`Blocked: ${info.active_runs} active agent run(s) or terminal(s). Stop them before deleting.`);
+        if (info.dirty_files_count > 0) items.push(`Warning: ${info.dirty_files_count} uncommitted file(s) across workspace/worktrees.`);
+        if (info.unpushed_commits > 0) items.push(`Warning: ${info.unpushed_commits} unpushed commit(s) will be lost locally.`);
+        if (info.worktrees_count > 0) items.push(`Includes ${info.worktrees_count} local worktree(s).`);
+        if (items.length) {
+          warnings.classList.remove('hidden');
+          warnings.replaceChildren(...items.map((t) => {
+            const d = document.createElement('div');
+            d.textContent = t;
+            return d;
+          }));
         }
       }
       document.getElementById('deleteProjectModal').classList.remove('hidden');
@@ -6989,12 +7048,15 @@
       btn.textContent = 'Delete Local Project';
     }
 
-    async function confirmDeleteProject() {
+    const confirmDeleteProject = () => once('delete project', confirmDeleteProjectNow);
+    async function confirmDeleteProjectNow() {
       const projName = deleteModalState.project;
       if (!projName) return;
       const mode = deleteModalState.mode === 'unregister'
         ? 'unregister'
         : (document.getElementById('deletePermanentCheck').checked ? 'permanent' : 'trash');
+      // Its files are kept, so what is typed belongs in them.
+      if (mode !== 'permanent' && projName === shownPaper && !await saveOpenFile()) return;
       const res = await fetch(`/api/projects/${encodeURIComponent(projName)}?mode=${encodeURIComponent(mode)}`, {
         method: 'DELETE',
       });
@@ -12836,8 +12898,10 @@
 
     async function changeLink(service, url, options) {
       renderLinkRow(service, null);
+      const project = settingsProject;
       const res = await fetch(forSettings(url), options).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : {};
+      if (project !== settingsProject) return;  // another paper was picked: this row is not its row
       if (res && res.ok) return renderLinkRow(service, body);
       const detail = typeof body.detail === 'string' ? body.detail : 'Request failed';
       renderLinkRow(service, null, detail);
@@ -13246,6 +13310,7 @@
       loadAuthStatus();
       loadAccount();
       refreshHostBridgeStatus();
+      for (const provider of Object.keys(BROWSER_LOGIN_CONFIG)) startBrowserLogin(provider, true);
       showSettings(section);
     }
 
@@ -13461,7 +13526,7 @@
       const res = await fetch('/api/auth/test', { method: 'POST' }).catch(() => null);
       if (!res || !res.ok) return (el.textContent = 'Test failed');
       const d = await res.json();
-      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.username || d.github.error}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
+      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.username || d.github.error || ''}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
     }
 
     loadAuthStatus();
@@ -13495,7 +13560,7 @@
           btn.disabled = true;
           btn.title = HOST_BRIDGE_LOGIN_TOOLTIP;
         } else {
-          btn.disabled = Boolean(browserLoginPolls[provider]);
+          btn.disabled = Boolean(browserLoginPolls[provider] && !browserLoginPolls[provider].looking);
           btn.title = '';
         }
       }
@@ -13628,20 +13693,26 @@
       delete browserLoginPolls[provider];
     }
 
-    async function startBrowserLogin(provider) {
+    // `resume`: follow a sign-in that is already running (started before a reload, or in another tab).
+    async function startBrowserLogin(provider, resume = false) {
       const cfg = BROWSER_LOGIN_CONFIG[provider];
       if (!cfg) return;
-      if (browserLoginPolls[provider]) return;
+      const running = browserLoginPolls[provider];
+      if (running && (resume || !running.looking)) return;
+      if (running) stopBrowserLoginPoll(provider);  // it only asked whether one is running
 
       const poll = {
+        looking: resume,
         timerId: null,
         cancelled: false,
         startedAt: Date.now(),
         lastRenderKey: '',
       };
       browserLoginPolls[provider] = poll;
-      updateHostBridgeButtons();
-      renderBrowserLoginStatus(provider, 'pending', 'Starting Firefox sign-in…', null);
+      if (!resume) {
+        updateHostBridgeButtons();
+        renderBrowserLoginStatus(provider, 'pending', 'Starting Firefox sign-in…', null);
+      }
 
       let res;
       let statusUrl = `/api/auth/browser-login/${encodeURIComponent(provider)}`;
@@ -13652,7 +13723,9 @@
         if (onServer() && provider !== 'github') {
           // Answered by this computer (the relay): Firefox opens here, the session goes there.
           statusUrl = `/api/hosts/${encodeURIComponent(hostsData.here)}/login/${provider}`;
-          res = await fetch(statusUrl, { method: 'POST' });
+          res = await fetch(statusUrl, { method: resume ? 'GET' : 'POST' });
+        } else if (resume) {
+          res = await fetch(statusUrl);
         } else {
           res = await fetch('/api/auth/browser-login', {
             method: 'POST',
@@ -13661,12 +13734,14 @@
           });
         }
       } catch (_) {
+        if (poll.cancelled) return;
         stopBrowserLoginPoll(provider);
-        renderBrowserLoginStatus(provider, 'error', 'Could not reach LeafGit server.', null);
+        if (!resume) renderBrowserLoginStatus(provider, 'error', 'Could not reach LeafGit server.', null);
         updateHostBridgeButtons();
         return;
       }
 
+      if (poll.cancelled) return;
       // Begun before the page was reloaded, or in another tab: go on with that one and its code.
       const begun = res.ok ? null : await fetch(statusUrl).then(r => (r.ok ? r.json() : null)).catch(() => null);
       const goesOn = Boolean(begun) && ['pending', 'waiting'].includes(begun.state);
@@ -13676,13 +13751,19 @@
           ? errData.detail
           : `Failed to start sign-in (HTTP ${res.status})`;
         stopBrowserLoginPoll(provider);
-        renderBrowserLoginStatus(provider, 'error', detail, null);
+        if (!resume) renderBrowserLoginStatus(provider, 'error', detail, null);
         updateHostBridgeButtons();
         return;
       }
 
       const initData = goesOn ? begun : await res.json().catch(() => ({}));
       const initState = typeof initData.state === 'string' && initData.state ? initData.state : 'pending';
+      if (resume) {
+        if (poll.cancelled) return;
+        poll.looking = false;
+        if (!['pending', 'waiting'].includes(initState)) return stopBrowserLoginPoll(provider);
+        updateHostBridgeButtons();
+      }
       const initMsg = typeof initData.message === 'string' ? initData.message : '';
       const initCode = typeof initData.user_code === 'string' && initData.user_code ? initData.user_code : null;
       poll.lastRenderKey = `${initState}\0${initMsg}\0${initCode || ''}`;
@@ -14179,7 +14260,7 @@
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Merge failed', true);
-      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => mergeWorktreeBranch(branch, r));
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => mergeWorktreeBranch(branch, { ...local_resolutions, ...r }));
       showToast(`${_mergedWhat(d, `'${branch}'`)}${_mergeNote(d)}`);
       await loadWorktreesMonitor();
       await loadGitTree();
@@ -14831,7 +14912,7 @@
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) {
-          if (!stash && window.confirm(`Uncommitted changes block switching to "${name}".\n\nStash your changes and switch now?`)) {
+          if (!stash && /would be overwritten/.test(d.detail || '') && window.confirm(`Uncommitted changes block switching to "${name}".\n\nStash your changes and switch now?`)) {
             return switchHeaderBranch(name, true);
           }
           showToast(d.detail || `Could not switch to branch ${name}`, 'error');
@@ -14843,7 +14924,10 @@
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
         const prevFile = currentFile;
         closeAssetPreview();
-        currentFile = null;
+        // Typed while the server answered: it stays, and saving asks first when the files differ.
+        const unsaved = currentFile && window.getEditorValue() !== window.ideBaseline;
+        if (unsaved) showToast(`Now on branch ${d.current || name}. Your unsaved text stays in the editor.`, true);
+        else currentFile = null;
         await loadNativeWorktrees();
         if (typeof loadFiles === 'function') await loadFiles();
         if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
@@ -14858,7 +14942,8 @@
       }
     }
 
-    async function createBranchFromHeader() {
+    const createBranchFromHeader = () => once('branch', createBranchFromHeaderNow);
+    async function createBranchFromHeaderNow() {
       const inp = document.getElementById('headerNewBranchInput');
       const name = (inp?.value || '').trim();
       if (!name) {
@@ -14866,6 +14951,7 @@
         return;
       }
       try {
+        if (!await saveOpenFile()) return;
         const res = await fetch('/api/scm/branches', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -14881,6 +14967,7 @@
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(`Created & switched to branch ${d.current || name}`, 'success');
+        await loadNativeWorktrees();  // from a worktree it leads back to the paper's main folder
         if (typeof refreshAll === 'function') await refreshAll();
         else {
           if (typeof loadFiles === 'function') loadFiles();
@@ -15025,7 +15112,10 @@
       // Next round default & dirty notice
       const nextRound = history.length ? Math.max(...history.map(r => r.round || 1)) + 1 : 1;
       const roundInp = document.getElementById('subRoundInput');
-      if (roundInp && document.activeElement !== roundInp) roundInp.value = String(nextRound);
+      // A round that the author typed stays: only what was offered is offered anew.
+      if (roundInp && document.activeElement !== roundInp && ['', roundInp.dataset.offered ?? '1'].includes(roundInp.value)) {
+        roundInp.value = roundInp.dataset.offered = String(nextRound);
+      }
       const verInp = document.getElementById('subVersionInput');
       if (verInp && document.activeElement !== verInp && !verInp.value) verInp.placeholder = `v${nextRound}.0`;
       const relChk = document.getElementById('subPublishReleaseChk');
@@ -15119,9 +15209,12 @@
       renderSubmissionState(data);
     }
 
-    async function submitPaperLock() {
+    const submitPaperLock = () => once('submit', submitPaperLockNow);
+    async function submitPaperLockNow() {
+      if (!await saveOpenFile()) return;  // what is typed belongs to the submission
       const venue = (document.getElementById('subVenueInput')?.value || '').trim();
-      const roundVal = Number(document.getElementById('subRoundInput')?.value || 1);
+      const roundInput = document.getElementById('subRoundInput');
+      const roundVal = roundInput?.value ? Number(roundInput.value) : null;  // empty: the next one
       const version_label = (document.getElementById('subVersionInput')?.value || '').trim();
       const note = (document.getElementById('subNoteInput')?.value || '').trim();
       const auto_commit = Boolean(document.getElementById('subAutoCommitChk')?.checked);
@@ -15135,9 +15228,11 @@
       if (!res.ok) return showToast(data.detail || 'Could not lock submission', true);
       if (document.getElementById('subNoteInput')) document.getElementById('subNoteInput').value = '';
       if (document.getElementById('subVersionInput')) document.getElementById('subVersionInput').value = '';
+      if (roundInput) roundInput.value = '';
       renderSubmissionState(data.state);
       loadVersions();
       const warn = data.release_error ? ` (Release skipped: ${data.release_error})` : '';
+      if (data.push_error) return showToast(`Locked ${data.record.tag}, but the push failed: ${data.push_error}`, true);
       showToast(`Locked ${data.record.tag}${warn}`);
     }
 
@@ -15296,7 +15391,8 @@
       list.innerHTML = mainRow + (wtRows || '<div class="text-center text-[11px] text-zinc-500 py-3">No isolated worktrees yet. Create one below.</div>');
     }
 
-    async function createWorktreeFromHeader() {
+    const createWorktreeFromHeader = () => once('worktree', createWorktreeFromHeaderNow);
+    async function createWorktreeFromHeaderNow() {
       const inp = document.getElementById('headerNewWorktreeInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);
@@ -15322,6 +15418,7 @@
       document.getElementById('headerSubmissionPopover')?.classList.add('hidden');
       if (window.v17ActiveWorktree !== wid) {
         await switchActiveWorktree(wid);
+        if (window.v17ActiveWorktree !== wid) return;  // refused, and said: never merge another one instead
       }
       await openMergeCenter();
     }
@@ -15347,7 +15444,7 @@
     async function switchActiveWorktree(wid) {
       if (!await saveOpenFile()) return;
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/activate`, { method: 'POST' });
-      if (!res.ok) return showToast('Could not switch worktree', true);
+      if (!res.ok) return showToast(`Could not switch worktree: ${await apiError(res)}`, true);
       window.v17ChatAutoWorktree = null;
       window.v17ActiveWorktree = wid;
       ideWorkspace = wid;
@@ -15482,7 +15579,21 @@
 
     async function loadWorktreeTabDiff(wid) {
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/diff`).catch(() => null);
-      if (!res || !res.ok) return;
+      if (!res || !res.ok) {
+        const why = await apiError(res);
+        if (wid !== window.wtTabSelectedId || window.wtTabDiffData?.worktree_id === wid) return;
+        wtDiffShown = '';  // never the changes of the worktree before, under this one's buttons
+        window.wtTabDiffData = null;
+        showWtMergeState({});
+        document.getElementById('wtTabTitle').textContent = wid.replace(/^wt-/, '');
+        document.getElementById('wtTabBranchPill')?.classList.add('hidden');
+        document.getElementById('wtTabDirtyBar')?.classList.add('hidden');
+        document.getElementById('wtTabSummary').textContent = '';
+        document.getElementById('wtTabFileCount').textContent = '0';
+        document.getElementById('wtTabFileList').innerHTML = '';
+        document.getElementById('wtTabDiffViewer').innerHTML = `<div class="text-center text-rose-300 py-16">${escHtml(why)}</div>`;
+        return;
+      }
       const text = await res.text();
       if (wid !== window.wtTabSelectedId) return;  // another worktree was picked meanwhile
       const d = JSON.parse(text);
@@ -15515,7 +15626,21 @@
     let wtWatching = false;
 
     // What main already holds is not offered again: the merge buttons go, and the page says why.
+    let wtMergingShown = '';
     function showWtMergeState(d) {
+      const wid = window.wtTabSelectedId;
+      if (wtProposalsOf !== wid) {  // proposals belong to the worktree they were made for
+        window.wtTabConflictProposals = [];
+        document.getElementById('wtTabConflictBox')?.classList.add('hidden');
+      }
+      // An Update from main that stopped at conflicts stays open, also after a reload.
+      const unsettled = Boolean((d.conflicts || []).length);
+      const merging = JSON.stringify([wid, Boolean(d.merging), unsettled]);
+      if (merging !== wtMergingShown) {
+        wtMergingShown = merging;
+        for (const id of ['btnWtTabAiResolve', 'btnWtTabPickConflicts']) document.getElementById(id).classList.toggle('hidden', !unsettled);
+        document.getElementById('btnWtTabAbortMerge').classList.toggle('hidden', !d.merging);
+      }
       const nothing = d.merge_state !== 'left';
       for (const id of ['btnWtTabMerge', 'btnWtTabMergePick', 'btnWtTabValidate']) document.getElementById(id).classList.toggle('hidden', nothing);
       for (const id of ['chkWtTabAutoCommit', 'chkWtTabCompileGate']) document.getElementById(id).closest('label').classList.toggle('hidden', nothing);
@@ -15581,10 +15706,12 @@
 
     function parseUnifiedPatchLines(patch) {
       const rows = [];
-      let oldLn = 0, newLn = 0;
+      let oldLn = 0, newLn = 0, head = true;  // above the first hunk `---` and `+++` name files
       for (const raw of String(patch || '').split('\n')) {
-        if (raw.startsWith('diff --git ') || raw.startsWith('index ') || raw.startsWith('--- ') || raw.startsWith('+++ ')) continue;
+        if (raw.startsWith('diff --git ')) head = true;
+        if (raw.startsWith('diff --git ') || raw.startsWith('index ') || (head && (raw.startsWith('--- ') || raw.startsWith('+++ ')))) continue;
         if (raw.startsWith('@@')) {
+          head = false;
           const m = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
           if (m) { oldLn = Number(m[1]); newLn = Number(m[2]); }
           rows.push({ kind: 'hunk', text: raw });
@@ -15669,7 +15796,8 @@
         : `<div class="text-center text-zinc-500 py-16">${all.length ? 'Nothing is left to merge. Pick a file on the left to see what was merged.' : `Nothing differs from <span class="font-mono text-zinc-300">${escHtml(d.base || 'main')}</span>.`}</div>`;
     }
 
-    async function createWorktreeFromTab() {
+    const createWorktreeFromTab = () => once('worktree', createWorktreeFromTabNow);
+    async function createWorktreeFromTabNow() {
       const inp = document.getElementById('wtTabNewInput');
       const name = (inp?.value || '').trim();
       if (!name) return showToast('Enter a worktree name first', true);
@@ -15689,7 +15817,7 @@
 
     async function openWorktreeInIde(wid) {
       await switchActiveWorktree(wid);
-      switchTab('ide');
+      if (window.v17ActiveWorktree === wid) switchTab('ide');
     }
 
     async function openSelectedWorktreeInIde() {
@@ -15698,11 +15826,13 @@
 
     async function openFileInWorktreeIde(wid, path) {
       if (wid && window.v17ActiveWorktree !== wid) await switchActiveWorktree(wid);
+      if (wid && window.v17ActiveWorktree !== wid) return;
       switchTab('ide');
       if (path && typeof openFile === 'function') await openFile(path);
     }
 
     window.wtTabConflictProposals = [];
+    let wtProposalsOf = null;
 
     async function wtTabCommitChanges() {
       if (!window.wtTabSelectedId) return;
@@ -15734,12 +15864,10 @@
         return showToast(d.detail || 'Sync from main failed', true);
       }
       const hasConflicts = d.status === 'conflicts';
-      document.getElementById('btnWtTabAiResolve')?.classList.toggle('hidden', !hasConflicts);
-      document.getElementById('btnWtTabPickConflicts')?.classList.toggle('hidden', !hasConflicts);
-      document.getElementById('btnWtTabAbortMerge')?.classList.toggle('hidden', !hasConflicts);
       setWtTabStatus(`Update from main: ${d.status}`, hasConflicts);
       await loadWorktreeTabDiff(window.wtTabSelectedId);
       showToast(`Update from main: ${d.status}`, hasConflicts);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabAbortMerge() {
@@ -15754,21 +15882,25 @@
       setWtTabStatus(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
       showToast(d.aborted ? 'Aborted in-progress merge' : 'No merge in progress');
       await loadWorktreesTab(window.wtTabSelectedId);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabAiResolve() {
       if (!window.wtTabSelectedId) return;
-      const res = await fetch(`/api/worktrees/${encodeURIComponent(window.wtTabSelectedId)}/resolve-conflicts`, {
+      const wid = window.wtTabSelectedId;
+      const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/resolve-conflicts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: document.getElementById('activeChatAgentSelect')?.value || 'claude' }),
       });
       const d = await res.json().catch(() => ({}));
+      if (wid !== window.wtTabSelectedId) return;  // another worktree was picked meanwhile
       if (!res.ok) {
         setWtTabStatus(d.detail || 'AI conflict resolution failed', true);
         return showToast(d.detail || 'AI conflict resolution failed', true);
       }
       window.wtTabConflictProposals = d.proposals || [];
+      wtProposalsOf = wid;
       const box = document.getElementById('wtTabConflictBox');
       const pre = document.getElementById('wtTabConflictPreview');
       if (box && pre) {
@@ -15802,6 +15934,7 @@
       setWtTabStatus(`Applied ${(d.applied || []).length} resolution(s)`);
       showToast(`Applied ${(d.applied || []).length} resolution(s)`);
       await loadWorktreesTab(window.wtTabSelectedId);
+      if (window.wtTabSelectedId === ideWorkspace) await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabValidate() {
@@ -15818,7 +15951,8 @@
       setWtTabStatus(d.ok ? `✓ Ready to merge into main${kept}` : (d.errors || [d.detail]).join(' · '), !d.ok);
     }
 
-    async function wtTabMergeIntoMain(local_resolutions = {}) {
+    const wtTabMergeIntoMain = (local_resolutions = {}) => oneMerge(() => wtTabMergeIntoMainNow(local_resolutions));
+    async function wtTabMergeIntoMainNow(local_resolutions) {
       if (!window.wtTabSelectedId) return;
       const compile_check = Boolean(document.getElementById('chkWtTabCompileGate')?.checked);
       const auto_commit = Boolean(document.getElementById('chkWtTabAutoCommit')?.checked);
@@ -15832,7 +15966,7 @@
         setWtTabStatus(d.detail || 'Merge failed', true);
         return showToast(d.detail || 'Merge failed', true);
       }
-      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => wtTabMergeIntoMain(r));
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => wtTabMergeIntoMain({ ...local_resolutions, ...r }));
       setWtTabStatus(`✓ ${_mergedWhat(d)}${d.auto_committed ? ' · worktree auto-committed' : ''}${_mergeNote(d)}`);
       showToast(`${_mergedWhat(d)}${_mergeNote(d)}`);
       await loadWorktreesTab(window.wtTabSelectedId);
@@ -15874,6 +16008,7 @@
       if (!window.v17ActiveWorktree || window.v17ActiveWorktree === 'main') {
         return showToast('Switch to a Worktree first to open Merge Center', true);
       }
+      if (!await saveOpenFile()) return;  // what is typed is a change to merge
       document.getElementById('mergeCenterModal')?.classList.remove('hidden');
       document.getElementById('mergeCenterTitle').textContent = window.v17ActiveWorktree;
       const pre = document.getElementById('mergeCenterDiff');
@@ -16030,7 +16165,7 @@
     function _mergePickTakeForKey(key) {
       const mp = window.mergePick;
       if (!mp) return;
-      const [, path, part] = key.split('|');
+      const path = key.slice(2, key.lastIndexOf('|')), part = key.slice(key.lastIndexOf('|') + 1);
       const f = (mp.preview.files || []).find(x => x.path === path);
       if (!f) return;
       if (f.whole_file) { mp.sel[path] = true; return; }
@@ -16339,7 +16474,23 @@
       await openFile(currentFile);
     }
 
-    async function mergeSelectedParts(local_resolutions = {}) {
+    // One merge at a time: a second press would report on the first one's files.
+    let mergeRunning = false;
+    async function oneMerge(run) {
+      if (mergeRunning) return;
+      mergeRunning = true;
+      try {
+        await run();
+      } finally {
+        mergeRunning = false;
+        renderMergePicker();  // also when the server did not answer: the button works again
+      }
+    }
+
+    // `local_resolutions` holds what was settled so far: a file that changes meanwhile is asked
+    // again on its own, and the others keep their answers.
+    const mergeSelectedParts = (local_resolutions = {}) => oneMerge(() => mergeSelectedPartsNow(local_resolutions));
+    async function mergeSelectedPartsNow(local_resolutions) {
       const mp = window.mergePick;
       const selection = _mergePickSelection();
       if (!mp || !Object.keys(selection).length) return showToast('Pick at least one file or hunk', true);
@@ -16368,9 +16519,12 @@
       }
       if (d.merged === false) {
         if (btn) btn.disabled = false;
-        return openLocalMerge(d.local_conflicts || [], r => mergeSelectedParts(r));
+        return openLocalMerge(d.local_conflicts || [], r => mergeSelectedParts({ ...local_resolutions, ...r }));
       }
-      const left = d.skipped_hunks ? ` · ${d.skipped_hunks} part(s) left in the worktree` : '';
+      const rest = mp.preview.files.reduce((n, f) => n + (f.whole_file
+        ? Number(!f.in_main && !mp.sel[f.path])
+        : f.hunks.filter(h => !h.in_main && !mp.sel[f.path].has(h.id)).length), 0);
+      const left = d.skipped_hunks && rest ? ` · ${rest} part(s) left in the worktree` : '';
       showToast(`${_mergedWhat(d)}${left}${_mergeNote(d)}`);
       await loadMergePicker();
       const st = document.getElementById('mergeCenterStatus');
@@ -16383,6 +16537,7 @@
     }
 
     window.syncConflicts = null;
+    let syncConflictsOf = {};  // path -> the conflict that its choices were made for
 
     async function loadSyncConflicts() {
       const wid = window.v17ActiveWorktree;
@@ -16390,7 +16545,14 @@
       const res = await fetch(`/api/worktrees/${encodeURIComponent(wid)}/conflicts`);
       const d = await res.json().catch(() => ({}));
       window.syncConflicts = res.ok ? d : null;
-      for (const k of Object.keys(window.regionChoices)) if (k.startsWith('s|') && !(d.conflicts || []).some(c => k === `s|${c.path}`)) delete window.regionChoices[k];
+      // A choice stands for the conflict it was made for, not for a later one or another worktree's.
+      const now = Object.fromEntries((d.conflicts || []).map(c => [c.path, JSON.stringify([wid, c])]));
+      for (const picks of [window.regionChoices, window.sideChoices]) for (const k of Object.keys(picks)) {
+        const path = k.slice(2).replace(/\|side$/, '');
+        if (k.startsWith('s|') && (!now[path] || now[path] !== syncConflictsOf[path])) delete picks[k];
+      }
+      syncConflictsOf = now;
+      document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', !(d.conflicts || []).length);
       box?.classList.toggle('hidden', !(res.ok && d.merging && (d.conflicts || []).length));
       renderSyncConflicts();
     }
@@ -16456,6 +16618,7 @@
       for (const k of Object.keys(window.sideChoices)) if (k.startsWith('s|')) delete window.sideChoices[k];
       await Promise.all([loadSyncConflicts(), loadMergePicker()]);
       if (typeof loadFiles === 'function') loadFiles();
+      await _reloadOpenFileAfterMerge();
     }
 
     async function abortMergeCenterSync() {
@@ -16465,6 +16628,7 @@
       if (!res.ok) return showToast(d.detail || 'Abort failed', true);
       showToast('Update from main aborted');
       await Promise.all([loadSyncConflicts(), loadMergePicker()]);
+      await _reloadOpenFileAfterMerge();
     }
 
     async function wtTabChooseParts() {
@@ -16480,10 +16644,10 @@
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/sync-from-main`, { method: 'POST' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) return showToast(d.detail || 'Sync from main failed', true);
-      document.getElementById('btnAiResolveConflicts')?.classList.toggle('hidden', d.status !== 'conflicts');
       await Promise.all([loadMergePicker(), loadSyncConflicts()]);
       document.getElementById('mergeCenterStatus').textContent = `Sync status: ${d.status}`;
       showToast(`Update from main: ${d.status}`);
+      await _reloadOpenFileAfterMerge();
     }
 
     async function resolveMergeCenterConflicts() {
@@ -16513,7 +16677,8 @@
       document.getElementById('mergeCenterStatus').textContent = d.ok ? `✓ Ready to merge into main${kept}` : (d.errors || [d.detail]).join(' · ');
     }
 
-    async function executeWorktreeMerge(local_resolutions = {}) {
+    const executeWorktreeMerge = (local_resolutions = {}) => oneMerge(() => executeWorktreeMergeNow(local_resolutions));
+    async function executeWorktreeMergeNow(local_resolutions) {
       const compile_check = Boolean(document.getElementById('chkMergeCompileGate')?.checked);
       const auto_commit = Boolean(document.getElementById('chkMergeAutoCommit')?.checked);
       const res = await fetch(`/api/worktrees/${encodeURIComponent(window.v17ActiveWorktree)}/merge`, {
@@ -16527,7 +16692,7 @@
         if (st) st.textContent = d.detail || 'Merge failed';
         return showToast(d.detail || 'Merge failed', true);
       }
-      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => executeWorktreeMerge(r));
+      if (d.merged === false) return openLocalMerge(d.local_conflicts || [], r => executeWorktreeMerge({ ...local_resolutions, ...r }));
       showToast(`${_mergedWhat(d)}${_mergeNote(d)}`);
       closeMergeCenter();
       await loadNativeWorktrees();
@@ -17735,7 +17900,7 @@
       }
       cfData = data;
       const ids = new Set(cfAll().map(h => h.id));
-      cfChoices = Object.fromEntries(Object.entries(cfChoices).filter(([id]) => ids.has(id)));
+      cfChoices = Object.fromEntries(Object.entries({ ...cfDraft(), ...cfChoices }).filter(([id]) => ids.has(id)));
       cfFile = Math.min(cfFile, data.files.length - 1);
       cfReviewing = false;
       cfEl('conflictModal').classList.remove('hidden');
@@ -17855,8 +18020,16 @@
         chip.className = `px-2 py-0.5 rounded-full text-[10px] ${choice ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'}`;
         const area = card.querySelector('textarea');
         if (area && area !== typing) area.value = cfResultText(unit);
-        if (area && choice && unit.whole && choice.take !== 'edit' && unit[`${choice.take}_deleted`]) area.value = '(the file will be deleted)';
+        // Only a hint: as text in the box it would become part of the file once the author types.
+        if (area) area.placeholder = choice && unit.whole && choice.take !== 'edit' && unit[`${choice.take}_deleted`] ? '(the file will be deleted)' : 'Pick a side, or write the result here';
       });
+      try { sessionStorage.setItem(cfKept(), JSON.stringify(cfChoices)); } catch (_) {}
+    }
+
+    // What is chosen and written so far outlives a reload of the page.
+    const cfKept = () => `leafgit-conflicts:${shownPaper}`;
+    function cfDraft() {
+      try { return JSON.parse(sessionStorage.getItem(cfKept())) || {}; } catch (_) { return {}; }
     }
 
     function cfSetCurrent(id) { cfCurrent = id; cfRefresh(document.activeElement); }
@@ -17950,6 +18123,7 @@
       });
       if (!data) return;
       cfChoices = {};
+      try { sessionStorage.removeItem(cfKept()); } catch (_) {}
       closeConflicts();
       await loadFiles();
       if (currentFile) await openFile(currentFile);

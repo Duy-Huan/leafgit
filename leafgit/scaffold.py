@@ -10,6 +10,8 @@ import contextlib
 import re
 import shutil
 import tempfile
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any
 
@@ -101,11 +103,11 @@ def create_project(
         if not parent.is_absolute() or not parent.is_dir():
             raise ScaffoldError(f"No such folder: {parent}")
         target = parent.resolve() / name
-        existed = target.exists() or target.is_symlink()
-        if existed and (target.is_symlink() or not target.is_dir() or any(target.iterdir())):
-            raise ScaffoldError(f"{target} already exists and is not an empty folder.")
-        saved = _new_template(config_dir, save_template) if save_template else None
-        with tempfile.TemporaryDirectory(prefix="leafgit-new-") as scratch:
+        with _alone(target), tempfile.TemporaryDirectory(prefix="leafgit-new-") as scratch:
+            existed = target.exists() or target.is_symlink()
+            if existed and (target.is_symlink() or not target.is_dir() or any(target.iterdir())):
+                raise ScaffoldError(f"{target} already exists and is not an empty folder.")
+            saved = _new_template(config_dir, save_template) if save_template else None
             source, skipped = None, []
             if zip_file:
                 source = Path(scratch) / "template"
@@ -158,6 +160,23 @@ def create_project(
     # ValueError covers a refused GitHub name (RemoteError).
     except (OSError, ValueError, GitError, OverleafError, RegistryError, RepoLayoutError) as exc:
         raise ScaffoldError(str(exc)) from exc
+
+
+_creating: set[Path] = set()
+_creating_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def _alone(target: Path) -> Iterator[None]:
+    """A second request for the same folder would undo what the first one is writing there."""
+    with _creating_lock:
+        if target in _creating:
+            raise ScaffoldError(f"{target} is already being created.")
+        _creating.add(target)
+    try:
+        yield
+    finally:
+        _creating.discard(target)
 
 
 def _fill(

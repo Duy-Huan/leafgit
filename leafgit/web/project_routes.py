@@ -168,7 +168,10 @@ def project_router(
             name=req.project_name.strip(),
             on_event=_on_event,
         )
-        jobs.add(job)
+        try:
+            jobs.add(job)
+        except LifecycleError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"import_job_id": job.id, **job.snapshot()}
 
     @router.get("/api/import-jobs/{job_id}")

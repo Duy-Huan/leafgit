@@ -6,7 +6,6 @@ excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignor
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
@@ -17,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from leafgit.fsutil import atomic_write_text
-from leafgit.git_ops import PLAIN_NAMES, parse_porcelain_z
+from leafgit.git_ops import PLAIN_NAMES, english, parse_porcelain_z
 from leafgit.worktree_registry import (
     BRANCH_PREFIX,
     WORKTREES_REL,
@@ -46,7 +45,7 @@ def _git(
         errors="replace",
         capture_output=True,
         check=False,
-        env=None if index is None else {**os.environ, "GIT_INDEX_FILE": str(index)},
+        env=english() if index is None else {**english(), "GIT_INDEX_FILE": str(index)},
     )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"git {' '.join(args)} failed"
@@ -292,6 +291,9 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
     main_branch = branch_proc.stdout.strip() or "main"
     main_stats = worktree_diff_stats(root, base_ref=main_branch)
 
+    # A worktree whose folder is gone is not the workspace: the page works in main then.
+    current = data.worktrees.get(data.active_worktree_id or "")
+    active = current.worktree_id if current and (root / current.rel_path).is_dir() else None
     entries: list[dict[str, Any]] = []
     for rec in data.worktrees.values():
         wt_path = root / rec.rel_path
@@ -310,7 +312,7 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
         entries.append(
             {
                 **rec.model_dump(mode="json"),
-                "active": data.active_worktree_id == rec.worktree_id,
+                "active": active == rec.worktree_id,
                 "exists": exists,
                 **stats,
             }
@@ -318,6 +320,6 @@ def worktree_status_summary(repo_path: Path) -> dict[str, Any]:
     return {
         "main_branch": main_branch,
         "main_dirty": main_stats["dirty"],
-        "active_worktree_id": data.active_worktree_id,
+        "active_worktree_id": active,
         "worktrees": entries,
     }

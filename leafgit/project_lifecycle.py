@@ -19,8 +19,14 @@ from typing import Any
 from leafgit import platforms
 from leafgit.desktop import DesktopError, list_folders
 from leafgit.fsutil import atomic_write_text
-from leafgit.git_ops import GitManager
-from leafgit.registry import PROJECT_NAME, ProjectConfig, ProjectNotFoundError, ProjectRegistry
+from leafgit.git_ops import GitManager, english
+from leafgit.registry import (
+    PROJECT_NAME,
+    ProjectConfig,
+    ProjectNotFoundError,
+    ProjectRegistry,
+    RegistryError,
+)
 
 TRASH_DAYS = 7
 _URL_RE = re.compile(r"^(https://|ssh://|git@)[^\s]+$")
@@ -191,12 +197,15 @@ def bootstrap_project(
     reattached = (real / ".leafgit").is_dir()
     (real / ".leafgit").mkdir(exist_ok=True)
     chosen, number = base, 2
-    taken = {p.name for p in registry.list_projects()}
-    while chosen in taken:
-        chosen, number = f"{base}-{number}", number + 1
     main_tex = find_main_tex(real)
     branch = GitManager(real).run_raw(["branch", "--show-current"]).stdout.strip() or "main"
-    registry.add_project(chosen, real, "local_only", main_tex=main_tex, branch=branch)
+    with registry.changing():  # the list as it is now: a clone may have taken minutes
+        if existing := _registered_name(registry, real):
+            raise LifecycleError(f"Already a project: '{existing}'. Open it instead.")
+        taken = {p.name for p in registry.list_projects()}
+        while chosen in taken:
+            chosen, number = f"{base}-{number}", number + 1
+        registry.add_project(chosen, real, "local_only", main_tex=main_tex, branch=branch)
     registry.set_active(chosen)
     return {
         "name": chosen,
@@ -273,6 +282,7 @@ def delete_project(
         )
     if before_delete is not None:
         before_delete(proj)
+    was_active = registry._data.active_project == name
     registry.remove_project(name)  # first: a half-deleted folder must not stay registered
     if not real.exists():
         return {"removed": name, "mode": mode}
@@ -281,9 +291,15 @@ def delete_project(
             trash = trash_dir(config_dir)
             trash.mkdir(parents=True, exist_ok=True)
             dest = trash / f"{name}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
-            shutil.move(str(real), str(dest))
             meta = {"name": name, "original_path": str(real), "deleted_at": time.time()}
-            (trash / f"{dest.name}.json").write_text(json.dumps(meta), encoding="utf-8")
+            record = trash / f"{dest.name}.json"
+            atomic_write_text(record, json.dumps(meta))  # first: a paper there needs its record
+            try:
+                shutil.move(str(real), str(dest))
+            except OSError:
+                if not dest.exists():
+                    record.unlink()
+                raise
             return {"removed": name, "mode": mode, "trash_path": str(dest)}
         shutil.rmtree(real)
     except OSError as exc:
@@ -291,6 +307,8 @@ def delete_project(
         registry.update_project(
             name, **proj.model_dump(exclude={"name"})
         )  # its locks and settings too
+        if was_active:
+            registry.set_active(name)
         raise LifecycleError(f"Could not remove the folder: {exc}") from exc
     return {"removed": name, "mode": mode}
 
@@ -411,14 +429,14 @@ class GitHubCloneJob:
     def _redact(self, text: str) -> str:
         return text.replace(self.token, "<redacted>") if self.token else text
 
-    def _finish(self, status: str, error: str = "") -> None:
+    def _finish(self, status: str, error: str = "", *, ours: bool = True) -> None:
         self.status, self.error = status, self._redact(error)
-        if status != "done":
+        if status != "done" and ours:
             shutil.rmtree(self.target, ignore_errors=True)  # no half-cloned folder is left
         self._emit()
 
     def _run(self) -> None:
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        env = {**english(), "GIT_TERMINAL_PROMPT": "0"}
         askpass = ""
         if self.token:
             fd, askpass = tempfile.mkstemp(prefix="lgit-askpass-")
@@ -466,10 +484,14 @@ class GitHubCloneJob:
             return self._finish("cancelled")
         if code != 0:
             lines = tail.strip().splitlines()
-            return self._finish("failed", lines[-1] if lines else "clone failed")
+            # Git refused a folder with files: they are not from this clone.
+            ours = "already exists and is not an empty directory" not in tail
+            # After its reason Git may give advice, over several lines.
+            said = [line for line in lines if line.startswith(("fatal:", "error:"))] or lines
+            return self._finish("failed", said[-1] if said else "clone failed", ours=ours)
         try:
             self.project = bootstrap_project(self.registry, str(self.target), name=self.name)
-        except LifecycleError as exc:
+        except (LifecycleError, RegistryError, OSError) as exc:
             return self._finish("failed", str(exc))
         self.percent = 100
         return self._finish("done")
@@ -480,9 +502,13 @@ class JobRegistry:
 
     def __init__(self) -> None:
         self._jobs: dict[str, GitHubCloneJob] = {}
+        self._lock = threading.Lock()
 
     def add(self, job: GitHubCloneJob) -> GitHubCloneJob:
-        self._jobs[job.id] = job
+        with self._lock:
+            if any(j.target == job.target and j.status == "running" for j in self._jobs.values()):
+                raise LifecycleError(f"{job.target} is already being imported.")
+            self._jobs[job.id] = job
         job.start()
         return job
 

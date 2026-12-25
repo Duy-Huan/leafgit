@@ -233,6 +233,7 @@ class RemoteSyncEventRequest(BaseModel):
     remote_url: str | None = None
     model_name: str | None = None
     is_compaction: bool = False
+    repo: str = ""
 
 
 class RemoteSyncInstallRequest(BaseModel):
@@ -856,6 +857,15 @@ def create_app(
             return _registry().get_project(_page_paper.get() or None)
         except ProjectNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _project_of(repo: str) -> Any:
+        """The paper whose script calls (it need not be the active one)."""
+        if repo:
+            folder = Path(repo).resolve()
+            for proj in _registry().list_projects():
+                if Path(proj.path).resolve() in (folder, *folder.parents):  # also from a worktree
+                    return proj
+        return _active_project()
 
     def _shown_project() -> Any:
         """Like `_active_project`, or None without any paper."""
@@ -3188,7 +3198,7 @@ def create_app(
     async def remote_sync_event(req: RemoteSyncEventRequest) -> dict[str, Any]:
         from leafgit.remote_bridge import process_remote_sync_event
 
-        proj = _active_project()
+        proj = _project_of(req.repo)
         # A chat turn runs `claude -p`, whose hooks report it too; the chat has it already.
         chat_uid = (req.native_session_id or "").replace("-", "")
         if req.hook_event and _chat_busy(chat_uid):
@@ -4023,10 +4033,10 @@ def create_app(
         }
 
     @fastapi_app.get("/api/remote-sync/pending")
-    def remote_sync_pending(provider: str | None = Query(None)) -> dict[str, Any]:
+    def remote_sync_pending(provider: str | None = Query(None), repo: str = "") -> dict[str, Any]:
         from leafgit.remote_bridge import pop_pending_prompts
 
-        proj = _active_project()
+        proj = _project_of(repo)
         prompts = pop_pending_prompts(proj.path, provider=provider)
         return {"project": proj.name, "count": len(prompts), "prompts": prompts}
 
@@ -4692,6 +4702,7 @@ def create_app(
 
     @fastapi_app.post("/api/git/merge-branch")
     def git_merge_branch_api(req: GitMergeBranchRequest) -> dict[str, Any]:
+        from leafgit.worktree_manager import WorktreeError
         from leafgit.worktree_merge import commit_worktree
         from leafgit.worktree_registry import WorktreeRegistry
 
@@ -4699,11 +4710,11 @@ def create_app(
         # Auto-snapshot uncommitted edits inside a registered LeafGit worktree before merging.
         for rec in WorktreeRegistry(proj.path).list_records():
             if rec.branch == req.branch:
-                commit_worktree(
-                    proj.path,
-                    rec.worktree_id,
-                    f"Worktree {rec.name}: commit changes before merge",
-                )
+                note = f"Worktree {rec.name}: commit changes before merge"
+                try:
+                    commit_worktree(proj.path, rec.worktree_id, note)
+                except WorktreeError as exc:  # e.g. a conflict nobody settled yet
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
                 break
         try:
             res = GitManager(proj.path).merge_branch(req.branch, req.local_resolutions)

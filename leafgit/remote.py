@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 from leafgit import __version__, platforms, server
-from leafgit.fsutil import atomic_write_text
+from leafgit.fsutil import atomic_write_text, writing
 from leafgit.git_ops import GitError, GitManager
 from leafgit.registry import ProjectRegistry, get_default_config_dir
 
@@ -114,6 +114,13 @@ def _save(config_dir: Path | None, remotes: list[Remote]) -> None:
     atomic_write_text(_file(config_dir), yaml.safe_dump(data, sort_keys=False), mode=0o600)
 
 
+def _changing(config_dir: Path | None) -> contextlib.AbstractContextManager[None]:
+    """From reading the list to writing it back, no other process changes it."""
+    folder = _file(config_dir).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    return writing(folder)
+
+
 def get_remote(config_dir: Path | None, name: str) -> Remote:
     for remote in list_remotes(config_dir):
         if remote.name == name:
@@ -129,19 +136,21 @@ def add_remote(
     network: str = "manual",
     toolbox: str = DEFAULT_TOOLBOX,
 ) -> Remote:
-    remotes = list_remotes(config_dir)
-    if any(r.name == name for r in remotes):
-        raise RemoteError(f"A server named {name!r} already exists.")
-    used = {r.port for r in remotes}
-    port = next(p for p in range(FIRST_PORT, 65536) if p not in used)
-    remote = _validate(Remote(name, address, user, network, toolbox, port))
-    _save(config_dir, [*remotes, remote])
+    with _changing(config_dir):
+        remotes = list_remotes(config_dir)
+        if any(r.name == name for r in remotes):
+            raise RemoteError(f"A server named {name!r} already exists.")
+        used = {r.port for r in remotes}
+        port = next(p for p in range(FIRST_PORT, 65536) if p not in used)
+        remote = _validate(Remote(name, address, user, network, toolbox, port))
+        _save(config_dir, [*remotes, remote])
     return remote
 
 
 def remove_remote(config_dir: Path | None, name: str) -> None:
     disconnect(config_dir, name)
-    _save(config_dir, [r for r in list_remotes(config_dir) if r.name != name])
+    with _changing(config_dir):
+        _save(config_dir, [r for r in list_remotes(config_dir) if r.name != name])
     for suffix in ("json", "token", "projects.json", "log", "lock"):
         _path(config_dir, name, suffix).unlink(missing_ok=True)
 

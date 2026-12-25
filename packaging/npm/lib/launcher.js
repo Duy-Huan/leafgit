@@ -56,6 +56,12 @@ function venvPythonPath(venvPath) {
   return path.join(venvPath, "bin", "python");
 }
 
+// A system upgrade (say 3.13 to 3.14) leaves the libraries where the new Python does not look.
+function librariesMatch(venvPath) {
+  const python = path.basename(fs.realpathSync(venvPythonPath(venvPath)));
+  return !/^python3\.\d+$/.test(python) || fs.existsSync(path.join(venvPath, "lib", python));
+}
+
 function ensureVenv({
   pkgRoot,
   version,
@@ -69,7 +75,7 @@ function ensureVenv({
   const pyBin = venvPythonPath(venvPath);
   if (fs.existsSync(pyBin) && fs.existsSync(marker)) {
     try {
-      if (fs.readFileSync(marker, "utf8").trim() === String(version)) {
+      if (fs.readFileSync(marker, "utf8").trim() === String(version) && librariesMatch(venvPath)) {
         return pyBin;
       }
     } catch {

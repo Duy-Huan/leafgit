@@ -38,6 +38,7 @@ LOGIN_TIMEOUT = 360  # seconds
 MAX_FOLDERS = 1000
 UPDATE_TIMEOUT = 3600
 _BUSY_STATES = ("pending", "waiting")
+_beginning = threading.Lock()
 LOGIN_URLS = {
     "github": "https://github.com/login/device",
     "overleaf": "https://www.overleaf.com/login",
@@ -241,10 +242,15 @@ class Desktop:
             data = json.loads((self.root / f"{key}.json").read_text(encoding="utf-8"))
             updated = float(data["updated"])
             timeout = UPDATE_TIMEOUT if key == "update" else LOGIN_TIMEOUT
-            if data["state"] in _BUSY_STATES and time.time() - updated > timeout:
+            # A server that was killed in the middle must not keep the next try waiting.
+            gone = "pid" in data and not platforms.alive(int(data["pid"]))
+            if data["state"] in _BUSY_STATES and (gone or time.time() - updated > timeout):
                 state = {"state": "error", "message": "It did not finish in time."}
             else:
-                state = {"message": "", **{k: v for k, v in data.items() if k != "updated"}}
+                state = {
+                    "message": "",
+                    **{k: v for k, v in data.items() if k not in ("updated", "pid")},
+                }
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         return {"user_code": None, "name": None, "path": None, **state}
@@ -259,15 +265,18 @@ class Desktop:
 
     def set_status(self, key: str, state: str, message: str = "", **extra: Any) -> None:
         data = {"state": state, "message": message, "updated": time.time(), **extra}
+        if state in _BUSY_STATES:
+            data["pid"] = os.getpid()
         atomic_write_text(self.root / f"{key}.json", json.dumps(data), mode=0o600)
 
     def begin(self, key: str, work: Callable[[], None], needs_display: bool = True) -> None:
         """Run an action in the background, one at a time."""
         if needs_display and not self.available:
             raise DesktopError("No desktop session: start LeafGit with `lgit up` from one.")
-        if self.status(key)["state"] in _BUSY_STATES:
-            raise DesktopError("This is already in progress.")
-        self.set_status(key, "pending", "Starting...")
+        with _beginning:  # two requests at once must not both start it
+            if self.status(key)["state"] in _BUSY_STATES:
+                raise DesktopError("This is already in progress.")
+            self.set_status(key, "pending", "Starting...")
         threading.Thread(target=work, daemon=True).start()
 
     # --- projects -----------------------------------------------------------------------
