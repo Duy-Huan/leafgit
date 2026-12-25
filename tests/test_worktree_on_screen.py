@@ -12,11 +12,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from leafgit import agent_runner
 from leafgit.fsutil import writing
 from leafgit.orchestra import PaperOrchestra
 from leafgit.registry import ProjectRegistry
 from leafgit.reviews_manager import ReviewsManager
 from leafgit.scoped_edit import ScopedEditStore
+from leafgit.web import chat_terminal_routes
 from leafgit.web.app import create_app
 from tests.reviews import triage
 
@@ -132,14 +134,12 @@ def test_a_paper_that_is_busy_does_not_stop_the_server(
 
 
 def test_a_message_waits_when_another_tab_was_faster(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import leafgit.web.chat_terminal_routes as terminal
-    from leafgit import agent_runner
-
-    chat = _chat(client)
+    ProjectRegistry().add_project("paper", sample_git_repo, "local_only")
     go_on = threading.Event()
     asked: list[str] = []
+    looks: list[bool] = []
 
     def agent(_provider: str, prompt: str, _cwd: Path, **_more: Any) -> str:
         asked.append(prompt)
@@ -148,21 +148,24 @@ def test_a_message_waits_when_another_tab_was_faster(
 
     def other_tab(*_a: Any, **_k: Any) -> str:
         """While the queued message is on its way, another tab sends one of its own."""
-        monkeypatch.setattr(terminal, "holds_session", lambda *_a, **_k: "")
-        assert client.get(f"{url}/queue").json()["running"]
-        body = {"provider": "codex", "prompt": "faster", "run": True, "session_id": chat}
-        assert client.post("/api/remote-sync/dispatch", json=body).status_code == 200
+        if not looks:
+            looks.append(client.get(f"{url}/queue").json()["running"])
+            body = {"provider": "codex", "prompt": "faster", "run": True, "session_id": chat}
+            assert client.post("/api/remote-sync/dispatch", json=body).status_code == 200
         return ""
 
-    url = f"/api/agent/sessions/{chat}"
     monkeypatch.setattr(agent_runner, "run_agent", agent)
-    monkeypatch.setattr(terminal, "holds_session", other_tab)
-    answer = client.post(f"{url}/queue", json={"prompt": "slower", "provider": "codex"}).json()
-    assert answer["started"] is False
-    assert [item["prompt"] for item in answer["queue"]] == ["slower"]
-    go_on.set()
-    end = time.monotonic() + 30
-    while client.get(f"{url}/queue").json() != {"queue": [], "running": False}:
-        assert time.monotonic() < end
-        time.sleep(0.05)
+    monkeypatch.setattr(chat_terminal_routes, "holds_session", other_tab)  # before the app reads it
+    with TestClient(create_app(config_dir=config_dir)) as client:
+        chat = _chat(client)
+        url = f"/api/agent/sessions/{chat}"
+        answer = client.post(f"{url}/queue", json={"prompt": "slower", "provider": "codex"}).json()
+        assert looks == [True]  # nobody may take the chat for idle meanwhile
+        assert answer["started"] is False
+        assert [item["prompt"] for item in answer["queue"]] == ["slower"]
+        go_on.set()
+        end = time.monotonic() + 30
+        while client.get(f"{url}/queue").json() != {"queue": [], "running": False}:
+            assert time.monotonic() < end
+            time.sleep(0.05)
     assert ["faster" in asked[0], "slower" in asked[1], len(asked)] == [True, True, 2]
