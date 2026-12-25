@@ -13142,6 +13142,7 @@
       loadAuthStatus();
       loadAccount();
       refreshHostBridgeStatus();
+      for (const provider of Object.keys(BROWSER_LOGIN_CONFIG)) startBrowserLogin(provider, true);
       showSettings(section);
     }
 
@@ -13343,7 +13344,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cookie }),
       });
-      if (!res.ok) return showToast('Failed to save Overleaf cookie', true);
+      if (!res.ok) return showToast(`Failed to save Overleaf cookie: ${await apiError(res)}`, true);
       document.getElementById('authOlCookieInput').value = '';
       await loadAuthStatus();
       showToast('Overleaf cookie saved for 2-way auto-sync!');
@@ -13355,7 +13356,7 @@
       const res = await fetch('/api/auth/test', { method: 'POST' }).catch(() => null);
       if (!res || !res.ok) return (el.textContent = 'Test failed');
       const d = await res.json();
-      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.detail}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
+      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.username || d.github.error || ''}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
     }
 
     loadAuthStatus();
@@ -13389,7 +13390,7 @@
           btn.disabled = true;
           btn.title = HOST_BRIDGE_LOGIN_TOOLTIP;
         } else {
-          btn.disabled = Boolean(browserLoginPolls[provider]);
+          btn.disabled = Boolean(browserLoginPolls[provider] && !browserLoginPolls[provider].looking);
           btn.title = '';
         }
       }
@@ -13522,20 +13523,26 @@
       delete browserLoginPolls[provider];
     }
 
-    async function startBrowserLogin(provider) {
+    // `resume`: follow a sign-in that is already running (started before a reload, or in another tab).
+    async function startBrowserLogin(provider, resume = false) {
       const cfg = BROWSER_LOGIN_CONFIG[provider];
       if (!cfg) return;
-      if (browserLoginPolls[provider]) return;
+      const running = browserLoginPolls[provider];
+      if (running && (resume || !running.looking)) return;
+      if (running) stopBrowserLoginPoll(provider);  // it only asked whether one is running
 
       const poll = {
+        looking: resume,
         timerId: null,
         cancelled: false,
         startedAt: Date.now(),
         lastRenderKey: '',
       };
       browserLoginPolls[provider] = poll;
-      updateHostBridgeButtons();
-      renderBrowserLoginStatus(provider, 'pending', 'Starting Firefox sign-in…', null);
+      if (!resume) {
+        updateHostBridgeButtons();
+        renderBrowserLoginStatus(provider, 'pending', 'Starting Firefox sign-in…', null);
+      }
 
       let res;
       let statusUrl = `/api/auth/browser-login/${encodeURIComponent(provider)}`;
@@ -13546,7 +13553,9 @@
         if (onServer() && provider !== 'github') {
           // Answered by this computer (the relay): Firefox opens here, the session goes there.
           statusUrl = `/api/hosts/${encodeURIComponent(hostsData.here)}/login/${provider}`;
-          res = await fetch(statusUrl, { method: 'POST' });
+          res = await fetch(statusUrl, { method: resume ? 'GET' : 'POST' });
+        } else if (resume) {
+          res = await fetch(statusUrl);
         } else {
           res = await fetch('/api/auth/browser-login', {
             method: 'POST',
@@ -13555,25 +13564,33 @@
           });
         }
       } catch (_) {
+        if (poll.cancelled) return;
         stopBrowserLoginPoll(provider);
-        renderBrowserLoginStatus(provider, 'error', 'Could not reach LeafGit server.', null);
+        if (!resume) renderBrowserLoginStatus(provider, 'error', 'Could not reach LeafGit server.', null);
         updateHostBridgeButtons();
         return;
       }
 
+      if (poll.cancelled) return;
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         const detail = typeof errData.detail === 'string' && errData.detail
           ? errData.detail
           : `Failed to start sign-in (HTTP ${res.status})`;
         stopBrowserLoginPoll(provider);
-        renderBrowserLoginStatus(provider, 'error', detail, null);
+        if (!resume) renderBrowserLoginStatus(provider, 'error', detail, null);
         updateHostBridgeButtons();
         return;
       }
 
       const initData = await res.json().catch(() => ({}));
       const initState = typeof initData.state === 'string' && initData.state ? initData.state : 'pending';
+      if (resume) {
+        if (poll.cancelled) return;
+        poll.looking = false;
+        if (!['pending', 'waiting'].includes(initState)) return stopBrowserLoginPoll(provider);
+        updateHostBridgeButtons();
+      }
       const initMsg = typeof initData.message === 'string' ? initData.message : '';
       const initCode = typeof initData.user_code === 'string' && initData.user_code ? initData.user_code : null;
       poll.lastRenderKey = `${initState}\0${initMsg}\0${initCode || ''}`;

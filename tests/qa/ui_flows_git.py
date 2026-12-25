@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from sandbox import git, make_paper
-from ui_flows import OTHER_ID, Paths, flow, tab
-from ui_kit import NO, UI
+from ui_flows import OTHER_ID, Paths, flow, settings, stub, tab
+from ui_kit import NO, STUB, UI
 
 BODY = "".join(f"line {i}\n" for i in range(60))
 TEXT = "đoạn 1.tex"
@@ -558,3 +558,27 @@ def worktrees_hunt(ui: UI, paths: Paths) -> None:
         ui.true("window.v17ActiveWorktree === 'main'")
     call(ui, "POST", "/api/projects/matrix/activate")
     ui.home()
+
+
+@flow
+def accounts_hunt(ui: UI, paths: Paths) -> None:
+    """BH263 and BH264."""
+    settings(ui, "accounts")
+    with ui.case("Accounts", "a refused cookie says why (BH263)", NO):
+        ui.fill("#authOlCookieInput", "wrong")
+        ui.click("#btnSaveOverleafAuth")
+        ui.toast("Overleaf rejected this cookie", 30)
+        ui.fill("#authOlCookieInput", "")
+    with ui.case("Accounts", "the test names the GitHub user (BH263)"):
+        ui.click("#btnTestAuth")
+        ui.has("#authTestResult", "GitHub: ✓ (matrix)", 60)
+    with ui.case("Accounts", "a reload keeps the code of a running sign-in (BH264)", STUB):
+        address = "**/api/auth/browser-login/github"
+        answer = {"provider": "github", "state": "waiting", "message": "", "user_code": "AB12-CD34"}
+        stub(ui, address, answer)
+        ui.home()
+        settings(ui, "accounts")
+        ui.has("#loginStatusGithub", "AB12-CD34")
+        ui.until(lambda: ui.page.locator("#btnLoginGithub").is_disabled(), "disabled")
+        ui.page.unroute(address)
+        ui.home()

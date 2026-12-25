@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import shutil
 import subprocess
 import threading
@@ -13,7 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from leafgit import project_lifecycle as pl
-from leafgit import remote, scaffold
+from leafgit import remote, remote_bridge, scaffold
+from leafgit.desktop import Desktop, DesktopError
 from leafgit.registry import ProjectRegistry
 from leafgit.web.app import create_app
 from leafgit.worktree_registry import WorktreeRegistry
@@ -221,3 +225,121 @@ def test_a_clone_that_fails_says_why(tmp_path: Path, config_dir: Path, origin: s
     job.start()
     job.join(30)
     assert job.status == "failed" and job.error.startswith("fatal:")
+
+
+def _papers(tmp_path: Path, config_dir: Path) -> tuple[Path, Path]:
+    """Two papers; the second one is active."""
+    registry = ProjectRegistry(config_dir=config_dir)
+    folders = []
+    for name in ("one", "two"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "main.tex").write_text("x\n", encoding="utf-8")
+        pl._init_git(folder)
+        registry.add_project(name=name, local_path=folder, overleaf_id="local_only")
+        folders.append(folder)
+    registry.set_active("two")
+    return folders[0], folders[1]
+
+
+def _script(repo: Path, name: str) -> dict[str, Any]:
+    """The functions of a script that LeafGit wrote into a paper."""
+    path = repo / ".paper_materials" / "agent_sessions" / name
+    space: dict[str, Any] = {"__file__": str(path), "__name__": "script"}
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), space)
+    return space
+
+
+def test_what_a_terminal_reports_goes_to_the_paper_it_runs_in(
+    tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BH267: it went into the paper that was open in the page, and from there to its GitHub."""
+    one, two = _papers(tmp_path, config_dir)
+    client = TestClient(create_app(config_dir=config_dir))
+    remote_bridge.install_remote_command_and_hooks(one)
+
+    class Answer:
+        def __enter__(self) -> Answer:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            pass
+
+    def urlopen(request: Any, timeout: float) -> Answer:
+        said.append(client.post("/api/remote-sync/event", json=json.loads(request.data)).json())
+        return Answer()
+
+    said: list[dict[str, Any]] = []
+    hook = _script(one, "leafgit_hook_sync.py")
+    monkeypatch.setattr(hook["urllib"].request, "urlopen", urlopen)
+    event = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "secret of one"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    hook["main"]()
+    assert [answer["project"] for answer in said] == ["one"]
+
+    remote_bridge.enqueue_outbound_prompt(one, "claude", "for one")
+    remote_bridge.enqueue_outbound_prompt(two, "claude", "for two")
+    bridge = _script(one, "leafgit_agent_bridge.py")
+    asked: list[str] = []
+
+    def api(base_url: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        if payload is None:
+            return client.get(path).json()
+        return client.post(path, json=payload).json()
+
+    bridge["run_once"].__globals__.update(
+        _api_request=api, _run_native_cli=lambda provider, prompt, uid, model: asked.append(prompt)
+    )
+    bridge["run_once"]("http://x", "claude")
+    assert asked == ["for one"]
+    left = client.get("/api/remote-sync/pending", params={"repo": str(tmp_path / "unknown")}).json()
+    assert (left["project"], left["count"]) == ("two", 1)
+
+
+def test_a_settings_file_with_a_typing_error_is_kept(tmp_path: Path) -> None:
+    """BH266: Setup replaced it, and the permissions in it were gone."""
+    settings = tmp_path / ".claude" / "settings.local.json"
+    settings.parent.mkdir()
+    settings.write_text('{"permissions": {"allow": ["Bash(make)"]},}', encoding="utf-8")
+    remote_bridge.install_remote_command_and_hooks(tmp_path)
+    kept = settings.with_name("settings.local.json.bak")
+    assert "Bash(make)" in kept.read_text(encoding="utf-8")
+
+
+def test_a_sign_in_of_a_killed_server_does_not_block_the_next(config_dir: Path) -> None:
+    """BH265: for six minutes every try said "This is already in progress."."""
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    desktop = Desktop(config_dir)
+    desktop.set_status("login-github", "waiting", "Type this code")
+    done = threading.Event()
+    path = desktop.root / "login-github.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "pid": gone.pid}), encoding="utf-8")
+    desktop.begin("login-github", done.set, needs_display=False)
+    assert done.wait(5)
+
+
+def test_two_sign_ins_at_once_start_one(config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """BH265: two Firefox windows, or two codes of which the page showed one."""
+    real = Desktop.status
+
+    def slow(self: Desktop, key: str) -> dict[str, Any]:
+        state = real(self, key)
+        time.sleep(0.1)
+        return state
+
+    monkeypatch.setattr(Desktop, "status", slow)
+    started: list[int] = []
+
+    def begin() -> None:
+        with contextlib.suppress(DesktopError):
+            Desktop(config_dir).begin("login-x", lambda: started.append(1), needs_display=False)
+
+    threads = [threading.Thread(target=begin) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    time.sleep(0.1)
+    assert started == [1]
