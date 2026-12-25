@@ -452,3 +452,43 @@ def links_of_two_papers(ui: UI, paths: Paths) -> None:
     for where in sizes:
         (where / "plot.svg").unlink()
         (where / "note.md").unlink()
+
+
+@flow
+def compile_of_a_worktree(ui: UI, paths: Paths) -> None:
+    """BH58 again, for worktrees; and BH138, a panel height kept from a larger screen."""
+    paper = paths["paper"]
+    ui.home()
+    ui.js("switchTab('ide')")
+    with ui.case("Editor", "errors of a worktree are not listed in main"):
+        made = ui.js(
+            """fetch('/api/worktrees', {
+              method: 'POST', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({name: 'compile here'})}).then(r => r.json())"""
+        )["worktree"]
+        ui.js("w => switchActiveWorktree(w)", made["worktree_id"])
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+        ui.js("() => window.setEditorValue('\\\\undefinedthing\\n' + window.getEditorValue())")
+        ui.js("saveAndCompile()")
+        ui.has("#compileStatusLabel", "Compile failed", 60)
+        ui.has("#diagnosticsPanel", "Undefined control sequence")
+        ui.js("switchActiveWorktree('main')")
+        assert ui.js(LABEL) == "Ready"
+        assert "Undefined control" not in ui.page.inner_text("#diagnosticsPanel")
+        assert "undefinedthing" not in (paper / "main.tex").read_text("utf-8")
+        ui.js(
+            "w => fetch(`/api/worktrees/${w}?force=true`, {method: 'DELETE'}).then(r => r.status)",
+            made["worktree_id"],
+        )
+    with ui.case("Layout", "a tall problems panel leaves room for the PDF on a small screen"):
+        ui.js("localStorage.setItem('lgitDiagHeight', '1050')")
+        ui.page.set_viewport_size({"width": 1366, "height": 768})
+        ui.home()
+        ui.js("switchTab('ide')")
+        ui.js("layoutSetMode('both')")
+        share = """() => document.getElementById('diagnosticsPanel').offsetHeight
+          / document.getElementById('pdfPane').offsetHeight"""
+        assert ui.js(share) < 0.76, ui.js(share)
+        ui.js("localStorage.removeItem('lgitDiagHeight')")
+        ui.page.set_viewport_size({"width": 1600, "height": 950})
+        ui.home()

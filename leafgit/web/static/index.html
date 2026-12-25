@@ -3975,11 +3975,7 @@
       hideNewEntry();
       resetIssues();
       document.getElementById('grepResultsBox').classList.add('hidden');
-      lwProblemsReport = null;
-      lwSummary = '';
-      lwRenderProblems();
-      document.getElementById('compileStatusLabel').textContent = 'Ready';
-      document.getElementById('compileStatusLabel').className = 'ml-auto text-slate-400 whitespace-nowrap';
+      forgetCompile();
       ideWorkspace = null;
       window.v17ActiveWorktree = 'main';
       window.v17ChatAutoWorktree = null;
@@ -3990,6 +3986,15 @@
       activeReviewFile = null;
       clearRefChips();
       startNewAgentChat(false);
+    }
+
+    // The last compile was of another paper or worktree.
+    function forgetCompile() {
+      lwProblemsReport = null;
+      lwSummary = '';
+      lwRenderProblems();
+      document.getElementById('compileStatusLabel').textContent = 'Ready';
+      document.getElementById('compileStatusLabel').className = 'ml-auto text-slate-400 whitespace-nowrap';
     }
 
     async function showPaper() {
@@ -5235,7 +5240,7 @@
     }
 
     async function saveAndCompileNow(fromScratch, explicitMode) {
-      const paper = shownPaper;
+      const paper = shownPaper, workspace = ideWorkspace;
       if (currentFile) {
         if (await changedOnDisk(currentFile).catch(() => false)) await openFile(currentFile);
         if (!await saveOpenFile()) return;
@@ -5251,7 +5256,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clean: fromScratch === true, mode }),
       }).catch(() => null);
-      if (paper !== shownPaper) return;  // another paper was opened: it must not show this result
+      // Another paper or worktree was opened: it must not show this result.
+      if (paper !== shownPaper || (workspace && workspace !== ideWorkspace)) return;
       if (!res || !res.ok) {
         const why = await apiError(res);
         document.getElementById('compileStatusLabel').textContent = 'Compile failed';
@@ -15256,6 +15262,7 @@
     // The editor shows the files of the workspace that is active now.
     async function showWorkspaceFiles(wid) {
       ideWorkspace = wid;
+      forgetCompile();
       const prevFile = currentFile;
       const unsaved = currentFile && window.getEditorValue() !== window.ideBaseline;
       if (unsaved) {  // it can only be saved where the author is now, and saving asks first when the files differ
@@ -17230,6 +17237,7 @@
       let saved = 0;
       try { saved = Number(localStorage.getItem('lgitDiagHeight')) || 0; } catch (_) {}
       if (saved) panel.style.height = saved + 'px';
+      panel.style.maxHeight = '75%';  // a height kept from a larger screen
       handle.addEventListener('pointerdown', (event) => {
         event.preventDefault();
         const from = event.clientY, start = panel.getBoundingClientRect().height;
