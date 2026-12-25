@@ -6737,6 +6737,15 @@ def chat_races(ui: UI, _paths: Paths) -> None:
         ui.true(f"!chatWaiting.has({one})")
         ui.gone("#btnStopChatTurn")
 
+    with ui.case("Chat races", "Retry leaves what is typed in the box"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.has("#agentDetailTitle", "race one")
+        ui.fill("#chatComposerInput", "my draft")
+        before = len(ui.js(said, one))
+        ui.js("retryWithFullAccess('once more')")
+        ui.until(lambda: len(ui.js(said, one)) == before + 2, "the answer", 40)
+        assert ui.js("document.getElementById('chatComposerInput').value") == "my draft"
+        ui.fill("#chatComposerInput", "")
     with ui.case("Chat races", "two presses of Enter in a new chat make one chat"):
         before = ui.js(count)
         ui.click("#btnNewAgentChat")

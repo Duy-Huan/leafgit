@@ -12163,11 +12163,10 @@
       const comment = row ? Object.entries(row).filter(([k, v]) => v && ['reviewer_comment', 'concern', 'author_note'].includes(k)).map(([, v]) => v).join(' ') : '';
       switchTab('agents');
       await loadAgentSessions();
-      document.getElementById('chatComposerInput').value =
+      await sendInstead(
         `Revise the paper for reviewer comment ${itemId || '(all)'} in .paper_materials/reviews/${activeReviewFile}` +
         `${row && row.target_location ? ` (begin at ${row.target_location})` : ''}` +
-        `${comment ? `: "${comment}"` : ''}. Use the skill leafgit_revise: change every place where this has to be felt, and record the passages and the answer with update_review_item. If it needs results the paper does not have, say so and invent nothing.`;
-      await sendChatMessage();
+        `${comment ? `: "${comment}"` : ''}. Use the skill leafgit_revise: change every place where this has to be felt, and record the passages and the answer with update_review_item. If it needs results the paper does not have, say so and invent nothing.`);
     }
 
     async function exportRebuttalLetter() {
@@ -14280,13 +14279,19 @@
       return null;
     }
 
+    // A button that sends a text of its own: what the author has typed stays in the box.
+    function sendInstead(text) {
+      const input = document.getElementById('chatComposerInput');
+      const draft = input.value;
+      input.value = text;
+      const sent = sendChatMessage();
+      input.value = draft;
+      return sent;
+    }
+
     function retryWithSuggestedModel(provider, modelId, label, promptText) {
       selectScannerModel(provider, modelId, label);
-      const inp = document.getElementById('chatComposerInput');
-      if (inp && promptText) {
-        inp.value = promptText;
-        sendChatMessage();
-      }
+      if (promptText) sendInstead(promptText);
     }
 
     function retryWithFullAccess(promptText) {
@@ -14298,11 +14303,7 @@
         [...sel.options].forEach(o => { o.disabled = false; });
         sel.value = 'full';
       }
-      const inp = document.getElementById('chatComposerInput');
-      if (inp && promptText) {
-        inp.value = promptText;
-        sendChatMessage();
-      }
+      if (promptText) sendInstead(promptText);
     }
 
     function renderEffortPoints(levels, activeIdx, disabled) {
