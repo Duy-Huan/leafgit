@@ -13391,7 +13391,7 @@
       const res = await fetch('/api/auth/test', { method: 'POST' }).catch(() => null);
       if (!res || !res.ok) return (el.textContent = 'Test failed');
       const d = await res.json();
-      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.detail}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
+      el.textContent = `GitHub: ${d.github.ok ? '✓' : '✗'} (${d.github.username || d.github.error}) · Overleaf: ${d.overleaf.ok ? '✓' : '✗'}`;
     }
 
     loadAuthStatus();
