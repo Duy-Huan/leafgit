@@ -145,3 +145,14 @@ def test_in_direct_mode_the_attached_file_keeps_its_short_path(
 def test_a_very_long_file_name_can_be_attached(client: TestClient) -> None:
     assert _attach(client, "ệ" * 80 + ".png")["filename"].endswith("ệ.png")
     assert _attach(client, "a" * 250)["filename"].endswith("a" * 200)
+
+
+# --- BH141: an attached web page must not act as LeafGit's page --------------------------------
+
+
+def test_an_attached_html_file_opens_without_scripts(client: TestClient) -> None:
+    for name in ("page.html", "figure.svg", "x.xml"):
+        shown = client.get(_attach(client, name, b"<script>1</script>")["url"])
+        assert shown.headers["content-security-policy"] == "sandbox"
+        assert shown.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" not in client.get(_attach(client, "a.pdf")["url"]).headers

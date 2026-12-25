@@ -3018,7 +3018,11 @@ def create_app(
         target = _safe_path(att_dir, filename)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"Attachment not found: {filename}")
-        return FileResponse(path=target)
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if target.suffix.lower() != ".pdf":  # (its viewer does not open in a sandbox)
+            # An attached HTML or SVG file must not run scripts as this page.
+            headers["Content-Security-Policy"] = "sandbox"
+        return FileResponse(path=target, headers=headers)
 
     @fastapi_app.get("/api/agent/actions")
     def list_agent_actions(
