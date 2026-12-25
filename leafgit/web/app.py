@@ -763,7 +763,9 @@ def create_app(
         from leafgit import agent_context
 
         path = request.url.path
-        mains = agent_context.watched_mains()
+        # A turn's own workspace too, but only around a quick write: the agent works there.
+        quick = path.startswith("/api/files") or path == "/api/search/replace"
+        mains = agent_context.watched_mains(turns=quick)
         if (
             not mains
             or request.method in _SAFE_METHODS
@@ -3196,6 +3198,7 @@ def create_app(
         leaked_main: list[str] = []
         put_back = f".leafgit/put-back/{sid}-{int(time.time())}"
         main_watch: agent_context.MainWatch | None = None
+        turn_watch: agent_context.MainWatch | None = None
         thinking_parts: list[str] = []
         process_steps: list[dict[str, Any]] = []
         turn_failed = False
@@ -3308,6 +3311,7 @@ def create_app(
                         if mode == "agent":
                             with contextlib.suppress(ValueError):
                                 before = chat_changes.snapshot(workspace_path)
+                                turn_watch = agent_context.watch_turn(workspace_path, before)
                             if is_main and not proj.protect_main_branch:
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
@@ -3447,6 +3451,7 @@ def create_app(
                     reply = f"⚠️ {_unexpected_error(req.provider, exc)}"
         finally:
             agent_context.unwatch_main(main_watch)
+            agent_context.unwatch_main(turn_watch)
             run_registry.unregister(sid, run_id)
             workspace_pins.unpin(run_id)
         if not turn_failed and not str(reply or "").strip():

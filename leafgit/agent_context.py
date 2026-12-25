@@ -197,6 +197,7 @@ class MainWatch:
     repo: Path
     before: chat_changes.Snapshot
     head: str
+    turn: bool = False  # the turn's own workspace: see `watch_turn`
     _key: Path = field(init=False)
 
     def __post_init__(self) -> None:
@@ -226,16 +227,25 @@ def watch_main(repo: Path) -> MainWatch:
     return watch
 
 
+def watch_turn(workspace: Path, before: chat_changes.Snapshot) -> MainWatch:
+    """Watch the folder a turn works in: a file the author saves there through the Web IDE
+    meanwhile is not the turn's change, so undoing the turn leaves it alone."""
+    watch = MainWatch(workspace, before, "", turn=True)
+    with _WATCH_LOCK:
+        _WATCHES.append(watch)
+    return watch
+
+
 def unwatch_main(watch: MainWatch | None) -> None:
     with _WATCH_LOCK:
         if watch in _WATCHES:
             _WATCHES.remove(watch)
 
 
-def watched_mains() -> list[Path]:
-    """The main folders a running turn watches, each once."""
+def watched_mains(*, turns: bool = False) -> list[Path]:
+    """The main folders a running turn watches, each once; with `turns` also their workspaces."""
     with _WATCH_LOCK:
-        return list(dict.fromkeys(w.repo for w in _WATCHES))
+        return list(dict.fromkeys(w.repo for w in _WATCHES if turns or not w.turn))
 
 
 def author_changed(

@@ -156,3 +156,27 @@ def test_an_attached_html_file_opens_without_scripts(client: TestClient) -> None
         assert shown.headers["content-security-policy"] == "sandbox"
         assert shown.headers["x-content-type-options"] == "nosniff"
     assert "content-security-policy" not in client.get(_attach(client, "a.pdf")["url"]).headers
+
+
+# --- BH142: what the author saves while the turn runs is not the turn's ------------------------
+
+
+def test_undoing_a_turn_keeps_what_the_author_saved_meanwhile(
+    client: TestClient, agent: Agent, sample_git_repo: Path
+) -> None:
+    agent.work = _edit_main
+    original = (sample_git_repo / "main.tex").read_text("utf-8")
+    sid = _send(client, "edit")
+    cwd = _wait(lambda: agent.calls)[0]["cwd"]
+    assert client.post(f"/api/worktrees/wt-{cwd.name}/activate").status_code == 200
+    made = client.post("/api/files", json={"path": "mine.tex"})
+    assert made.status_code == 201
+    save = {"path": "mine.tex", "content": "the author's\n"}
+    assert client.put("/api/files/content", json=save).status_code == 200
+    assert (cwd / "mine.tex").is_file()
+    agent.go.set()
+    change = next(a for a in _over(client, sid)["attachments"] if a.get("change_id"))
+    assert [f["path"] for f in change["files"]] == ["main.tex"]
+    assert client.post(f"/api/chat/changes/{change['change_id']}/undo").status_code == 200
+    assert (cwd / "main.tex").read_text("utf-8") == original
+    assert (cwd / "mine.tex").read_text("utf-8") == "the author's\n"
