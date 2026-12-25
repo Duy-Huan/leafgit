@@ -23,7 +23,14 @@ from leafgit.registry import ProjectConfig
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,58}[A-Za-z0-9_-])?")
 NETWORK_TIMEOUT = 120
 # Never part of a version that is gone back to: the links and this computer's own state.
-_KEPT = (":(exclude).config", ":(exclude).leafgit")
+# Nor is what happened to the paper since: its submissions, tickets and reviews.
+_KEPT = (
+    ":(exclude).config",
+    ":(exclude).leafgit",
+    ":(exclude).agents/submissions.yaml",
+    ":(exclude).agents/issues",
+    ":(exclude).paper_materials/reviews",
+)
 
 
 class VersionError(ValueError):

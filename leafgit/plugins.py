@@ -21,6 +21,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -95,7 +96,7 @@ def _get(url: str) -> bytes:
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             content: bytes = response.read(MAX_DOWNLOAD + 1)
-    except OSError as exc:
+    except (OSError, HTTPException) as exc:
         raise PluginError(f"Download failed: {os_error_text(exc)}") from exc
     if len(content) > MAX_DOWNLOAD:
         raise PluginError(f"Download is too large: {url}")

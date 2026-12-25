@@ -96,7 +96,7 @@ _PLAIN_NAME = re.compile(r"[A-Za-z0-9._/+-]+")
 _COMMENT = re.compile(r"(?<!\\)%.*")
 _INPUT = re.compile(r"\\(?:input|include)\s*\{([^}]+)\}")
 _BIB = re.compile(r"\\(bibliography|addbibresource)\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
-_GRAPHIC = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+_GRAPHIC = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})+)\}")
 _HEADING = re.compile(r"\\(chapter|section)\*?\s*[\[{]")
 _GRAPHICSPATH = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^}]*\})+)\s*\}")
 
@@ -314,7 +314,7 @@ def _check_references(repo: Path, sources: dict[str, str]) -> list[Finding]:
             ("warning", n, _IMAGE_SUFFIXES, [*folders, *here]) for n in _GRAPHIC.findall(text)
         ]
         for level, raw, suffixes, where in wanted:
-            name = raw.strip()
+            name = re.sub(r"[{}]", "", raw).strip()  # `{{plot.v1}.png}`
             if not name or "\\" in name or "#" in name:
                 continue  # empty or built by a macro
             if Path(name).parts[:1] == (DATA_DIR,):

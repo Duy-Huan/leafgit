@@ -12,7 +12,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from leafgit.claims import numbers
@@ -48,10 +48,17 @@ _REFERENCE_RE = re.compile(
     r"|\b(?:R\d+|AE)-[CN]\d+[a-z]?|\\\w*ref\{[^}]*\}|\\cite\w*(?:\[[^\]]*\])?\{[^}]*\}",
     re.IGNORECASE,
 )
-_HEADING_RE = re.compile(r"\\(?:sub)*section\*?\{((?:[^{}]|\{[^{}]*\})*)\}|\\begin\{abstract\}")
+_HEADING_RE = re.compile(
+    r"\\(?:chapter|(?:sub)*section)\*?(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}|\\begin\{abstract\}"
+)
+_COMMENT_RE = re.compile(r"(?<!\\)%.*")
 
 
 # -- the text of the paper ---------------------------------------------------------------------
+
+
+def _is_of_the_paper(parts: tuple[str, ...]) -> bool:
+    return not any(p.startswith(".") or p in IGNORED_DIRS or p == DATA_DIR for p in parts[:-1])
 
 
 def tex_files(root: Path) -> dict[str, str]:
@@ -59,9 +66,7 @@ def tex_files(root: Path) -> dict[str, str]:
     found = {}
     for path in sorted(root.rglob("*.tex")):
         parts = path.relative_to(root).parts
-        if any(p.startswith(".") or p in IGNORED_DIRS or p == DATA_DIR for p in parts[:-1]):
-            continue
-        if path.is_file():
+        if _is_of_the_paper(parts) and path.is_file():
             found["/".join(parts)] = path.read_text(encoding="utf-8", errors="replace")
     return found
 
@@ -89,20 +94,32 @@ def _committed(repo: Path, sha: str) -> str:
             raise LookupError(sha)
         return done.stdout
 
-    names = git("ls-tree", "-r", "-z", "--name-only", sha).split("\0")
-    return "\n\n".join(git("show", f"{sha}:{name}") for name in names if name.endswith(".tex"))
+    names = [
+        n for n in git("ls-tree", "-r", "-z", "--name-only", sha).split("\0") if n[-4:] == ".tex"
+    ]
+    names = [name for name in names if _is_of_the_paper(PurePosixPath(name).parts)]
+    return "\n\n".join(git("show", f"{sha}:{name}") for name in names)
 
 
 def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
+def _is_printed(text: str, paper: str) -> bool:
+    """Whether the paper has these words, and not only in a comment."""
+    words = _flat(_COMMENT_RE.sub("", text))
+    return (
+        bool(words) and _flat(text) in _flat(paper) and words in _flat(_COMMENT_RE.sub("", paper))
+    )
+
+
 def require_changes(changes: list[str], removed: list[str], old: str | None, new: str) -> None:
     """Raise unless these passages really are new in the paper, or gone from it. Without the
     version that the reviewers read (None) only the paper as it is now can be looked at."""
-    known, old, new = old is not None, _flat(old or ""), _flat(new)
-    for text in map(_flat, changes):
-        if not text or text not in new:
+    known, old, whole, new = old is not None, _flat(old or ""), new, _flat(new)
+    for given in changes:
+        text = _flat(given)
+        if not _is_printed(given, whole):
             raise ValueError(
                 f'This passage is not in the paper: "{text[:120]}". Give the .tex file\'s words.'
             )
@@ -243,7 +260,7 @@ def answer_key(row: dict[str, Any]) -> str:
 def ask_problems(row: dict[str, Any], asks: list[dict[str, str]], new: str) -> list[str]:
     """Whether each thing the reviewer asks for (their words) has an answer that is really there:
     words of the paper as it is now, or of the letter for what is answered in the letter alone."""
-    comment, paper = _flat(str(row.get("reviewer_comment", ""))), _flat(new)
+    comment = _flat(str(row.get("reviewer_comment", "")))
     changed = [_flat(text) for text in row.get("changes", [])]
     letter = _flat(str(row.get("rebuttal_response", "")))
     in_letter = row.get("action_type") == "rebuttal_only" or bool(row.get("removed"))
@@ -256,7 +273,7 @@ def ask_problems(row: dict[str, Any], asks: list[dict[str, str]], new: str) -> l
             found.append(f'Not the reviewer\'s words: "{ask[:120]}".')
         if len(answer.split()) < MIN_ANSWER:
             found.append(f'Give the whole sentence that answers "{ask[:80]}".')
-        elif not (answer in paper or (in_letter and answer in letter)):
+        elif not (_is_printed(str(one["answered_by"]), new) or (in_letter and answer in letter)):
             found.append(f'Not in the paper: "{answer[:120]}".')
         new_words |= any(answer in text or text in answer for text in changed)
     if changed and not new_words and not found:

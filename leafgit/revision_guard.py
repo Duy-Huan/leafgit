@@ -97,8 +97,11 @@ def span_resolves(repo_path: Path, span: str) -> bool:
     return bool(lines or commands)
 
 
-def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None) -> None:
-    """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one)."""
+def check_autofix(
+    repo_path: Path, row: dict[str, Any], span: str | None = None, paper_root: Path | None = None
+) -> None:
+    """Raise AutoFixBlocked unless the item may be edited now (span overrides the stored one).
+    `paper_root`: the worktree whose text is edited; the logs are in the main folder."""
     from leafgit.review_check import closed_as, needs_approval
 
     item_id = str(row.get("item_id") or "")
@@ -131,7 +134,7 @@ def check_autofix(repo_path: Path, row: dict[str, Any], span: str | None = None)
             "not_approved", "The author has not agreed with this direction yet.", item_id
         )
     target = str(row.get("target_location") or "") if span is None else span
-    if not span_resolves(repo_path, target):
+    if not span_resolves(paper_root or repo_path, target):
         raise AutoFixBlocked("target_unresolved", SPAN_HINT, item_id)
 
 

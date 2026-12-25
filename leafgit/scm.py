@@ -99,7 +99,11 @@ def switch_branch(gm: GitManager, name: str, *, stash: bool = False) -> str:
         sub_file = gm.repo_path / ".agents" / "submissions.yaml"
         sub_backup = sub_file.read_bytes() if sub_file.is_file() else None
         gm._run(["stash", "push", "-u", "-m", f"leafgit: auto-stash before switching to {name}"])
-        gm._run(["checkout", name, "--"])
+        try:
+            gm._run(["checkout", name, "--"])
+        except GitError:  # e.g. a worktree has that branch: the work comes back
+            gm._run(["stash", "pop", "--index"])
+            raise
         if sub_backup is not None:
             atomic_write_bytes(sub_file, sub_backup)
         return name

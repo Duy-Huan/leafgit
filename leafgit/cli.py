@@ -477,12 +477,14 @@ def bib_search(
     proxy: str | None = typer.Option(None, "--proxy", help="Optional HTTP/SOCKS proxy URL."),
 ) -> None:
     """Fetch official BibTeX from Google Scholar (Cite -> BibTeX)."""
+    import httpx
+
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
 
     client = ScholarBibClient(proxy=proxy)
     try:
         res = client.search_and_fetch_bibtex(query)
-    except ScholarError as exc:
+    except (ScholarError, ValueError, httpx.InvalidURL) as exc:  # the last two: --proxy
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     if res is None:
@@ -515,6 +517,8 @@ def bib_normalize(
     ),
 ) -> None:
     """Normalize and synchronize .bib references against Google Scholar."""
+    import httpx
+
     from leafgit.bib_manager import BibManager, ScholarBibClient, ScholarError
 
     proj = _get_project(project)
@@ -529,7 +533,7 @@ def bib_normalize(
             sync_cite_keys=not keep_keys,
             repo_path=proj.path,
         )
-    except ScholarError as exc:
+    except (ScholarError, ValueError, httpx.InvalidURL) as exc:
         console.print(f"[red]Google Scholar error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     src_list = sorted(set((report.get("sources") or {}).values()))

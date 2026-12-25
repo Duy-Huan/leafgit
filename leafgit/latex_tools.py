@@ -22,7 +22,10 @@ SECTION_LEVELS = {
     "subparagraph": 6,
 }
 _COMMENT_RE = re.compile(r"(?<!\\)%.*$")
-_INPUT_RE = re.compile(r"\\(?:input|include|subfile|subimport)\s*\{([^{}]+)\}")
+_INPUT_RE = re.compile(
+    r"\\(?:input|include|subfile)\s*\{([^{}]+)\}|\\input\s+([^\s{}\\%]+)"
+    r"|\\(?:sub)?(?:import|inputfrom|includefrom)\*?\s*\{([^{}]*)\}\s*\{([^{}]+)\}"
+)
 _SECTION_RE = re.compile(
     r"\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{"
 )
@@ -81,8 +84,9 @@ def source_files(root: Path, main_tex: str) -> list[str]:
             return
         found.append(rel)
         for line in _read(path).splitlines():
-            for target in _INPUT_RE.findall(_COMMENT_RE.sub("", line)):
-                name = target.strip()
+            for braced, bare, folder, file in _INPUT_RE.findall(_COMMENT_RE.sub("", line)):
+                name = (Path(folder.strip()) / file.strip()).as_posix() if file else braced or bare
+                name = name.strip()
                 if not name.endswith(".tex"):
                     name += ".tex"
                 visit((Path(rel).parent / name).as_posix())

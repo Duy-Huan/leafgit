@@ -191,3 +191,22 @@ def test_both_codes_hold_the_same_squares() -> None:
     back = [[light[c][half] for c in line] for line in drawn for half in (0, 1)]
     assert back[: len(rows)] == rows
     assert mesh_share.qr_svg("http://10.0.0.1:8765").count("h1v1h-1z") == sum(map(sum, rows))
+
+
+@pytest.mark.parametrize(
+    ("card", "ip", "label"),
+    [
+        ("wlp1s0", "192.168.1.5", "Local LAN (Wi-Fi)"),
+        ("wlan0", "100.70.1.2", "Local LAN (Wi-Fi)"),  # a hotspot with Tailscale's addresses
+        ("enp3s0", "192.168.1.6", "Local LAN (cable)"),
+        ("enx00e04c680001", "10.0.0.7", "Local LAN (cable)"),
+        ("eth0", "172.20.0.2", "Local LAN (cable)"),
+    ],
+)
+def test_wifi_and_cable_are_both_the_local_lan(card: str, ip: str, label: str) -> None:
+    from leafgit import mesh_share
+
+    found = mesh_share._classify_interface(card, ip)
+    assert found is not None
+    assert (found.network, found.label) == ("lan", label)
+    assert mesh_share.came_from("192.168.1.9", ip, []) == "other"  # closed until shared

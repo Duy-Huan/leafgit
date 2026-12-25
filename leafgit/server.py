@@ -136,7 +136,19 @@ def running() -> dict[str, Any] | None:
 
 
 def up(port: int | None = None) -> int:
-    """Start the server in the background (localhost only); return its port."""
+    """Start the server in the background; return its port.
+
+    It listens on all addresses: `mesh_share.Gate` decides which networks may come in.
+    """
+    app_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Two at once would both find the port free, and the one that fails to get it would be
+    # remembered: `lgit down` could then not stop the other.
+    with (app_dir() / "server.lock").open("a+") as fp:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
+        return _up(port)
+
+
+def _up(port: int | None) -> int:
     state = running()
     if state:
         if port and port != state["port"]:
@@ -152,7 +164,6 @@ def up(port: int | None = None) -> int:
             f"Something else already listens on port {port} ({hint}). "
             "Or start on another port: lgit up --port <number>."
         )
-    app_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
     token = auth_token()
     bind_host = "0.0.0.0"
     # -P: files in the home folder must not shadow the libraries.
@@ -224,11 +235,13 @@ def down() -> bool:
         return False
     pid = int(state["pid"])
     with no_sync():
-        os.killpg(pid, signal.SIGTERM)
+        with contextlib.suppress(ProcessLookupError):  # it may end by itself meanwhile
+            os.killpg(pid, signal.SIGTERM)
         deadline = time.monotonic() + STOP_TIMEOUT
         while _alive(pid):
             if time.monotonic() > deadline:
-                os.killpg(pid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(pid, signal.SIGKILL)
                 break
             time.sleep(0.2)
     _state_file().unlink(missing_ok=True)

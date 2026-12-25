@@ -11,22 +11,58 @@ from leafgit.fsutil import atomic_write_text
 from leafgit.latex_tools import source_files
 
 BEAMER_THEMES = ("Madrid", "Boadilla", "Singapore", "metropolis")
-_TITLE_RE = re.compile(r"\\title(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", re.DOTALL)
-_AUTHOR_RE = re.compile(r"\\author(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", re.DOTALL)
+_ARG = r"\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}"
+_TITLE_RE = re.compile(rf"\\title{_ARG}")
+_AUTHOR_RE = re.compile(rf"\\author{_ARG}")
 _ABSTRACT_RE = re.compile(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", re.DOTALL)
-_SECTION_RE = re.compile(r"\\section\*?\{([^}]+)\}")
+_SECTION_RE = re.compile(rf"\\section\*?{_ARG}")
 _FIGURE_RE = re.compile(r"\\begin\{figure\*?\}(.*?)\\end\{figure\*?\}", re.DOTALL)
-_INCGRAPH_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
-_CAPTION_RE = re.compile(r"\\caption\{((?:[^{}]|\{[^{}]*\})*)\}", re.DOTALL)
+_INCGRAPH_RE = re.compile(rf"\\includegraphics\*?{_ARG}")
+_CAPTION_RE = re.compile(rf"\\caption{_ARG}")
+# What cannot stand in one line of a slide: formulas and tables of their own, code, drawings.
+_BLOCK_RE = re.compile(
+    r"\\begin\{((?:figure|table|equation|align|alignat|gather|multline|eqnarray|displaymath|tabular|"
+    r"tabularx|longtable|tikzpicture|algorithm|algorithmic|lstlisting|minted|verbatim)\*?)\}"
+    r".*?\\end\{\1\}|\$\$.*?\$\$|(?<!\\)\\\[.*?\\\]",
+    re.DOTALL,
+)
+_MATH_RE = re.compile(r"(?<!\\)\$[^$]+(?<!\\)\$|(?<!\\)\\\(.+?\\\)", re.DOTALL)
+_OWN_COMMAND_RE = re.compile(
+    r"\\(?:newcommand|providecommand|renewcommand|DeclareMathOperator|"
+    r"DeclarePairedDelimiter\w*|def)\*?\s*\{?\s*(\\[a-zA-Z]+)"
+)
+_LETTER_RE = re.compile(rf"{_MATH_RE.pattern}|\\[a-zA-Z]+\{{\}}|\\.|.", re.DOTALL)
+
+
+_MARK = 0xF0000  # characters of no script stand for the formulas while the text is cleaned
+
+
+def _cut(tex: str, most: int) -> str:
+    """The start of a cleaned text, never cut inside a formula or `\\%`."""
+    return "".join(m.group(0) for m in _LETTER_RE.finditer(tex) if m.end() <= most)
 
 
 def _clean_tex(text: str) -> str:
-    cleaned = re.sub(r"(?<!\\)%.*$", "", text, flags=re.MULTILINE)
-    cleaned = re.sub(r"\\(?:label|ref|cite|footnote|begin|end)\{[^}]*\}", "", cleaned)
+    formulas: list[str] = []
+
+    def _keep(match: re.Match[str]) -> str:
+        formulas.append(" ".join(match.group(0).split()))
+        return chr(_MARK + len(formulas) - 1)
+
+    cleaned = _MATH_RE.sub(_keep, text)
+    cleaned = re.sub(r"\\\\\*?(?:\[[^\]]*\])?", " ", cleaned)
+    cleaned = re.sub(
+        r"\\(?:label|(?:eq|auto|page|[cC])?ref|[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\])*|footnote|begin|"
+        r"end)\{[^}]*\}",
+        "",
+        cleaned,
+    )
     cleaned = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", cleaned)
     cleaned = cleaned.replace("{", "").replace("}", "").replace("\\", "")
     cleaned = re.sub(r"([%#&_$])", r"\\\1", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    for at, formula in enumerate(formulas):
+        cleaned = cleaned.replace(chr(_MARK + at), formula)
     return cleaned
 
 
@@ -35,7 +71,7 @@ def _sentences(text: str, limit: int = 3) -> list[str]:
     if not clean:
         return []
     parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if len(s.strip()) > 15]
-    return parts[:limit] if parts else [clean[:180]]
+    return parts[:limit] if parts else [_cut(clean, 180)]
 
 
 def extract_paper_structure(project_dir: Path, main_tex: str = "main.tex") -> dict[str, Any]:
@@ -43,8 +79,17 @@ def extract_paper_structure(project_dir: Path, main_tex: str = "main.tex") -> di
     root = project_dir.resolve()
     combined_parts: list[str] = []
     for rel in source_files(root, main_tex):
-        combined_parts.append((root / rel).read_text(encoding="utf-8", errors="replace"))
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        combined_parts.append(re.sub(r"(?<!\\)%.*", "", text))
     full = "\n".join(combined_parts)
+    # The slides do not know the paper's own commands.
+    own = set(_OWN_COMMAND_RE.findall(full))
+    full = _MATH_RE.sub(
+        lambda m: (
+            "\\(\\ldots\\)" if own & set(re.findall(r"\\[a-zA-Z]+", m.group(0))) else m.group(0)
+        ),
+        full,
+    )
 
     m_title = _TITLE_RE.search(full)
     m_author = _AUTHOR_RE.search(full)
@@ -52,7 +97,7 @@ def extract_paper_structure(project_dir: Path, main_tex: str = "main.tex") -> di
 
     title = _clean_tex(m_title.group(1)) if m_title else root.name
     author = _clean_tex(m_author.group(1)) if m_author else "Author"
-    abstract_pts = _sentences(m_abs.group(1), limit=3) if m_abs else []
+    abstract_pts = _sentences(_BLOCK_RE.sub("", m_abs.group(1)), limit=3) if m_abs else []
 
     sections: list[dict[str, Any]] = []
     sec_matches = list(_SECTION_RE.finditer(full))
@@ -61,10 +106,7 @@ def extract_paper_structure(project_dir: Path, main_tex: str = "main.tex") -> di
         start = m.end()
         end = sec_matches[i + 1].start() if i + 1 < len(sec_matches) else len(full)
         body = full[start:end]
-        body_no_envs = re.sub(
-            r"\\begin\{(?:figure|table)\*?\}[\s\S]*?\\end\{(?:figure|table)\*?\}", "", body
-        )
-        bullets = _sentences(body_no_envs, limit=3)
+        bullets = _sentences(_BLOCK_RE.sub("", body), limit=3)
         sections.append({"title": sec_title, "bullets": bullets})
 
     figures: list[dict[str, str]] = []
@@ -99,6 +141,7 @@ def _render_beamer_tex(struct: dict[str, Any], theme: str, aspect: str) -> str:
         "\\IfFileExists{t5enc.def}{\\usepackage[T5]{fontenc}}{}",
         "\\usepackage[utf8]{inputenc}",
         "\\usepackage{graphicx}",
+        "\\usepackage{amsmath,amssymb,bm}",
         "\\usepackage{booktabs}",
         "\\graphicspath{{../../}{../../images/}{../../figures/}{../../figs/}}",
         f"\\title{{{struct['title']}}}",
@@ -124,7 +167,7 @@ def _render_beamer_tex(struct: dict[str, Any], theme: str, aspect: str) -> str:
     for fig in struct["figures"]:
         lines.extend(
             [
-                f"\\begin{{frame}}{{{fig['caption'][:60]}}}",
+                f"\\begin{{frame}}{{{_cut(fig['caption'], 60)}}}",
                 "  \\centering",
                 f"  \\includegraphics[width=0.82\\textwidth,height=0.68\\textheight,"
                 f"keepaspectratio]{{{fig['path']}}}",
@@ -152,6 +195,7 @@ def _render_poster_tex(struct: dict[str, Any]) -> str:
         "\\usepackage[utf8]{inputenc}",
         "\\usepackage{multicol}",
         "\\usepackage{graphicx}",
+        "\\usepackage{amsmath,amssymb,bm}",
         "\\usepackage{xcolor}",
         "\\graphicspath{{../../}{../../images/}{../../figures/}{../../figs/}}",
         "\\definecolor{posterhead}{HTML}{0F766E}",

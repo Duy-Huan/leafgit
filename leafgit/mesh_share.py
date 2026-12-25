@@ -29,6 +29,7 @@ from leafgit.registry import get_default_config_dir
 
 _TAILSCALE_NET = ipaddress.IPv4Network("100.64.0.0/10")
 _SKIP_IFACE_PREFIXES = ("lo", "docker", "podman", "br-", "virbr", "veth", "cni", "flannel", "cali")
+_CARDS = (("wl", " (Wi-Fi)"), ("eth", " (cable)"), ("en", " (cable)"))  # as Linux names them
 _IP_ADDR_RE = re.compile(r"^\d+:\s+([^\s:@]+)(?:@[^\s]+)?\s+inet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)")
 TOKEN_FILE = "lan_share_token"
 COOKIE_DAYS = 180
@@ -54,14 +55,16 @@ def _classify_interface(iface: str, ip_str: str) -> MeshInterface | None:
     if addr.is_loopback or addr.is_link_local or addr.is_multicast:
         return None
     lower = iface.lower()
-    if lower.startswith("tailscale") or addr in _TAILSCALE_NET:
+    # Wi-Fi and cable are both the local LAN, also where a Wi-Fi uses Tailscale's address range.
+    kind = next((name for prefix, name in _CARDS if lower.startswith(prefix)), "")
+    if lower.startswith("tailscale") or (addr in _TAILSCALE_NET and not kind):
         return MeshInterface("tailscale", "Tailscale", iface, ip_str)
     if lower.startswith("zt"):
         return MeshInterface("zerotier", "ZeroTier", iface, ip_str)
     if any(lower.startswith(prefix) for prefix in _SKIP_IFACE_PREFIXES):
         return None
-    if addr.is_private:
-        return MeshInterface("lan", "Local LAN", iface, ip_str)
+    if addr.is_private or (kind and addr in _TAILSCALE_NET):
+        return MeshInterface("lan", f"Local LAN{kind}", iface, ip_str)
     return None
 
 

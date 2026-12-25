@@ -6,9 +6,11 @@ excluded locally via `<git-common-dir>/info/exclude` (never modifying `.gitignor
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -32,7 +34,9 @@ class WorktreeError(Exception):
     """Raised when a native Git worktree operation fails or is refused."""
 
 
-def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(
+    cwd: Path, *args: str, check: bool = True, index: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         # --no-optional-locks: the status and diff the page polls must not hold index.lock
         # while Update from main or a merge runs in the same worktree.
@@ -42,6 +46,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         errors="replace",
         capture_output=True,
         check=False,
+        env=None if index is None else {**os.environ, "GIT_INDEX_FILE": str(index)},
     )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip() or f"git {' '.join(args)} failed"
@@ -167,6 +172,38 @@ def remove_worktree(repo_path: Path, worktree_id: str, *, force: bool = False) -
     _git(root, "worktree", "prune", check=False)
     _git(root, "branch", "-D", record.branch, check=False)
     return registry.remove(worktree_id)
+
+
+def keep_work(repo_path: Path, worktree_id: str) -> str:
+    """Keep what only this worktree has, before it is deleted; return the commit, "" for nothing.
+
+    Its commits and unsaved changes stay under `refs/leafgit/deleted/`, which nothing pushes:
+    `git branch <name> <commit>` brings them back.
+    """
+    root = repo_path.resolve()
+    record = WorktreeRegistry(root).get(worktree_id)
+    if record is None:
+        return ""  # refused by the deletion itself
+    folder = root / record.rel_path
+    tip = _git(root, "rev-parse", "-q", "--verify", record.branch, check=False).stdout.strip()
+    if tip and (folder / ".git").exists():
+        with tempfile.TemporaryDirectory(prefix="leafgit-") as tmp:
+            index = Path(tmp) / "index"
+            _git(folder, "read-tree", "HEAD", index=index)
+            _git(folder, "add", "-A", index=index)
+            tree = _git(folder, "write-tree", index=index).stdout.strip()
+        if tree != _git(folder, "rev-parse", "HEAD^{tree}").stdout.strip():
+            who = ("-c", "user.name=LeafGit", "-c", "user.email=leafgit@localhost")
+            text = f"Unsaved changes of the deleted worktree {record.name}"
+            made = _git(folder, *who, "commit-tree", tree, "-p", "HEAD", "-m", text)
+            tip = made.stdout.strip()
+    if (
+        not tip
+        or _git(root, "merge-base", "--is-ancestor", tip, "HEAD", check=False).returncode == 0
+    ):
+        return ""
+    _git(root, "update-ref", f"refs/leafgit/deleted/{worktree_id}/{tip[:12]}", tip)
+    return tip
 
 
 def resolve_workspace_path(

@@ -24,6 +24,7 @@ import tempfile
 import time
 import urllib.request
 from collections.abc import Iterator
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,7 @@ def _download(url: str, target: Path, sha256: str) -> None:
             while chunk := source.read(1 << 20):
                 digest.update(chunk)
                 out.write(chunk)
-    except OSError as exc:
+    except (OSError, HTTPException) as exc:
         raise VSCodeError(f"Could not download {url}: {os_error_text(exc)}") from exc
     if digest.hexdigest() != sha256:
         raise VSCodeError(f"Checksum mismatch for {url}; nothing was installed.")

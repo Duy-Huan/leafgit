@@ -81,10 +81,12 @@ def build_worktree_app(
         """Delete a local worktree, its branch, and its linked transcripts."""
         proj = active_project()
         try:
-            cleanup_worktree(proj.path, worktree_id, WorkspacePinRegistry(), force=force)
+            done = cleanup_worktree(proj.path, worktree_id, WorkspacePinRegistry(), force=force)
         except (WorktreeError, WorktreeRegistryError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(code=1) from exc
         console.print(f"[green]Removed worktree {worktree_id}[/green]")
+        if kept := done["kept"]:
+            console.print(f"What main does not have is kept: git branch <name> {kept[:12]}")
 
     return wt_app
