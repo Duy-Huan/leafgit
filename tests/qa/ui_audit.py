@@ -81,6 +81,8 @@ EXPECTED = [
     # The resolver says why it cannot list (no conflict, not on the working branch); the page
     # shows that text. Which one depends on what earlier panels left behind.
     ["400", "/api/conflicts"],
+    # A tool that needs arguments, run with the empty ones it is shown with: the page says so.
+    ["400", "/api/mcp/call"],
 ]
 
 COLLECT = r"""
