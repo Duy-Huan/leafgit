@@ -952,3 +952,20 @@ Same task for all: the opening and results of a chapter made from a paper, and t
 | Overall | 14 | 2 | 0 |
 
 The judges found two faults that the new text had caused: the thesis argued with its own paper, and told of a belief that the author never stated. Both passages were changed; four further runs show neither. These four were read, not judged again. Only four of the eleven skills were tried; no real thesis was used.
+
+## 1.38.0 before release (2026-12-26, merged tree, Linux, from source)
+
+| Check | Result |
+|---|---|
+| ruff check, ruff format --check, mypy | clean |
+| pytest (four parts) | 5,125 passed, 0 failed; 100% of lines and branches |
+| Matrix | 5,076 cases, 0 failed, 0 gaps (CLI 434, API+MCP 915, UI 820, combo 2,613, audit 4, minor 290) |
+| E2E | 24 steps passed |
+| Stress | 8 of 8 passed |
+| 1.37.0's tests on the new code | 4,705 ran, 13 fail and one module does not import: all from intended changes (internal names, the thesis skills, the Skill auto setting, three fixed behaviours) |
+| 1.37.0's CLI and API cases on the new code | 1 fail (web shell terminals are named per paper now); the gaps are the new commands and routes |
+
+Bug hunt: 232 bugs found and fixed (83 A, 106 B, 43 C), BH series in `BUGS.md`. Joining the four branches of the last round, the matrix found three more (BH270 to BH272) and several cases that leaned on what earlier flows left behind; those cases now set up their own state.
+
+Not run: the installed package (after the release), Firefox or Safari for the whole matrix, a real phone for the small screens, real NotebookLM, Overleaf and GitHub.
+
