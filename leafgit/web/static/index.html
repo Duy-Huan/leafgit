@@ -6055,9 +6055,12 @@
         };
         const _pdfPreviewIsRevise = () => (typeof pdfPreviewMode !== 'undefined')
           && (pdfPreviewMode === 'revise' || (pdfPreviewMode === 'auto' && Boolean(submissionState?.revise?.enabled)));
+        let jumpAsked = 0;
         window._leafPdfJump = async (clientX, clientY, wrap, selText = '') => {
           const { page, x_pt, y_pt } = _pdfClickPt(wrap, clientX, clientY);
           const word = _pdfWordAt(clientX, clientY) || _singleWord(selText);
+          const asked = ++jumpAsked, paper = shownPaper;
+          await saveOpenFile();  // the server finds the line in the file on disk
           const inv = await fetch('/api/latex/synctex-inverse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6069,7 +6072,7 @@
           });
           if (!inv.ok) return null;
           const d = await inv.json();
-          if (!d.file) return null;
+          if (!d.file || asked !== jumpAsked || paper !== shownPaper) return null;
           await selectLinesInEditor(d.file, d.line || 1, d.end_line || d.line || 1, d.column, d.end_column);
           showToast(`Jumped to ${d.file}:L${d.line || 1}${d.column != null ? ':' + (d.column + 1) : ''}`
             + (d.stale ? ' (compile again: the source changed)' : ''));
@@ -6084,6 +6087,8 @@
           const wrap = e.target.closest?.('.pdf-page-wrap');
           if (!wrap) return;
           const { page, x_pt, y_pt } = _pdfClickPt(wrap, e.clientX, e.clientY);
+          const paper = shownPaper;
+          await saveOpenFile();
           const res = await fetch('/api/ide/resolve-selection', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -6091,6 +6096,7 @@
           });
           if (!res.ok) return;
           const resolved = await res.json();
+          if (paper !== shownPaper) return;
           activeInlineSelection = resolved;
           await selectLinesInEditor(resolved.file_path, resolved.start_line, resolved.end_line, resolved.column, resolved.end_column);
           showInlineFloatTrigger(e.clientX, e.clientY);

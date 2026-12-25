@@ -299,3 +299,55 @@ def ai_edit(ui: UI, paths: Paths) -> None:
         assert not ui.page.is_visible(popup)
         assert ui.js("activeScopedEditId") is None
     main.write_text(before, "utf-8")
+
+
+@flow
+def pdf_clicks(ui: UI, paths: Paths) -> None:
+    """BH134: a click in the PDF lands on its word, whatever was typed or opened since."""
+    main = paths["paper"] / "main.tex"
+    before = main.read_text("utf-8")
+    ui.home()
+    ui.js("switchTab('ide')")
+    ui.js("saveAndCompile()")
+    ui.has("#pdfCanvasContainer", "Attention is useful", 60)
+    selected = """() => {
+      const { state } = window.cmView, at = state.selection.main;
+      return [currentFile, state.doc.lineAt(at.from).text, state.sliceDoc(at.from, at.to)];
+    }"""
+
+    def click(word: str) -> None:
+        spot = ui.js(
+            """word => {
+              for (const span of document.querySelectorAll('.pdf-text-layer span')) {
+                const at = span.textContent.indexOf(word);
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(span.firstChild, at);
+                range.setEnd(span.firstChild, at + word.length);
+                const box = range.getBoundingClientRect();
+                return [box.x + box.width / 2, box.y + box.height / 2];
+              }
+            }""",
+            word,
+        )
+        ui.page.mouse.click(spot[0], spot[1])
+
+    with ui.case("PDF", "a click finds its word below lines that are not saved yet"):
+        type_at(ui, 0, "% one\n% two\n% three\n")
+        click("Attention")
+        ui.until(lambda: ui.js(selected)[2] == "Attention", "the word is selected", 5)
+        assert ui.js(selected)[1].startswith("Attention is useful")
+    with ui.case("PDF", "a click that is answered after another paper was opened does nothing"):
+        slow(ui, "synctex-inverse", 1200, "POST")
+        click("Attention")
+        ui.js("switchProject('other')")
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+        ui.js("() => window.cmView.dispatch({selection: {anchor: 0}})")
+        ui.page.wait_for_timeout(1500)
+        fast(ui)
+        assert ui.js(selected)[2] == ""
+        ui.js("switchProject('matrix')")
+        ui.until(lambda: ui.js("shownPaper") == "matrix", "the paper is back", 30)
+        ui.until(lambda: ui.js("currentFile") == "main.tex", "its file is open")
+    main.write_text(before, "utf-8")
+    ui.js("openFile('main.tex')")
