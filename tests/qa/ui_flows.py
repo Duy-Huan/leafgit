@@ -7199,3 +7199,25 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         assert len(store.list(source="Reviewer 8")) == 1
     for ticket in store.list(source="Reviewer"):
         store.path(ticket.id).unlink()
+    # --- small ones ---
+    with ui.case("References", "a reference that another tab adds shows at once"):
+        tab(ui, "Bib")
+        ui.page.locator("#bibFileSelect").select_option("round5.bib")
+        ui.has("#bibCountBadge", "entries")
+        add = """bibtex => fetch('/api/bib/add', {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({raw_bibtex: bibtex, bib_file: 'round5.bib'})}).then(r => r.status)"""
+        assert ui.js(add, "@misc{fromtab, title={From Another Tab}, year={2020}}") == 200
+        ui.has("#bibCardList", "fromtab")
+    with ui.case("Language", "the box shows the saved language when the server is silent", NO):
+        settings(ui, "paper")
+        ui.until(
+            lambda: ui.js("document.getElementById('paperLanguage').dataset.saved") == "en", "en"
+        )
+        away = "**/api/project/language*"
+        ui.page.route(away, lambda r: r.abort() if r.request.method == "PUT" else r.continue_())
+        ui.page.select_option("#paperLanguage", "vi")
+        ui.toast("Could not reach LeafGit")
+        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.page.unroute(away)
+        ui.js("closeAuthModal()")

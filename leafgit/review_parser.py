@@ -27,7 +27,7 @@ _SAYS_RE = re.compile(
     re.IGNORECASE,
 )
 _ITEM_RE = re.compile(
-    r"^(?P<indent>\s*)(?P<mark>(?:\(?\d{1,2}[.)]|[a-zA-Z]\d{1,2}[.:)]|[-*+•])\s+"
+    r"^(?P<indent>\s*)(?P<mark>(?:\(?\d{1,3}[.)]|[a-zA-Z]\d{1,2}[.:)]|[-*+•])\s+"
     r"|(?:comment|weakness|question|point|concern|issue|nhận xét|câu hỏi)\s*#?\d*\s*[:.]\s*)"
     r"(?P<text>\S.*)$",
     re.IGNORECASE,

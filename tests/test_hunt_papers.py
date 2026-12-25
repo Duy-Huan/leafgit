@@ -305,3 +305,29 @@ def test_bh199_main_without_protection_is_no_lasting_difference(
     assert [d["here"] for d in manifest.differences(proj)] == [True]
     manifest.apply(registry, "paper")
     assert manifest.differences(registry.get_project("paper")) == []
+
+
+def test_bh200_comments_after_number_99_are_comments() -> None:
+    from leafgit.review_parser import split_review
+
+    lines = [f"{n}. Please explain point {n} in detail.\n" for n in range(1, 121)]
+    found = split_review("# Reviewer 1\n\n" + "\n".join(lines), "A")
+    assert len(found) == 120 and not any(one.remark for one in found)
+    assert found[-1].text == "Please explain point 120 in detail."
+
+
+def test_bh201_template_added_twice_at_once(tmp_path: Path, monkeypatch) -> None:
+    import io
+    import zipfile
+
+    from leafgit import template_store
+    from leafgit.scaffold import ScaffoldError
+
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as bundle:
+        bundle.writestr("main.tex", "\\documentclass{article}")
+    target = tmp_path / "templates/mine"
+    target.mkdir(parents=True)
+    monkeypatch.setattr(template_store, "_new_template", lambda *_a: target)
+    with pytest.raises(ScaffoldError, match="already have a template 'mine'"):
+        template_store.add_template(tmp_path, "mine", data)

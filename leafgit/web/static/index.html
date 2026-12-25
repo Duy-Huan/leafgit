@@ -8340,7 +8340,10 @@
 
     function deleteRefPdf(key) {
       if (!window.confirm(`Delete the PDF of ${key} from this computer?\n\nThe reference and its NotebookLM source stay.`)) return;
-      return refAction(() => refCall(refPdfUrl(key), null, 'DELETE'), 'PDF deleted');
+      return refAction(() => refCall(refPdfUrl(key), null, 'DELETE'), () => {
+        if (refPreview.key === key) closeRefPreview();
+        return 'PDF deleted';
+      });
     }
 
     function removeRefWebSource(sourceId) {
@@ -12803,7 +12806,8 @@
     }
 
     function showLanguage(data) {
-      document.getElementById('paperLanguage').value = data.language;
+      const select = document.getElementById('paperLanguage');
+      select.value = select.dataset.saved = data.language;
       document.getElementById('btnAddVietnamese').classList.toggle('hidden', data.language !== 'vi' || data.packages);
     }
 
@@ -12818,7 +12822,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: document.getElementById('paperLanguage').value, add_packages: addPackages }),
       });
-      if (!data) return;
+      if (!data) {  // show what is saved, not what was refused
+        const select = document.getElementById('paperLanguage');
+        select.value = select.dataset.saved || select.value;
+        return;
+      }
       showLanguage(data);
       if (data.problem) return showToast(data.problem, true);
       showToast(addPackages ? `Added to ${data.main_tex}` : 'Writing language saved');
@@ -13013,9 +13021,9 @@
       try {
         const fd = new FormData();
         fd.append('file', file);
-        const res = await fetch('/api/reviews/import-pdf-comments', { method: 'POST', body: fd });
+        const res = await fetch('/api/reviews/import-pdf-comments', { method: 'POST', body: fd }).catch(() => null);
+        if (!res?.ok) throw new Error(await apiError(res));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Import failed');
         showToast(`Imported ${data.comment_count || 0} PDF comment(s) from ${file.name}`, 'ok');
         activeReviewFile = data.review_file;
         await loadReviews();
@@ -13031,9 +13039,9 @@
       const dl = document.getElementById('btnDownloadAdvisorPack');
       if (btn) btn.disabled = true;
       try {
-        const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' });
+        const res = await fetch('/api/reviews/advisor-pack', { method: 'POST' }).catch(() => null);
+        if (!res?.ok) throw new Error(await apiError(res));
         const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Could not build Advisor Pack');
         if (dl) dl.classList.remove('hidden');
         showToast(`Advisor Review Pack ready (${(data.files || []).length} files)`, 'ok');
       } catch (err) {
@@ -16574,6 +16582,7 @@
             openFile(currentFile);
           }
           if (typeof lwRefresh === 'function') lwRefresh();
+          if (here && document.getElementById('tabBib').offsetParent && !bibIsDirty()) loadBibEntries();
         }
         if (ev.event_type === 'worktree_merged') {
           loadNativeWorktrees();
