@@ -2640,6 +2640,7 @@ def create_app(
     chat_queue = ChatQueue(effective_cfg_dir)
     context_meter = ContextMeter(effective_cfg_dir)
     direct_checkpoints: dict[int, str] = {}  # chat -> commit to go back to (Direct Mode)
+    direct_runs: dict[str, str] = {}  # paper -> what its last Direct Mode turn changed
     dirty_buffers: dict[str, list[str]] = {}
 
     @fastapi_app.get("/api/ide/dirty-files")
@@ -2749,14 +2750,20 @@ def create_app(
 
     @fastapi_app.post("/api/worktrees/undo-checkpoint")
     def undo_direct_checkpoint(req: UndoCheckpointRequest) -> dict[str, Any]:
-        from leafgit import permissions
+        """Undo what the last Direct Mode turn changed, and nothing the author did since."""
+        from leafgit import chat_changes
 
         proj = _active_project()
+        if not re.fullmatch(r"(?:[0-9a-f]{7,40})?", req.checkpoint_sha.strip()):
+            raise HTTPException(status_code=400, detail="Invalid checkpoint SHA.")
+        change_id = direct_runs.get(proj.name)
+        if change_id is None:
+            return {"project": proj.name, "restored": False, "files": []}
         try:
-            res = permissions.undo_checkpoint(proj.path, req.checkpoint_sha)
-        except permissions.PermissionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"project": proj.name, **res}
+            change = chat_changes.undo(proj.path, change_id)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc.args[0])) from exc
+        return {"project": proj.name, "restored": True, "files": change["files"]}
 
     @fastapi_app.get("/api/agent/usage")
     async def agent_usage(refresh: bool = Query(False)) -> dict[str, Any]:
@@ -3313,6 +3320,7 @@ def create_app(
                                 before = chat_changes.snapshot(workspace_path)
                                 turn_watch = agent_context.watch_turn(workspace_path, before)
                             if is_main and not proj.protect_main_branch:
+                                direct_runs.pop(proj.name, None)
                                 checkpoint_sha = permissions.create_checkpoint(workspace_path)
                         if proj.protect_main_branch:
                             with contextlib.suppress(ValueError):
@@ -3432,6 +3440,8 @@ def create_app(
                                 done := chat_changes.record(workspace_path, before, turn_locks)
                             ):
                                 changes.append(done)
+                                if is_main and not proj.protect_main_branch:
+                                    direct_runs[proj.name] = str(done["change_id"])
                             if main_watch is not None:
                                 agent_context.unwatch_main(main_watch)
                                 leaked_main = agent_context.revert_main_leaks(

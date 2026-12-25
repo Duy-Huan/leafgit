@@ -14548,9 +14548,12 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ checkpoint_sha: window.v17CheckpointSha || '' }),
       });
-      if (!res.ok) return showToast('Undo checkpoint failed', true);
+      if (!res.ok) return showToast(`Undo checkpoint failed: ${await apiError(res)}`, true);
+      const d = await res.json();
+      if (!d.restored) return showToast('No agent run to undo here');
       showToast('Restored main from checkpoint');
-      if (currentFile) openFile(currentFile);
+      if (selectedAgentSessionId) await selectAgentSession(selectedAgentSessionId);
+      await reloadChangedFile(d.files.map(f => f.path));
     }
 
     let ideWorkspace = null;  // the worktree whose files the editor shows ('main' or its id)

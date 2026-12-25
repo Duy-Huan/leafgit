@@ -212,3 +212,34 @@ def test_a_steer_as_the_stopped_turn_ends_goes_behind_the_first(
     agent.go.set()
     _wait(lambda: len(agent.calls) == 3)
     assert [c["prompt"] for c in agent.calls] == ["work", "one", "two"]
+
+
+# --- BH143: Undo Run undoes the run, not the author's work ---------------------------------------
+
+
+def test_undo_run_without_a_run_leaves_the_files(client: TestClient, sample_git_repo: Path) -> None:
+    (sample_git_repo / "main.tex").write_text("not committed\n", "utf-8")
+    res = _undo_run(client)
+    assert res.status_code == 200 and res.json()["restored"] is False
+    assert (sample_git_repo / "main.tex").read_text("utf-8") == "not committed\n"
+    assert _undo_run(client, "--bad").status_code == 400
+
+
+def test_undo_run_puts_back_only_what_the_run_changed(
+    client: TestClient, agent: Agent, sample_git_repo: Path
+) -> None:
+    _unprotect(client)
+    repo = sample_git_repo
+    (repo / "main.tex").write_text("before the run\n", "utf-8")
+    agent.work = _edit_main
+    sid = _send(client, "edit", worktree_id="main")
+    _wait(lambda: agent.calls)
+    assert _undo_run(client).json()["restored"] is False  # still running: nothing to undo yet
+    agent.go.set()
+    _over(client, sid)
+    (repo / "references.bib").write_text("typed since\n", "utf-8")
+    assert _undo_run(client).json()["files"][0]["path"] == "main.tex"
+    assert (repo / "main.tex").read_text("utf-8") == "before the run\n"
+    assert (repo / "references.bib").read_text("utf-8") == "typed since\n"
+    twice = _undo_run(client)
+    assert twice.status_code == 400 and "already undone" in twice.json()["detail"]
