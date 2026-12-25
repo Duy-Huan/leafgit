@@ -1311,7 +1311,7 @@ def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
     from leafgit.advisor import build_advisor_review_pack as _build_pack
 
     proj = _resolve_project(project)
-    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
+    res = _build_pack(_workspace_root(proj), proj.main_tex, project_name=proj.name)
     return {"project": proj.name, **res}
 
 
