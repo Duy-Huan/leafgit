@@ -602,7 +602,7 @@
               <input id="subVersionInput" type="text" placeholder="v1.0" title="Version label" class="bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
               <input id="subNoteInput" type="text" placeholder="Submission note (optional)" class="col-span-2 bg-[#0e0e12] border border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-100 focus:outline-none focus:border-blue-500" />
             </div>
-            <div id="subDirtyNotice" class="hidden text-[10px] text-amber-300 bg-amber-950/60 border border-amber-700/60 rounded-lg px-2 py-1"></div>
+            <div id="subDirtyNotice" class="hidden break-words text-[10px] text-amber-300 bg-amber-950/60 border border-amber-700/60 rounded-lg px-2 py-1"></div>
             <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] text-zinc-300">
               <label class="flex items-center gap-1.5 cursor-pointer">
                 <input id="subAutoCommitChk" type="checkbox" class="accent-blue-500" />
@@ -702,7 +702,7 @@
           ▶ Compile
         </button>
         <button id="btnCompileMenu" type="button" title="More compile options" onclick="document.getElementById('compileDropdownMenu').classList.toggle('hidden'); loadCompileOptions()" class="px-1.5 py-1.5 rounded-r-lg border-l border-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-xs text-white transition shadow-sm">▾</button>
-        <div id="compileDropdownMenu" class="hidden absolute right-0 top-10 w-60 bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl p-1.5 space-y-1 z-50 text-left">
+        <div id="compileDropdownMenu" class="hidden whitespace-normal absolute right-0 top-10 w-60 bg-[#18181c] border border-zinc-700/90 rounded-xl shadow-2xl p-1.5 space-y-1 z-50 text-left">
           <button id="btnCompileScratch" type="button" onclick="document.getElementById('compileDropdownMenu').classList.add('hidden'); saveAndCompile(true)" class="block w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100">
             Recompile from scratch
             <span class="block text-[10px] text-zinc-500">Delete .aux, .bbl, .log... then compile</span>

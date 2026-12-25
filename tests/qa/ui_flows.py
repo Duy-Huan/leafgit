@@ -7309,6 +7309,11 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.click("#btnTemplateAdd")
         ui.toast("Enter a name")
         ui.click(ui.on("closeAuthModal()"))
+    with ui.case("Appearance", "the compile menu keeps its text inside"):
+        ui.click("#btnCompileMenu")
+        menu = "document.getElementById('compileDropdownMenu')"
+        assert ui.js(f"{menu}.scrollWidth <= {menu}.clientWidth")
+        ui.click("#btnCompileMenu")
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
         ui.js("toggleModelPicker()")
