@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from leafgit.compiler import log_path_for, pdf_path_for
 from leafgit.fsutil import lines_of
 from leafgit.latex_tools import source_files, word_count
+from leafgit.overleaf_wrapper import _GRAPHICSPATH_RE
 
 VENUE_PRESETS: dict[str, dict[str, Any]] = {
     "custom": {"label": "Custom", "max_pages": None, "max_words": None, "double_blind": False},
@@ -46,13 +47,19 @@ VENUE_PRESETS: dict[str, dict[str, Any]] = {
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _GITHUB_URL_RE = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)")
 _ACK_RE = re.compile(
-    r"\\(?:section|subsection|paragraph)\*?\{[^}]*(?:acknowledg|funding)[^}]*\}", re.I
+    r"\\begin\{acks?\}|\\begin\{acknowledge?ments?\}|\\(?:section|subsection|paragraph)\*?\{[^}]*(?:acknowledg|funding)[^}]*\}",
+    re.I,
 )
 _TODO_RE = re.compile(r"(?:\\todo\{|\b(?:TODO|FIXME|XXX)\b)")
 _UNRESOLVED_TEX_RE = re.compile(r"\[\?\]|\?\?")
 _OVERFULL_RE = re.compile(r"Overfull \\hbox \((\d+(?:\.\d+)?)pt too wide\).*?lines? (\d+)")
-_INCLUDEGRAPHICS_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
-_AUTHOR_BLOCK_RE = re.compile(r"\\author\{([^}]*)\}", re.DOTALL)
+_INCLUDEGRAPHICS_RE = re.compile(
+    r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})+)\}"
+)
+_AUTHOR_BLOCK_RE = re.compile(r"\\author\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}", re.DOTALL)
+# "Citation `a' on page 1 undefined"; biblatex names its keys on the lines after this one.
+_UNDEFINED_RE = re.compile(r"(?:Citation|Reference) [`'].*undefined")
+_NOT_IN_BIB = "The following entry could not be found"
 
 
 class PreSubmitCheckItem(BaseModel):
@@ -125,16 +132,26 @@ def _image_pixel_width(path: Path) -> int | None:
     return None
 
 
-def _resolve_figure(root: Path, raw_ref: str) -> Path | None:
-    clean = raw_ref.strip()
-    base = root / clean
-    if base.is_file():
-        return base
-    for ext in (".pdf", ".png", ".jpg", ".jpeg", ".eps"):
-        cand = root / f"{clean}{ext}"
-        if cand.is_file():
-            return cand
+def _resolve_figure(root: Path, clean: str, folders: list[str]) -> Path | None:
+    for folder in folders:
+        for ext in ("", ".pdf", ".png", ".jpg", ".jpeg", ".eps"):
+            cand = root / folder / f"{clean}{ext}"
+            if cand.is_file():
+                return cand
     return None
+
+
+def _log_lines(log: str) -> list[str]:
+    """The lines of a TeX log, those joined again that TeX broke after 79 characters."""
+    lines: list[str] = []
+    broken = False
+    for line in log.splitlines():
+        if broken:
+            lines[-1] += line
+        else:
+            lines.append(line)
+        broken = 79 in (len(line), len(line.encode()))
+    return lines
 
 
 def run_pre_submit_check(
@@ -176,8 +193,8 @@ def run_pre_submit_check(
             uncommented = "\n".join(
                 re.sub(r"(?<!\\)%.*$", "", line) for line in content.splitlines()
             )
-            m_auth = _AUTHOR_BLOCK_RE.search(uncommented)
-            if m_auth and "anonymous" not in m_auth.group(1).lower() and m_auth.group(1).strip():
+            names = [name.strip().lower() for name in _AUTHOR_BLOCK_RE.findall(uncommented)]
+            if any(name and "anonymous" not in name for name in names):
                 leaks.append(f"{rel}: non-anonymous \\author{{...}}")
             if "\\thanks{" in uncommented:
                 leaks.append(f"{rel}: \\thanks{{...}} funding/affiliation block")
@@ -215,9 +232,10 @@ def run_pre_submit_check(
         )
 
     # 2. Unresolved References & Citations
+    built = bool(log_text) or pdf_path.is_file()
     unresolved: list[str] = []
-    for line in log_text.splitlines():
-        if ("Citation `" in line or "Reference `" in line) and "undefined" in line:
+    for line in _log_lines(log_text):
+        if _UNDEFINED_RE.search(line) or _NOT_IN_BIB in line:
             unresolved.append(line.strip())
     for rel, content in tex_texts.items():
         for lineno, line in enumerate(lines_of(content), start=1):
@@ -228,11 +246,13 @@ def run_pre_submit_check(
         PreSubmitCheckItem(
             id="unresolved_refs",
             title="Citations & Cross-References",
-            status="fail" if unresolved else "pass",
+            status="fail" if unresolved else ("pass" if built else "warn"),
             detail=(
                 f"{len(unresolved)} unresolved citation/reference marker(s)"
                 if unresolved
                 else "All citations and \\ref targets resolved"
+                if built
+                else "Not checked: the paper is not compiled yet"
             ),
             locations=unresolved[:10],
         )
@@ -284,15 +304,18 @@ def run_pre_submit_check(
         limit_issues.append(f"PDF has {pages_val} pages (limit: {eff_max_pages})")
     if eff_max_words is not None and total_words > eff_max_words:
         limit_issues.append(f"Manuscript has {total_words} words (limit: {eff_max_words})")
+    no_pages = eff_max_pages is not None and pages_val is None
     pages_desc = f"{pages_val} pages" if pages_val is not None else "PDF not compiled"
     items.append(
         PreSubmitCheckItem(
             id="page_word_limits",
             title="Page & Word Limits",
-            status="fail" if limit_issues else "pass",
+            status="fail" if limit_issues else ("warn" if no_pages else "pass"),
             detail=(
                 "; ".join(limit_issues)
                 if limit_issues
+                else f"The limit of {eff_max_pages} pages was not checked: {pages_desc}"
+                if no_pages
                 else f"{pages_desc}, ~{total_words} words (within limits)"
             ),
             locations=limit_issues,
@@ -303,12 +326,18 @@ def run_pre_submit_check(
     missing_figs: list[str] = []
     low_res_figs: list[str] = []
     fig_count = 0
+    folders = [""]
+    for content in tex_texts.values():
+        for group in _GRAPHICSPATH_RE.findall(re.sub(r"(?<!\\)%.*", "", content)):
+            folders += re.findall(r"\{([^}]*)\}", group)
     for rel, content in tex_texts.items():
         uncommented = "\n".join(re.sub(r"(?<!\\)%.*$", "", ln) for ln in content.splitlines())
         for m in _INCLUDEGRAPHICS_RE.finditer(uncommented):
             fig_count += 1
-            ref = m.group(1).strip()
-            resolved = _resolve_figure(root, ref)
+            ref = re.sub(r"[{}]", "", m.group(1)).strip()  # `{{plot.v1}.png}`
+            if "\\" in ref or "#" in ref or ref.startswith("example-image"):
+                continue  # built by a macro, or a picture of the package mwe
+            resolved = _resolve_figure(root, ref, folders)
             if resolved is None:
                 missing_figs.append(f"{rel}: missing '{ref}'")
             elif resolved.suffix.lower() in {".png", ".jpg", ".jpeg"}:

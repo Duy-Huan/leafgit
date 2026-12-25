@@ -902,7 +902,10 @@ def ref_draft_pdf(
     proj = _resolve_project(project)
     bib_path = _safe_project_path(_workspace_root(proj), bib_file)
     if source.strip().lower().endswith(".pdf") and "://" not in source:
-        draft = RefStore(proj.path).draft(_safe_project_path(proj.path, source), bib_path)
+        pdf = _safe_project_path(_workspace_root(proj), source)
+        if not pdf.is_file():  # a worktree has no files that Git does not track
+            pdf = _safe_project_path(proj.path, source)
+        draft = RefStore(proj.path).draft(pdf, bib_path)
     else:
         draft = ref_sync.draft_online(proj.path, bib_path, source)
     return {"project": proj.name, **draft.model_dump()}
@@ -1280,10 +1283,8 @@ def link_review_to_revise_diff(
     project: str | None = None,
 ) -> dict[str, Any]:
     """Optionally attach the current Revise Mode git diff excerpt to a review matrix item."""
-    from leafgit.reviews_manager import ReviewsManager
-
     proj = _resolve_project(project)
-    row = ReviewsManager(proj.path).auto_link_revise_diff(review_file, item_id, file_path=file_path)
+    row = _reviews(proj).auto_link_revise_diff(review_file, item_id, file_path=file_path)
     return {"project": proj.name, "item": row}
 
 
@@ -1310,7 +1311,7 @@ def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
     from leafgit.advisor import build_advisor_review_pack as _build_pack
 
     proj = _resolve_project(project)
-    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
+    res = _build_pack(_workspace_root(proj), proj.main_tex, project_name=proj.name)
     return {"project": proj.name, **res}
 
 
@@ -1525,8 +1526,11 @@ def create_review_scoped_edit(
     row = next((r for r in reviews.get_matrix(review_file) if r.get("item_id") == item_id), None)
     if row is None:
         raise KeyError(f"Review item '{item_id}' not found in '{review_file}'.")
-    check_autofix(proj.path, row, span=f"{file_path}:L{start_line}-L{end_line}")
+    root = _workspace_root(proj)
+    span = f"{file_path}:L{start_line}-L{end_line}"
+    check_autofix(proj.path, row, span=span, paper_root=root)
     task = ScopedEditStore(proj.path).create_task(
+        workspace="" if root == proj.path else str(root.relative_to(proj.path)),
         project=proj.name,
         file_path=file_path,
         start_line=start_line,

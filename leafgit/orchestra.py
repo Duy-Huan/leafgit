@@ -72,7 +72,7 @@ class PaperOrchestra:
         self.patience = patience  # seconds to wait for the check of the citations
         self.materials = MaterialsManager(self.repo_path)
         self.state_path = self.repo_path / MATERIALS_DIR_NAME / "orchestra_state.json"
-        self.git = GitManager(self.repo_path)
+        self.git = GitManager(self.root)
 
     def _load(self) -> OrchestraState:
         if not self.state_path.exists():
@@ -201,6 +201,11 @@ class PaperOrchestra:
     def _literature_done(self) -> str:
         return literature_gate(self.repo_path, self.root, self.main_tex, self.patience)
 
+    def _is_of_this_draft(self, sha: str) -> bool:
+        """Whether a checkpoint is in the history of this folder. The main folder and every
+        worktree share the state, and the text of one must not replace that of another."""
+        return self.git.run_raw(["merge-base", "--is-ancestor", sha, "HEAD"]).returncode == 0
+
     def _restore_checkpoint(self, sha: str) -> str:
         """Bring the paper back to a checkpoint as a new commit; return the discarded state.
 
@@ -209,8 +214,9 @@ class PaperOrchestra:
         """
         self.git.auto_backup("pre-rollback")
         discarded = self.git._run(["rev-parse", "--short", "HEAD"])
-        # Inputs and data are not part of the draft being judged.
-        keep = [f":(exclude){name}" for name in (".paper_materials", ".leafgit", DATA_DIR)]
+        # Inputs, data, submissions and tickets are not part of the draft being judged.
+        others = (".paper_materials", ".leafgit", ".agents", DATA_DIR)
+        keep = [f":(exclude){name}" for name in others]
         self.git._run(["restore", f"--source={sha}", "--staged", "--worktree", "--", ".", *keep])
         self.git.commit(f"chore(orchestra): roll back to {sha}", add_all=False)
         return discarded
@@ -238,7 +244,7 @@ class PaperOrchestra:
         self, verdict: str, feedback: str, score: float | None, auto_rollback: bool
     ) -> dict[str, Any]:
         state = self._load()
-        rolled_back = False
+        rolled_back, note = False, ""
         backup_sha: str | None = None
         checkpoint_sha: str | None = None
 
@@ -262,8 +268,11 @@ class PaperOrchestra:
         ):
             if not _GIT_SHA_RE.match(state.last_good_checkpoint):
                 raise ValueError(f"Invalid checkpoint SHA: {state.last_good_checkpoint!r}")
-            backup_sha = self._restore_checkpoint(state.last_good_checkpoint)
-            rolled_back = True
+            if self._is_of_this_draft(state.last_good_checkpoint):
+                backup_sha = self._restore_checkpoint(state.last_good_checkpoint)
+                rolled_back = True
+            else:
+                note = "The last good checkpoint is of another worktree: nothing was rolled back."
 
         entry: dict[str, Any] = {
             "round": len(state.review_history) + 1,
@@ -275,6 +284,8 @@ class PaperOrchestra:
             "backup_sha": backup_sha,
             "timestamp": datetime.now(UTC).isoformat(),
         }
+        if note:
+            entry["note"] = note
         state.review_history.append(entry)
         self._save(state)
         return entry

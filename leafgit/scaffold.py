@@ -240,13 +240,15 @@ def _new_template(config_dir: Path, name: str) -> Path:
 
 
 def _documents(root: Path) -> list[str]:
-    """The top-level files that are documents of their own, main.tex first."""
+    """The top-level files that are documents: main.tex first, a figure by itself last."""
     found = [
         path.name
         for path in sorted(root.glob("*.tex"))
         if path.is_file() and re.search(rb"(?m)^[^%\n]*\\documentclass", path.read_bytes())
     ]
-    return sorted(found, key=lambda name: name != "main.tex")
+    alone = rb"(?m)^[^%\n]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{standalone\}"
+    drawn = {name for name in found if re.search(alone, (root / name).read_bytes())}
+    return sorted(found, key=lambda name: (name != "main.tex", name in drawn))
 
 
 def _main_tex(root: Path) -> str:
