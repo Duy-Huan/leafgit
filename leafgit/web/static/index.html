@@ -10649,7 +10649,8 @@
         agent = document.getElementById('activeChatAgentSelect').value || 'claude';
         modelId = document.getElementById('activeChatModelId').value || null;
         if (!await pruneMissingSkills()) return giveBack();
-        skillsToSend = alone ? [] : composerSkills.map(c => ({ id: c.id, mode: c.mode }));
+        skillsToSend = compacting ? [] : composerSkills
+          .filter(c => !alone || c.mode === 'pinned').map(c => ({ id: c.id, mode: c.mode }));
 
         if (!sessionId) {
           pendingNewSessionTitle = '';
@@ -10688,6 +10689,7 @@
 
       if (chatWaiting.has(sessionId)) {
         if (!await queueChatMessage(sessionId, content, agent, modelId, skillsToSend, refsToSend, attachmentsToSend)) giveBack();
+        else if (!alone) dropOnceSkills();
         return;
       }
       if (chatSending.has(sessionId)) return giveBack();
@@ -10806,7 +10808,6 @@
         return false;
       }
       const data = await res.json();
-      dropOnceSkills();
       chatQueues.set(sessionId, data.queue);
       renderChatQueue(sessionId);
       if (data.started) {  // the turn had ended meanwhile: this one is already running
@@ -14343,12 +14344,7 @@
 
     // A button that sends a text of its own: what the author has typed stays in the box.
     function sendInstead(text) {
-      const input = document.getElementById('chatComposerInput');
-      const draft = input.value;
-      input.value = text;
-      const sent = sendChatMessage();
-      input.value = draft;
-      return sent;
+      return sendChatMessage(text);
     }
 
     function retryWithSuggestedModel(provider, modelId, label, promptText) {
