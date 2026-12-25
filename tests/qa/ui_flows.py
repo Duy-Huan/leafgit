@@ -7132,6 +7132,12 @@ def chat_worktrees(ui: UI, paths: Paths) -> None:
         fast(ui)
         text = (folder / f"chat-{one}" / "main.tex").read_text("utf-8")
         assert text.count("fixed by") == 1
+    with ui.case("Chat worktrees", "a chat whose worktree was deleted shows main"):
+        ui.js("i => selectAgentSession(i)", two)
+        ui.js(f"fetch('/api/worktrees/wt-chat-{one}?force=true', {{method: 'DELETE'}})")
+        ui.js("loadNativeWorktrees()")
+        ui.js("i => selectAgentSession(i)", one)
+        assert ui.js("document.getElementById('worktreeSelect').value") == "main"
 
 
 @flow

@@ -14670,6 +14670,9 @@
       const d = await res.json();
       if (asked !== nativeWorktreesAsked) return;  // a newer list is on its way; this one may be stale
       const serverActive = d.active_worktree_id || 'main';
+      for (const [chat, wt] of chatAutoWorktrees) {  // deleted meanwhile
+        if (!(d.worktrees || []).some(w => w.worktree_id === wt)) chatAutoWorktrees.delete(chat);
+      }
       if (ideWorkspace === null) ideWorkspace = serverActive;
       else if (ideWorkspace !== serverActive) showWorkspaceFiles(serverActive);  // switched in another tab, or deleted
       const keepChatWt =
