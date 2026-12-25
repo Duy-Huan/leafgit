@@ -5,17 +5,43 @@ Importing this module adds them to `ui_flows.FLOWS`; `ui_cases.py` does.
 
 from __future__ import annotations
 
+import functools
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import fake_code_server
+from sandbox import BIB, MAIN_TEX, git
 from ui_flows import fast, flow, second_tab, select_text, slow
 from ui_kit import NO, UI
 
 Paths = dict[str, Path]
 
 LABEL = "document.getElementById('compileStatusLabel').textContent"
+
+
+def fresh_paper(run: Callable[[UI, Paths], None]) -> Callable[[UI, Paths], None]:
+    """The flow starts from the paper as it was made, whatever earlier flows left in it."""
+
+    def put(paper: Path, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (paper / name).write_text(text, "utf-8")
+        git(paper, "add", *files)
+        git(paper, "commit", "-qm", "paper for a flow", "--allow-empty")
+
+    @functools.wraps(run)
+    def inner(ui: UI, paths: Paths) -> None:
+        paper = paths["paper"]
+        left = {name: (paper / name).read_text("utf-8") for name in ("main.tex", "refs.bib")}
+        put(paper, {"main.tex": MAIN_TEX, "refs.bib": BIB})
+        try:
+            run(ui, paths)
+        finally:
+            put(paper, left)
+            ui.home()
+
+    return inner
 
 
 def type_at(ui: UI, at: int, text: str) -> None:
@@ -97,6 +123,7 @@ def compile_and_problems(ui: UI, paths: Paths) -> None:
 
 
 @flow
+@fresh_paper
 def live_diff(ui: UI, paths: Paths) -> None:
     """BH126, BH127: Revert keeps what is being typed, and never writes into another file."""
     paper = paths["paper"]
@@ -216,6 +243,7 @@ def file_tree_races(ui: UI, paths: Paths) -> None:
 
 
 @flow
+@fresh_paper
 def ai_edit(ui: UI, paths: Paths) -> None:
     """BH131 to BH133: the mini chat about selected lines while the author goes on."""
     paper = paths["paper"]
@@ -303,6 +331,7 @@ def ai_edit(ui: UI, paths: Paths) -> None:
 
 
 @flow
+@fresh_paper
 def pdf_clicks(ui: UI, paths: Paths) -> None:
     """BH134: a click in the PDF lands on its word, whatever was typed or opened since."""
     main = paths["paper"] / "main.tex"
@@ -311,6 +340,7 @@ def pdf_clicks(ui: UI, paths: Paths) -> None:
     ui.js("switchTab('ide')")
     ui.js("saveAndCompile()")
     ui.has("#pdfCanvasContainer", "Attention is useful", 60)
+    ui.page.wait_for_timeout(1500)  # an earlier PDF holds these words too: let the new one draw
     selected = """() => {
       const { state } = window.cmView, at = state.selection.main;
       return [currentFile, state.doc.lineAt(at.from).text, state.sliceDoc(at.from, at.to)];
@@ -322,6 +352,7 @@ def pdf_clicks(ui: UI, paths: Paths) -> None:
               for (const span of document.querySelectorAll('.pdf-text-layer span')) {
                 const at = span.textContent.indexOf(word);
                 if (at < 0) continue;
+                span.scrollIntoView({block: 'center', inline: 'center'});  // a zoom may hide it
                 const range = document.createRange();
                 range.setStart(span.firstChild, at);
                 range.setEnd(span.firstChild, at + word.length);

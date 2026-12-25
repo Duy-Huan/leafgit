@@ -6711,7 +6711,7 @@
       loadGitStatus();
     }
 
-    const restoreVersion = name => once('restore', () => restoreVersionNow(name));
+    const restoreVersion = name => once(`restore ${name}`, () => restoreVersionNow(name));
     async function restoreVersionNow(name) {
       if (!await saveOpenFile()) return;
       const res = await fetch(`/api/versions/${encodeURIComponent(name)}/changes`);
@@ -15263,7 +15263,9 @@
       }
     }
 
-    const createBranchFromHeader = () => once('branch', createBranchFromHeaderNow);
+    // The guard is for one name: another one may be asked for while the page still reloads.
+    const createBranchFromHeader = () =>
+      once(`branch ${document.getElementById('headerNewBranchInput')?.value}`, createBranchFromHeaderNow);
     async function createBranchFromHeaderNow() {
       const inp = document.getElementById('headerNewBranchInput');
       const name = (inp?.value || '').trim();
@@ -15712,7 +15714,8 @@
       list.innerHTML = mainRow + (wtRows || '<div class="text-center text-[11px] text-zinc-500 py-3">No isolated worktrees yet. Create one below.</div>');
     }
 
-    const createWorktreeFromHeader = () => once('worktree', createWorktreeFromHeaderNow);
+    const createWorktreeFromHeader = () =>
+      once(`worktree ${document.getElementById('headerNewWorktreeInput')?.value}`, createWorktreeFromHeaderNow);
     async function createWorktreeFromHeaderNow() {
       const inp = document.getElementById('headerNewWorktreeInput');
       const name = (inp?.value || '').trim();
@@ -16119,7 +16122,8 @@
         : `<div class="text-center text-zinc-500 py-16">${all.length ? 'Nothing is left to merge. Pick a file on the left to see what was merged.' : `Nothing differs from <span class="font-mono text-zinc-300">${escHtml(d.base || 'main')}</span>.`}</div>`;
     }
 
-    const createWorktreeFromTab = () => once('worktree', createWorktreeFromTabNow);
+    const createWorktreeFromTab = () =>
+      once(`worktree ${document.getElementById('wtTabNewInput')?.value}`, createWorktreeFromTabNow);
     async function createWorktreeFromTabNow() {
       const inp = document.getElementById('wtTabNewInput');
       const name = (inp?.value || '').trim();

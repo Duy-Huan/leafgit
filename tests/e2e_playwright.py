@@ -384,7 +384,7 @@ def run_e2e(screenshots_dir: Path) -> None:
                 )
                 page.click("#settingsNav-agents")
                 page.wait_for_function(
-                    "document.getElementById('mcpConfigHttp').textContent.includes('8765/mcp')",
+                    f"document.getElementById('mcpConfigHttp').textContent.includes(':{port}/mcp')",
                     timeout=10000,
                 )
                 page.screenshot(path=str(screenshots_dir / "leafgit_settings.png"))

@@ -63,6 +63,8 @@ The "Branches to check" column includes error paths.
 | U01 | Update | `update`, `--check`, `--no-tex` | Wrong sha256, no new release, TeX Live packages waiting or not checkable | PASS (faked) | - |
 | X01 | Uninstall | `dnf remove` | The package is fully removed; repos and the `gh` sign-in stay | - | WAIT |
 
+**Every page flow, also while things go wrong** (1.38.0, BH58 to BH269): with the server slow or failing, the author types on, presses again, changes paper, worktree, branch or tab, and reloads. Nothing typed may be lost or land elsewhere, and a failure must be told.
+
 ## Frontend, Visual & User Experience (UX) flows (mandatory from v1.20+)
 
 | Code | Area | Check | What counts as PASS | Before release | Installed |

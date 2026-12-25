@@ -7205,7 +7205,13 @@ def direct_mode(ui: UI, paths: Paths) -> None:
     with ui.case("Revise Mode", "the settings of another paper change that paper only"):
         ui.page.locator("#settingsProject").select_option("other")
         ui.page.wait_for_timeout(500)
-        ui.js("document.querySelectorAll('#settingsReviseSwatches button')[1].click()")
+        ui.js(  # a colour the open paper does not have, or the two could not be told apart
+            """() => { const rgb = c => { const x = document.createElement('i'); x.style.color = c;
+                return x.style.color; };
+              const open = rgb(document.getElementById('subReviseColor').value);
+              [...document.querySelectorAll('#settingsReviseSwatches button')]
+                .find(b => b.style.backgroundColor !== open).click(); }"""
+        )
         ui.toast("Revise color set to")
         color = ui.js("document.getElementById('settingsReviseColor').value")
         saved = {
@@ -7264,6 +7270,7 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.fill("#aiOllamaUrlInput", "")
     with ui.case("Settings failures", "an update check without an answer ends", NO):
         settings(ui, "updates")
+        ui.page.wait_for_timeout(1500)  # the answer the tab asked for on opening is in
         ui.page.route("**/api/system/**", lambda route: route.abort())
         ui.js("checkForUpdate()")
         ui.has("#updMessage", "Could not check")
@@ -7290,9 +7297,10 @@ def settings_failures(ui: UI, paths: Paths) -> None:
             ),
         )
         ui.page.wait_for_timeout(800)  # the section has read the language by then
-        ui.page.locator("#paperLanguage").select_option("vi")
+        saved = ui.js("document.getElementById('paperLanguage').value")
+        ui.page.locator("#paperLanguage").select_option("vi" if saved == "en" else "en")
         ui.toast("No.")
-        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.true(f"document.getElementById('paperLanguage').value === '{saved}'")
         ui.page.unroute_all()
         ui.click(ui.on("closeAuthModal()"))
     with ui.case("Accounts", "a sign-in begun before a reload shows its code again", STUB):
@@ -7336,7 +7344,7 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         assert ui.js(color) == "rgb(255, 255, 255)"
         ui.js("toggleThemeMode()")
     with ui.case("Appearance", "the terminal's status line can be read in the light theme"):
-        ui.js("toggleThemeMode()")
+        ui.js("document.documentElement.classList.contains('light') || toggleThemeMode()")
         for part in ("terminalStatus", "ptyFallbackInput"):
             back = f"getComputedStyle(document.getElementById('{part}')).backgroundColor"
             assert ui.js(back) == "rgb(255, 255, 255)", (part, ui.js(back))
@@ -7763,14 +7771,13 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         ui.true("!document.getElementById('bibCardList').innerText.includes('fromtab')")
     with ui.case("Language", "the box shows the saved language when the server is silent", NO):
         settings(ui, "paper")
-        ui.until(
-            lambda: ui.js("document.getElementById('paperLanguage').dataset.saved") == "en", "en"
-        )
+        ui.until(lambda: ui.js("document.getElementById('paperLanguage').dataset.saved"), "saved")
+        saved = ui.js("document.getElementById('paperLanguage').dataset.saved")
         away = "**/api/project/language*"
         ui.page.route(away, lambda r: r.abort() if r.request.method == "PUT" else r.continue_())
-        ui.page.select_option("#paperLanguage", "vi")
+        ui.page.select_option("#paperLanguage", "vi" if saved == "en" else "en")
         ui.toast("Could not reach LeafGit")
-        ui.true("document.getElementById('paperLanguage').value === 'en'")
+        ui.true(f"document.getElementById('paperLanguage').value === '{saved}'")
         ui.page.unroute(away)
         ui.js("closeAuthModal()")
     with ui.case("Skills", "text typed while a skill moves or another is made stays", NO):

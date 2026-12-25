@@ -89,3 +89,16 @@ def test_every_way_to_pull_in_a_file_is_followed(tmp_path: Path) -> None:
     )
     found = source_files(tmp_path, "main.tex")
     assert found == ["main.tex", "s/a.tex", "s/b.tex", "s/c.tex", "d.tex", "e.tex"]
+
+
+def test_the_conflict_resolver_refuses_a_half_done_rebase() -> None:
+    from unittest.mock import MagicMock
+
+    from leafgit import conflicts
+    from leafgit.git_ops import GitError
+
+    engine = MagicMock()
+    engine.git.current_branch.return_value = "main"
+    engine.git.refuse_half_merge.side_effect = GitError("A rebase is half done here.")
+    with pytest.raises(conflicts.ConflictError, match="rebase is half done"):
+        conflicts._check_repo(engine)

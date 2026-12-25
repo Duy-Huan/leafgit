@@ -322,7 +322,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-REPO = str(Path(__file__).resolve().parents[2])  # the paper this script was written into
+# the paper this script was written into; none when the text is run without a file
+REPO = str(Path(__file__).resolve().parents[2]) if "__file__" in globals() else ""
 
 
 def _api_request(base_url: str, path: str, payload: dict | None = None) -> dict:

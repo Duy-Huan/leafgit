@@ -3,17 +3,17 @@
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
 **Version in this tree:** 1.38.0
-**Updated:** 2026-12-24
+**Updated:** 2026-12-25
 
 ## Where things stand
 
-- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). Where it stands is the last entry of `qa/RUNS.md`.
+- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 229 bugs of the bug hunt (BH series in `qa/BUGS.md`). Where it stands is the last entry of `qa/RUNS.md`.
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
 ## Next
 
-1. Nothing is agreed for the next version.
+1. Nothing is agreed for the next version. The author sees LeafGit as feature complete after 1.38.0: from now on fix what is big (lost work, security, a flow that cannot be finished).
 2. Open points, none of them blocks a release:
    - The context of Codex and agy chats was read from recorded formats; try it once with a signed-in Codex.
    - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
@@ -23,6 +23,13 @@ Where the work stands, and what the repository does not tell by itself. It is up
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
    - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra, Skills, Reviews and Issues in Firefox, Safari and on a phone.
+3. Found by the bug hunt and left open, all minor:
+   - A folder that became a file leaves an empty folder on Overleaf; an ignored PDF changed there is not reported.
+   - `write_latex_file` may write `.agents/submissions.yaml`, `.mcp.json` and `.vscode/settings.json`.
+   - A killed Git may leave `.git/index.lock`.
+   - A second tab keeps an old lock badge, PDF preview or review state until it is reopened; an entry written straight into the `.bib` shows after a reload.
+   - In the chat: a message about undo stays after its worktree is deleted, a rename does not show in other tabs, the turn timer restarts after a reload, a failed popup turn stays, and Escape outside the box does not stop a turn.
+   - Slides and the export ZIP always use main, also with a worktree open.
 
 ## Set up a new machine
 

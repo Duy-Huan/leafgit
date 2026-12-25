@@ -457,6 +457,41 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH177 | C | Found by: round 5, Git, merge, sync and projects. Every refused branch switch offered a stash | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH178 | B | Found by: round 5, Git, merge, sync and projects. New files in a new folder showed as clean | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH179 | B | Found by: round 5, Git, merge, sync and projects. A Git that speaks Vietnamese broke Update from main | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH180 | B | Found by: round 5, references, reviews and small screens. A reference key with a slash could not be deleted or read | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH181 | A | Found by: round 5, references, reviews and small screens. A second click deleted the next reference, or added one twice | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH182 | A | Found by: round 5, references, reviews and small screens. Saving an entry overwrote an agent's change | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH183 | A | Found by: round 5, references, reviews and small screens. A lookup, paste or normalize replaced BibTeX being typed | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH184 | B | Found by: round 5, references, reviews and small screens. DOI and arXiv links with a tracking part, angle brackets or `/html/` failed | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH185 | B | Found by: round 5, references, reviews and small screens. `@book(...)` with round brackets was not seen | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH186 | C | Found by: round 5, references, reviews and small screens. The biblatex fields `date` and `journaltitle` were ignored | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH187 | B | Found by: round 5, references, reviews and small screens. A key rename missed `\bibentry` | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH188 | A | Found by: round 5, references, reviews and small screens. A second click deleted the next source or note | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH189 | A | Found by: round 5, references, reviews and small screens. The 51st note dropped the oldest | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH190 | B | Found by: round 5, references, reviews and small screens. A question went to another paper's notebook | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH191 | B | Found by: round 5, references, reviews and small screens. A failed sync said "0 pulled" and emptied the typed source | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH192 | B | Found by: round 5, references, reviews and small screens. Stored answers named old keys | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH193 | A | Found by: round 5, references, reviews and small screens. A NotebookLM pull wrote into a locked `.bib` | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH194 | B | Found by: round 5, references, reviews and small screens. Advisor comments were imported but not shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH195 | B | Found by: round 5, references, reviews and small screens. A letter with emoji or Chinese had no PDF and said nothing | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH196 | B | Found by: round 5, references, reviews and small screens. The Reviews tab lost typing, and buttons acted on the wrong review | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH197 | A | Found by: round 5, references, reviews and small screens. Long materials were saved cut, PDFs and an agent's work overwritten, deletes did not ask | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH198 | A | Found by: round 5, references, reviews and small screens. Typed ticket guidance was lost, and a ticket could be approved before it was shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH199 | A | Found by: round 5, references, reviews and small screens. Edited slides were overwritten | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH200 | B | Found by: round 5, references, reviews and small screens. Review comments numbered 100 and up were hidden | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH201 | C | Found by: round 5, references, reviews and small screens. Adding a template twice gave a server error | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH202 | C | Found by: round 5, references, reviews and small screens. The language box showed an unsaved choice; references of another tab were not shown | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH203 | B | Found by: round 5, references, reviews and small screens. On a tablet the chat, NotebookLM and Tickets had no room | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH204 | B | Found by: round 5, references, reviews and small screens. On a phone the list of chats was out of reach | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH205 | C | Found by: round 5, references, reviews and small screens. A note the server refused to save or delete said nothing | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH206 | B | Found by: round 5, references, reviews and small screens. Settings showed the links and language of the paper picked before | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH207 | C | Found by: round 5, references, reviews and small screens. Protect main turned off showed as an empty value | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH208 | A | Found by: round 5, references, reviews and small screens. Skill text typed during a slow move or create was lost | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH209 | A | Found by: round 5, references, reviews and small screens. Agree on a review could record a plan that was not on the screen, or drop the chosen way | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH210 | C | Found by: round 5, references, reviews and small screens. A slow letter, pack or slides appeared under the next paper | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH211 | B | Found by: round 5, references, reviews and small screens. After a slow answer the last paper's references, reviews or materials stood under the next paper | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH212 | C | Found by: round 5, references, reviews and small screens. A log lost its Windows line ends; a template without a name said "HTTP 422" | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH213 | B | Found by: round 5, references, reviews and small screens. On a phone the list of papers was cut, the Compile menu lay behind the rail and Fit width did not fit | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
+| BH214 | C | Found by: round 5, references, reviews and small screens. A reference deleted in one tab stayed in the other | Fixed in 1.38.0 (test_hunt_papers.py, flow papers_round5) |
 | BH220 | C | Found by: round 5, chat, terminals and settings. The colour of Revise was wrong in Settings | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH221 | B | Found by: round 5, chat, terminals and settings. A reload lost a sign-in that was running | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH222 | C | Found by: round 5, chat, terminals and settings. A refused cookie gave no reason | Fixed in 1.38.0 (round 5 tests and matrix flows) |
@@ -497,3 +532,4 @@ Found by a search with random, stateful, fuzz and fault tests (STANDARD.md, laye
 | BH267 | A | Found by: round 5, Git, merge, sync and projects. Text went into the paper open in the page, and from there to its GitHub | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH268 | C | Found by: round 5, Git, merge, sync and projects. A second press on Push, Pull or a server's Add and Remove reported an error | Fixed in 1.38.0 (round 5 tests and matrix flows) |
 | BH269 | B | Found by: round 5, Git, merge, sync and projects. The npm package did not upgrade its Python packages | Fixed in 1.38.0 (round 5 tests and matrix flows) |
+| BH270 | B | Found by: the matrix on the merged tree. While the page still reloaded after one branch or worktree was made, or a version restored, asking for another did nothing and said nothing (from BH176) | Fixed in 1.38.0: the guard is per name (flow sync_hunt) |

@@ -7,11 +7,11 @@ route, MCP tool or page handler has no case.
 
 | Surface | Inventory taken from the code | Cases | Passed | Failed | Without a case |
 | --- | --- | --- | --- | --- | --- |
-| CLI (`lgit`) | 159 commands | 425 | 425 | 0 | 0 |
-| HTTP, WebSocket and MCP | 314 route, 73 MCP tool | 909 | 909 | 0 | 0 |
-| Web IDE (Playwright) | 631 `on*` handlers and the listeners attached from JS | 596 | 596 | 0 | 0 |
-| Combinations (spec criteria x their inputs) | 17 spec criteria | 2602 | 2602 | 0 | 0 |
-| UI audit: overlap, errors, dead buttons at 4 screen sizes | screen sizes 1920x1080, 1366x768, 1024x768, 390x844 | 6 | 4 | 2 | 0 |
+| CLI (`lgit`) | 161 commands | 434 | 434 | 0 | 0 |
+| HTTP, WebSocket and MCP | 316 route, 73 MCP tool | 916 | 916 | 0 | 0 |
+| Web IDE (Playwright) | 635 `on*` handlers and the listeners attached from JS | 819 | 799 | 20 | 4 |
+| Combinations (spec criteria x their inputs) | 17 spec criteria | 2613 | 2613 | 0 | 0 |
+| UI audit: overlap, errors, dead buttons at 4 screen sizes | screen sizes 1920x1080, 1366x768, 1024x768, 390x844 | 4 | 4 | 0 | 0 |
 | Minor errors: right menu, late answers, raw text, degraded states | 4 classes of minor error (qa/MINOR.md) | 290 | 290 | 0 | 0 |
 
 ## Not in the matrix (does not count as passing)
@@ -373,6 +373,8 @@ not every possible input. Branch column: `ok` is the success path,
 | serve open | `lgit serve open (no display: prints the link)` | ok | passed |
 | serve projects | `lgit serve projects` | ok | passed |
 | serve share | `lgit serve share` | ok | passed |
+| serve share | `lgit serve share on` | refused | passed |
+| serve share | `lgit serve share maybe` | refused | passed |
 | serve status | `lgit serve status` | ok | passed |
 | serve status | `lgit serve status --json` | ok | passed |
 | serve token | `lgit serve token while off` | refused | passed |
@@ -381,8 +383,15 @@ not every possible input. Branch column: `ok` is the success path,
 | skills add | `lgit skills add ../evil --content x` | refused | passed |
 | skills add | `lgit skills add ours --folder writing --content # Ours` | ok | passed |
 | skills add | `lgit skills add ours --folder ../x --content x` | refused | passed |
+| skills auto | `lgit skills auto` | ok | passed |
+| skills auto | `lgit skills auto on` | ok | passed |
+| skills auto | `lgit skills auto maybe` | refused | passed |
+| skills auto | `lgit skills auto off` | ok | passed |
 | skills init | `lgit skills init` | ok | passed |
 | skills list | `lgit skills list` | ok | passed |
+| skills pick | `lgit skills pick vẽ sơ đồ kiến trúc hệ thống` | ok | passed |
+| skills pick | `lgit skills pick thanks` | ok | passed |
+| skills pick | `lgit skills pick polish the abstract --text` | ok | passed |
 | skills remove | `lgit skills remove mine` | ok | passed |
 | skills remove | `lgit skills remove mine` | refused | passed |
 | skills remove | `lgit skills remove ours` | refused | passed |
@@ -427,7 +436,7 @@ not every possible input. Branch column: `ok` is the success path,
 | unlock | `lgit unlock overleaf` | ok | passed |
 | unregister | `lgit unregister <bootstrapped>` | ok | passed |
 | unregister | `lgit unregister $QA/nowhere` | refused | passed |
-| up | `lgit up --port 39993` | ok | passed |
+| up | `lgit up --port 52819` | ok | passed |
 | up | `lgit up twice` | ok | passed |
 | up | `lgit up --port 0` | refused | passed |
 | up | `lgit up before serve on` | ok | passed |
@@ -461,23 +470,23 @@ not every possible input. Branch column: `ok` is the success path,
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/bfe42714781f -> 200` | ok | passed |
-| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/bfe42714781f -> 404` | refused | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/f0c1e3cf6951 -> 200` | ok | passed |
+| DELETE /api/agent/sessions/{session_id}/queue/{item_id} | `DELETE /api/agent/sessions/4/queue/f0c1e3cf6951 -> 404` | refused | passed |
 | DELETE /api/auth/github | `DELETE /api/auth/github -> 200` | ok | passed |
-| DELETE /api/bib/{cite_key} | `DELETE /api/bib/doe2020 -> 200` | ok | passed |
-| DELETE /api/bib/{cite_key} | `DELETE /api/bib/doe2020 -> 404` | refused | passed |
+| DELETE /api/bib/{cite_key:path} | `DELETE /api/bib/doe2020 -> 200` | ok | passed |
+| DELETE /api/bib/{cite_key:path} | `DELETE /api/bib/doe2020 -> 404` | refused | passed |
 | DELETE /api/files | `DELETE /api/files -> 200` | ok | passed |
 | DELETE /api/files | `DELETE /api/files -> 404` | refused | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/pc -> 200` | ok | passed |
 | DELETE /api/hosts/{name} | `DELETE /api/hosts/ghost -> 400` | refused | passed |
-| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/6039bf1b947c -> 200` | ok | passed |
+| DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
 | DELETE /api/import-jobs/{job_id} | `DELETE /api/import-jobs/missing -> 404` | refused | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/overleaf/lock -> 200` | ok | passed |
 | DELETE /api/links/{service}/lock | `DELETE /api/links/dropbox/lock -> 422` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `a wrong name must not delete the idea` | refused | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 200` | ok | passed |
 | DELETE /api/materials/{kind}/{name} | `DELETE /api/materials/experiment/e.csv -> 404` | refused | passed |
-| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_af495e2e -> 200` | ok | passed |
+| DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/note_ec68526f -> 200` | ok | passed |
 | DELETE /api/notebooklm/notes/{note_id} | `DELETE /api/notebooklm/notes/ghost -> 404` | refused | passed |
 | DELETE /api/notebooklm/sources | `DELETE /api/notebooklm/sources -> 404` | refused | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/from-zip -> 200` | ok | passed |
@@ -488,7 +497,7 @@ not every possible input. Branch column: `ok` is the success path,
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/plain-imp -> 200` | ok | passed |
 | DELETE /api/projects/{name} | `DELETE /api/projects/gh-imp -> 200` | ok | passed |
-| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_3f7d0a1364104b75b88e23e712101b94 -> 200` | ok | passed |
+| DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/native_claude_c57952ad947b4dbb828a5d261e38d134 -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 200` | ok | passed |
 | DELETE /api/pty/sessions/{session_id} | `DELETE /api/pty/sessions/qa -> 404` | refused | passed |
 | DELETE /api/pty/sessions/{session_id} | `clean launched terminal` | ok | passed |
@@ -508,7 +517,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/account | `GET /api/account -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 200` | ok | passed |
 | GET /api/agent/actions | `GET /api/agent/actions -> 422` | refused | passed |
-| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/9d39dfe8_a.png -> 200` | ok | passed |
+| GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ac30ed3f_a.png -> 200` | ok | passed |
 | GET /api/agent/attachments/{filename} | `GET /api/agent/attachments/ghost -> 404` | refused | passed |
 | GET /api/agent/context/{session_id} | `GET /api/agent/context/999 -> 200` | ok | passed |
 | GET /api/agent/models | `GET /api/agent/models -> 200` | ok | passed |
@@ -559,11 +568,10 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/bib/sync-cites | `GET /api/bib/sync-cites -> 400` | refused | passed |
 | GET /api/bib/verify | `GET /api/bib/verify -> 200` | ok | passed |
 | GET /api/bib/verify | `reports the missing .bib` | ok | passed |
-| GET /api/bib/{cite_key}/read | `read without network` | ok | passed |
+| GET /api/bib/{cite_key:path}/read | `read without network` | ok | passed |
+| GET /api/bib/{cite_key:path}/read | `read an unknown key` | ok | passed |
 | GET /api/bib/{cite_key}/read | `read without network: says why` | refused | passed |
-| GET /api/bib/{cite_key}/read | `read an unknown key` | ok | passed |
 | GET /api/bib/{cite_key}/read | `read an unknown key: says why` | refused | passed |
-| GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 200` | ok | passed |
 | GET /api/chat-terminal/status | `the fake claude's Remote Control link is stored on the chat` | ok | passed |
 | GET /api/chat-terminal/status | `GET /api/chat-terminal/status -> 404` | refused | passed |
@@ -585,7 +593,7 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/files/raw | `GET /api/files/raw -> 404` | refused | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 200` | ok | passed |
 | GET /api/fs/browse | `GET /api/fs/browse -> 400` | refused | passed |
-| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/46444be28bc2add018cee47505218e01383dcdc2/diff -> 200` | ok | passed |
+| GET /api/git/commit/{sha}/diff | `GET /api/git/commit/890e08ea48775e6b51d5ecfd77cab8cd35b7d80b/diff -> 200` | ok | passed |
 | GET /api/git/commit/{sha}/diff | `GET /api/git/commit/zzzz/diff -> 404` | refused | passed |
 | GET /api/git/file-freshness | `GET /api/git/file-freshness -> 200` | ok | passed |
 | GET /api/git/file-freshness | `outside path: compared as text only` | ok | passed |
@@ -625,8 +633,9 @@ not every possible input. Branch column: `ok` is the success path,
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: follow-up` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: question only` | ok | passed |
 | GET /api/ide/scoped-edit/{edit_id} | `selection edit answered: agent failure` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/6039bf1b947c -> 200` | ok | passed |
-| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/6039bf1b947c -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
+| GET /api/import-jobs/{job_id} | `GET /api/import-jobs/91e0856b3cc2 -> 200` | ok | passed |
 | GET /api/import-jobs/{job_id} | `GET /api/import-jobs/missing -> 404` | refused | passed |
 | GET /api/issues | `GET /api/issues -> 200` | ok | passed |
 | GET /api/issues | `GET /api/issues -> 400` | refused | passed |
@@ -748,8 +757,8 @@ not every possible input. Branch column: `ok` is the success path,
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/999999/model -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/model | `PATCH /api/agent/sessions/2/model -> 400` | refused | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/bfe42714781f -> 200` | ok | passed |
-| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/bfe42714781f -> 400` | refused | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/f0c1e3cf6951 -> 200` | ok | passed |
+| PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/f0c1e3cf6951 -> 400` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/queue/{item_id} | `PATCH /api/agent/sessions/4/queue/ghost -> 404` | refused | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 200` | ok | passed |
 | PATCH /api/agent/sessions/{session_id}/remote | `PATCH /api/agent/sessions/2/remote -> 400` | refused | passed |
@@ -798,10 +807,10 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/agent/sessions/{session_id}/queue | `POST /api/agent/sessions/6/queue -> 201` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/ghost/steer -> 404` | refused | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/999999/queue/x/steer -> 404` | refused | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/d2fd01b22aed/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/4/queue/61469daa1950/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `Claude takes the message into the running turn (mode live)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `the steered message is in the same turn's answer` | ok | passed |
-| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/0eefed1de1c7/steer -> 200` | ok | passed |
+| POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `POST /api/agent/sessions/5/queue/30112e8e4484/steer -> 200` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `codex cannot take live input: the turn stops and the message goes next (restart)` | ok | passed |
 | POST /api/agent/sessions/{session_id}/queue/{item_id}/steer | `queue: steer on an idle chat starts it` | ok | passed |
 | POST /api/agent/sessions/{session_id}/stop | `POST /api/agent/sessions/6/stop -> 200` | ok | passed |
@@ -838,8 +847,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 200` | ok | passed |
 | POST /api/chat-terminal/run | `codex has no remote-control` | refused | passed |
 | POST /api/chat-terminal/run | `POST /api/chat-terminal/run -> 400` | refused | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/79cafe72250e/undo -> 200` | ok | passed |
-| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/79cafe72250e/undo -> 409` | refused | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/08b59e2f419d/undo -> 200` | ok | passed |
+| POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/08b59e2f419d/undo -> 409` | refused | passed |
 | POST /api/chat/changes/{change_id}/undo | `POST /api/chat/changes/zzz/undo -> 404` | refused | passed |
 | POST /api/clean | `POST /api/clean -> 200` | ok | passed |
 | POST /api/compile | `POST /api/compile -> 200` | ok | passed |
@@ -910,14 +919,14 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/ide/scoped-edit/request | `selection edit: agent failure` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/request | `POST /api/ide/scoped-edit/request -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_09908c653e/accept -> 409` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_911f5b4b90/accept -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_59b11ff410/accept -> 409` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/edit_ece17f5952/accept -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/accept | `POST /api/ide/scoped-edit/ghost/accept -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_62b7ebe143/propose -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/edit_11d07e9f4c/propose -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/propose | `POST /api/ide/scoped-edit/ghost/propose -> 404` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_911f5b4b90/reject -> 400` | refused | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_af4b3e5437/reject -> 200` | ok | passed |
-| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_62b7ebe143/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_ece17f5952/reject -> 400` | refused | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_96f118e606/reject -> 200` | ok | passed |
+| POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/edit_11d07e9f4c/reject -> 200` | ok | passed |
 | POST /api/ide/scoped-edit/{edit_id}/reject | `POST /api/ide/scoped-edit/ghost/reject -> 404` | refused | passed |
 | POST /api/issues | `POST /api/issues -> 201` | ok | passed |
 | POST /api/issues | `POST /api/issues -> 422` | refused | passed |
@@ -1055,6 +1064,9 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/remote-sync/event | `POST /api/remote-sync/event -> 422` | refused | passed |
 | POST /api/remote-sync/install | `POST /api/remote-sync/install -> 200` | ok | passed |
 | POST /api/remote-sync/install | `POST /api/remote-sync/install -> 400` | refused | passed |
+| POST /api/remote/share | `POST /api/remote/share -> 200` | ok | passed |
+| POST /api/remote/share | `POST /api/remote/share -> 200` | ok | passed |
+| POST /api/remote/share | `POST /api/remote/share -> 422` | refused | passed |
 | POST /api/reviews | `POST /api/reviews -> 200` | ok | passed |
 | POST /api/reviews | `POST /api/reviews -> 400` | refused | passed |
 | POST /api/reviews/advisor-pack | `POST /api/reviews/advisor-pack -> 200` | ok | passed |
@@ -1100,6 +1112,8 @@ not every possible input. Branch column: `ok` is the success path,
 | POST /api/skill-files/skill | `POST /api/skill-files/skill -> 201` | ok | passed |
 | POST /api/skill-files/skill | `POST /api/skill-files/skill -> 409` | refused | passed |
 | POST /api/skill-files/skill | `POST /api/skill-files/skill -> 403` | refused | passed |
+| POST /api/skills/auto | `POST /api/skills/auto -> 200` | ok | passed |
+| POST /api/skills/auto | `POST /api/skills/auto -> 200` | ok | passed |
 | POST /api/spelling | `POST /api/spelling -> 200` | ok | passed |
 | POST /api/spelling/words | `POST /api/spelling/words -> 200` | ok | passed |
 | POST /api/spelling/words | `POST /api/spelling/words -> 400` | refused | passed |
@@ -1181,6 +1195,8 @@ not every possible input. Branch column: `ok` is the success path,
 | PUT /api/project/language | `PUT /api/project/language -> 200` | ok | passed |
 | PUT /api/project/language | `PUT /api/project/language -> 422` | refused | passed |
 | PUT /api/settings/ai | `PUT /api/settings/ai -> 200` | ok | passed |
+| PUT /api/settings/ai | `PUT /api/settings/ai -> 200` | ok | passed |
+| PUT /api/settings/ai | `PUT /api/settings/ai -> 200` | ok | passed |
 | PUT /api/settings/ai | `PUT /api/settings/ai -> 400` | refused | passed |
 | PUT /api/settings/ai | `PUT /api/settings/ai -> 200` | ok | passed |
 | PUT /api/settings/ai | `PUT /api/settings/ai -> 200` | ok | passed |
@@ -1197,7 +1213,7 @@ not every possible input. Branch column: `ok` is the success path,
 | WS /ws/pty | `terminal runs a command` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='matrix', review_file='r1.md')` | ok | passed |
 | apply_reviewer_revision | `apply_reviewer_revision(paper_name='ghost', review_file='r1.md')` | refused | passed |
-| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_6c301a05a3', replacement_latex='\\documentclass{artic')` | ok | passed |
+| apply_scoped_edit | `apply_scoped_edit(edit_id='edit_2a1b850e05', replacement_latex='\\documentclass{artic')` | ok | passed |
 | apply_scoped_edit | `apply_scoped_edit(edit_id='ghost', replacement_latex='x')` | refused | passed |
 | bind_remote_session | `bind_remote_session(provider='claude', remote_url='https://claude.ai/co')` | ok | passed |
 | bind_remote_session | `bind_remote_session(remote_url='javascript:x')` | refused | passed |
@@ -1228,7 +1244,7 @@ not every possible input. Branch column: `ok` is the success path,
 | generate_paper_presentation | `generate_paper_presentation(project='ghost')` | refused | passed |
 | get_paper_skill | `get_paper_skill(skill_name='mcp-skill')` | ok | passed |
 | get_paper_skill | `get_paper_skill(skill_name='ghost')` | refused | passed |
-| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_6c301a05a3')` | ok | passed |
+| get_scoped_edit_task | `get_scoped_edit_task(edit_id='edit_2a1b850e05')` | ok | passed |
 | get_scoped_edit_task | `get_scoped_edit_task(edit_id='ghost')` | refused | passed |
 | get_session_context | `get_session_context()` | ok | passed |
 | get_session_context | `get_session_context(session_uid='ghost')` | refused | passed |
@@ -1258,8 +1274,8 @@ not every possible input. Branch column: `ok` is the success path,
 | leafgit_issue_get | `leafgit_issue_get(issue_id='REV-999')` | refused | passed |
 | leafgit_issue_list | `leafgit_issue_list()` | ok | passed |
 | leafgit_issue_list | `leafgit_issue_list(status='nonsense')` | refused | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='13f533bc8c46440b56d3', response='Done.')` | ok | passed |
-| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='13f533bc8c46440b56d3', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='525c3fe7ba6a7b745087', response='Done.')` | ok | passed |
+| leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-001', commit='525c3fe7ba6a7b745087', response='Done.')` | ok | passed |
 | leafgit_issue_submit_fix | `leafgit_issue_submit_fix(issue_id='REV-999', commit='x', response='y')` | refused | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='r1.md', item_id='R1-C1')` | ok | passed |
 | link_review_to_revise_diff | `link_review_to_revise_diff(review_file='ghost.md', item_id='C1')` | refused | passed |
@@ -1283,7 +1299,7 @@ not every possible input. Branch column: `ok` is the success path,
 | notebooklm_delete_source | `notebooklm_delete_source(source_key='ghost')` | refused | passed |
 | notebooklm_query | `notebooklm_query()` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='Is it fair?', cite_keys="['vaswani2017']")` | ok | passed |
-| notebooklm_query | `notebooklm_query(question='Why?', after='b1dc75')` | ok | passed |
+| notebooklm_query | `notebooklm_query(question='Why?', after='a0c9fb')` | ok | passed |
 | notebooklm_query | `notebooklm_query(question='Why?', after='gone')` | refused | passed |
 | notebooklm_query | `notebooklm_query(question='Why?', cite_keys="['ghost']")` | refused | passed |
 | notebooklm_query | `notebooklm_query(question='what is attention')` | ok | passed |
@@ -1310,8 +1326,8 @@ not every possible input. Branch column: `ok` is the success path,
 | poll_pending_prompts | `poll_pending_prompts(project='ghost')` | refused | passed |
 | pre_submit_check | `pre_submit_check(venue_preset='custom')` | ok | passed |
 | pre_submit_check | `pre_submit_check(project='ghost')` | refused | passed |
-| push_remote_turn | `push_remote_turn(session_uid='88983b33ec274a82bf03', assistant_message='hi')` | ok | passed |
-| push_remote_turn | `push_remote_turn(session_uid='88983b33ec274a82bf03', project='ghost')` | refused | passed |
+| push_remote_turn | `push_remote_turn(session_uid='ce56c4b27efc4d0383be', assistant_message='hi')` | ok | passed |
+| push_remote_turn | `push_remote_turn(session_uid='ce56c4b27efc4d0383be', project='ghost')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='vaswani2017')` | refused | passed |
 | read_cited_paper | `read_cited_paper(cite_key='ghost')` | refused | passed |
 | read_latex_file | `read_latex_file(rel_path='main.tex')` | ok | passed |
@@ -1389,6 +1405,12 @@ not every possible input. Branch column: `ok` is the success path,
 | AI edit | `Enter sends; Approve writes the change` | ok | passed |
 | AI edit | `unsaved typing is saved first and survives Approve` | ok | passed |
 | AI edit | `if the file cannot be saved, nothing is sent` | refused | passed |
+| AI edit | `Approve works after lines were added above` | ok | **FAILED** |
+| AI edit | `a follow-up is about the same lines, moved or with others selected` | ok | **FAILED** |
+| AI edit | `closing it in another tab does not reject it here` | ok | **FAILED** |
+| AI edit | `approved here, it is settled in the other tab too` | ok | **FAILED** |
+| AI edit | `Reject in another tab still rejects` | ok | **FAILED** |
+| AI edit | `closed before the server answered, it stays closed` | ok | **FAILED** |
 | AI suggest | `off by default: typing sends nothing` | refused | passed |
 | AI suggest | `on: the bar says what is sent and to which model` | ok | passed |
 | AI suggest | `a pause shows grey text, Tab accepts it` | ok | passed |
@@ -1411,9 +1433,19 @@ not every possible input. Branch column: `ok` is the success path,
 | Accounts | `a good cookie is saved` | ok | passed |
 | Accounts | `test connections` | ok | passed |
 | Accounts | `disconnect GitHub` | ok | passed |
+| Accounts | `a sign-in begun before a reload shows its code again` | ok (stubbed service) | passed |
+| Accounts | `a refused cookie gives its reason` | refused | passed |
+| Accounts | `the connection test names the account` | ok | passed |
+| Accounts | `after signing out, the last sign-in is not shown as valid` | ok | passed |
+| Accounts | `a refused cookie says why (BH263)` | refused | passed |
+| Accounts | `the test names the GitHub user (BH263)` | ok | passed |
+| Accounts | `a reload keeps the code of a running sign-in (BH264)` | ok (stubbed service) | passed |
 | Agents | `save the node name and role` | ok | passed |
 | Agents | `copy both MCP configs` | ok | passed |
 | Appearance | `switch the theme twice` | ok | passed |
+| Appearance | `the compile menu keeps its text inside` | ok | passed |
+| Appearance | `a blue button keeps white text in the light theme` | ok | passed |
+| Appearance | `the terminal's status line can be read in the light theme` | ok | **FAILED** |
 | Attachments | `attach a file and remove it` | ok | passed |
 | Attachments | `attach an image and remove it` | ok | passed |
 | Attachments | `paste an image into the composer` | ok | passed |
@@ -1424,12 +1456,14 @@ not every possible input. Branch column: `ok` is the success path,
 | Auto-compile | `waits while any compile runs, then compiles once` | ok | passed |
 | Auto-compile | `turned off, a change compiles nothing` | refused | passed |
 | Auto-sync | `start and stop the daemon` | ok | passed |
+| Branches | `only uncommitted changes offer the stash (BH177)` | refused | passed |
 | Chat | `new chat` | ok | passed |
 | Chat | `each suggested prompt fills the composer` | ok | passed |
 | Chat | `slash menu lists /leafgit-ask; picking fills the composer` | ok | passed |
 | Chat | `the / button opens the menu; Escape closes it` | ok | passed |
 | Chat | `@ lists Core and Repo skills and filters as you type` | ok | passed |
 | Chat | `arrow keys move and Enter turns the match into a chip` | ok | passed |
+| Chat | `Skill auto shows what it picks, follows the text and stays on` | ok | passed |
 | Chat | `a skill is attached once; Escape closes the menu and typing stays` | ok | passed |
 | Chat | `an @ that matches no skill opens nothing` | refused | passed |
 | Chat | `@ after typed text lists LeafGit skills anywhere in the message` | ok | passed |
@@ -1476,6 +1510,22 @@ not every possible input. Branch column: `ok` is the success path,
 | Chat | `copy a code block` | ok (stubbed service) | passed |
 | Chat | `answers show headings, lists, tables, quotes, links, math and code` | ok | passed |
 | Chat | `a file name in an answer opens that file` | ok (stubbed service) | passed |
+| Chat draft | `a quick prompt goes behind what is typed; the next one replaces it` | ok | passed |
+| Chat draft | `the / button opens the menu in front of what is typed` | ok | passed |
+| Chat draft | `a terminal command that does not open gives the text back` | refused | passed |
+| Chat draft | `Send waits for a file that is still on its way` | ok | passed |
+| Chat draft | `a file that does not arrive keeps the message in the box` | refused | passed |
+| Chat draft | `New Chat and Retry leave the attached file in the draft` | ok | passed |
+| Chat draft | `a change to a queued message is kept when the message is sent` | ok | passed |
+| Chat page | `a skill pinned before the first turn is still pinned after it` | ok | passed |
+| Chat page | `another chat never has the skills of the one before` | ok | passed |
+| Chat page | `a new chat does not show the context of the one before` | ok | passed |
+| Chat page | `reading older messages is not interrupted by the running turn` | ok | passed |
+| Chat page | `a Stop that fails says so` | refused | passed |
+| Chat page | `a late rename does not change the title of another chat` | ok | passed |
+| Chat page | `a refused web address is not called connected` | refused | passed |
+| Chat page | `a message is given back when the terminal keeps the chat` | refused | passed |
+| Chat page | `more than fifty chats are listed` | ok | passed |
 | Chat queue | `while a turn runs, Enter adds the message to a card above the composer` | ok | passed |
 | Chat queue | `a queued message can be edited and the edit saved` | ok | passed |
 | Chat queue | `editing can be cancelled and a refused edit says why` | refused | passed |
@@ -1486,6 +1536,19 @@ not every possible input. Branch column: `ok` is the success path,
 | Chat queue | `Stop still stops the turn and keeps the queue` | ok | passed |
 | Chat queue | `Escape stops a running turn; Steer on an idle chat sends the message` | ok | passed |
 | Chat queue | `an agent without live input stops its turn and sends the message next` | ok | passed |
+| Chat races | `a message on its way stays in its chat when another one is opened` | ok | passed |
+| Chat races | `a late answer does not show another chat` | ok | passed |
+| Chat races | `New Chat stays open while another chat ends` | ok | passed |
+| Chat races | `two presses of Enter during a turn queue one message` | ok | passed |
+| Chat races | `the queue of a chat never shows in another one` | ok | passed |
+| Chat races | `a turn that died with the server does not wait for ever` | ok | passed |
+| Chat races | `Retry leaves what is typed in the box` | ok | passed |
+| Chat races | `two presses of Enter in a new chat make one chat` | ok | passed |
+| Chat worktrees | `a second chat does not write into the worktree of the first` | ok | passed |
+| Chat worktrees | `going back to a chat shows its worktree again` | ok | passed |
+| Chat worktrees | `a message on its way keeps the worktree of its chat` | ok | passed |
+| Chat worktrees | `a chat whose worktree was deleted shows main` | ok | passed |
+| Chat worktrees | `what was undone still says so after a reload` | ok | passed |
 | Checked sentences | `signed out: the check says how to sign in` | refused | passed |
 | Checked sentences | `NotebookLM finds the sentence its paper does not support` | ok | passed |
 | Checked sentences | `the citation key shows the reference` | ok | passed |
@@ -1553,19 +1616,54 @@ not every possible input. Branch column: `ok` is the success path,
 | Conflicts | `apply merges and syncs the chosen versions` | ok | passed |
 | Conflicts | `the other source is a link away` | ok | passed |
 | Conflicts | `unsaved text in the editor must be saved first` | refused | passed |
+| Conflicts | `the note of a deleted file never becomes its text (BH255)` | ok | passed |
+| Conflicts | `choices and written text outlive a reload (BH256)` | ok | passed |
 | Control bar | `2-col Model Picker, search, refresh, effort and usage ring` | ok | passed |
 | Control bar | `the picker names Not logged in, Missing CLI and Rate-limited` | ok (stubbed service) | passed |
 | Control bar | `the ring shows the context, turns amber and compacts on request` | ok (stubbed service) | passed |
 | Control bar | `a late answer of an older ring refresh does not paint over a newer one` | ok | passed |
 | Control bar | `a chat reload that began before a model pick keeps the picked model` | ok | passed |
+| Danger zone | `a check that fails deletes nothing unseen (BH247)` | refused | passed |
+| Danger zone | `what is typed stays in the files that are kept (BH244)` | ok | passed |
+| Danger zone | `after the last project nothing of it stays (BH246)` | refused | passed |
 | Diff popup | `side by side, one file, unified again` | ok | passed |
 | Diff popup | `Tab stays inside; Esc closes and returns the focus` | ok | passed |
 | Diff popup | `the close button and a click outside close it` | ok | passed |
+| Direct Mode | `the page shows the protection the paper has` | ok | passed |
+| Direct Mode | `a refused change puts the box back` | refused | **FAILED** |
+| Direct Mode | `Undo Run without a run leaves the author's work` | ok | **FAILED** |
+| Direct Mode | `Undo Run leaves what was typed in another file since` | ok | **FAILED** |
 | Editor | `undo and redo keep to the file on screen` | ok | passed |
 | Editor | `a misspelt word is underlined, fixed and added to the dictionary` | ok | passed |
 | Editor | `spell checking can be switched off and on` | ok | passed |
 | Editor | `a long line wraps inside the pane, with no sideways scroll` | ok | passed |
 | Editor | `LaTeX is coloured: a command differs from plain text` | ok | passed |
+| Editor | `a compile of the paper that was left says nothing in the next one` | ok | passed |
+| Editor | `problems, outline and words of the paper that was left come too late` | ok | passed |
+| Editor | `Fix changes the line of the problem after lines were added above it` | ok | passed |
+| Editor | `a problem after an emoji is marked where it is` | ok | passed |
+| Editor | `errors of a worktree are not listed in main` | ok | passed |
+| Escaping | `files and folders` | ok | passed |
+| Escaping | `tab Sync` | ok | passed |
+| Escaping | `tab Worktrees` | ok | passed |
+| Escaping | `tab Bib` | ok | passed |
+| Escaping | `tab Agents` | ok | passed |
+| Escaping | `tab Orchestra` | ok | passed |
+| Escaping | `tab Skills` | ok | passed |
+| Escaping | `tab Reviews` | ok | passed |
+| Escaping | `tab NotebookLM` | ok | passed |
+| Escaping | `tab Issues` | ok | passed |
+| Escaping | `tab Memory` | ok | passed |
+| Escaping | `a skill and its preview` | ok | passed |
+| Escaping | `the comments of a review` | ok | passed |
+| Escaping | `a revision ticket` | ok | passed |
+| Escaping | `a message, the agent's answer and its links` | ok | passed |
+| Escaping | `errors and the list of branches` | ok | passed |
+| Events | `the list keeps the newest 200` | ok | passed |
+| File tree | `a dropped folder stays in its paper when another one is opened` | ok | passed |
+| File tree | `a failed upload is named at the end` | refused | passed |
+| File tree | `a save while the file is being moved does not bring it back` | ok | passed |
+| File tree | `a save while the file is being deleted does not bring it back` | ok | passed |
 | Files | `click a file opens it` | ok | passed |
 | Files | `new file, then Cancel` | ok | passed |
 | Files | `new file, then Escape` | ok | passed |
@@ -1585,6 +1683,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Files | `drop a folder from the computer keeps its structure` | ok | passed |
 | Files | `a dropped file that exists is replaced only after asking` | ok | passed |
 | Files | `delete needs a second click` | ok | passed |
+| Files | `a file that was clicked opens although the old one changes meanwhile` | ok | passed |
 | Find | `button opens and ✕ closes the bar` | ok | passed |
 | Find | `Ctrl+F opens it` | ok | passed |
 | Find | `empty pattern is refused` | refused | passed |
@@ -1604,12 +1703,19 @@ not every possible input. Branch column: `ok` is the success path,
 | Git | `pull from GitHub` | ok | passed |
 | Git | `settings from the repository: keep` | ok | passed |
 | Git | `settings from the repository: apply` | ok | passed |
-| Header Branch Switcher & Account Clone | `create/switch branches from header dropdown and clone from leafgit-config` | ok | passed |
+| Git | `typed text is a change to commit as the tab opens (BH172)` | ok | passed |
+| Git | `an unticked file stays unticked through a refresh (BH170)` | ok | passed |
+| Git & Sync | `a sync without an answer says so (BH251)` | refused | passed |
+| Header | `text typed while a branch opens stays (BH252)` | ok | passed |
+| Header | `a new branch made from a worktree opens in the page (BH253)` | ok | passed |
+| Header Branch Switcher & Account Clone | `create/switch branches from header dropdown and clone from leafgit-config` | ok | **FAILED** |
 | Header Worktree Switcher | `refresh, create, switch, merge, and delete worktrees from top header bar` | ok | passed |
 | Help | `the ? button explains commands and skills` | ok | passed |
 | Help | `the user guide has a table of contents` | ok | passed |
 | Help | `search narrows the list` | ok | passed |
 | Help | `the close button, Escape and the backdrop close it` | ok | passed |
+| Import Project | `a second press registers the folder once (BH245)` | ok | passed |
+| Import Project | `an import of another tab leaves this window open (BH248)` | ok | passed |
 | Info | `copy the system information` | ok | passed |
 | Inspector | `open the drawer and refresh` | ok | passed |
 | Inspector | `a touched file opens in the editor` | ok (stubbed service) | passed |
@@ -1628,6 +1734,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Issues | `with a compiled PDF the frame shows it` | ok | passed |
 | Language | `choosing Vietnamese is saved and offers the packages` | ok | passed |
 | Language | `the button adds the packages to the main file` | ok | passed |
+| Language | `the box shows the saved language when the server is silent` | refused | **FAILED** |
 | Layout | `drag the divider` | ok | passed |
 | Layout | `the split is remembered after a reload` | ok | passed |
 | Layout | `drag the file tree splitter` | ok | passed |
@@ -1641,13 +1748,20 @@ not every possible input. Branch column: `ok` is the success path,
 | Layout | `storage blocked: the layout still works` | ok | passed |
 | Layout | `Simple mode hides the developer controls, Pro mode brings them back` | ok | passed |
 | Layout | `on a phone every tab fits the width, the titles and Git buttons stay on one line` | ok | passed |
+| Layout | `on a phone and a tablet the chat has room, and its list opens and closes` | ok | **FAILED** |
+| Layout | `Fit width shows the whole width of a page on a phone` | ok | passed |
+| Layout | `a tall problems panel leaves room for the PDF on a small screen` | ok | passed |
 | Links | `link without choosing is refused` | refused | passed |
 | Links | `link and lock the chosen project` | ok | passed |
 | Links | `unlock asks first; refusing keeps the lock` | refused | passed |
 | Links | `unlock after confirming` | ok | passed |
+| Links | `a late answer of the paper picked before does not show` | refused | passed |
 | Live diff | `open, refresh, close` | ok | passed |
 | Live diff | `show the lines of a hunk in the editor` | ok | passed |
 | Live diff | `revert one hunk` | ok | passed |
+| Live diff | `Revert keeps text that is not saved yet` | ok | **FAILED** |
+| Live diff | `a file opened while a hunk is reverted keeps its own text` | ok | **FAILED** |
+| Live diff | `a late answer about another file is not shown` | ok | **FAILED** |
 | Live skills | `skill.md written by an editor appears without a reload` | ok | passed |
 | Live skills | `a change on disk shows in the open editor` | ok | passed |
 | Live skills | `text being written is kept when the file changes` | refused | passed |
@@ -1655,6 +1769,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Live skills | `the @ menu follows the files while it is open` | ok | passed |
 | Live skills | `a skill of the chat's worktree has its name on it` | ok | passed |
 | Live skills | `a skill deleted on disk leaves the tree` | ok | passed |
+| MCP page | `wrong arguments and a silent server are told` | refused | passed |
 | MCP tab | `the first tool is selected on arrival and runs` | ok | passed |
 | MCP tab | `every tool can be selected` | ok | passed |
 | MCP tab | `run a tool` | ok | passed |
@@ -1667,9 +1782,19 @@ not every possible input. Branch column: `ok` is the success path,
 | Memory | `refresh picks up a new entry` | ok | passed |
 | Memory | `open a memory file in the editor` | ok | passed |
 | Memory | `open a project skill` | ok | passed |
+| Memory | `a file from a Windows editor shows its entries` | ok | passed |
+| Memory | `a server that does not answer is not an empty memory` | refused | passed |
+| Merge Center | `a choice for one conflict settles no later one (BH160)` | ok | passed |
+| Merge Center | `text typed beside a conflict stays; the editor follows (BH163, BH165)` | ok | passed |
+| Merge Center | `a refused switch opens no other worktree instead (BH162)` | refused | passed |
+| Merge Center | `the button works again when the server did not answer (BH168)` | refused | passed |
+| Merge Center | `settled files keep their answer when another one changes (BH168)` | ok | passed |
+| Merge Center | `a second press does not merge again (BH168)` | ok | passed |
+| Merge Center | `nothing is said to be left after the rest is merged too (BH168)` | ok | passed |
 | Merge Center conflicts | `settle each conflict region when merging into main and after Update from main` | ok | passed |
 | Merge with uncommitted work in main | `kept as it is; the conflicting file is settled in a popup, then merged` | ok | passed |
 | Merge with uncommitted work in main | `the Git tab ticks only the merged files, offers the message, and the commit records it` | ok | passed |
+| Model picker | `a search without a match and a failed refresh say so` | refused | passed |
 | Navigation | `tab Sync` | ok | passed |
 | Navigation | `tab Mcp` | ok | passed |
 | Navigation | `tab Bib` | ok | passed |
@@ -1703,6 +1828,8 @@ not every possible input. Branch column: `ok` is the success path,
 | New project | `GitHub and Overleaf; a failed step is retried alone` | ok | passed |
 | New project | `the repository shows as public, follows GitHub, goes private` | ok | passed |
 | New project | `an existing project that differs goes to the resolver` | ok | passed |
+| New project | `steps that a reload cut off can be gone on with (BH249)` | ok | passed |
+| New project | `Resolve conflicts opens those of the panel's paper (BH250)` | ok | passed |
 | NotebookLM | `bind without an ID is refused` | refused | passed |
 | NotebookLM | `bind without a sign-in is refused` | refused | passed |
 | NotebookLM | `show the add-source box; add and 2-way sync report why` | refused | passed |
@@ -1721,6 +1848,10 @@ not every possible input. Branch column: `ok` is the success path,
 | NotebookLM | `an empty note is refused` | refused | passed |
 | NotebookLM | `save a note and delete it` | ok | passed |
 | NotebookLM | `sources and answers: remove, save, copy` | ok (stubbed service) | passed |
+| NotebookLM | `a sync that failed says why and keeps the typed source` | refused | passed |
+| NotebookLM | `removing a source or a note asks first` | refused | passed |
+| NotebookLM | `a question belongs to the paper it was asked in` | ok | passed |
+| NotebookLM | `a note that the server refuses is told` | refused | passed |
 | Orchestra | `refresh` | ok | passed |
 | Orchestra | `an outline that is not JSON is refused` | refused | passed |
 | Orchestra | `save the outline and reset` | ok | passed |
@@ -1728,6 +1859,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Outline | `filters: labels and figures are empty, All shows the section` | ok | passed |
 | Outline | `reload and click a row jumps to its line` | ok | passed |
 | Outline | `the close button hides the panel` | ok | passed |
+| Outline | `a row finds its section below lines that are not saved yet` | ok | passed |
 | PDF | `zoom out and in` | ok | passed |
 | PDF | `typing a page number goes to that page` | ok | passed |
 | PDF | `the zoom list: a percentage, fit page and fit width` | ok | passed |
@@ -1740,8 +1872,21 @@ not every possible input. Branch column: `ok` is the success path,
 | PDF | `double click jumps to the source` | ok | passed |
 | PDF | `click puts the cursor on the word` | ok | passed |
 | PDF | `selected text on the page offers an AI edit` | ok | passed |
+| PDF | `opening the PDF again leaves no worker behind` | ok | passed |
+| PDF | `a slow file does not take the place of the one opened after it` | ok | passed |
+| PDF | `a click finds its word below lines that are not saved yet` | ok | **FAILED** |
+| PDF | `a click that is answered after another paper was opened does nothing` | ok | passed |
+| PaperOrchestra | `a long log is saved whole, a PDF is shown read only` | ok | passed |
+| PaperOrchestra | `a log with Windows line ends keeps them` | ok | passed |
+| PaperOrchestra | `a material and an outline that an agent changed: asks` | refused | passed |
+| PaperOrchestra | `delete, reset and an upload over a log ask first` | refused | passed |
+| Papers | `a late answer of the paper left does not show in the next one` | refused | passed |
 | Permissions | `protect_main_branch toggle, Direct Mode badge and Undo Run` | ok | passed |
 | Popup Chat | `open floating IDE Popup Chat, pick model/effort, and send a message` | ok | passed |
+| Popup chat | `the editor's text is saved before the agent reads it` | ok | passed |
+| Popup chat | `question and answer show, and /leafgit-ask changes nothing` | ok | passed |
+| Popup chat | `a question that is not sent stays in the box` | refused | passed |
+| Popup chat | `a failed answer is told when the popup is closed` | refused | passed |
 | Problems | `a clean compile lists no errors` | ok | passed |
 | Problems | `an error is listed and a click jumps to its line` | refused | passed |
 | Problems | `the filters and the reload button` | ok | passed |
@@ -1753,6 +1898,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Problems | `the panel is resized by dragging, double click and arrows` | ok | passed |
 | Problems | `LaTeX only keeps the panel under the editor` | ok | passed |
 | Problems | `✨ AI on an error of the compile log` | refused | passed |
+| Project links | `a late answer is not shown for another paper (BH254)` | ok | passed |
 | Reference PDFs | `the bar counts the papers without a PDF` | ok | passed |
 | Reference PDFs | `a PDF with the DOI of an entry is filed at once` | ok | passed |
 | Reference PDFs | `open the PDF` | ok | passed |
@@ -1814,6 +1960,12 @@ not every possible input. Branch column: `ok` is the success path,
 | References | `Sync \cite{} offers a close key and names a missing one` | ok | passed |
 | References | `Sync \cite{} replaces a ticked close key only` | ok | passed |
 | References | `a missing citation opens its line, an unused reference its card` | ok | passed |
+| References | `delete asks first, so that a second click deletes no other` | refused | passed |
+| References | `a key with a slash is deleted` | ok | passed |
+| References | `an entry that changed on disk is not overwritten unasked` | refused | passed |
+| References | `a second press of Save adds no second entry` | ok | passed |
+| References | `a lookup never replaces typed text unasked` | refused | passed |
+| References | `a reference that another tab adds shows at once` | ok | passed |
 | Remote | `a scan with nothing says so` | ok | passed |
 | Remote | `use a found machine fills the form` | ok (stubbed service) | passed |
 | Remote | `an address with spaces is refused` | refused | passed |
@@ -1825,6 +1977,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Remote | `the Where list starts with this computer` | ok | passed |
 | Remote | `remove asks first; refusing keeps it` | refused | passed |
 | Remote | `remove after confirming` | ok | passed |
+| Remote | `a second press on Add and Remove reports no error (BH268)` | ok | passed |
 | Remote web | `claude: open the connect window, launch, close` | ok | passed |
 | Remote web | `agy: open the connect window, launch, close` | ok | passed |
 | Remote web | `codex: open the connect window, launch, close` | ok | passed |
@@ -1852,6 +2005,33 @@ not every possible input. Branch column: `ok` is the success path,
 | Reviews | `Close all and Resolve all end what is still open` | ok | passed |
 | Reviews | `a refused change of a review says why` | refused | passed |
 | Reviews | `Delete review moves the file and its table to the trash` | ok | passed |
+| Reviews | `a typed place and an open answer stay when an agent changes the table` | ok | passed |
+| Reviews | `while another review is read no button of the last one is left` | refused | passed |
+| Reviews | `Agree saves the way that was chosen, and nothing that changed since` | refused | passed |
+| Reviews | `comments of an advisor's PDF show at once; a wrong file says so` | ok | passed |
+| Reviews | `a letter with emoji and Chinese has a PDF, and says what it lacks` | ok | passed |
+| Reviews | `another paper shows no letter of this one` | refused | passed |
+| Revise Mode | `the settings of another paper change that paper only` | ok | **FAILED** |
+| Search | `a regular expression with ^ replaces the lines that Find lists` | ok | passed |
+| Search | `Replace pressed twice replaces once` | ok | passed |
+| Search | `an error without a message is still told` | refused | passed |
+| Search | `matches of the paper that was left are not listed in the next one` | ok | passed |
+| Server errors | `saveAndCompile(): no answer` | refused | passed |
+| Server errors | `resetOrchestra(): no answer` | refused | passed |
+| Server errors | `deleteMaterial('reference', 'none.md'): no answer` | refused | passed |
+| Server errors | `disconnectGithubAuth(): no answer` | refused | passed |
+| Server errors | `toggleDaemon(): no answer` | refused | passed |
+| Server errors | `the AI popup can send again: no answer` | refused | passed |
+| Server errors | `a clone from GitHub can be tried again: no answer` | refused | passed |
+| Server errors | `the connection test ends: no answer` | refused | passed |
+| Server errors | `saveAndCompile(): refused` | refused | passed |
+| Server errors | `resetOrchestra(): refused` | refused | passed |
+| Server errors | `deleteMaterial('reference', 'none.md'): refused` | refused | passed |
+| Server errors | `disconnectGithubAuth(): refused` | refused | passed |
+| Server errors | `toggleDaemon(): refused` | refused | passed |
+| Server errors | `the AI popup can send again: refused` | refused | passed |
+| Server errors | `a clone from GitHub can be tried again: refused` | refused | passed |
+| Server errors | `the connection test ends: refused` | refused | passed |
 | Sessions | `provider switch agy preserves session list` | ok | passed |
 | Sessions | `provider switch codex preserves session list` | ok | passed |
 | Sessions | `provider switch claude preserves session list` | ok | passed |
@@ -1881,6 +2061,10 @@ not every possible input. Branch column: `ok` is the success path,
 | Settings | `section info` | ok | passed |
 | Settings | `a late reload of the project list keeps the project picked there` | ok | passed |
 | Settings | `the account badges stay on one line after the status refresh` | ok | passed |
+| Settings failures | `a refused AI setting gives its reason` | refused | passed |
+| Settings failures | `an update check without an answer ends` | refused | passed |
+| Settings failures | `a refused interval says which values are fine` | refused | passed |
+| Settings failures | `a refused language is not shown as chosen` | refused | **FAILED** |
 | Settings projects | `add without name and folder is refused` | refused | passed |
 | Settings projects | `add a folder that is not there is refused` | refused | passed |
 | Settings projects | `add a repository` | ok | passed |
@@ -1895,6 +2079,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Skills | `edit, save and preview it` | ok | passed |
 | Skills | `a file that belongs to a skill` | ok | passed |
 | Skills | `Rename / Move takes the skill and its files along` | ok | passed |
+| Skills | `a late answer opens no skill that the author left` | ok | passed |
 | Skills | `+ Folder, and a folder that holds something is not deleted` | refused | passed |
 | Skills | `delete a skill with all its files` | ok | passed |
 | Skills | `a file with a Core name says why it is not used` | refused | passed |
@@ -1906,11 +2091,15 @@ not every possible input. Branch column: `ok` is the success path,
 | Skills | `Copy @skill puts the name on the clipboard` | ok | passed |
 | Skills | `Insert @skill attaches the skill to the chat` | ok | passed |
 | Skills | `a Core skill is copied under a new name` | ok | passed |
+| Skills | `a skill with accents is found in the @ menu while its name is typed` | ok | passed |
+| Skills | `text typed while a skill moves or another is made stays` | refused | passed |
 | Stale warning | `a newer worktree is announced; ✕ dismisses it` | ok | passed |
 | Stale warning | `view the difference` | ok | passed |
 | Stale warning | `the header pill leads to Git & Sync` | ok | passed |
 | Stale warning | `merge the newer version` | ok | passed |
+| Submission | `the lock holds what is typed, and says that the push failed (BH172, BH175)` | refused | passed |
 | Submissions | `lock R1 and R2, toggle Revise Mode, switch baseline/color/deletions, dual PDFs, decisions, and version badges` | ok | passed |
+| Submissions | `the round that the author typed is locked (BH258)` | ok | passed |
 | Sync | `dry run reports without changing` | ok | passed |
 | Sync | `run the 3-way sync from the tab` | ok | passed |
 | Sync | `check parity` | ok | passed |
@@ -1928,6 +2117,7 @@ not every possible input. Branch column: `ok` is the success path,
 | Templates | `save an Overleaf project as my template, then remove it` | ok | passed |
 | Templates | `create a paper from an Overleaf project` | ok | passed |
 | Templates | `New Project links to the templates tab` | ok | passed |
+| Templates | `a template without a name is refused in words` | refused | passed |
 | Terminal | `switch between processes and terminal` | ok | passed |
 | Terminal | `start shell` | ok | passed |
 | Terminal | `start claude` | ok | passed |
@@ -1938,6 +2128,9 @@ not every possible input. Branch column: `ok` is the success path,
 | Terminal | `the fallback input (used without xterm) sends` | ok (stubbed service) | passed |
 | Terminal | `detach keeps the session; reattach` | ok | passed |
 | Terminal | `kill ends it` | ok | passed |
+| Tickets | `typed guidance and notes stay with their ticket` | ok | passed |
+| Tickets | `while a ticket is read no button of the last one is left` | refused | passed |
+| Tickets | `a second click makes no second ticket` | refused | passed |
 | TikZ | `the editor finds the block and previews it` | ok | passed |
 | TikZ | `typing renders again after a pause` | ok | passed |
 | TikZ | `a palette snippet is added to the code` | ok | passed |
@@ -1946,6 +2139,42 @@ not every possible input. Branch column: `ok` is the success path,
 | TikZ | `Replace puts the edited block back into the document` | ok | passed |
 | TikZ | `an empty block is not inserted` | refused | passed |
 | TikZ | `the ✕ button closes the editor` | ok | passed |
+| TikZ | `the second of two equal blocks is replaced, not the first` | ok | passed |
+| Two papers | `saving in one tab never writes into the paper of the other` | ok | passed |
+| Two papers | `a proposal for the other paper opens nothing here` | ok | passed |
+| Two papers | `a message after a switch starts a chat in the paper on screen` | ok | passed |
+| Two papers | `each paper has its own terminal` | ok | passed |
+| Two papers | `a picture of the paper before does not stay open` | ok | passed |
+| Two papers | `a picture is the one of this paper` | ok | passed |
+| Two papers | `a link downloads from this paper` | ok | passed |
+| Two papers | `a tool of the MCP page works on this paper` | ok | passed |
+| Two papers | `a file being opened does not arrive in the next paper` | ok | passed |
+| Typed text | `a click on the open file keeps it` | ok | passed |
+| Typed text | `a change on disk at the end of a turn keeps it` | ok | passed |
+| Typed text | `opening VS Code asks before it writes over a change on disk` | ok | passed |
+| Typed text | `a second save during the first asks nothing` | ok | passed |
+| Typed text | `words typed while the file before is being saved are saved too` | ok | passed |
+| Typed text | `Replace in this file leaves the paper alone while a picture is open` | ok | passed |
+| Typed text | `a picture that is moved or deleted does not stay open` | ok | passed |
+| Typed text | `an upload over the open file shows the new text` | ok | passed |
+| Typed text | `a new worktree leaves it in the files it was typed in` | ok | passed |
+| Typed text | `a worktree deleted elsewhere: the editor goes back to main` | ok | passed |
+| Typed text | `deleting a worktree tells how to bring its work back` | ok | passed |
+| Typed text | `a sync in another tab shows the new text of the open file` | ok | passed |
+| Typed text | `a pull from GitHub shows the new text of the open file` | ok | **FAILED** |
+| Typed text | `another PaperOrchestra material does not take its place` | ok | passed |
+| Typed text | `BibTeX that is not saved stays, and another reference asks` | ok | passed |
+| Typed text | `an answer from before a save does not take the typed text away` | ok | passed |
+| Unsaved text | `opening another file saves what was typed` | ok | passed |
+| Unsaved text | `compiling does not undo a change made on disk` | ok | passed |
+| Unsaved text | `searching does not undo it either` | ok | passed |
+| Unsaved text | `both sides changed: Cancel keeps both` | refused | passed |
+| Unsaved text | `closing or reloading the tab asks while text is unsaved` | refused | passed |
+| Unsaved text | `both sides changed: OK saves the author's text` | ok | passed |
+| Unsaved text | `nothing is asked once the text is saved` | ok | passed |
+| Unsaved text | `a late answer opens no file that the author left` | ok | passed |
+| Unsaved text | `switching the paper saves what was typed` | ok | passed |
+| Unsaved text | `a file that is not UTF-8 keeps its letters` | refused | passed |
 | Updates | `outside an RPM install the check is off` | refused | passed |
 | Updates | `checking without network reports it` | ok (stubbed service) | passed |
 | Updates | `copy the command (shown when an update exists)` | ok (stubbed service) | passed |
@@ -1958,19 +2187,36 @@ not every possible input. Branch column: `ok` is the success path,
 | VS Code tab | `follows the active project` | ok (stubbed service) | passed |
 | VS Code tab | `a file changed there is reloaded in the editor` | ok | passed |
 | VS Code tab | `typing is saved first; Compile there keeps what VS Code wrote` | ok | passed |
+| VS Code tab | `typing after a lost answer is kept` | refused | passed |
+| VS Code tab | `a paper opened while VS Code starts is the one it shows` | ok | passed |
 | Versions | `create a version` | ok | passed |
 | Versions | `get the versions from GitHub` | ok | passed |
 | Versions | `a release needs a GitHub repository` | refused | passed |
 | Versions | `go back to a version` | ok | passed |
+| Versions | `going back shows the version's text in the editor (BH174)` | ok | passed |
+| Versions | `a tag from another computer runs no code here (BH257)` | refused | passed |
 | Words | `the button counts the prose` | ok | passed |
 | Worktrees | `refresh and preview a branch` | ok | passed |
 | Worktrees | `merge a branch` | ok | passed |
 | Worktrees | `create, switch, Merge Center, validate, sync, resolve and delete` | ok | passed |
 | Worktrees & Merge Tab | `dedicated tab with per-file Unified/Split diff, IDE switch, validate, sync, merge, delete` | ok | passed |
+| Worktrees tab | `a reload keeps Settle and Abort of a half done update (BH164)` | ok | passed |
+| Worktrees tab | `a proposal is not applied to another worktree (BH161)` | ok | passed |
+| Worktrees tab | `deleted lines that begin with two dashes show (BH166)` | ok | passed |
+| Worktrees tab | `a worktree without its folder shows no other's changes (BH167)` | refused | passed |
+| Worktrees tab | `a second press on Create reports no error (BH262)` | ok | passed |
+| Worktrees tab | `one whose folder is gone is left for main (BH260)` | ok | passed |
 | server | `no traceback in the server log` | ok | passed |
 | v1.26.0 Features | `Simple/Pro mode, Direct Tailscale/ZeroTier share links, and Advisor PDF/Pack` | ok | passed |
 | v1.27.0 AI Chat & Terminal Overhaul | `AI runtime settings, Ollama test connection, live Thinking, Send/Stop button, pre-terminal launcher, and sharp` | ok | passed |
 | v1.27.0 Project Lifecycle | `Import Local (plain -> init git), Import GitHub (browse/search/clone/cancel), Remove & Delete Local` | ok | passed |
+
+No case yet:
+
+- `line 13698: onclick=togglePathBrowser('accountCloneBrowser', document.getElementById('accountCloneParent').val`
+- `line 13714: onclick=cloneAccountProject(${jsArg(p.name)}, ${jsArg(p.github)}, this)`
+- `line 14211: onclick=chooseParent(${jsArg(f.path)}, '${boxId}')`
+- `line 15212: onclick=switchHeaderBranch(${jsArg(b)})`
 
 ## Combinations (spec criteria x their inputs)
 
@@ -1986,7 +2232,7 @@ not every possible input. Branch column: `ok` is the success path,
 | 1.29 AC3 `@skill`: provider x skill set x run/queue, in the instructions, event logged | `test_matrix_v129_skills::test_a_pinned_skill_is_not_repeated_in_a_resumed_claude_chat` | 1 | 0 |
 | 1.29 AC3 stage and worktree suggestions can all be attached | `test_matrix_v129_skills::test_stage_and_worktree_suggestions` | 10 | 0 |
 | 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged` | 1 | 0 |
-| 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_each_core_skill_is_listed_the_same_everywhere` | 39 | 0 |
+| 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_each_core_skill_is_listed_the_same_everywhere` | 50 | 0 |
 | 1.29 AC4 every zip skill indexed unchanged, listed alike by API and MCP, old names work | `test_matrix_v129_skills::test_old_names_still_open_the_new_skill` | 5 | 0 |
 | AI chat: CLI behaviour x provider x mode x permission x new/resumed ends cleanly | `test_ai_session_matrix::test_turn_ends_with_a_reply_or_one_clear_sentence` | 480 | 0 |
 | AI chat: a turn too long for the command line says so (AI03, AI05) | `test_ai_session_matrix::test_a_prompt_too_long_for_the_command_line_says_so` | 8 | 0 |
@@ -2024,12 +2270,10 @@ not every possible input. Branch column: `ok` is the success path,
 
 | Item | Case | Branch | Result |
 | --- | --- | --- | --- |
-| covered | `[390x844 panel skills] summary 'This paper (skills/)' is under skillsPanel:notebooklm-claim-verifier LOCK` | ok | **FAILED** |
-| covered | `[390x844 panel skills > 'This paper (skills/)'] 'This paper (skills/)' cannot be clicked: covered by <div id="` | ok | **FAILED** |
-| run | `1920x1080: 105 clicks` | ok | passed |
-| run | `1366x768: 98 clicks` | ok | passed |
-| run | `1024x768: 95 clicks` | ok | passed |
-| run | `390x844: 86 clicks` | ok | passed |
+| run | `1920x1080: 98 clicks` | ok | passed |
+| run | `1366x768: 91 clicks` | ok | passed |
+| run | `1024x768: 89 clicks` | ok | passed |
+| run | `390x844: 81 clicks` | ok | passed |
 
 ## Minor errors: right menu, late answers, raw text, degraded states
 
