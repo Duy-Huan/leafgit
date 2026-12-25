@@ -6401,3 +6401,377 @@ def hostile_names(ui: UI, paths: Paths) -> None:
     folder.rmdir()
     git(paper, "branch", "-D", branch)
     git(paper, "checkout", "-q", "--", "main.tex")
+
+
+PNG_DOT = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000d49444154789c6360000002000001e221bc330000000049454e44ae426082"
+)
+
+
+def add_text(ui: UI, text: str) -> None:
+    ui.js(
+        "t => window.cmView.dispatch({changes: {from: window.cmView.state.doc.length, insert: t}})",
+        text,
+    )
+
+
+def editor(ui: UI) -> str:
+    return str(ui.js("window.getEditorValue()"))
+
+
+def slow(ui: UI, pattern: str, ms: int, method: str = "GET") -> None:
+    """Answers to these requests of the page come late, until `fast`."""
+    ui.js(
+        """([re, ms, method]) => {
+          const now = window.fetch;
+          window.fastFetch = window.fastFetch || now;
+          window.fetch = async (url, how) => {
+            if (new RegExp(re).test(String(url)) && ((how && how.method) || 'GET') === method) await new Promise(r => setTimeout(r, ms));
+            return now(url, how);
+          };
+        }""",
+        [pattern, ms, method],
+    )
+
+
+def fast(ui: UI) -> None:
+    ui.js(
+        "() => { if (window.fastFetch) window.fetch = window.fastFetch; window.fastFetch = null; }"
+    )
+
+
+OVERLEAF_ID = """fetch('/api/projects').then(r => r.json()).then(d =>
+  d.projects.find(p => p.name === d.active_project).overleaf_id)"""
+
+
+def second_tab(ui: UI) -> UI:
+    """The same LeafGit in another tab of the browser."""
+    context = ui.page.context.browser.new_context(viewport={"width": 1600, "height": 950})
+    other = UI(context.new_page(), ui.url, ui.shots)
+    other.home()
+    return other
+
+
+@flow
+def two_papers(ui: UI, paths: Paths) -> None:
+    """BH40, BH41, BH51, BH52: a page works on the paper that it shows, whatever another tab opened."""
+    paper, other = paths["paper"], paths["other"]
+    main, main_other = paper / "main.tex", other / "main.tex"
+    before = main_other.read_text("utf-8")
+    side = second_tab(ui)
+    with ui.case("Two papers", "saving in one tab never writes into the paper of the other"):
+        side.js("switchProject('other')")
+        side.has("#projectPickerName", "other")
+        side.page.wait_for_timeout(500)
+        add_text(ui, "% typed in tab A\n")
+        ui.js("saveOpenFile()")
+        ui.until(lambda: "typed in tab A" in main.read_text("utf-8"), "the text in its paper")
+        assert main_other.read_text("utf-8") == before
+    with ui.case("Two papers", "a proposal for the other paper opens nothing here"):
+        side.js("switchTab('ide')")
+        side.js(
+            "() => { window.cmView.dispatch({selection: {anchor: 0, head: 20}}); openInlineAiFromEditorSelection(); }"
+        )
+        side.fill("#inlineAiPromptInput", "shorter")
+        side.js("submitInlineAiEdit()")
+        side.shown("#inlineAiDiffBox", 40)
+        ui.page.wait_for_timeout(500)
+        assert not ui.page.locator("#inlineAiPopup").is_visible()
+    side.page.context.close()
+    ui.js("switchProject('matrix')")
+    ui.page.wait_for_timeout(500)
+    with ui.case("Two papers", "a message after a switch starts a chat in the paper on screen"):
+        tab(ui, "Agents")
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", "chat of matrix")
+        ui.click("#btnSendChatMessage")
+        ui.true("selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)", 40)
+        first = ui.js("selectedAgentSessionId")
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.true(f"selectedAgentSessionId !== {first}")
+        ui.fill("#chatComposerInput", "chat of other")
+        ui.click("#btnSendChatMessage")
+        ui.true("selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)", 40)
+        said = "fetch('/api/agent/sessions/' + selectedAgentSessionId).then(r => r.json()).then(d => d.session.project)"
+        assert ui.js(said) == "other"
+    with ui.case("Two papers", "each paper has its own terminal"):
+        read = """() => { const b = ptyTerm.buffer.active; let s = '';
+          for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true); return s; }"""
+        ui.js("switchProject('matrix')")
+        ui.has("#projectPickerName", "matrix")
+        ui.js("connectPty('sh')")
+        ui.has("#ptyStatusBadge", "live")
+        ui.js("switchProject('other')")
+        ui.has("#projectPickerName", "other")
+        ui.js("connectPty('sh')")
+        ui.has("#ptyStatusBadge", "live")
+        ui.page.wait_for_timeout(500)
+        ui.js("ptySocket.send('pwd\\n')")
+        ui.until(
+            lambda: "/papers/other" in ui.js(read).replace("\n", ""), "the folder of the paper"
+        )
+        ui.js("killPty()")
+        ui.page.wait_for_timeout(300)
+    with ui.case("Two papers", "a picture of the paper before does not stay open"):
+        (other / "dot.png").write_bytes(PNG_DOT)
+        ui.js("switchTab('ide'); loadFiles().then(() => openFile('dot.png'))")
+        ui.true("currentAssetPath === 'dot.png'")
+        ui.js("switchProject('matrix')")
+        ui.true("currentAssetPath === null && currentFile === 'main.tex'")
+    (other / "dot.png").unlink()
+    git(paper, "checkout", "-q", "--", "main.tex")
+    git(other, "checkout", "-q", "--", "main.tex")
+
+
+@flow
+def typed_text_stays(ui: UI, paths: Paths) -> None:
+    """BH42 to BH45, BH53, BH54: what is typed is neither dropped nor written over someone else's text."""
+    paper = paths["paper"]
+    main, intro = paper / "main.tex", paper / "sections" / "intro.tex"
+    with ui.case("Typed text", "a click on the open file keeps it"):
+        add_text(ui, "% typed one\n")
+        ui.click('#fileList button[data-file="main.tex"]')
+        ui.page.wait_for_timeout(500)
+        assert "% typed one" in editor(ui)
+    with ui.case("Typed text", "a change on disk at the end of a turn keeps it"):
+        ui.js("saveOpenFile()")
+        ui.until(lambda: "typed one" in main.read_text("utf-8"), "saved")
+        add_text(ui, "% typed two\n")
+        main.write_text(main.read_text("utf-8") + "% by an agent\n", "utf-8")
+        ui.js("reloadChangedFile(['main.tex'])")
+        ui.toast("Your unsaved text stays")
+        assert "% typed two" in editor(ui)
+    with ui.case("Typed text", "opening VS Code asks before it writes over a change on disk"):
+        ui.accept_dialogs, asked = False, len(ui.dialogs)
+        ui.js("switchTab('vscode')")
+        ui.page.wait_for_timeout(1000)
+        ui.accept_dialogs = True
+        assert "% by an agent" in main.read_text("utf-8")
+        assert any("changed on disk" in text for text in ui.dialogs[asked:])
+    git(paper, "checkout", "-q", "--", "main.tex")
+    ui.js("window.ideBaseline = window.getEditorValue()")
+    ui.home()
+    with ui.case("Typed text", "a second save during the first asks nothing"):
+        asked = len(ui.dialogs)
+        slow(ui, "api/files/content", 500, "PUT")
+        add_text(ui, "% first\n")
+        ui.js("() => { saveOpenFile(); }")
+        add_text(ui, "% second\n")
+        ui.js("saveOpenFile()")
+        fast(ui)
+        ui.until(lambda: "% second" in main.read_text("utf-8"), "saved")
+        assert len(ui.dialogs) == asked, ui.dialogs[asked:]
+    with ui.case(
+        "Typed text", "Replace in this file leaves the paper alone while a picture is open"
+    ):
+        (paper / "dot.png").write_bytes(PNG_DOT)
+        text = intro.read_text("utf-8")
+        ui.js("loadFiles().then(() => openFile('dot.png'))")
+        ui.true("currentAssetPath === 'dot.png'")
+        ui.js("toggleFindBar(true)")
+        ui.fill("#findQueryInput", text.split()[0])
+        ui.fill("#replaceValueInput", "REPLACED")
+        ui.js("runReplace(true)")
+        ui.page.wait_for_timeout(500)
+        assert intro.read_text("utf-8") == text
+        ui.toast("Open a text file first")
+    with ui.case("Typed text", "a picture that is moved or deleted does not stay open"):
+        ui.js("moveEntry('dot.png', 'point.png')")
+        ui.true("currentAssetPath === 'point.png'")
+        ui.js("deleteEntry('point.png')")
+        ui.true("currentAssetPath === null")
+    ui.home()
+    with ui.case("Typed text", "an upload over the open file shows the new text"):
+        ui.js("uploadFiles([new File(['Uploaded text.\\n'], 'main.tex')], '')")
+        ui.until(lambda: editor(ui) == "Uploaded text.\n", "the uploaded text")
+    git(paper, "checkout", "-q", "--", "main.tex")
+    ui.home()
+    with ui.case("Typed text", "a new worktree leaves it in the files it was typed in"):
+        add_text(ui, "% typed in main\n")
+        ui.answer = "typed text"
+        ui.js("createNewWorktreePrompt()")
+        ui.toast("Created worktree")
+        ui.answer = ""
+        assert "% typed in main" in main.read_text("utf-8")
+    with ui.case("Typed text", "a worktree deleted elsewhere: the editor goes back to main"):
+        wid = "fetch('/api/worktrees').then(r => r.json()).then(d => d.active_worktree_id)"
+        ui.js(f"{wid}.then(id => switchActiveWorktree(id))")
+        ui.toast("Switched workspace")
+        ui.js(f"{wid}.then(id => fetch(`/api/worktrees/${{id}}?force=true`, {{method: 'DELETE'}}))")
+        ui.until(lambda: "% typed in main" in editor(ui), "the text of main")
+    git(paper, "checkout", "-q", "--", "main.tex")
+    with ui.case("Typed text", "a sync in another tab shows the new text of the open file"):
+        ui.home()
+        side = second_tab(ui)
+        remote = paths["base"] / "overleaf" / ui.js(OVERLEAF_ID) / "main.tex"
+        remote.write_text(main.read_text("utf-8"), "utf-8")
+        side.js("run3WaySync(false)")  # the first sync: both sides hold the same text
+        ui.page.wait_for_timeout(1500)
+        remote.write_text(main.read_text("utf-8") + "% from Overleaf\n", "utf-8")
+        side.js("run3WaySync(false)")
+        ui.until(lambda: "% from Overleaf" in editor(ui), "the synced text", 60)
+        side.page.context.close()
+    with ui.case("Typed text", "a pull from GitHub shows the new text of the open file"):
+        git(paper, "push", "-q", "origin", "HEAD:main")
+        git(paper, "reset", "-q", "--hard", "HEAD~1")
+        ui.home()
+        assert "% from Overleaf" not in editor(ui)
+        ui.js("gitPull()")
+        ui.until(lambda: "% from Overleaf" in editor(ui), "the pulled text")
+    with ui.case("Typed text", "another PaperOrchestra material does not take its place"):
+        put = """([kind, name, content]) => fetch('/api/materials/text', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind, name, content})})"""
+        idea, venue = ("idea", "01_idea_summary.md"), ("guideline", "04_conference_guideline.md")
+        ui.js(put, [*idea, "an idea"])
+        ui.js(put, [*venue, "a venue"])
+        tab(ui, "Orchestra")
+        ui.js("m => openMaterial(...m)", list(idea))
+        ui.has("#materialEditorLabel", idea[1])
+        ui.fill("#materialEditorText", "typed material")
+        ui.js("m => openMaterial(...m)", list(venue))
+        ui.has("#materialEditorLabel", venue[1])
+        assert (paper / ".paper_materials" / idea[1]).read_text("utf-8") == "typed material"
+
+
+@flow
+def chat_races(ui: UI, _paths: Paths) -> None:
+    """BH46 to BH48: a message and its answer stay in their chat, whatever is pressed meanwhile."""
+    tab(ui, "Agents")
+    said = "i => fetch(`/api/agent/sessions/${i}`).then(r => r.json()).then(d => d.messages.map(m => m.role + ':' + m.content))"
+    count = "fetch('/api/agent/sessions').then(r => r.json()).then(d => d.sessions.length)"
+    idle = "selectedAgentSessionId && !chatWaiting.has(selectedAgentSessionId)"
+    ids: list[int] = []
+    for text in ("race one", "race two"):
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", text)
+        ui.click("#btnSendChatMessage")
+        ui.true(idle, 40)
+        ids.append(ui.js("selectedAgentSessionId"))
+    one, two = ids
+    with ui.case("Chat races", "a message on its way stays in its chat when another one is opened"):
+        ui.js("i => selectAgentSession(i)", one)
+        ui.has("#agentDetailTitle", "race one")
+        slow(ui, "/messages$", 600, "POST")
+        ui.fill("#chatComposerInput", "for chat one")
+        ui.js("() => { sendChatMessage(); }")
+        ui.js("i => selectAgentSession(i)", two)
+        ui.until(lambda: len(ui.js(said, one)) == 4, "the answer in the first chat", 40)
+        fast(ui)
+        assert len(ui.js(said, two)) == 2
+        assert ui.js("selectedAgentSessionId") == two
+    with ui.case("Chat races", "a late answer does not show another chat"):
+        slow(ui, f"/api/agent/sessions/{one}$", 600)
+        ui.js("([a, b]) => { selectAgentSession(a); selectAgentSession(b); }", [one, two])
+        ui.page.wait_for_timeout(1000)
+        fast(ui)
+        ui.has("#agentDetailTitle", "race two")
+    with ui.case("Chat races", "New Chat stays open while another chat ends"):
+        ui.fill("#chatComposerInput", "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.click("#btnNewAgentChat")
+        ui.gone("#btnStopChatTurn", 2)
+        ui.fill("#chatComposerInput", "not sent yet")
+        ui.js("i => stopChatTurn(i)", two)
+        ui.true(f"!chatWaiting.has({two})", 20)
+        ui.page.wait_for_timeout(500)
+        assert ui.js("selectedAgentSessionId") is None
+    with ui.case("Chat races", "two presses of Enter during a turn queue one message"):
+        ui.js("i => selectAgentSession(i)", two)
+        ui.has("#agentDetailTitle", "race two")
+        ui.fill("#chatComposerInput", "HOLDTURN")
+        ui.click("#btnSendChatMessage")
+        ui.shown("#btnStopChatTurn", 20)
+        ui.fill("#chatComposerInput", "queued once")
+        ui.js("() => { sendChatMessage(); sendChatMessage(); }")
+        ui.true(f"(chatQueues.get({two}) || []).length > 0")
+        ui.page.wait_for_timeout(500)
+        assert ui.js(f"chatQueues.get({two}).length") == 1
+    with ui.case("Chat races", "a queued message removed while another chat is opened"):
+        slow(ui, "/queue/", 400, "DELETE")
+        ui.js("() => { chatQueueRemove(chatQueues.get(selectedAgentSessionId)[0].id); }")
+        ui.js("i => selectAgentSession(i)", one)
+        ui.page.wait_for_timeout(1000)
+        fast(ui)
+        left = f"fetch('/api/agent/sessions/{two}/queue').then(r => r.json()).then(d => d.queue.length)"
+        ui.until(lambda: ui.js(left) == 0, "an empty queue")
+    ui.js("i => stopChatTurn(i)", two)
+    ui.page.wait_for_timeout(500)
+    with ui.case("Chat races", "a turn that died with the server does not wait for ever"):
+        ui.js("i => { chatWaiting.set(i, 'claude'); showChatWaiting(i); connectWs(); }", one)
+        ui.true(f"!chatWaiting.has({one})")
+        ui.gone("#btnStopChatTurn")
+
+    with ui.case("Chat races", "two presses of Enter in a new chat make one chat"):
+        before = ui.js(count)
+        ui.click("#btnNewAgentChat")
+        ui.fill("#chatComposerInput", "race three")
+        ui.js("() => { sendChatMessage(); sendChatMessage(); }")
+        ui.true(idle, 40)
+        ui.page.wait_for_timeout(500)
+        assert ui.js(count) == before + 1
+
+
+@flow
+def server_says_no(ui: UI, _paths: Paths) -> None:
+    """BH49, BH50: a failed request is told, no button stays off, no PDF worker stays behind."""
+
+    def refuse(route: Any) -> None:
+        if route.request.method == "GET":
+            return route.continue_()
+        route.fulfill(status=400, content_type="application/json", body='{"detail": "Not now."}')
+
+    def drop(route: Any) -> None:
+        route.continue_() if route.request.method == "GET" else route.abort()
+
+    for how in ("no answer", "refused"):
+        told = "Not now." if how == "refused" else "did not answer"
+
+        def broken(how: str = how) -> None:
+            ui.page.unroute_all()
+            ui.page.route("**/api/**", refuse if how == "refused" else drop)
+
+        for call in (
+            "saveAndCompile()",
+            "resetOrchestra()",
+            "deleteMaterial('reference', 'none.md')",
+            "disconnectGithubAuth()",
+            "toggleDaemon()",
+        ):
+            with ui.case("Server errors", f"{call}: {how}", NO):
+                broken()
+                ui.js(f"() => {{ {call}; }}")
+                ui.toast(told)
+        with ui.case("Server errors", f"the AI popup can send again: {how}", NO):
+            broken()
+            ui.js("switchTab('ide')")
+            ui.js(
+                "() => { window.cmView.dispatch({selection: {anchor: 0, head: 20}}); openInlineAiFromEditorSelection(); }"
+            )
+            ui.fill("#inlineAiPromptInput", "shorter")
+            ui.js("() => { submitInlineAiEdit(); }")
+            ui.page.wait_for_timeout(400)
+            ui.true("!document.getElementById('btnSendInlineAi').disabled")
+        ui.js("closeInlineAiPopup()")
+        with ui.case("Server errors", f"a clone from GitHub can be tried again: {how}", NO):
+            broken()
+            ui.js(
+                "() => { document.getElementById('importGithubUrl').value = 'https://github.com/a/b'; submitImportGithub(); }"
+            )
+            ui.page.wait_for_timeout(300)
+            ui.true("!document.getElementById('btnImportGithubSubmit').disabled")
+        with ui.case("Server errors", f"the connection test ends: {how}", NO):
+            broken()
+            ui.js("() => { testAuthConnections(); }")
+            ui.has("#authTestResult", "Test failed")
+        ui.page.unroute_all()
+    ui.home()
+    with ui.case("PDF", "opening the PDF again leaves no worker behind"):
+        ui.js("saveAndCompile()")
+        ui.until(lambda: len(ui.page.workers) == 1, "one worker", 60)
+        for _ in range(3):
+            ui.js("refreshPdf()")
+        ui.page.wait_for_timeout(300)
+        assert len(ui.page.workers) == 1, len(ui.page.workers)

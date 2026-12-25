@@ -3596,7 +3596,9 @@
     };
     // A button whose request got no answer, and whose code does not say so itself.
     window.addEventListener('unhandledrejection', event => {
-      if (event.reason?.unanswered) showToast('The LeafGit server did not answer. Nothing is confirmed as done.', true);
+      if (!event.reason?.unanswered) return;
+      event.preventDefault();
+      showToast('The LeafGit server did not answer. Nothing is confirmed as done.', true);
     });
     window.cmView = null;
     window.pdfjsLib = null;
@@ -6201,7 +6203,6 @@
       }
       if (!dryRun) {
         await loadFiles();
-        if (currentFile) await openFile(currentFile);
         await loadGitStatus();
         loadRepoVisibility(true);
       }
@@ -9027,9 +9028,7 @@
       showToast('Copied & loaded cross-device Handoff Context!');
     }
 
-    let sessionsAsked = 0;
     async function loadAgentSessions(autoSelect = true) {
-      const asked = ++sessionsAsked;
       loadActiveRemotesHub();
       const agent = document.getElementById('agentFilterSelect').value;
       const hasCommit = document.getElementById('agentHasCommitCheck').checked;
@@ -9039,7 +9038,6 @@
       const res = await fetch(`/api/agent/sessions?${params.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
-      if (asked !== sessionsAsked && !autoSelect) return;  // a newer list is on its way
       const sessions = data.sessions || [];
       document.getElementById('agentSessionCount').textContent = String(sessions.length);
       const list = document.getElementById('agentSessionList');
