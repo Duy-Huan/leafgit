@@ -372,9 +372,9 @@ def git_commit_and_push(
 ) -> dict[str, Any]:
     """Commit all local changes and optionally push to GitHub."""
     proj = _resolve_project(project)
-    if not message.strip():
-        raise ValueError("Write a commit message.")
     gm = GitManager(_workspace_root(proj))
+    if not message.strip() and not gm.status().clean:
+        raise ValueError("Write a commit message.")
     commit_sha = gm.commit(message, add_all=True)
     pushed = False
     if push_remote:
@@ -708,7 +708,7 @@ def enrich_bib_metadata(
     root = _workspace_root(proj)
     bib_path = _safe_project_path(root, bib_file)
     _refuse_locked_target(proj, root, bib_path)
-    report = PaperReader(root).enrich_bib(bib_path, cite_key=cite_key)
+    report = PaperReader(proj.path).enrich_bib(bib_path, cite_key=cite_key)
     return {"project": proj.name, "bib_file": bib_file, **report}
 
 
@@ -731,7 +731,7 @@ def read_cited_paper(
     proj = _resolve_project(project)
     root = _workspace_root(proj)
     bib_path = _safe_project_path(root, bib_file)
-    paper = PaperReader(root, by_agent=True).read_paper(cite_key, bib_path, max_chars)
+    paper = PaperReader(proj.path, by_agent=True).read_paper(cite_key, bib_path, max_chars)
     if full_text:
         return paper
     if not paper.get("abstract"):
@@ -754,7 +754,7 @@ def verify_citations(bib_file: str = "refs.bib", project: str | None = None) -> 
     proj = _resolve_project(project)
     root = _workspace_root(proj)
     bib_path = _safe_project_path(root, bib_file)
-    return {"project": proj.name, **_verify_citations(root, bib_path)}
+    return {"project": proj.name, **_verify_citations(root, bib_path, proj.path)}
 
 
 @mcp.tool()
@@ -1300,7 +1300,7 @@ def generate_paper_presentation(
 
     proj = _resolve_project(project)
     res = generate_presentation(
-        _workspace_root(proj), proj.main_tex, kind=kind, theme=theme, compile_pdf=compile_pdf
+        proj.path, proj.main_tex, kind=kind, theme=theme, compile_pdf=compile_pdf
     )
     return {"project": proj.name, **res}
 
@@ -1311,7 +1311,7 @@ def build_advisor_review_pack(project: str | None = None) -> dict[str, Any]:
     from leafgit.advisor import build_advisor_review_pack as _build_pack
 
     proj = _resolve_project(project)
-    res = _build_pack(_workspace_root(proj), proj.main_tex, project_name=proj.name)
+    res = _build_pack(proj.path, proj.main_tex, project_name=proj.name)
     return {"project": proj.name, **res}
 
 

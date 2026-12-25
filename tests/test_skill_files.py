@@ -418,3 +418,10 @@ def test_web_routes(config_dir: Path, paper: Path, worktree: tuple[str, Path]) -
     assert api.get("/api/skills/z/tone").json()["content"] == "# Second\n"
     assert api.put("/api/skills/z/tone", json={"content": "y", "expected": "0"}).status_code == 409
     assert api.delete("/api/skills/z/tone").status_code == 200
+
+
+def test_skill_md_is_not_renamed_alone(tmp_path: Path) -> None:
+    mgr = SkillsManager(tmp_path)
+    skill_files.create_skill(mgr, "abc")
+    with pytest.raises(ValueError, match="Rename the folder instead"):
+        skill_files.move(mgr, "skills/abc/SKILL.md", "skills/abc/other.md")
