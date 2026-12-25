@@ -366,6 +366,7 @@ def pdf_clicks(ui: UI, paths: Paths) -> None:
 
     with ui.case("PDF", "a click finds its word below lines that are not saved yet"):
         type_at(ui, 0, "% one\n% two\n% three\n")
+
         def landed() -> bool:  # a page that is being drawn again takes no click: try once more
             click("Attention")
             ui.page.wait_for_timeout(700)
