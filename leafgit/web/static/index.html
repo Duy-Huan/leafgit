@@ -7544,12 +7544,13 @@
     }
 
     function selectBibByKey(key, asked = false) {
-      if (asked && !leaveBib()) return;
+      if (asked ? !leaveBib() : bibIsDirty()) return;  // never drops what is being typed
       const found = bibEntriesCache.find(e => e.cite_key === key);
       if (found) selectBibEntry(found);
     }
 
     let bibEditorFromSearch = false;
+    let bibFetched = null;  // BibTeX that a lookup put into the editor
     let bibShown = null;  // { file, key, text } as last read; null: nothing of the author is in the editor
     const bibIsDirty = () => Boolean(bibShown) && document.getElementById('bibRawEditor').value !== bibShown.text;
     const leaveBib = () => !bibIsDirty()
@@ -7598,6 +7599,9 @@
       const query = document.getElementById('scholarQueryInput').value.trim();
       const proxy = document.getElementById('scholarProxyInput').value.trim() || null;
       if (!query) return showToast('Enter a paper title, DOI, or arXiv ID first', true);
+      const editor = document.getElementById('bibRawEditor');
+      if (editor.value !== bibFetched && !leaveBib()) return;
+      const before = editor.value;
       const btn = document.getElementById('btnScholarFetch');
       if (btn) btn.disabled = true;
       showToast('Resolving official BibTeX (Crossref / OpenAlex / arXiv / Scholar)...');
@@ -7609,6 +7613,7 @@
         });
         const data = await res.json();
         if (!res.ok) return showToast(data.detail || 'Reference lookup failed', true);
+        if (editor.value !== before && !leaveBib()) return;  // typed during the lookup
         const srcName = (data.source || 'google_scholar').replace(/_/g, ' ');
         document.getElementById('bibDetailTitle').textContent = data.title || query;
         document.getElementById('bibDetailMeta').textContent = data.scholar_blocked
@@ -7618,7 +7623,8 @@
           `<span class="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-[11px] font-mono text-emerald-300">✓ ${escHtml(srcName)}</span>` +
           `<a href="${safeUrl(data.scholar_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-sky-800 hover:bg-sky-700 text-xs font-semibold text-white">🎓 Open on Google Scholar ↗</a>` +
           (data.paper_url ? `<a href="${safeUrl(data.paper_url)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-indigo-800 hover:bg-indigo-700 text-xs font-semibold text-white">🔗 Open Paper ↗</a>` : '');
-        document.getElementById('bibRawEditor').value = data.bibtex;
+        editor.value = data.bibtex;
+        bibFetched = editor.value;
         bibEditorFromSearch = true;
         closeRefPreview();  // it covers the result
         const rbox = document.getElementById('bibReaderBox');
@@ -7630,6 +7636,17 @@
     }
 
     async function saveBibEntry() {
+      const btn = document.getElementById('btnBibSaveEntry');
+      if (btn.disabled) return;  // pressed twice: another paper would be added twice
+      btn.disabled = true;
+      try {
+        await saveBibEntryNow();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveBibEntryNow() {
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
       const raw_bibtex = document.getElementById('bibRawEditor').value.trim();
       if (!raw_bibtex) return showToast('BibTeX editor is empty', true);
@@ -7656,11 +7673,16 @@
         await openCiteSync(true);
         return;
       }
-      const res = await fetch('/api/bib/add', {
+      const add = base => fetch('/api/bib/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bib_file, raw_bibtex, replace_cite_key, sync_tex }),
+        body: JSON.stringify({ bib_file, raw_bibtex, replace_cite_key, sync_tex, base }),
       });
+      let res = await add(bibShown ? bibShown.text : null);
+      if (res.status === 409) {
+        if (!confirm(`${replace_cite_key} changed on disk while you were writing (an agent, Git or another editor).\n\nOK: save your text over it.\nCancel: save nothing. Your text stays in the editor.`)) return;
+        res = await add(null);
+      }
       const data = await res.json();
       if (!res.ok) return showToast(data.detail || 'Invalid BibTeX', true);
       bibEditorFromSearch = false;
@@ -7861,12 +7883,16 @@
 
     async function deleteSelectedBib() {
       if (!selectedBibEntry) return showToast('Select a reference first', true);
+      // The next entry is selected at once: a second click would delete that one.
+      const key = selectedBibEntry.cite_key;
+      if (!confirm(`Delete '${key}' from the .bib file?`)) return;
       const bib_file = document.getElementById('bibFileSelect').value || 'refs.bib';
-      const res = await fetch(`/api/bib/${encodeURIComponent(selectedBibEntry.cite_key)}?bib_file=${encodeURIComponent(bib_file)}`, {
+      const res = await fetch(`/api/bib/${encodeURIComponent(key)}?bib_file=${encodeURIComponent(bib_file)}`, {
         method: 'DELETE',
       });
       if (!res.ok) return showToast('Delete failed', true);
-      showToast(`Deleted '${selectedBibEntry.cite_key}'`);
+      showToast(`Deleted '${key}'`);
+      bibShown = null;
       selectedBibEntry = null;
       await loadBibEntries();
     }
@@ -7932,7 +7958,7 @@
 
     function showBibCard(key) {
       document.getElementById('bibFilterInput').value = '';
-      selectBibByKey(key);
+      selectBibByKey(key, true);
       document.querySelector(`#bibCardList [data-bib-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 

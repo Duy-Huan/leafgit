@@ -6877,3 +6877,81 @@ def server_says_no(ui: UI, paths: Paths) -> None:
         ui.js("openFile('main.tex')")
     for name in ("one.pdf", "two.pdf"):
         (paper / name).unlink()
+
+
+@flow
+def papers_round5(ui: UI, paths: Paths) -> None:
+    """BH180 to BH199: references, reviews, skills, materials and tickets."""
+    paper = paths["paper"]
+    bib = paper / "round5.bib"
+    slash = "DBLP:conf/nips/X17"
+    bib.write_text(
+        f"@article{{{slash}, title={{A Paper About Gates}}, year={{2017}}}}\n"
+        "@misc{two, title={Second thing}, year={2022}}\n"
+        "@misc{three, title={Third thing}, year={2023}}\n",
+        "utf-8",
+    )
+    ui.home()
+    tab(ui, "Bib")
+    ui.page.locator("#bibFileSelect").select_option("round5.bib")
+    ui.has("#bibCardList", slash)
+    raw = "document.getElementById('bibRawEditor').value"
+
+    def asked(what: str) -> bool:
+        return any(what in d for d in ui.dialogs)
+
+    with ui.case("References", "delete asks first, so that a second click deletes no other", NO):
+        ui.js("selectBibByKey('two')")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibDelete")
+        ui.until(lambda: asked("Delete 'two'"), "the question")
+        ui.page.wait_for_timeout(300)
+        ui.accept_dialogs = True
+        assert "{two," in bib.read_text("utf-8")
+    with ui.case("References", "a key with a slash is deleted"):
+        ui.js("k => selectBibByKey(k)", slash)
+        ui.click("#btnBibDelete")
+        ui.until(lambda: slash not in bib.read_text("utf-8"), "the entry gone")
+    with ui.case("References", "an entry that changed on disk is not overwritten unasked", NO):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{two, title={Second thing}, year={2024}}")
+        text = bib.read_text("utf-8").replace("Third thing", "Third")
+        bib.write_text(text.replace("year={2022}", "year={2022}, note={By the agent}"), "utf-8")
+        ui.accept_dialogs = False
+        ui.dialogs.clear()
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: asked("changed on disk"), "the question")
+        ui.accept_dialogs = True
+        assert "By the agent" in bib.read_text("utf-8") and "2024" in ui.js(raw)
+        ui.click("#btnBibSaveEntry")
+        ui.until(lambda: "2024" in bib.read_text("utf-8"), "saved over it")
+    with ui.case("References", "a second press of Save adds no second entry"):
+        ui.js("selectBibByKey('two')")
+        ui.fill("#bibRawEditor", "@misc{cats, title={A Whole New Work On Cats}, year={2021}}")
+        ui.js("() => { saveBibEntry(); saveBibEntry(); }")
+        ui.toast("another paper than 'two'")
+        ui.page.wait_for_timeout(500)
+        assert bib.read_text("utf-8").count("Cats}") == 1
+    with ui.case("References", "a lookup never replaces typed text unasked", NO):
+        found = {"title": "Found", "bibtex": "@misc{found, title={Found}}", "source": "crossref"}
+        stub(ui, "**/api/bib/search", found)
+        slow(ui, "/api/bib/search", 600, "POST")
+        ui.js("selectBibByKey('two')")
+        ui.fill("#scholarQueryInput", "10.1000/x")
+        ui.accept_dialogs = False
+        ui.js("() => { fetchScholarBibtex(); }")
+        ui.fill("#bibRawEditor", "typed meanwhile")
+        ui.page.wait_for_timeout(1200)
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("fetchScholarBibtex()")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.js("selectBibByKey('three')")
+        assert ui.js(raw) == "typed meanwhile"
+        ui.accept_dialogs = True
+        ui.js("fetchScholarBibtex()")
+        ui.true(f"{raw}.includes('{{found,')")
+        fast(ui)
+        ui.page.unroute_all()
+    ui.fill("#bibRawEditor", "")
+    bib.unlink()

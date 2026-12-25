@@ -165,6 +165,7 @@ class BibAddRequest(BaseModel):
     bib_file: str = "refs.bib"
     raw_bibtex: str
     replace_cite_key: str | None = None
+    base: str | None = None  # the entry as the author saw it: 409 when the file has another one
     sync_tex: bool = True
 
 
@@ -1819,7 +1820,7 @@ def create_app(
         target = _safe_path(ws, bib_file)
         return PaperReader(ws).enrich_bib(target, cite_key=cite_key)
 
-    @fastapi_app.get("/api/bib/{cite_key}/read")
+    @fastapi_app.get("/api/bib/{cite_key:path}/read")  # keys such as DBLP:conf/nips/X
     def bib_read_paper_api(
         cite_key: str, bib_file: str = Query("refs.bib"), max_chars: int = Query(8000)
     ) -> dict[str, Any]:
@@ -2355,7 +2356,7 @@ def create_app(
 
     @fastapi_app.post("/api/bib/add")
     def bib_add_api(req: BibAddRequest) -> dict[str, Any]:
-        from leafgit.bib_manager import BibManager
+        from leafgit.bib_manager import BibManager, ChangedEntryError
 
         proj = _active_project()
         ws, wid, branch, _is_main = _workspace_info(proj)
@@ -2367,7 +2368,10 @@ def create_app(
                 replace_cite_key=req.replace_cite_key,
                 repo_path=ws if req.sync_tex else None,
                 log_root=ws,
+                base=req.base,
             )
+        except ChangedEntryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         bus.publish_sync(
@@ -2504,7 +2508,7 @@ def create_app(
         )
         return payload
 
-    @fastapi_app.delete("/api/bib/{cite_key}")
+    @fastapi_app.delete("/api/bib/{cite_key:path}")
     def bib_delete_api(cite_key: str, bib_file: str = Query("refs.bib")) -> dict[str, str]:
         from leafgit.bib_manager import BibManager
 
