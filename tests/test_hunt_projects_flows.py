@@ -343,3 +343,38 @@ def test_two_sign_ins_at_once_start_one(config_dir: Path, monkeypatch: pytest.Mo
         thread.join()
     time.sleep(0.1)
     assert started == [1]
+
+
+def test_a_paper_moved_only_in_part_keeps_its_trash_record(
+    tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BH242: what reached the trash must be told from the record; the active paper stays."""
+    _papers(tmp_path, config_dir)
+
+    def half(source: str, target: str) -> None:
+        shutil.copytree(source, target)
+        raise OSError("Permission denied")
+
+    monkeypatch.setattr(pl.shutil, "move", half)
+    registry = ProjectRegistry(config_dir)
+    with pytest.raises(pl.LifecycleError, match="Permission denied"):
+        pl.delete_project(registry, "one", "trash", config_dir)
+    assert len(list(pl.trash_dir(config_dir).glob("one-*.json"))) == 1
+    active = ProjectRegistry(config_dir).get_active()
+    assert active is not None and active.name == "two"
+
+
+def test_a_second_import_of_one_folder_is_told_why(
+    tmp_path: Path, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BH240, through the server."""
+
+    def busy(self: pl.JobRegistry, job: pl.GitHubCloneJob) -> pl.GitHubCloneJob:
+        raise pl.LifecycleError(f"{job.target} is already being imported.")
+
+    monkeypatch.setattr(pl.JobRegistry, "add", busy)
+    answer = TestClient(create_app(config_dir=config_dir)).post(
+        "/api/projects/import/github",
+        json={"repo_url": "https://github.com/u/paper.git", "target_dir": str(tmp_path / "p")},
+    )
+    assert (answer.status_code, "already being imported" in answer.text) == (400, True)
