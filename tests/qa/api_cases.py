@@ -1468,9 +1468,10 @@ def cases(api: Api, paper: Path) -> None:
     g("GET", "/api/agent/ollama/context?model=ghost&num_ctx=8192")
     g("GET", "/api/agent/ollama/context?num_ctx=-1", NO)
     g("POST", "/api/agent/sessions/999/stop")
-    g("POST", "/api/chat-terminal/launch", json={"provider": "sh", "worktree_id": "main"})
+    shell = {"provider": "sh", "worktree_id": "main"}
+    opened = g("POST", "/api/chat-terminal/launch", json=shell)["terminal"]
     g("POST", "/api/chat-terminal/launch", NO, json={"provider": "rm"})
-    api.call("DELETE", "/api/pty/sessions/web_sh_main", name="clean launched terminal")
+    api.call("DELETE", f"/api/pty/sessions/{opened}", name="clean launched terminal")
 
 
 def mcp_cases(api: Api, paper: Path) -> None:
