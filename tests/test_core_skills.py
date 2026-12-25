@@ -32,6 +32,7 @@ CATEGORIES = {
     "07-venues-and-templates",
     "08-system-tools",
     "09-revision",
+    "10-leafgit-thesis",
 }
 
 
@@ -273,3 +274,45 @@ def test_the_grounding_skills_name_real_tools_and_no_files_to_keep() -> None:
                 skill.id
             )
     assert not list(CORE_SKILLS_DIR.glob("00-grounding/*/LEAFGIT.md"))  # one text, one voice
+
+
+THESIS = {
+    "thesis-blueprint-and-rq",
+    "thesis-chapter-orchestrator",
+    "thesis-coherence-audit",
+    "thesis-cross-ref-verifier",
+    "thesis-global-state-sync",
+    "thesis-intro-and-conclusion",
+    "thesis-lit-review-matrix",
+    "thesis-method-expansion",
+    "thesis-paper-compilation",
+    "thesis-typesetting-layout",
+    "thesis-viva-defense-prep",
+}
+
+
+def test_the_thesis_skills_build_on_the_others_and_prescribe_no_quota() -> None:
+    group = {s.id: s for s in load_core_skills().values() if s.category == "10-leafgit-thesis"}
+    assert set(group) == THESIS
+    way_in = group["thesis-chapter-orchestrator"].content
+    table = way_in.split("## Which skill helps with what")[1].split("## ")[0]
+    named = set(re.findall(r"`([\w-]+)`", table))
+    assert named >= THESIS - {"thesis-chapter-orchestrator"}
+    assert len({core_skill(n).category for n in named}) >= 8  # type: ignore[union-attr]
+    for skill in group.values():
+        for name in re.findall(
+            r"`((?:thesis|ieee|orchestra|notebooklm|self-review)-[\w-]+)`", skill.content
+        ):
+            assert core_skill(name) is not None or name == "thesis-notes", (skill.id, name)
+        for tool in re.findall(r"`([a-z]+_[a-z_]+)\(", skill.content):
+            assert tool in MCP_TOOL_FUNCTIONS, (skill.id, tool)
+        # Page budgets and "3-5 per category" make every thesis alike.
+        assert not re.search(r"\d\s?[-\u2013]\s?\d+ (?:pages|per|concrete|specific)", skill.content)
+
+
+def test_a_thesis_is_offered_its_own_way_in() -> None:
+    assert suggest_skills("writing", thesis=True) == [
+        "thesis-chapter-orchestrator",
+        *suggest_skills("writing"),
+    ]
+    assert suggest_skills("ready", thesis=True) == ["thesis-chapter-orchestrator"]

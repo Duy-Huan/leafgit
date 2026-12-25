@@ -96,8 +96,10 @@ def skills_router(active_project: Callable[[], Any], bus: EventBus) -> APIRouter
     def suggest(worktree: str = Query("")) -> dict[str, Any]:
         from leafgit.orchestra import PaperOrchestra
 
-        stage = PaperOrchestra(active_project().path).status().current_stage
-        return {"stage": stage, "worktree": worktree, "skills": suggest_skills(stage, worktree)}
+        paper = active_project().path
+        stage = PaperOrchestra(paper).status().current_stage
+        skills = suggest_skills(stage, worktree, thesis=(paper / "chapters").is_dir())
+        return {"stage": stage, "worktree": worktree, "skills": skills}
 
     # A skill's name is its path when two skills are called the same, so it may hold a `/`.
     @router.get("/api/skills/{skill_name:path}")

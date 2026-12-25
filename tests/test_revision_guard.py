@@ -209,6 +209,9 @@ def test_web_routes(paper: Path, tmp_path: Path) -> None:
     assert suggested["stage"] == "materials"
     assert suggested["skills"] == ["orchestra_outline_graph"]
     assert client.get("/api/skills/suggest").json()["skills"] == ["orchestra_material_gate"]
+    (paper / "chapters").mkdir()  # a thesis
+    thesis = client.get("/api/skills/suggest").json()["skills"]
+    assert thesis == ["thesis-chapter-orchestrator", "orchestra_material_gate"]
 
     up = client.post(
         "/api/materials/upload",

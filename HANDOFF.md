@@ -116,7 +116,7 @@ The reasons are in `CLAUDE.md`; these are the ones that are easy to break by acc
 - **NotebookLM is the agent's tool.** Guidance shows how one can think with it and prescribes no steps, no number of questions and no plan for the text. A plan with a fixed pipeline was turned down. LeafGit checks the result instead, and only the author accepts a sentence that a paper does not support.
 - **Only papers in `refs.bib`** are used for a literature review. No search for new ones.
 - **`.ref/` stays on the computer**: never on GitHub, never on Overleaf.
-- **The skills from the author's own collection keep their text.** A test names the six that the author had rewritten in 1.35, and the one that was merged into `09-revision` in 1.36. LeafGit's additions go into a `LEAFGIT.md` beside the skill.
+- **The skills from the author's own collection keep their text.** A test names the six that the author had rewritten in 1.35, and the one that was merged into `09-revision` in 1.36. LeafGit's additions go into a `LEAFGIT.md` beside the skill. The group `10-leafgit-thesis` (1.38) was rewritten at the author's request from their draft: it guides thinking, sets no page counts or quotas, and builds on the other groups.
 - **Nothing is created, linked, unlocked or deleted for the author by an agent**: GitHub repositories, Overleaf projects, notebooks.
 - **Tests with real accounts** use only the test resources (the Overleaf project `test`, the notebook `leafgit-test`, repositories `leafgit-test*`), and invented IDs where a refusal is expected. No containers are left behind.
 - Reports to the author are short and in Vietnamese; the repository is in English.

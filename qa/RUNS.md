@@ -938,3 +938,17 @@ PR #55 was merged, release run 51546692324 was green. GitHub has the 5 files, np
 | `qa/podman_remote_qa.sh` | the release RPM in a host and a client container | ALL PASSED, `HOST_READY`/`CLIENT_READY: LeafGit 1.37.0`. The base image was removed |
 | Matrix against the installed library, with M5a | cli 421, api 891, ui 578, combo 2602, audit 4, minor 286 | 0 failed, 0 gaps, in one pass |
 | M5b `tests/qa/minor_real.py` | the author's configuration, read only | 11 passed, 0 findings |
+
+## v1.38.0: the thesis skills against their first draft (from source, 2026-12-25)
+
+Same task for all: the opening and results of a chapter made from a paper, and the conclusion of the thesis, in Vietnamese, from an invented paper with logs. Two runs each with Opus and Sonnet, with the author's draft and with `10-leafgit-thesis`. Opus and Sonnet compared every pair blind, 16 verdicts.
+
+| Criterion | New | Draft | Tie |
+|---|---|---|---|
+| Natural Vietnamese, no template | 14 | 2 | 0 |
+| One thesis, a conclusion that concludes | 14 | 1 | 1 |
+| Explains instead of reporting | 14 | 2 | 0 |
+| Claims only what the material holds | 11 | 0 | 5 |
+| Overall | 14 | 2 | 0 |
+
+The judges found two faults that the new text had caused: the thesis argued with its own paper, and told of a belief that the author never stated. Both passages were changed; four further runs show neither. These four were read, not judged again. Only four of the eleven skills were tried; no real thesis was used.

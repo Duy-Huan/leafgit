@@ -497,7 +497,8 @@ def test_every_file_of_the_zip_is_a_core_skill_with_its_text_unchanged() -> None
         "revision-manuscript",
     }  # added after 1.29, not in the zip
     assert legacy <= set(core)
-    assert set(core) == seen | legacy | self_review
+    thesis = {s.id for s in core.values() if s.category == "10-leafgit-thesis"}  # added in 1.38
+    assert set(core) == seen | legacy | self_review | thesis
 
 
 @pytest.mark.parametrize("skill_id", CORE)

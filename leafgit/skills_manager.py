@@ -84,6 +84,7 @@ STAGE_SUGGESTIONS: dict[str, tuple[str, ...]] = {
     "writing": ("orchestra_section_dispatch", "ieee-academic-style"),
     "refinement": ("orchestra_review_rollback", "leafgit_revise", "self-review-orchestrator"),
 }
+THESIS_SKILL = "thesis-chapter-orchestrator"
 _WORKTREE_WORDS = {
     "material": "materials",
     "outline": "outline",
@@ -216,8 +217,15 @@ DEFAULT_SKILLS: dict[str, str] = {
 }
 
 
-def suggest_skills(stage: str | None = None, worktree: str | None = None) -> list[str]:
-    """Skill names that fit the PaperOrchestra stage; the worktree's name wins over the stage."""
+def suggest_skills(
+    stage: str | None = None, worktree: str | None = None, *, thesis: bool = False
+) -> list[str]:
+    """Skill names that fit the PaperOrchestra stage; the worktree's name wins over the stage.
+
+    A thesis gets the way into its own group first: it says which paper skills help with what.
+    """
+    if thesis:
+        return [THESIS_SKILL, *suggest_skills(stage, worktree)]
     words = re.split(r"[^a-z]+", (worktree or "").lower())
     for word in words:
         for prefix, found in _WORKTREE_WORDS.items():
