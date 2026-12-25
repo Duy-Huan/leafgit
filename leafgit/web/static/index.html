@@ -13115,6 +13115,7 @@
     async function addTemplate() {
       const form = new FormData();
       const zip = document.getElementById('tplZip').files[0];
+      if (!document.getElementById('tplName').value.trim()) return showToast('Enter a name for the template', true);
       form.append('name', document.getElementById('tplName').value.trim());
       if (zip) form.append('file', zip);
       else form.append('overleaf_id', document.getElementById('tplOverleaf').value);

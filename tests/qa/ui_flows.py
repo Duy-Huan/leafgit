@@ -7301,6 +7301,10 @@ def settings_failures(ui: UI, paths: Paths) -> None:
         ui.click(ui.on("disconnectGithubAuth()"))
         ui.toast("Signed out of GitHub")
         ui.gone("#loginStatusGithub")
+    with ui.case("Templates", "a template without a name is refused in words", NO):
+        settings(ui, "templates")
+        ui.click("#btnTemplateAdd")
+        ui.toast("Enter a name")
         ui.click(ui.on("closeAuthModal()"))
     with ui.case("Model picker", "a search without a match and a failed refresh say so", NO):
         tab(ui, "Agents")
