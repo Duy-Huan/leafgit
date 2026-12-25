@@ -492,6 +492,7 @@ def _writable_path(root: Path, rel_path: str) -> Path:
 _page_paper: ContextVar[str] = ContextVar("page_paper", default="")
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+ATTACHMENTS_DIR = ".paper_materials/chat_attachments"  # files attached to a chat message
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".ts.net")
 
 
@@ -2981,10 +2982,13 @@ def create_app(
         import uuid
 
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         att_dir.mkdir(parents=True, exist_ok=True)
         raw_name = Path(file.filename or "paste.png").name
         safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_name)
+        while len(safe_name.encode()) > 200:  # a file name holds 255 bytes, with the prefix
+            stem, dot, ext = safe_name.rpartition(".")
+            safe_name = f"{stem[:-1]}{dot}{ext}" if stem else safe_name[:-1]
         unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
         target = att_dir / unique_name
         data = await file.read()
@@ -3000,7 +3004,7 @@ def create_app(
         return {
             "filename": unique_name,
             "original_name": raw_name,
-            "rel_path": f".paper_materials/chat_attachments/{unique_name}",
+            "rel_path": f"{ATTACHMENTS_DIR}/{unique_name}",
             "url": f"/api/agent/attachments/{unique_name}",
             "content_type": ctype,
             "size": len(data),
@@ -3010,7 +3014,7 @@ def create_app(
     @fastapi_app.get("/api/agent/attachments/{filename}")
     def get_agent_attachment(filename: str) -> FileResponse:
         proj = _active_project()
-        att_dir = proj.path.resolve() / ".paper_materials" / "chat_attachments"
+        att_dir = proj.path.resolve() / ATTACHMENTS_DIR
         target = _safe_path(att_dir, filename)
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"Attachment not found: {filename}")
@@ -3208,6 +3212,11 @@ def create_app(
         is_main = resolution.is_main
         wid = resolution.worktree_id
         run_id = f"run-{sid}-{int(time.time() * 1000)}"
+        turn_dirs = [workspace_path]
+        if not is_main:  # the files attached to a chat stay in the main folder
+            attached = proj.path.resolve() / ATTACHMENTS_DIR
+            attached.mkdir(parents=True, exist_ok=True)
+            turn_dirs.append(attached)
         workspace_pins.pin(run_id, wid)
         if resolution.auto_created:
             await bus.publish(
@@ -3237,6 +3246,8 @@ def create_app(
                     # (e.g. agy -> claude), never when switching models within the same provider.
                     switched = bool(prev_prov and prev_prov != provider)
                     mode, prompt = split_command(req.prompt, provider)
+                    if not is_main:
+                        prompt = _absolute_attachments(proj, prompt)
                     if compacting:
                         if switched or not conversation_exists(session_id_of(req.session_uid)):
                             raise AgentError(
@@ -3390,7 +3401,7 @@ def create_app(
                                 timeout=int(ai_cfg["idle_timeout_seconds"]),
                                 max_wall=float(ai_cfg["max_wall_seconds"]),
                                 system_prompt=ctx_rules,
-                                add_dirs=[workspace_path],
+                                add_dirs=turn_dirs,
                                 mcp_url=turn_mcp_url,
                                 worktree_id=wid,
                                 ollama_url=str(ai_cfg["ollama_url"]),
@@ -3640,6 +3651,15 @@ def create_app(
         label = "  ".join(f"{icons[r['kind']]} {r['id']}" for r in item["refs"])
         return f"{label}\n" if label else ""
 
+    def _absolute_attachments(proj: ProjectConfig, text: str) -> str:
+        """The attached files named by their full path: a turn in a worktree has no copy."""
+
+        def full(match: re.Match[str]) -> str:
+            path = str(proj.path.resolve() / match[1])
+            return f'@"{path}"' if " " in path else f"@{path}"
+
+        return re.sub(rf"@({re.escape(ATTACHMENTS_DIR)}/[\w.-]+)", full, text)
+
     def _queued_text(item: dict[str, Any]) -> str:
         """What the agent is told for a queued message: its text and the attached files."""
         refs = [f"@{a['rel_path']}" for a in item["attachments"] if a.get("rel_path")]
@@ -3835,11 +3855,10 @@ def create_app(
                 return {"status": "started" if started else "queued", "mode": mode}
             if is_compact(str(item["provider"] or "claude"), item["prompt"]):
                 return {"status": "queued", "mode": mode}  # a command of its own, after this turn
+            text = _absolute_attachments(proj, _queued_text(item))
             outcome = run_registry.steer(
                 session_id,
-                "\n\n".join(
-                    b for b in (_queued_refs(proj, item)["block"], _queued_text(item)) if b
-                ),
+                "\n\n".join(b for b in (_queued_refs(proj, item)["block"], text) if b),
             )
             if outcome == "restart":
                 # Behind the Steers before it: each becomes a turn, in their order.

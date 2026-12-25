@@ -1,0 +1,147 @@
+"""Bugs of the chat found by hunting in the real page (BH140 to BH159), server side."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from leafgit import agent_runner
+from leafgit.chat_queue import ChatQueue
+from leafgit.registry import ProjectRegistry
+from leafgit.web.app import create_app
+
+
+class Agent:
+    """A fake agent: every turn runs `work(cwd)`, then waits until it is let go or stopped."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.work: Callable[[Path], None] = lambda cwd: None
+        self.go = threading.Event()
+
+    def __call__(self, provider: str, prompt: str, cwd: Path, **kwargs: Any) -> str:
+        self.work(cwd)
+        self.calls.append({"prompt": prompt, "cwd": cwd, **kwargs})
+        while not self.go.is_set() and not kwargs["cancel_event"].is_set():
+            time.sleep(0.01)
+        return "done"
+
+
+@pytest.fixture
+def agent(monkeypatch: pytest.MonkeyPatch) -> Iterator[Agent]:
+    fake = Agent()
+    monkeypatch.setattr(agent_runner, "run_agent", fake)
+    yield fake
+    fake.go.set()
+
+
+@pytest.fixture
+def client(config_dir: Path, sample_git_repo: Path, agent: Agent) -> Iterator[TestClient]:
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=sample_git_repo, overleaf_id="local_only")
+    reg.set_active("paper")
+    with TestClient(create_app(config_dir=config_dir)) as test_client:
+        yield test_client
+        agent.go.set()  # a failed test must not leave a turn waiting
+
+
+def _wait(cond: Callable[[], Any], seconds: float = 8.0) -> Any:
+    end = time.time() + seconds
+    while time.time() < end:
+        if value := cond():
+            return value
+        time.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+def _send(client: TestClient, prompt: str, provider: str = "claude", **extra: Any) -> int:
+    chat = {"agent_name": provider, "session_title": "T", "user_intent": ""}
+    made = client.post("/api/agent/sessions", json={**chat, "agent_response_summary": ""})
+    sid = int(made.json()["id"])
+    body = {"provider": provider, "prompt": prompt, "run": True, "session_id": sid, **extra}
+    assert client.post("/api/remote-sync/dispatch", json=body).status_code == 200
+    return sid
+
+
+def _over(client: TestClient, sid: int) -> dict[str, Any]:
+    """The answer of the turn, once it has ended."""
+    _wait(lambda: not client.get(f"/api/agent/sessions/{sid}/queue").json()["running"])
+    message: dict[str, Any] = client.get(f"/api/agent/sessions/{sid}").json()["messages"][-1]
+    return message
+
+
+def _attach(client: TestClient, name: str, data: bytes = b"x") -> dict[str, Any]:
+    res = client.post("/api/agent/attachments", files={"file": (name, data)})
+    assert res.status_code == 201
+    out: dict[str, Any] = res.json()
+    return out
+
+
+def _unprotect(client: TestClient) -> None:
+    client.post("/api/projects/paper/protect-main", json={"protect_main_branch": False})
+
+
+def _edit_main(cwd: Path) -> None:
+    (cwd / "main.tex").write_text("agent\n", "utf-8")
+
+
+def _undo_run(client: TestClient, sha: str = "") -> Any:
+    return client.post("/api/worktrees/undo-checkpoint", json={"checkpoint_sha": sha})
+
+
+# --- BH140: a turn works in its worktree, the attached files are in the main folder ------------
+
+
+def test_attached_files_are_named_by_a_path_the_turn_can_read(
+    client: TestClient, agent: Agent, sample_git_repo: Path
+) -> None:
+    rel = _attach(client, "hình 1.png")["rel_path"]
+    sid = _send(client, f"look @{rel}")
+    call = _wait(lambda: agent.calls)[0]
+    full = sample_git_repo.resolve() / rel
+    assert call["cwd"] != sample_git_repo and full.is_file()
+    assert call["prompt"] == f"look @{full}"
+    assert call["add_dirs"] == [call["cwd"], full.parent]
+    # a Steer into the running turn names them the same way
+    item = client.post(
+        f"/api/agent/sessions/{sid}/queue",
+        json={"prompt": "and", "provider": "claude", "attachments": [{"rel_path": rel}]},
+    ).json()["item"]
+    steered = client.post(f"/api/agent/sessions/{sid}/queue/{item['id']}/steer").json()
+    assert steered["mode"] == "live"
+    assert call["live_input"]._steers == [f"and @{full}"]
+
+
+def test_a_paper_folder_with_a_space_quotes_the_attached_file(
+    config_dir: Path, sample_git_repo: Path, agent: Agent
+) -> None:
+    repo = sample_git_repo.rename(sample_git_repo.with_name("my paper"))
+    reg = ProjectRegistry(config_dir=config_dir)
+    reg.add_project(name="paper", local_path=repo, overleaf_id="local_only")
+    reg.set_active("paper")
+    with TestClient(create_app(config_dir=config_dir)) as test_client:
+        rel = _attach(test_client, "a.png")["rel_path"]
+        _send(test_client, f"look @{rel}")
+        agent.go.set()
+        assert _wait(lambda: agent.calls)[0]["prompt"] == f'look @"{repo.resolve() / rel}"'
+
+
+def test_in_direct_mode_the_attached_file_keeps_its_short_path(
+    client: TestClient, agent: Agent, sample_git_repo: Path
+) -> None:
+    _unprotect(client)
+    rel = _attach(client, "a.png")["rel_path"]
+    _send(client, f"look @{rel}", worktree_id="main")
+    call = _wait(lambda: agent.calls)[0]
+    assert call["prompt"] == f"look @{rel}" and call["add_dirs"] == [call["cwd"]]
+
+
+def test_a_very_long_file_name_can_be_attached(client: TestClient) -> None:
+    assert _attach(client, "ệ" * 80 + ".png")["filename"].endswith("ệ.png")
+    assert _attach(client, "a" * 250)["filename"].endswith("a" * 200)
