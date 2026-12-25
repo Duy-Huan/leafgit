@@ -293,7 +293,7 @@ def chat_terminal_router(
             )
         wid = wt_rec.worktree_id if wt_rec else "main"
         branch = wt_rec.branch if wt_rec else "main"
-        terminal = (req.session_id or "").strip() or f"web_{provider}_{wid}"
+        terminal = (req.session_id or "").strip() or f"web_{provider}_{proj.name}_{wid}"
         port = (request.scope.get("server") or ("127.0.0.1", 8765))[1]
         base_mcp_url = f"http://127.0.0.1:{port}/mcp"
         turn_mcp_url = (

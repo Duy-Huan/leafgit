@@ -138,10 +138,12 @@ def check_autofix(
         raise AutoFixBlocked("target_unresolved", SPAN_HINT, item_id)
 
 
-def autofix_state(repo_path: Path, row: dict[str, Any]) -> dict[str, Any]:
+def autofix_state(
+    repo_path: Path, row: dict[str, Any], paper_root: Path | None = None
+) -> dict[str, Any]:
     """The same verdict as data, for the button of one matrix row."""
     try:
-        check_autofix(repo_path, row)
+        check_autofix(repo_path, row, paper_root=paper_root)
     except AutoFixBlocked as exc:
         label = "Awaiting Logs" if exc.code == "needs_experiment" else "Auto-Fix"
         return {"allowed": False, "code": exc.code, "label": label, "reason": exc.reason}
