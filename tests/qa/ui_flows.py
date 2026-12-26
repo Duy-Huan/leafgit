@@ -6057,6 +6057,9 @@ def v127_ai_chat_overhaul(ui: UI, _paths: Paths) -> None:
         tab(ui, "Agents")
         ui.shown("#chatWorktreeBadge")
         ui.true("document.getElementById('btnSendChatMessage')?.dataset?.state === 'idle'")
+        # A reading of the chat that is still on its way would end the turn made up below.
+        ui.until(lambda: ui.js("!selectedAgentSessionId || Boolean(currentSessionUid)"), "the chat")
+        ui.page.wait_for_timeout(1500)
         ui.js(
             """() => {
             selectedAgentSessionId = selectedAgentSessionId || 1;
