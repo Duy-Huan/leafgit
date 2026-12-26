@@ -15295,7 +15295,7 @@
         else currentFile = null;
         await loadNativeWorktrees();
         if (typeof loadFiles === 'function') await loadFiles();
-        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
+        if (prevFile && !openedSince(prevFile) && (treeData?.files || []).some(f => f.path === prevFile)) {
           await openFile(prevFile);
         }
         if (typeof refreshPdf === 'function') await refreshPdf();
@@ -15823,6 +15823,12 @@
       showToast(`Switched workspace to ${wid}`);
     }
 
+    // Whether the author has opened another file since a reload began: that one stays (BH282).
+    function openedSince(before) {
+      const file = openingFile || currentFile;
+      return Boolean(file) && file !== before && file !== treeData?.main_tex;
+    }
+
     // The editor shows the files of the workspace that is active now.
     async function showWorkspaceFiles(wid) {
       ideWorkspace = wid;
@@ -15838,7 +15844,7 @@
         closeAssetPreview();
         currentFile = null;
         await loadFiles();
-        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) await openFile(prevFile);
+        if (prevFile && !openedSince(prevFile) && (treeData?.files || []).some(f => f.path === prevFile)) await openFile(prevFile);
       }
       if (typeof refreshPdf === 'function') await refreshPdf();
       if (typeof loadGitStatus === 'function') loadGitStatus();
