@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from leafgit import agent_runner, agent_stream
+from leafgit import agent_runner, agent_stream, chat_terminal
 from leafgit.agent_runner import AgentError, run_agent
 from leafgit.agent_stream import (
     DEFAULT_IDLE_TIMEOUT,
@@ -1457,12 +1457,15 @@ def test_headless_permission_flags_jetski_cleanup_and_auto_worktree_upgrade(
     config_dir: Path, sample_git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify non-interactive headless permission flags across all 4 CLIs and auto-wt upgrade."""
-    # 1. agy: agent/accept_edits/approve_safe/full all pass --dangerously-skip-permissions; ask=plan
+    # 1. agy: without a level and with full it skips permissions; ask=plan; between: rules
     assert "--dangerously-skip-permissions" in agent_runner._permission_flags("agy", None, "agent")
     assert agent_runner._permission_flags("agy", "ask", "agent") == ["--sandbox", "--mode", "plan"]
     for lvl in ("accept_edits", "approve_safe"):
         flags = agent_runner._permission_flags("agy", lvl, "agent")
-        assert "--dangerously-skip-permissions" in flags and "accept-edits" in flags
+        assert "--dangerously-skip-permissions" not in flags and "accept-edits" in flags
+        rules = json.loads(flags[flags.index("--settings") + 1])["permissions"]["allow"]
+        assert {"command(latexmk)", "command(git status)", "mcp(leafgit/*)"} <= set(rules)
+        assert not {"command(*)", "command(git)"} & set(rules)
     assert agent_runner._permission_flags("agy", "full", "agent") == [
         "--dangerously-skip-permissions",
         "--mode",
@@ -1778,3 +1781,36 @@ def test_universal_empty_reply_resilience_across_cli_providers(
     assert summary == "Completed actions: Edit main.tex, Compile PDF"
     assert any(e.kind == "text" and e.text == summary for e in ev_tool)
     assert agent_runner.run_agent("agy", "fix", tmp_path) == summary
+
+
+def test_claude_levels_edit_only_the_folders_of_the_turn(tmp_path: Path) -> None:
+    """A bare Edit/Write rule let both levels write anywhere on the computer (BH276)."""
+    paper, attached = tmp_path / "paper wt", tmp_path / "attached"
+    for level in ("accept_edits", "approve_safe"):
+        argv = agent_runner._commands(
+            "claude",
+            "edit",
+            "u1",
+            None,
+            "agent",
+            "",
+            permission=level,
+            add_dirs=[paper, attached],
+            workspace_dir=paper,
+        )[0]
+        allowed = argv[argv.index("--allowedTools") + 1].split(",")
+        assert "Edit" not in allowed and "Write" not in allowed
+        edits = [rule for rule in allowed if rule.startswith("Edit(")]
+        if level == "accept_edits":
+            assert edits == []  # the mode edits the working folder and --add-dir
+        else:
+            assert edits == [
+                "Edit(./**)",
+                f"Edit(/{paper.resolve().as_posix()}/**)",
+                f"Edit(/{attached.resolve().as_posix()}/**)",
+            ]
+    terminal = chat_terminal.interactive_cli_args(
+        "claude", permission="approve_safe", workspace_dir=paper
+    )
+    allowed = terminal[terminal.index("--allowedTools") + 1].split(",")
+    assert f"Edit(/{paper.resolve().as_posix()}/**)" in allowed and "Write" not in allowed

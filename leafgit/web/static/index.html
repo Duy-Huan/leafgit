@@ -269,6 +269,8 @@
     .lw-chip { padding: 0 6px; border-radius: 9999px; border: 1px solid #334155; color: #94a3b8; font-size: 10px; }
     .lw-chip:hover { color: #fff; }
     .lw-chip-on { background: #334155; color: #fff; }
+    html.light .lw-chip:not(.lw-chip-on) { color: #475569; border-color: #cbd5e1; }
+    html.light .lw-chip:not(.lw-chip-on):hover { color: #0f172a; }
     .lw-outline-row { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 2px 8px; color: #cbd5e1; }
     .lw-outline-row:hover { background: #1e293b; }
     .lw-outline-icon { width: 14px; text-align: center; color: #64748b; flex-shrink: 0; }
@@ -2038,7 +2040,7 @@
           <div id="parityMatched" class="text-slate-300">-</div>
         </div>
         <div class="bg-slate-950 p-3 rounded border border-slate-800">
-          <div class="text-amber-400 font-semibold mb-1">Only in Local Git</div>
+          <div class="text-amber-300 font-semibold mb-1">Only in Local Git</div>
           <div id="parityLocal" class="text-slate-300">-</div>
         </div>
         <div class="bg-slate-950 p-3 rounded border border-slate-800">
@@ -10094,9 +10096,9 @@
         const mods = ctxRes && ctxRes.ok ? ((await ctxRes.json()).modified_files || []) : [];
         filesBox.innerHTML = mods.length
           ? mods.map(f => `<button type="button" onclick="switchTab('ide'); openFile(${escHtml(JSON.stringify(f))})" class="w-full text-left px-2 py-1 rounded-lg bg-[#101014] hover:bg-zinc-800 border border-zinc-800/80 text-zinc-300 truncate transition">${escHtml(f)}</button>`).join('')
-          : '<div class="text-zinc-600">No files modified via MCP yet.</div>';
+          : '<div class="text-zinc-500">No files modified via MCP yet.</div>';
       } else if (filesBox) {
-        filesBox.innerHTML = '<div class="text-zinc-600">Select a session to inspect touched files.</div>';
+        filesBox.innerHTML = '<div class="text-zinc-500">Select a session to inspect touched files.</div>';
       }
     }
 
@@ -10757,6 +10759,18 @@
       renderSkillChips();
       refreshSkillSuggestions();
     }
+    // Another tab of the same chat pinned or unpinned: this one shows it too. Without that, the
+    // next write here would put this tab's older list back over the other's (BH278). A chat that
+    // is not sent yet is each tab's own.
+    window.addEventListener('storage', event => {
+      if (event.key !== PINNED_SKILLS_KEY) return;
+      const scope = skillScope();
+      if (scope !== skillScopeSeen || scope.startsWith('new|')) return;
+      const ids = readPinnedSkills()[scope] || [];
+      const once = composerSkills.filter(c => c.mode === 'once' && !ids.includes(c.id));
+      composerSkills = [...ids.map(id => ({ id, mode: 'pinned' })), ...once];
+      renderSkillChips();
+    });
     setInterval(() => { syncSkillScope(); renderSkillWarning(); }, 1000);
     setInterval(() => { if (!document.hidden) refreshSkillSuggestions(); }, 30000);
     // Leaving the box closes the skill menu, unless the author is back in it by then (a click on
@@ -15281,7 +15295,7 @@
         else currentFile = null;
         await loadNativeWorktrees();
         if (typeof loadFiles === 'function') await loadFiles();
-        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) {
+        if (prevFile && !openedSince(prevFile) && (treeData?.files || []).some(f => f.path === prevFile)) {
           await openFile(prevFile);
         }
         if (typeof refreshPdf === 'function') await refreshPdf();
@@ -15809,6 +15823,12 @@
       showToast(`Switched workspace to ${wid}`);
     }
 
+    // Whether the author has opened another file since a reload began: that one stays (BH282).
+    function openedSince(before) {
+      const file = openingFile || currentFile;
+      return Boolean(file) && file !== before && file !== treeData?.main_tex;
+    }
+
     // The editor shows the files of the workspace that is active now.
     async function showWorkspaceFiles(wid) {
       ideWorkspace = wid;
@@ -15824,7 +15844,7 @@
         closeAssetPreview();
         currentFile = null;
         await loadFiles();
-        if (prevFile && (treeData?.files || []).some(f => f.path === prevFile)) await openFile(prevFile);
+        if (prevFile && !openedSince(prevFile) && (treeData?.files || []).some(f => f.path === prevFile)) await openFile(prevFile);
       }
       if (typeof refreshPdf === 'function') await refreshPdf();
       if (typeof loadGitStatus === 'function') loadGitStatus();

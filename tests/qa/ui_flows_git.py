@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sandbox import git, make_paper
-from ui_flows import OTHER_ID, Paths, flow, listed, settings, stub, tab
+from ui_flows import OTHER_ID, Paths, fast, flow, listed, settings, stub, tab
 from ui_kit import NO, STUB, UI
 
 BODY = "".join(f"line {i}\n" for i in range(60))
@@ -444,6 +444,25 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
         assert git(paper, "branch", "--show-current") == "fresh"
         ui.js("openFile('body.tex')")
         ui.true("window.getEditorValue() === '-- old\\nHi.\\n'")
+    with ui.case("Header", "a file opened while the workspace reloads stays open (BH282)"):
+        ui.js("openFile('body.tex')")
+        ui.true("currentFile === 'body.tex'")
+        ui.js(  # the list of files of the reload answers late
+            """() => { const real = window.fetch; let first = true;
+              window.fetch = async (...args) => {
+                const answer = await real(...args);
+                if (first && args[0] === '/api/files') {
+                  first = false; await new Promise(r => setTimeout(r, 1500)); }
+                return answer; };
+              window.fastFetch = real; }"""
+        )
+        ui.js("() => { showWorkspaceFiles('main'); }")
+        ui.page.wait_for_timeout(300)
+        ui.js(f"openFile({json.dumps(TEXT)})")
+        ui.page.wait_for_timeout(2500)
+        fast(ui)
+        ui.true(f"currentFile === {json.dumps(TEXT)}")
+        ui.js("openFile('body.tex')")
     with ui.case("Header", "another branch can be made while the page still reloads (BH270)"):
         ui.js(  # the status asked for first answers late, the later ones never
             """() => { const real = window.fetch; let first = true, go;

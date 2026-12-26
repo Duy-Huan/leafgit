@@ -22,7 +22,9 @@ def _flag(argv: list[str], name: str) -> str:
 def test_claude_editing_levels_allow_web_search(level: str) -> None:
     flags = agent_runner._permission_flags("claude", level, "agent")
     allowed = _flag(flags, "--allowedTools").split(",")
-    assert {"WebSearch", "WebFetch", "Edit", "Write"} <= set(allowed)
+    assert {"WebSearch", "WebFetch"} <= set(allowed)
+    # editing comes from the mode or from rules for folders, never for the whole computer
+    assert not {"Edit", "Write"} & set(allowed)
 
 
 def test_claude_read_only_levels_search_but_do_not_write() -> None:

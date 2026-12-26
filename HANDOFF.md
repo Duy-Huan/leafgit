@@ -2,14 +2,14 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.38.1
+**Version in this tree:** 1.38.2
 **Updated:** 2026-12-26
 
 ## Where things stand
 
 - **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
-- **1.38.1** fixes four things the CI runs of 1.38.0 found: BH274 (a stale branch name), BH275 (`database is locked` on the first start), BH280 (a closed Edit with AI opening again) and BH281 (a model picked while a chat loads).
-- In work: 1.38.2, with the four chat flows that the bug hunt of 1.38.0 covered only in part (Skills `@` with two tabs, permission levels, sign-ins in Settings, light and dark on every page).
+- **1.38.1** fixes four things the CI runs of 1.38.0 found: BH274 (a stale branch name), BH275 (`database is locked` on the first start), BH280 (a closed Edit with AI opening again) and BH281 (a model picked while a chat loads). It is released.
+- **1.38.2** makes the chat's permission levels keep their limits (BH276, BH277: the author chose to limit agy too), shares pinned skills between tabs (BH278) darkens three faint texts (BH279) and keeps a file opened during a reload (BH282). It covers the four chat flows that the hunt of 1.38.0 had only in part.
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
@@ -17,7 +17,8 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 1. Nothing is agreed for the next version. The author sees LeafGit as feature complete after 1.38.0: from now on fix what is big (lost work, security, a flow that cannot be finished).
 2. Open points, none of them blocks a release:
-   - The context of Codex and agy chats was read from recorded formats; try it once with a signed-in Codex.
+   - The context of Codex and agy chats was read from recorded formats; try it once with a signed-in Codex, together with the permission levels of the chat.
+   - Gemini's **Approve for me** maps to `yolo` (no limit). It was not installed here, so it was left as it is.
    - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
    - `ref_check` finds about two thirds of the copied sentences in which every third word was changed, and none with every second.
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
@@ -25,7 +26,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
    - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra, Skills, Reviews and Issues in Firefox, Safari and on a phone.
-3. Two matrix cases failed once each in CI and are not explained: "a second press registers the folder once (BH245)" and "provider switch codex preserves session list". If one fails again, find the cause before running the job again.
+3. The matrix failed often on CI while 1.38.1 was published. Real bugs behind it were fixed (BH280, BH281); the rest were cases that acted before the page was ready. To find such cases here, run the UI part on two cores: `taskset -c 0,1 python tests/qa/ui_cases.py <out.json>`. A case that fails on CI is read in its log before the job runs again.
 4. Found by the bug hunt and left open, all minor:
    - A folder that became a file leaves an empty folder on Overleaf; an ignored PDF changed there is not reported.
    - `write_latex_file` may write `.agents/submissions.yaml`, `.mcp.json` and `.vscode/settings.json`.
