@@ -985,3 +985,7 @@ Released through PR #56 (`main` 48efc0d): RPM, two `.deb`, the Windows installer
 
 After the release, on `dev` and not released: BH274 and BH275. Still flaky in CI, not explained: "a second press registers the folder once (BH245)" (one request to browse the folder was answered 400) and "provider switch codex preserves session list"; each failed once.
 
+
+## 2026-12-26: 1.38.1 from source
+
+A patch release with BH274 and BH275 only. ruff, format and mypy clean; pytest 5,126 passed, 100% of lines and branches. The matrix, E2E and the package checks are the ones of CI on `dev`.
