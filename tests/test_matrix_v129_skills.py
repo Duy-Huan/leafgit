@@ -244,11 +244,16 @@ def _wait_reply(client: TestClient, sid: int) -> dict[str, Any]:
     raise AssertionError("no reply")
 
 
+def _whole_lines(path: Path) -> list[str]:
+    """The finished lines of a log that the server may be writing to at this moment."""
+    return [line for line in path.read_text(encoding="utf-8").split("\n")[:-1] if line]
+
+
 def _events(cfg: Path, kind: str) -> list[dict[str, Any]]:
     path = cfg / "events.jsonl"
     if not path.is_file():
         return []
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    rows = [json.loads(line) for line in _whole_lines(path)]
     return [r for r in rows if r.get("event_type") == kind]
 
 
@@ -256,7 +261,7 @@ def _argv_lines(root: Path) -> list[dict[str, Any]]:
     path = root / "argv.jsonl"
     if not path.is_file():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return [json.loads(line) for line in _whole_lines(path)]
 
 
 def _instructions_and_text(

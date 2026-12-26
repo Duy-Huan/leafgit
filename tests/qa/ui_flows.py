@@ -3032,10 +3032,15 @@ def chat(ui: UI, paths: Paths) -> None:
     paper = paths["paper"]
     composer = "#chatComposerInput"
 
+    # sent, answered and drawn: a message of a turn still on its way would be given back
+    turn_over = (
+        "!chatWaiting.has(selectedAgentSessionId) && !chatSending.has(selectedAgentSessionId)"
+    )
+
     def send(text: str) -> None:
         # While a turn runs the send button is the Stop button: wait for the last one to end
         # (in CI a click right after a reply could stop that turn instead of sending).
-        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)
+        ui.true(turn_over, 40)
         ui.fill(composer, text)
         ui.click("#btnSendChatMessage")
 
@@ -3485,10 +3490,11 @@ def chat(ui: UI, paths: Paths) -> None:
     with ui.case("Chat", "a question is answered and changes nothing"):
         head = (paper / "main.tex").read_bytes()
         send("What is this paper about?")
+        ui.api("POST", "/api/remote-sync/dispatch", 200, 30)  # its own turn, not an older reply
         ui.has("#agentChatTimeline", "Reply from the fake agent", 40)
         assert (paper / "main.tex").read_bytes() == head
     with ui.case("Chat", "Enter sends /leafgit-ask", listener="chat: Enter sends"):
-        ui.true("!chatWaiting.has(selectedAgentSessionId)", 40)  # Enter would stop a running turn
+        ui.true(turn_over, 40)  # Enter would stop a running turn
         ui.fill(composer, "/leafgit-ask and the title?")
         ui.page.locator(composer).press("Enter")
         ui.api("POST", "/api/remote-sync/dispatch")
