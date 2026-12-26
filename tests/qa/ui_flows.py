@@ -38,6 +38,12 @@ def settings(ui: UI, section: str) -> None:
     ui.click(f"#settingsNav-{section}")
 
 
+def listed(ui: UI) -> None:
+    """The Import window has put its folder into the box. Typed before that, a path would be
+    appended to it when the list lands in the middle of the typing."""
+    ui.until(lambda: ui.page.locator("#importLocalPath").input_value(), "the folder in the box")
+
+
 def open_file(ui: UI, path: str) -> None:
     ui.click(f'#fileList button[data-file="{path}"]')
     ui.has("#currentFileLabel", path)
@@ -5888,6 +5894,7 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         ui.click("#btnImportProject")
         ui.shown("#importProjectModal")
         ui.api("GET", "/api/fs/browse")
+        listed(ui)
         ui.fill("#importLocalPath", str(plain))
         ui.mark = len(ui.responses)
         ui.click("#btnImportLocalBrowse")
@@ -5969,6 +5976,7 @@ def v127_project_lifecycle(ui: UI, paths: Paths) -> None:
         # Re-attach ui-imp-local, then Delete Local (trash) requiring exact project name
         ui.click("#btnProjectPicker")
         ui.click("#btnImportProject")
+        listed(ui)
         ui.fill("#importLocalPath", str(plain))
         ui.click("#btnImportLocalBrowse")
         ui.fill("#importLocalName", "ui-imp-local")

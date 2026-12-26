@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sandbox import git, make_paper
-from ui_flows import OTHER_ID, Paths, flow, settings, stub, tab
+from ui_flows import OTHER_ID, Paths, flow, listed, settings, stub, tab
 from ui_kit import NO, STUB, UI
 
 BODY = "".join(f"line {i}\n" for i in range(60))
@@ -335,6 +335,7 @@ def projects_hunt(ui: UI, paths: Paths) -> None:
         ui.js("closeAuthModal()")
     with ui.case("Import Project", "a second press registers the folder once (BH245)"):
         ui.js("openImportProject()")
+        listed(ui)
         ui.fill("#importLocalPath", str(paper))
         ui.click("#btnImportLocalBrowse")
         ui.has("#importLocalStatus", "Git repository")

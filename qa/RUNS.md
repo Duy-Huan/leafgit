@@ -991,3 +991,5 @@ After the release, on `dev` and not released: BH274 and BH275. Still flaky in CI
 A patch release with BH274 and BH275 only. ruff, format and mypy clean; pytest 5,126 passed, 100% of lines and branches. The matrix, E2E and the package checks are the ones of CI on `dev`.
 
 The first CI of the pull request failed three times in the matrix. Two cases were real bugs (BH280, BH281); four were tests that depended on timing and were made to wait for what they assumed.
+
+On `main` the matrix failed twice at the same case (BH245, and BH250 after it): the test typed a path while the Import window was still putting its default folder into the box. It now waits for that folder.
