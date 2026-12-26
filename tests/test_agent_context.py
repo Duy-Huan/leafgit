@@ -71,6 +71,7 @@ VERIFIED_CLI_FLAGS: dict[str, set[str]] = {
         "--effort",
         "--add-dir",
         "--conversation",
+        "--settings",
     },
     "gemini": {
         "-p",

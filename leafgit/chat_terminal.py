@@ -135,10 +135,9 @@ def interactive_cli_args(
         elif perm == "accept_edits":
             args += ["--permission-mode", "acceptEdits"]
         elif perm == "approve_safe":
-            from leafgit.agent_runner import _CLAUDE_SAFE_TOOLS
+            from leafgit.agent_runner import claude_level_flags
 
-            # dontAsk refuses whatever is not listed, web search and file edits included
-            args += ["--permission-mode", "dontAsk", "--allowedTools", _CLAUDE_SAFE_TOOLS]
+            args += claude_level_flags(perm, [wdir] if wdir else [])
         elif perm == "full":
             args += ["--dangerously-skip-permissions"]
         if wdir:

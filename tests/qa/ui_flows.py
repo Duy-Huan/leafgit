@@ -6531,6 +6531,44 @@ def second_tab(ui: UI) -> UI:
 
 
 @flow
+def pinned_skills_two_tabs(ui: UI, paths: Paths) -> None:
+    """BH278: two tabs on one chat share its pinned skills; neither puts an older list back."""
+    chip = "#skillChipStrip [data-skill-chip='{}']"
+    pinned = chip + "[data-mode='pinned']"
+    tab(ui, "Agents")
+    sid = ui.js(
+        """async () => (await (await fetch('/api/agent/sessions', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify(
+            {agent_name: 'claude', session_title: 'two tabs', user_intent: 'x', agent_response_summary: 'y'})})).json()).id"""
+    )
+    side = UI(ui.page.context.new_page(), ui.url, ui.shots)  # the same browser: one storage
+    side.home()
+    tab(side, "Agents")
+    for one in (ui, side):
+        one.js(f"selectAgentSession('{sid}')")
+        one.until(
+            lambda one=one: str(one.js("skillScopeSeen || ''")).startswith(f"{sid}|"),
+            "the chat in both tabs",
+        )
+    with ui.case("Skills", "a skill pinned in one tab of a chat shows in the other (BH278)"):
+        ui.js("attachSkillChip('tikz_diagram', 'pinned')")
+        side.shown(pinned.format("ieee-tikz-design-system"))
+    with ui.case("Skills", "attaching and removing in the other tab keeps that pin (BH278)"):
+        side.js("attachSkillChip('notebooklm-query-protocol', 'once')")
+        side.shown(chip.format("notebooklm-query-protocol"))
+        side.js("removeSkillChip('notebooklm-query-protocol')")
+        assert "ieee-tikz-design-system" in str(ui.js("JSON.stringify(readPinnedSkills())"))
+    with ui.case("Skills", "unpinned in one tab is gone from the other, a single use stays"):
+        ui.js("attachSkillChip('notebooklm-query-protocol', 'once')")
+        side.js("removeSkillChip('ieee-tikz-design-system')")
+        ui.gone(chip.format("ieee-tikz-design-system"))
+        ui.shown(chip.format("notebooklm-query-protocol"))
+        ui.js("removeSkillChip('notebooklm-query-protocol')")
+    side.page.close()
+    ui.js("startNewAgentChat(false)")
+
+
+@flow
 def two_papers(ui: UI, paths: Paths) -> None:
     """BH40, BH41, BH51, BH52: a page works on the paper that it shows, whatever another tab opened."""
     paper, other = paths["paper"], paths["other"]

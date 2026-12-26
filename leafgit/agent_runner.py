@@ -69,14 +69,43 @@ _CODEX_WEB = ["-c", 'web_search="live"']
 _CLAUDE_WEB_TOOLS = "WebSearch,WebFetch"
 _CLAUDE_READ_ONLY = ["--tools", f"Read,Grep,Glob,{_CLAUDE_WEB_TOOLS}"]
 _CLAUDE_READ_ONLY += ["--allowedTools", _CLAUDE_WEB_TOOLS, "--strict-mcp-config"]
-_CLAUDE_SAFE_TOOLS = (
-    f"Edit,Write,Read,Grep,Glob,{_CLAUDE_WEB_TOOLS},"
-    "mcp__leafgit__*,"
-    "Bash(lgit:*),Bash(notebooklm:*),"
-    "Bash(pdflatex:*),Bash(xelatex:*),Bash(lualatex:*),Bash(latexmk:*),"
-    "Bash(bibtex:*),Bash(biber:*),Bash(chktex:*),"
-    "Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+# The commands the levels between Ask and Full access may run: LeafGit's own tools, the LaTeX
+# builds and reading Git. Everything else needs Full access.
+_SAFE_COMMANDS = (
+    "lgit",
+    "notebooklm",
+    "pdflatex",
+    "xelatex",
+    "lualatex",
+    "latexmk",
+    "bibtex",
+    "biber",
+    "chktex",
+    "git status",
+    "git diff",
+    "git log",
 )
+# Editing is not named here: a bare Edit or Write in this list allows every file of the computer.
+_CLAUDE_SAFE_TOOLS = ",".join(
+    ["Read", "Grep", "Glob", _CLAUDE_WEB_TOOLS, "mcp__leafgit__*"]
+    + [f"Bash({command}:*)" for command in _SAFE_COMMANDS]
+)
+# agy takes rules for one run with --settings, which never changes the author's own settings.
+# In its accept-edits mode it writes inside the folder it runs in and refuses the rest.
+_AGY_SAFE_SETTINGS = json.dumps(
+    {"permissions": {"allow": [f"command({c})" for c in _SAFE_COMMANDS] + ["mcp(leafgit/*)"]}}
+)
+
+
+def claude_level_flags(level: str, add_dirs: list[str]) -> list[str]:
+    """Claude's flags for ``accept_edits`` and ``approve_safe``. Both edit only the folder the
+    turn runs in and ``add_dirs``."""
+    if level == "accept_edits":
+        return ["--permission-mode", "acceptEdits", "--allowedTools", _CLAUDE_SAFE_TOOLS]
+    # dontAsk refuses whatever is not listed, so the folders to edit are listed ("//" + path)
+    edits = ["Edit(./**)"] + [f"Edit(/{Path(d).as_posix()}/**)" for d in add_dirs]
+    allowed = ",".join([*edits, _CLAUDE_SAFE_TOOLS])
+    return ["--permission-mode", "dontAsk", "--allowedTools", allowed]
 
 
 class AgentError(Exception):
@@ -225,17 +254,17 @@ def _format_cli_error(provider: str, detail: str) -> str:
     return detail
 
 
-def _permission_flags(provider: str, permission: str | None, mode: str) -> list[str]:
+def _permission_flags(
+    provider: str, permission: str | None, mode: str, add_dirs: list[str] | None = None
+) -> list[str]:
     if mode != "agent" or not permission:
         return list(_LIMITS[provider].get(mode, []))
     level = permission.strip().lower()
     if provider == "claude":
         if level == "ask":
             return list(_CLAUDE_READ_ONLY)
-        if level == "accept_edits":
-            return ["--permission-mode", "acceptEdits", "--allowedTools", _CLAUDE_SAFE_TOOLS]
-        if level == "approve_safe":
-            return ["--permission-mode", "dontAsk", "--allowedTools", _CLAUDE_SAFE_TOOLS]
+        if level in ("accept_edits", "approve_safe"):
+            return claude_level_flags(level, add_dirs or [])
         return ["--dangerously-skip-permissions"]
     if provider == "codex":
         if level == "ask":
@@ -247,7 +276,7 @@ def _permission_flags(provider: str, permission: str | None, mode: str) -> list[
         if level == "ask":
             return ["--sandbox", "--mode", "plan"]
         if level in ("accept_edits", "approve_safe"):
-            return ["--dangerously-skip-permissions", "--mode", "accept-edits"]
+            return ["--mode", "accept-edits", "--settings", _AGY_SAFE_SETTINGS]
         return ["--dangerously-skip-permissions", "--mode", "auto"]
     if level == "ask":
         return ["--approval-mode", "plan"]
@@ -277,10 +306,10 @@ def _commands(
 ) -> list[list[str]]:
     """Build verified CLI argv candidates (resume first, then fresh session)."""
     pick = ["--model", model] if model and not model.startswith("-") else []
-    limits = _permission_flags(provider, permission, mode)
+    dirs = [str(d.resolve()) for d in (add_dirs or [])]
+    limits = _permission_flags(provider, permission, mode, dirs)
     eff = _effort_flags(provider, effort, model)
     is_chat = mode not in ("text", "suggest")
-    dirs = [str(d.resolve()) for d in (add_dirs or [])]
     use_mcp = bool(mcp_url and mode == "agent" and (permission or "").lower() != "ask")
     effective_prompt = (
         f"{system_prompt}\n\n{prompt}" if (system_prompt and provider != "claude") else prompt

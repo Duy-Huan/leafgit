@@ -138,7 +138,7 @@ def main() -> int:
                 )
                 page = context.new_page()
                 ui = UI(page, url, shots)
-                context.on("page", lambda popup: popup.close() if popup != page else None)
+                page.on("popup", lambda popup: popup.close())  # a tab that a case opens stays
                 ui.home()
                 for flow in ui_flows.FLOWS:
                     if args.only and args.only not in flow.__name__:
