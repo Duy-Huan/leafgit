@@ -2,14 +2,14 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.38.1
+**Version in this tree:** 1.38.2
 **Updated:** 2026-12-26
 
 ## Where things stand
 
 - **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - **1.38.1** fixes four things the CI runs of 1.38.0 found: BH274 (a stale branch name), BH275 (`database is locked` on the first start), BH280 (a closed Edit with AI opening again) and BH281 (a model picked while a chat loads).
-- In work: 1.38.2, with the four chat flows that the bug hunt of 1.38.0 covered only in part (Skills `@` with two tabs, permission levels, sign-ins in Settings, light and dark on every page).
+- **1.38.2** makes the chat's permission levels keep their limits (BH276, BH277: the author chose to limit agy too), shares pinned skills between tabs (BH278) and darkens three faint texts (BH279). It covers the four chat flows that the hunt of 1.38.0 had only in part.
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
@@ -17,7 +17,8 @@ Where the work stands, and what the repository does not tell by itself. It is up
 
 1. Nothing is agreed for the next version. The author sees LeafGit as feature complete after 1.38.0: from now on fix what is big (lost work, security, a flow that cannot be finished).
 2. Open points, none of them blocks a release:
-   - The context of Codex and agy chats was read from recorded formats; try it once with a signed-in Codex.
+   - The context of Codex and agy chats was read from recorded formats; try it once with a signed-in Codex, together with the permission levels of the chat.
+   - Gemini's **Approve for me** maps to `yolo` (no limit). It was not installed here, so it was left as it is.
    - The revision skills were tried on one scratch paper of two pages. A real paper with real reviews has not been tried; a review with private parts removed would help.
    - `ref_check` finds about two thirds of the copied sentences in which every third word was changed, and none with every second.
    - A PDF downloaded from IEEE Xplore with a paid account, dropped into References, has never been tried. Only the author can do that.
