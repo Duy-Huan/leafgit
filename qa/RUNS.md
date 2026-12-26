@@ -999,3 +999,17 @@ On `main` the matrix failed twice at the same case (BH245, and BH250 after it): 
 The permission levels of the chat were run on the real Claude Code and agy in a scratch folder (inside the paper, the attached files, a safe command, another command, a file outside, the web). GitHub and Overleaf sign-ins were checked read-only on the real accounts. Every tab, settings pane and dialog was looked at in light and dark, with a contrast measure. Skills were hunted with two tabs on one chat.
 
 ruff, format and mypy clean; pytest 5,127 passed, 100% of lines and branches; matrix 0 failed, 0 gaps (CLI 434, API+MCP 917, UI 824, combo 2613, audit 4, minor 290); E2E all passed; stress 8 of 8. Not tried: Codex (not signed in here), NotebookLM (no session), Gemini (not installed), the sign-in windows.
+
+## 2026-12-26: 1.38.1 and 1.38.2 released, 1.38.2 checked as installed
+
+`lgit update` took the toolbox from 1.38.0 to 1.38.2, then `bash qa/run_installed_all.sh 1.38.2` (1.38.2 holds all of 1.38.1):
+
+| Part | Result |
+|---|---|
+| Installed package QA | 60 of 60 |
+| Read-only pass for minor errors | 11 of 11 |
+| Two podman containers (remote server) | all passed |
+| Stress | 8 of 8 |
+| Matrix with the installed library | 5,082 cases, 0 failed |
+
+The matrix gave no trouble on CI for 1.38.2.
