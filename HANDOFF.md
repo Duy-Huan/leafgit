@@ -8,7 +8,7 @@ Where the work stands, and what the repository does not tell by itself. It is up
 ## Where things stand
 
 - **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
-- **1.38.1** fixes two things the CI of 1.38.0 found (BH274, a stale branch name; BH275, `database is locked` when several processes create the chat database at once).
+- **1.38.1** fixes four things the CI runs of 1.38.0 found: BH274 (a stale branch name), BH275 (`database is locked` on the first start), BH280 (a closed Edit with AI opening again) and BH281 (a model picked while a chat loads).
 - In work: 1.38.2, with the four chat flows that the bug hunt of 1.38.0 covered only in part (Skills `@` with two tabs, permission levels, sign-ins in Settings, light and dark on every page).
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.

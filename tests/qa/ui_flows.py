@@ -3040,10 +3040,36 @@ def chat(ui: UI, paths: Paths) -> None:
         ui.click("#btnSendChatMessage")
 
     tab(ui, "Agents")
+    ui.until(  # the chat that the tab opens by itself has arrived
+        lambda: ui.js("!selectedAgentSessionId || Boolean(currentSessionUid)"), "the open chat"
+    )
     for provider in ("agy", "codex", "claude"):
         with ui.case("Sessions", f"provider switch {provider} preserves session list"):
             ui.js(f"selectScannerModel('{provider}', '', 'Auto')")
             ui.true(f"document.getElementById('activeChatAgentSelect').value === '{provider}'")
+    with ui.case("Model picker", "a model picked while the chat loads is kept (BH281)"):
+        make = """async title => (await (await fetch('/api/agent/sessions', {method: 'POST',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify(
+            {agent_name: 'claude', session_title: title, user_intent: 'x', agent_response_summary: 'y'})})).json()).id"""
+        older = ui.js(make, "slow chat")
+        newer = ui.js(make, "newer chat")
+        ui.page.wait_for_timeout(700)  # the list that the new chats bring has arrived
+        ui.js(f"selectAgentSession({newer})")
+        ui.has("#agentDetailTitle", "newer chat")
+        ui.js(  # read before the pick, answered after it
+            """id => { const now = window.fetch; window.fastFetch = window.fastFetch || now;
+              window.fetch = async (url, how) => { const answer = await now(url, how);
+                if (!how && String(url).endsWith(`/api/agent/sessions/${id}`)) await new Promise(r => setTimeout(r, 1500));
+                return answer; }; }""",
+            older,
+        )
+        ui.js(f"() => {{ selectAgentSession({older}); }}")
+        ui.page.wait_for_timeout(400)  # the server has answered with the model it had
+        ui.js("selectScannerModel('codex', '', 'Auto')")
+        ui.has("#agentDetailTitle", "slow chat")
+        fast(ui)
+        assert ui.js("document.getElementById('activeChatAgentSelect').value") == "codex"
+        ui.js("selectScannerModel('claude', '', 'Auto')")
     with ui.case("Chat", "new chat"):
         ui.click("#btnNewAgentChat")
         ui.has("#agentDetailTitle", "New")
@@ -3453,7 +3479,9 @@ def chat(ui: UI, paths: Paths) -> None:
         before = len(ui.responses)
         send("")
         ui.page.wait_for_timeout(500)
-        assert not [r for r in ui.responses[before:] if r[0] == "POST"]
+        # the preview of Skill auto asks on a timer of its own
+        posts = [r for r in ui.responses[before:] if r[0] == "POST" and r[1] != "/api/skills/auto"]
+        assert not posts, posts
     with ui.case("Chat", "a question is answered and changes nothing"):
         head = (paper / "main.tex").read_bytes()
         send("What is this paper about?")
@@ -5142,8 +5170,9 @@ def v17_workspace(ui: UI, paths: Paths) -> None:
         ui.has("#mergePickFiles", "Nothing to merge")
         ui.click("#btnSyncFromMain")
         ui.api("POST", "/api/worktrees/wt-ui-wt/sync-from-main")
-        ui.js("document.getElementById('btnAiResolveConflicts').classList.remove('hidden')")
-        ui.click("#btnAiResolveConflicts")
+        ui.js(  # in one step: a preview that arrives in between hides the button again
+            "() => { const b = document.getElementById('btnAiResolveConflicts'); b.classList.remove('hidden'); b.click(); }"
+        )
         ui.api("POST", "/api/worktrees/wt-ui-wt/resolve-conflicts")
         # Nothing to merge: no button offers it. A change shows up by itself, and the button too.
         ui.gone("#btnMergeIntoMain")
@@ -7459,6 +7488,7 @@ def papers_round5(ui: UI, paths: Paths) -> None:
         assert "By the agent" in bib.read_text("utf-8") and "2024" in ui.js(raw)
         ui.click("#btnBibSaveEntry")
         ui.until(lambda: "2024" in bib.read_text("utf-8"), "saved over it")
+        ui.toast("Saved reference 'two'")  # this save is over: the next press is not held back
     with ui.case("References", "a second press of Save adds no second entry"):
         ui.js("selectBibByKey('two')")
         ui.fill("#bibRawEditor", "@misc{cats, title={A Whole New Work On Cats}, year={2021}}")
