@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import sqlite3
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -100,6 +101,20 @@ class AgentMessage(BaseModel):
     model_name: str = ""
 
 
+def _use_wal(conn: sqlite3.Connection, wait: float = 15.0) -> None:
+    """Turn on write-ahead logging. While a new database is switched to it, SQLite says "locked"
+    at once to the others without waiting, so ask again until it is done."""
+    until = time.monotonic() + wait
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.02)
+
+
 class AgentSessionStore:
     """SQLite (WAL) store for AI Agent chat sessions and tool action timelines."""
 
@@ -115,7 +130,7 @@ class AgentSessionStore:
         conn = sqlite3.connect(self.db_path, timeout=15.0)
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
+            _use_wal(conn)
             with conn:
                 yield conn
         finally:

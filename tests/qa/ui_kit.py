@@ -227,7 +227,12 @@ class UI:
     # Actions ------------------------------------------------------------------------
     def click(self, selector: str, **kwargs: Any) -> None:
         if selector.startswith("#tabBtn"):
+            # a tab switch still on its way closes the menu of a group: open it once more
             self.reveal_tab(selector)
+            try:
+                return self.page.locator(selector).first.click(timeout=2000, **kwargs)
+            except Exception:
+                self.reveal_tab(selector)
         elif selector in MORE_MENU:
             self.reveal_more()
         self.page.locator(selector).first.click(timeout=5000, **kwargs)

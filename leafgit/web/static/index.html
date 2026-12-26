@@ -5835,8 +5835,14 @@
     }
 
     // A proposal nobody approved must not stay waiting to be applied.
+    // Requests of the mini chat that are not answered yet, and proposals it gave up: the answer
+    // of either can come over the WebSocket first and must not open the chat again (BH280).
+    const inlineAiAsking = new Set();
+    const inlineAiDropped = new Set();
+
     function dropInlineProposal(rejected = false) {
       const id = activeScopedEditId;
+      if (id && (rejected || inlineAiAsked.has(id))) inlineAiDropped.add(id);
       inlineAiTarget = null;
       activeScopedEditId = null;
       inlineAiShown = '';
@@ -5924,6 +5930,7 @@
       }
 
       const paper = shownPaper;
+      inlineAiAsking.add(popup);
       const res = await fetch('/api/ide/scoped-edit/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -5941,12 +5948,15 @@
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
+        inlineAiAsking.delete(popup);
         setInlineAiBusy(false);
         return showToast(res ? await apiError(res) : 'Could not reach LeafGit.', true);
       }
       const data = await res.json();
+      inlineAiAsking.delete(popup);
       inlineAiAsked.add(data.task.edit_id);
       if (inlineAiTarget !== popup) {  // closed before the server answered
+        inlineAiDropped.add(data.task.edit_id);
         fetch(`/api/ide/scoped-edit/${data.task.edit_id}/reject`, {
           method: 'POST', headers: { 'X-LeafGit-Paper': encodeURIComponent(paper) },
         }).catch(() => {});
@@ -6026,6 +6036,8 @@
       const hidden = popup.classList.contains('hidden');
       if (activeScopedEditId && task.edit_id !== activeScopedEditId) return;
       // An answer for a mini chat the author already closed stays closed.
+      if (inlineAiDropped.has(task.edit_id)) return;
+      if (!activeScopedEditId && task.history && [...inlineAiAsking].some(p => p !== inlineAiTarget)) return;
       if (!activeScopedEditId && task.history && task.status !== 'ready') return;
       const state = [task.edit_id, task.status, task.error, task.explanation].join('|');
       if (state === inlineAiShown) return;
@@ -6263,10 +6275,13 @@
       showToast([`Pushed ${data.files.length} file(s) to Overleaf`, ...notes].join('; '), problem);
     }
 
+    let gitStatusAsked = 0;  // bumped by each read and each switch: an older answer is dropped
     async function loadGitStatus() {
+      const asked = ++gitStatusAsked;
       const res = await fetch('/api/git/status');
       if (!res.ok) return;
       const data = await res.json();
+      if (asked !== gitStatusAsked) return;  // it may name the branch that was just left
       document.getElementById('branchBadge').textContent = `branch: ${data.status.branch}`;
       document.getElementById('branchBadge').title = data.status.branch;  // it may be cut off
       renderGitCard(data);
@@ -9729,7 +9744,9 @@
       refreshUsageRing();
 
       const pm = providerMeta(s.agent_name);
-      const pickedMeanwhile = sameSession && pickEpoch !== agentPickEpoch;
+      // A model picked while this chat was read is kept, also on the first reading (BH281).
+      const pickedMeanwhile = pickEpoch !== agentPickEpoch
+        && (sameSession || window.v17ArmedSelection?.sessionId === id);
       if (!keepArmedModel && !pickedMeanwhile) {
         syncModelPickerDisplay(s.agent_name, s.model_name || '');
       }
@@ -15200,6 +15217,7 @@
       if (!list) return;
       list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">Loading branches...</div>';
       try {
+        const asked = gitStatusAsked;
         const res = await fetch('/api/scm/branches');
         if (!res.ok) {
           list.innerHTML = '<div class="px-2 py-2 text-[11px] text-rose-400">Could not load branches.</div>';
@@ -15210,7 +15228,7 @@
         const locals = d.local || [];
         const dirty = Boolean(d.dirty);
         const badge = document.getElementById('branchBadge');
-        if (badge && cur) badge.textContent = `branch: ${cur}${dirty ? ' •' : ''}`;
+        if (badge && cur && asked === gitStatusAsked) badge.textContent = `branch: ${cur}${dirty ? ' •' : ''}`;
         if (!locals.length) {
           list.innerHTML = '<div class="px-2 py-2 text-[11px] text-zinc-500">No local branches yet.</div>';
           return;
@@ -15251,6 +15269,7 @@
           return;
         }
         const badge = document.getElementById('branchBadge');
+        gitStatusAsked++;
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(stash ? `Stashed changes & switched to ${d.current || name}` : `Switched to branch ${d.current || name}`, 'success');
@@ -15298,6 +15317,7 @@
         }
         if (inp) inp.value = '';
         const badge = document.getElementById('branchBadge');
+        gitStatusAsked++;
         if (badge) badge.textContent = `branch: ${d.current || name}`;
         document.getElementById('headerBranchPopover')?.classList.add('hidden');
         showToast(`Created & switched to branch ${d.current || name}`, 'success');

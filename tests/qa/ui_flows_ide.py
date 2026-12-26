@@ -319,13 +319,30 @@ def ai_edit(ui: UI, paths: Paths) -> None:
         select_text(ui, study)
         ui.js("openInlineAiFromEditorSelection()")
         ui.fill("#inlineAiPromptInput", "tighten")
-        slow_answer(ui, "POST", 500)
+        # The server takes the request and says so late: the proposal itself comes first (BH280).
+        ui.js(
+            """() => { const now = window.fetch; window.fastFetch = window.fastFetch || now;
+              window.askedEdit = false;
+              window.fetch = async (url, how) => { const answer = await now(url, how);
+                if (String(url).includes('scoped-edit/request')) {
+                  window.askedEdit = (await answer.clone().json()).task.edit_id;
+                  await new Promise(r => setTimeout(r, 4000)); }
+                return answer; }; }"""
+        )
         ui.js("() => { submitInlineAiEdit(); }")
-        ui.page.wait_for_timeout(300)
+        ui.true("window.askedEdit", 30)
         ui.js("closeInlineAiPopup()")
         fast(ui)
-        ui.page.wait_for_timeout(3000)
-        assert not ui.page.is_visible(popup)
+        ui.js(  # the proposal comes over the WebSocket after the close, before the answer does
+            """async () => { for (let i = 0; i < 100; i++) {
+              const answer = await fetch(`/api/ide/scoped-edit/${window.askedEdit}`);
+              const { task } = await answer.json();
+              if (task.status === 'ready') return renderInlineAiDiff(task);
+              await new Promise(r => setTimeout(r, 100)); } }"""
+        )
+        assert not ui.page.is_visible(popup), "the late proposal opened the mini chat again"
+        ui.page.wait_for_timeout(5000)
+        assert not ui.page.is_visible(popup), "the closed mini chat opened again"
         assert ui.js("activeScopedEditId") is None
     main.write_text(before, "utf-8")
 

@@ -444,16 +444,23 @@ def sync_hunt(ui: UI, paths: Paths) -> None:
         ui.js("openFile('body.tex')")
         ui.true("window.getEditorValue() === '-- old\\nHi.\\n'")
     with ui.case("Header", "another branch can be made while the page still reloads (BH270)"):
-        ui.js(  # the status never answers: the reload after the first branch does not end
-            """() => { const real = window.fetch; window.fetch = (...args) =>
-              String(args[0]).includes('/api/git/status')
-                ? new Promise(() => {}) : real(...args); }"""
+        ui.js(  # the status asked for first answers late, the later ones never
+            """() => { const real = window.fetch; let first = true, go;
+              const held = new Promise(r => { go = r; }); window.releaseStatus = () => go();
+              window.fetch = async (...args) => {
+                if (!String(args[0]).includes('/api/git/status')) return real(...args);
+                if (!first) return new Promise(() => {});
+                first = false; const answer = await real(...args); await held; return answer; };
+              window.lateStatus = loadGitStatus(); }"""
         )
+        ui.page.wait_for_timeout(700)  # that answer names the branch that is about to be left
         for name in ("slow-one", "slow-two"):
             ui.js(f"document.getElementById('headerNewBranchInput').value = '{name}'")
             ui.js("void createBranchFromHeader()")
             ui.has("#branchBadge", name)
         assert git(paper, "branch", "--show-current") == "slow-two"
+        ui.js("() => { window.releaseStatus(); return window.lateStatus; }")
+        assert "slow-two" in ui.page.inner_text("#branchBadge")
         git(paper, "checkout", "-q", "fresh")
         ui.home()
     with ui.case("Project links", "a late answer is not shown for another paper (BH254)"):

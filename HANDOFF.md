@@ -2,12 +2,14 @@
 
 Where the work stands, and what the repository does not tell by itself. It is updated with every release and whenever work stops halfway, so that a person or an agent on another computer can go on from a fresh clone. This repository is public: no names of private projects, paths, account IDs or keys belong here.
 
-**Version in this tree:** 1.38.0
-**Updated:** 2026-12-25
+**Version in this tree:** 1.38.1
+**Updated:** 2026-12-26
 
 ## Where things stand
 
-- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). Where it stands is the last entry of `qa/RUNS.md`.
+- **1.38.0** gives Skills and Reviews their own tabs and makes a paper's `skills/` a live tree that follows the chat's worktree (`docs/releases/v1.38.0.md`). It also adds the thesis skills (`10-leafgit-thesis`), Skill auto, QR links and a LAN that is closed until shared, and fixes the 233 bugs of the bug hunt (BH series in `qa/BUGS.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
+- **1.38.1** fixes four things the CI runs of 1.38.0 found: BH274 (a stale branch name), BH275 (`database is locked` on the first start), BH280 (a closed Edit with AI opening again) and BH281 (a model picked while a chat loads).
+- In work: 1.38.2, with the four chat flows that the bug hunt of 1.38.0 covered only in part (Skills `@` with two tabs, permission levels, sign-ins in Settings, light and dark on every page).
 - **1.37.0** closes review comments (author's buttons, and `resolve_review_item` for agents), runs `/compact` in the chat, shows the real context and hides the merge buttons once main holds a worktree's changes (`docs/releases/v1.37.0.md`). It is released (GitHub and npm), and its installed package was checked: the last entry of `qa/RUNS.md`.
 - No feature is half done. No branch other than `dev` and `main` holds work that is needed.
 
@@ -23,7 +25,8 @@ Where the work stands, and what the repository does not tell by itself. It is up
    - `ref_check` does not judge the truth of a sentence with neither a citation nor a number (it only compares the wording), although it may speak about the paper before it ("Its authors ignore the cost"). A review by an agent finds such sentences; should the check do so too?
    - Agents open with a question about the ideas now, but in our runs they never went on from an answer with `after`. Watch whether they need it.
    - Not tried by hand: the VS Code extension in a desktop VS Code; Sessions, Orchestra, Skills, Reviews and Issues in Firefox, Safari and on a phone.
-3. Found by the bug hunt and left open, all minor:
+3. Two matrix cases failed once each in CI and are not explained: "a second press registers the folder once (BH245)" and "provider switch codex preserves session list". If one fails again, find the cause before running the job again.
+4. Found by the bug hunt and left open, all minor:
    - A folder that became a file leaves an empty folder on Overleaf; an ignored PDF changed there is not reported.
    - `write_latex_file` may write `.agents/submissions.yaml`, `.mcp.json` and `.vscode/settings.json`.
    - A killed Git may leave `.git/index.lock`.
